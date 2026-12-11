@@ -1,0 +1,1 @@
+SetData2DXYFunc('foo', (0.0, 10.0, 0.1), (0.0, 10.0, 0.1), '(sin(x)+2)*(cos(y+x)+2)', linked=True)

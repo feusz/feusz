@@ -1,1 +1,268 @@
-start from empty
+# Feusz
+
+Feusz ("Forked Veusz") is a scientific plotting application that succeeds
+[Veusz](https://veusz.github.io/). It keeps Veusz' philosophy and user
+interface — graphs built from widgets, publication-quality vector output,
+GUI, scripting and command line on equal footing — while being rewritten
+from scratch as a **C++20 / Qt 6** application with an **embedded Python**
+runtime.
+
+> **Status: early development.** The document model, the Veusz-compatible
+> command interface, loading and saving of `.vsz`/`.fsz` documents (and
+> loading of Veusz' HDF5 documents, `.vszh5`), static
+> datasets (numbers with errors, text, dates, ranges, 2D and n-dimensional
+> data), data files linked from text, CSV, 2D, nD, FITS and HDF5 imports, Veusz' import
+> plugins for QDP, Numpy, binary and Gnuplot 2D files, 1D and 2D
+> expression datasets, histograms, filtered datasets, Veusz' dataset plugins
+> and custom definitions, an embedded Python that runs documents written as
+> Python programs, and a GUI shell exist (clicking the page selects the
+> widget drawn there; graphs, labels, shapes, lines, keys and axes are
+> moved and resized by dragging, as are pages, and 3D scenes rotated;
+> pages can be zoomed and paged through; text, CSV, 2D, nD, HDF5, FITS and plugin-read files are imported
+> with a dialog, datasets edited with the dataset editor, created from ranges or expressions
+> (1D and 2D), histogrammed, filtered and made by dataset plugins, and linked datasets
+> reloaded; a Python console runs commands). Rendering has begun: pages
+> are drawn into display lists, shown in the GUI and exported to PDF,
+> SVG and bitmaps; so far pages, grids, graph frames, text, numeric
+> axes, xy plots (markers, lines, fills, error bars, coloured and sized
+> points), functions, fits, bar charts, box plots, histograms, text
+> labels, keys, vector fields, images, colour bars, shapes (rectangles,
+> ellipses, lines and arrows, polygons), contours, label, date, function and
+> broken axes, polar and ternary graphs, and 3D scenes (graphs, axes,
+> points, functions, surfaces and volumes) are drawn, checked against
+> Veusz' own self-test output.
+> Feusz is not usable for real work yet.
+
+This Feusz project is a fork that branched off independently from Veusz and 
+has no direct connection to Veusz’s development. Please do not contact the 
+author of Veusz regarding this project. If we gain valuable insights through 
+the Feusz project, we plan to feed them back into Veusz and commit the 
+changes as individual contributors.
+
+## Building
+
+Requirements: CMake ≥ 3.21, a C++20 compiler, Qt ≥ 6.8 (Core, Gui,
+Widgets, Test), Python ≥ 3.12 with its development files and numpy
+(nanobind is downloaded at configure time), and the HDF5 C library.
+Use `-DFEUSZ_WITH_PYTHON=OFF` to build without Python; documents that are
+Python programs then cannot be opened. `-DPython_EXECUTABLE=...` selects
+the Python to embed.
+
+HDF5 is installed with [vcpkg](https://vcpkg.io) from `vcpkg.json`, which
+pins the vcpkg baseline: give CMake vcpkg's toolchain file and it builds
+HDF5 when configuring. A system HDF5 package (e.g. `libhdf5-dev`) is used
+when there is no vcpkg toolchain. Use `-DFEUSZ_WITH_HDF5=OFF` to build
+without HDF5; HDF5 imports in documents are then kept but not read.
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/<platform> \
+      -DCMAKE_TOOLCHAIN_FILE=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+### Command line
+
+`feusz` takes Veusz' options (`feusz --help` lists them):
+
+```sh
+feusz a.vsz b.vsz                     # each document in a window
+feusz --export a.pdf --export b.png --export-option dpi=300 a.vsz b.vsz
+```
+
+- `--export FILE` (one for each document) exports without a window and
+  exits: 0 when done, 1 when an export failed, 2 for wrong options. The
+  file's extension gives the format; several pages go to PDF only.
+- `--export-option` values are the arguments of Veusz' `Export` command
+  (`page=[0, 1]`, `dpi`, `antialias`, `quality`, `backcolor`), read as
+  values and never run as Python. `color=False` (grey scale) is refused;
+  `pdfdpi`, `svgdpi` and `svgtextastext` are accepted but change nothing
+  (Feusz writes exact coordinates, and SVG text as text).
+- A document that is a Python program is run only with `--unsafe-mode`
+  or from a trusted folder (plan §6); Veusz runs any document exported
+  from the command line as Python. `--unsafe-mode` also trusts every
+  document opened in a window, as in Veusz.
+- `--translation` loads a translation (a `.qm` file, or a language Feusz
+  has, such as `ja`). `--veusz-plugin` is accepted, but plugins are not
+  loaded from files yet (Feusz says so).
+  Veusz' `--listen` and `--quiet` (veusz_listen, plan D8) are not kept:
+  use `feusz.embed` from Python.
+- Documents opened from the Finder or the Dock (macOS) while Feusz runs
+  go into a window that has no document yet, or else a new one.
+- On Windows, messages go to the console Feusz was started from; as for
+  any windowed program, `cmd` does not wait for it unless it is started
+  with `start /wait` or from a script.
+
+### Translations
+
+Feusz carries Veusz' translations (`translations/feusz_<language>.ts`)
+and builds them in when Qt's Linguist tools are installed. Choose the
+language in Edit > Preferences > View (or `--translation ja`); a `.qm`
+file of one's own may be given instead, as in Veusz. To bring the
+translations up to date after Feusz' texts change:
+
+```sh
+python tools/spec_extract/extract_spec_texts.py   # when spec/*.json changed
+cmake --build build --target update_translations
+python tools/translations/import_veusz.py <veusz>/translation
+cmake --build build --target update_translations
+```
+
+The settings' names and descriptions shown come from the widget specs;
+`extract_spec_texts.py` lists them in `src/app/spectexts.cpp` for lupdate.
+lupdate adds Feusz' new texts, `import_veusz.py` fills those without a
+translation with Veusz' own translation of the same text, and lupdate
+again writes the files in Qt's form. Texts Feusz added are left for
+translators (Qt Linguist).
+
+### Program packages
+
+Feusz installs as a program that runs on its own, with the Python it
+embeds and numpy (`cmake/FeuszPackaging.cmake`):
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DFEUSZ_BUNDLE_PYTHON=ON
+cmake --build build-release
+cmake --install build-release --component app --prefix <dir>
+cmake --install build-release --component bundled_python --prefix <dir>
+python -I tools/packaging/smoke_test.py <dir>/bin/feusz.exe <outdir>   # optional check
+```
+
+The Python copied is the one Feusz was built with (with numpy installed
+in it); Feusz finds it beside its program (`bin/python` on Windows,
+`Contents/Resources/python` in the macOS bundle, `lib/feusz/python` on
+Linux), and `FEUSZ_PYTHONHOME` overrides it. The workflow
+`.github/workflows/release.yml` makes the packages on GitHub Actions: a
+zip for Windows (x64), a disk image for macOS (Apple silicon) and an
+AppImage for Linux (x86_64), each checked by `smoke_test.py`; a tag `v*`
+makes a draft release of them. They are not signed yet, so Windows
+SmartScreen and macOS Gatekeeper warn on first start (on macOS: open it
+with the context menu's Open). With the zip, the OLE plots are
+registered with `bineusz_ole.exe -regserverperuser` (and removed with
+`-unregserverperuser`) before deleting the folder.
+
+### Python package (prototype)
+
+`import feusz` builds documents with Veusz' commands from an ordinary
+Python and draws them without a screen:
+
+```python
+import feusz
+doc = feusz.Document()
+doc.Add('page'); doc.To('page1'); doc.Add('graph'); doc.To('graph1')
+doc.SetData('x', [1, 2, 3]); doc.SetData('y', [1, 4, 9])
+doc.Add('xy', xData='x', yData='y')
+doc.Export('plot.pdf')      # or .svg, .emf, .png, ...
+```
+
+Veusz' embedding interface is `feusz.embed` (`Embedded`, with `Root`
+nodes); `feusz.embed.install_as_veusz()` lets programs that `import
+veusz.embed` run unchanged. No window is shown yet.
+
+A development build puts the package in `build/python` (add it to
+`PYTHONPATH`). `pip wheel .` builds a wheel with scikit-build-core (pass
+the Qt and vcpkg paths in `CMAKE_ARGS`); on Windows it holds the Qt,
+HDF5 and C++ runtime libraries the package needs and Qt's plugins.
+Build the Qt it bundles with `tools/wheel/build_qt.py`: its libraries
+carry an infix (`Qt6Core_feusz.dll`), so `import feusz` works beside PyQt
+or PySide in one Python; pass `-DFEUSZ_WHEEL_REQUIRE_QT_INFIX=ON` to
+refuse any other Qt. Linux and macOS wheels (auditwheel, delocate) are
+still to come.
+
+### OLE plots (Windows prototype)
+
+On Windows the build also makes `feusz_ole` (`-DFEUSZ_BUILD_OLE=OFF`
+leaves it out), a small local OLE server (no ActiveQt) which lets Word,
+PowerPoint and other OLE containers hold Feusz plots (plan §7.5 stage 3). Building never registers it: run
+`feusz_ole -regserverperuser` once (`-unregserverperuser` to remove it;
+both also remove what the earlier ActiveQt prototype registered), then
+use Insert > Object > "Feusz Plot".
+
+- The plot's document is kept in the containing file and read as
+  commands only, never as Python.
+- The container shows the first page as vector EMF, drawn by the Feusz
+  that edited the plot (with its expressions, function plots and fits
+  evaluated there) and kept with the plot; `feusz_ole` itself evaluates
+  nothing, and draws plots without such a presentation (new ones, and
+  ones from before it) without expressions.
+- The object's size is the page's; resizing it in the container scales
+  it like a picture, and the page's own size is set in Feusz.
+- Double-clicking opens the plot in the `feusz` beside `feusz_ole`,
+  linked to the plot by a local socket (a named pipe, this user's only;
+  `src/olelink`): each Save there puts the document and its picture into
+  the plot, and says so only once the plot has taken it. If the container
+  closes the document meanwhile, Feusz says that saves no longer reach it.
+- Edit > Copy in Feusz also puts a plot on the clipboard that Word and
+  PowerPoint paste as an object to edit: the part copied as a document of
+  one page (`src/render/excerpt.h`). A page copied is that page; widgets of one
+  page are their part of it, the rest hidden. Data read from files and
+  pictures are put in the plot. Widgets of several pages give no plot.
+  Other programs get its pictures too (EMF, PNG, a bitmap, made when
+  pasted; SVG and Office's "PNG" only when there is no plot to embed, since
+  Word and PowerPoint paste those rather than the plot: Copy as Image gives
+  them). The status bar says when the plot is too large to embed, when
+  feusz_ole is not registered or is gone, and when it is another Feusz's.
+  How Word and PowerPoint choose what to paste, and why Ctrl+C offers what
+  it does: `docs/ole-clipboard.md`.
+- The plot's storage carries its format's version (`src/olestorage`).
+  Plots embedded by the ActiveQt prototype used another format and must
+  be inserted again. Linking and in-place editing are not supported.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `src/core` | Document model: widgets, settings, operations/undo, command interface |
+| `src/python` | Embedded CPython runtime (nanobind) |
+| `src/pymodule` | The `feusz` Python package (`import feusz`) |
+| `src/ole` | OLE plot prototype (native COM, Windows) |
+| `src/olestorage` | How OLE stores plots, and the clipboard's objects (Windows) |
+| `src/olelink` | The link between the OLE server and the Feusz editing a plot |
+| `src/app` | Qt Widgets GUI |
+| `spec/` | Veusz compatibility specification (generated, see below) |
+| `tools/spec_extract` | Extracts the spec from a Veusz source checkout |
+| `tools/packaging`, `packaging/` | Program packages: bundling Python, the smoke test, the Linux desktop entry |
+| `tests/` | Unit and GUI smoke tests |
+| `tests/data/golden` | Veusz example documents with Veusz' own save output and setting values |
+| `tests/data/selftests` | Documents of Veusz' self test with Veusz' renderings of them |
+| `docs/plan` | Project plan |
+
+### The compatibility spec
+
+`spec/veusz-4.2.1.json` lists every Veusz widget type with its full settings
+tree (names, types, defaults, choices, stylesheet links) and the command
+signatures. It is generated from the reference implementation and drives
+the Feusz document model:
+
+```sh
+QT_QPA_PLATFORM=offscreen python tools/spec_extract/extract_veusz_spec.py \
+    /path/to/veusz-checkout spec/veusz-4.2.1.json
+```
+
+(Requires Python with PyQt6 and numpy; Veusz' C++ extensions need not be built.)
+
+`tools/spec_extract/make_golden.py` likewise loads every example bundled
+with Veusz in Veusz itself and records what it saves and the resolved value
+of every setting; `test_golden` checks that Feusz reproduces both exactly.
+`tools/spec_extract/copy_selftests.py` copies the documents of Veusz' self
+test; `test_render` compares Feusz' rendering of them and of the examples
+with Veusz' own. Veusz' self test leaves out its 3D examples and
+`mathml.vsz`; `tools/spec_extract/make_selftests.py` renders them with a
+Veusz build whose C++ helpers are built, with the self test's settings
+(`--check` first confirms that build reproduces Veusz' shipped references).
+It also renders documents that cannot be published, such as your own:
+write their references to a folder (`make_selftests.py <veusz> <dir>
+<documents>`, the documents in `<dir>` or its parent) and set
+`FEUSZ_COMPARE_EXTRA=<dir>` when running `test_render`. They are compared
+and reported (`FEUSZ_COMPARE_VERBOSE=1` for each one), but never fail the
+test.
+
+## License
+
+Feusz is free software, licensed under the GNU General Public License
+version 3 or later (see [LICENSE](LICENSE)).
+
+Feusz is derived from Veusz, Copyright © 2003-2025 Jeremy Sanders and
+contributors, which is licensed under the GPL version 2 or later.
+Third-party components keep their own licenses; see
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

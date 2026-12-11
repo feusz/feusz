@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "pageview.h"
+#include "plugindialog.h"
+#include "render/export.h"
+
+#include <QMainWindow>
+#include <QUrl>
+
+#include <memory>
+#include <vector>
+
+class QAction;
+class QLabel;
+class QMenu;
+class QMimeData;
+class QScrollArea;
+class QStackedWidget;
+class QToolButton;
+class QTreeView;
+
+class QPagedPaintDevice;
+
+namespace feusz::ole {
+class EditChannel;
+}
+
+namespace feusz {
+class CommandInterface;
+class Document;
+class Widget;
+} // namespace feusz
+
+namespace feusz::app {
+
+class ConsoleWindow;
+class DataBrowser;
+class DataEditor;
+class FormattingTabs;
+class PropertyEditor;
+class TutorialDock;
+class WidgetTreeModel;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    // Open a document file, replacing the current document. Returns
+    // false (after telling the user) if it could not be loaded.
+    bool openFile(const QString& filename, bool interactive = true);
+    // Write the document to `filename` (.vsz or .fsz). Returns success.
+    bool saveFile(const QString& filename);
+    QString fileName() const { return m_filename; }
+    // Veusz Document.isBlank(): the window has no document of its own yet
+    // (unchanged, never saved or opened, and no embedded plot), so a
+    // document opened may take its place
+    bool isBlank() const;
+    // (for Feusz' OLE server: feusz --ole-edit <name> --ole-key <key>)
+    // Edits the plot whose server listens at `name`: its document replaces
+    // this one, and Save puts the document back into it (with its first
+    // page as drawn here) until the plot's document closes it or another
+    // document is opened. Returns false (after telling the user) if it
+    // could not.
+    bool editOlePlot(const QString& name, const QString& key);
+    // whether Save puts the document into an embedded plot
+    bool editsOlePlot() const { return m_oleLink; }
+    // Veusz dirname: where the open and save dialogs start (the folder last
+    // used, or with the preference dirname_usecwd the working directory)
+    QString dialogDirectory() const { return m_dirname; }
+    // Veusz Evaluate.updateSecurityFromPath(): whether `filename` is in
+    // one of the trusted folders (the preference secure_dirs)
+    static bool isTrustedLocation(const QString& filename);
+    // Veusz --unsafe-mode (setting.transient_settings['unsafe_mode']):
+    // every document opened is trusted, its Python run without asking
+    static void setUnsafeMode(bool on);
+    static bool unsafeMode();
+    // Veusz checkUnsafe() isbadloc: whether folder `dir` may not be made
+    // trusted (none, the home folder, or in Downloads or the temporary
+    // folder)
+    static bool isUnsuitableTrustLocation(const QString& dir);
+    // Veusz slotFileTrust() once confirmed: the document trusted, so its
+    // expressions may use any Python, and drawn again
+    void trustDocument();
+    // Veusz _getVeuszDropFiles(): the documents among dropped files
+    static QStringList droppedDocuments(const QMimeData* mime);
+    // Veusz PlotWindow.contextMenuEvent(): the page view's menu (zoom,
+    // pages, drawing again, full screen, antialiasing); the caller owns it
+    // (plan §8.2: as PowerPoint's for a shape) with `edit`, first the
+    // commands for the widgets selected: cutting, copying, pasting,
+    // duplicating and deleting them, their order and arrangement
+    QMenu* createPageMenu(bool edit = false);
+    // Veusz toolbar_size: the toolbars' icons `size` pixels square
+    void setToolbarIconSize(int size);
+    // the document's undo limits from the preferences
+    void applyUndoLimits();
+    // Veusz closeEvent(): the window's geometry and toolbars kept for next
+    // time (done on closing)
+    void saveWindowState();
+    // Veusz doVersionCheck(): a newer release looked for in the background
+    // (at most once a day, unless turned off); if there is one, the status
+    // bar says so and Help offers it. `url`: where to ask, if not the
+    // project's releases.
+    void startUpdateCheck(const QUrl& url = QUrl());
+    void newVersionFound(const QString& version);
+    // Veusz printPages(): pages (counted from 0) printed onto `device`,
+    // hidden ones left out; empty on success, else the problem
+    QString printPages(QPagedPaintDevice& device, const std::vector<int>& pages);
+    Document* document() const { return m_doc.get(); }
+    // path of the widget selected in the tree ("" for none)
+    QString selectedWidgetPath() const;
+    // Veusz selwidgets: the widgets selected in the tree, the current one
+    // first, then the others in document order
+    std::vector<Widget*> selectedWidgets() const;
+    // Veusz selectWidget(): `mode` "new", "add" or "toggle"
+    void selectWidget(const QString& path, const QString& mode);
+    // Veusz updateSelectMenu(): Edit > Select's choices for the selection
+    void updateSelectMenu(QMenu* menu);
+    // select the widgets (below `root`, "" for all) of type `type` and/or
+    // named `name` ("" for any), added to the selection
+    void selectTypeAndName(const QString& type, const QString& name, const QString& root);
+    // Plan §7.1: Save writes only .fsz files in place; for other files
+    // (Veusz' .vsz and .vszh5) it asks, suggesting this .fsz name.
+    static bool savesInPlace(const QString& filename);
+    static QString suggestedSaveName(const QString& filename);
+    // Exports the page shown to `filename` (format by extension); returns
+    // an empty string on success, otherwise the problem.
+    QString exportPage(const QString& filename);
+
+    // Veusz slotDataImport(): the import dialog (not modal; one at a time)
+    void showImportDialog();
+    // Veusz slotDataEdit(): the dataset editor, showing `dataset` if
+    // given. Feusz shows it in the Data mode (dataset_editor.md E1).
+    void showDataEditor(const QString& dataset = {});
+    // Feusz (dataset_editor.md E1-E3, E10): the Plot mode (the page, with
+    // the Editing, Properties and Formatting panes) or the Data mode (the
+    // dataset editor's table); the Data pane (with where the selected
+    // datasets are used, and buttons to add them) and the history are in
+    // both. Ctrl+E switches.
+    bool dataMode() const { return m_dataMode; }
+    void setDataMode(bool toData);
+    // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'
+    // datasets, added to `menu` if they use any
+    void addShowData(QMenu* menu);
+    DataEditor* dataEditor() const { return m_dataEditor; }
+    // Veusz slotDataCreate() and recreateDataset(): the dataset creation
+    // dialog (one at a time), re-editing `dataset` if given
+    void showDataCreateDialog(const QString& dataset = {});
+    // Veusz slotDataCreate2D(): the 2D dataset creation dialog
+    void showDataCreate2DDialog(const QString& dataset = {});
+    // Veusz recreate_register: `dataset` shown in the dialog that made it
+    void recreateDataset(const QString& dataset);
+    // Veusz slotDataHistogram(): the histogram dialog
+    void showHistogramDialog(const QString& dataset = {});
+    // Veusz slotDataFilter(): the filter dialog
+    void showFilterDialog(const QString& dataset = {});
+    // Veusz handlePlugin(): the dialog of dataset plugin `plugin`,
+    // showing how `dataset` was made if given
+    void showPluginDialog(const QString& plugin, const QString& dataset = {},
+                          PluginDialog::Kind kind = PluginDialog::Kind::Dataset);
+    void fillPluginMenu(QMenu* menu, PluginDialog::Kind kind);
+    // Veusz slotDataReload(): reload linked datasets, showing the result
+    void showReloadDialog();
+    // Veusz slotHelpTutorial(): the tutorial, in this window if it has no
+    // document yet, else in a new one; returns its dock
+    TutorialDock* showTutorial();
+    // Veusz askTutorial() on the first start: the tutorial offered, once
+    // (the ask_tutorial preference); returns whether it was offered
+    bool offerTutorial();
+
+signals:
+    // the paths of the widgets selected in the tree (the current first)
+    void selectionChanged(const QStringList& paths);
+    // Veusz dialogShown: a dialog of the window (the import dialog) shown
+    void dialogShown(QDialog* dialog);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+    // Veusz dragEnterEvent() / dropEvent(): documents dropped are opened
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+
+private:
+    void setDocument(std::unique_ptr<Document> doc);
+    void createDocks();
+    void createActions();
+    // Veusz makeDefaultDoc(): a page holding a "graph", "polar",
+    // "ternary" or "graph3d" (in a 3D scene)
+    void newDocument(const QString& mode = QStringLiteral("graph"));
+    void openDialog();
+    void exportDialog();
+    bool save();
+    bool saveAs();
+    // Ask to save unsaved changes; false if the user cancelled.
+    bool maybeSave();
+    void updateTitle();
+    void insertWidget(const QString& type);
+    void deleteSelected();
+    void renameSelected();
+    // Veusz TreeEditDock slotWidgetCopy(), slotWidgetPaste(),
+    // slotWidgetMove(), slotWidgetHide() and slotWidgetShow()
+    void copySelected();
+
+public:
+    // Veusz edit.copy_as_image: the page shown copied to the clipboard as
+    // SVG, PNG and BMP; empty on success, else the problem
+    QString copyPageAsImage();
+    // the options pictures are put on the clipboard with (the export dialog's)
+    render::ExportOptions clipboardImageOptions() const;
+
+private:
+    void pasteWidgets();
+    // (plan §8.2: PowerPoint's Bring to Front and Send to Back) the
+    // selected widgets made the first or last of their parents' children,
+    // drawn on top of or below the others (keeping their own order)
+    void reorderSelected(bool front);
+    void moveSelected(int direction);
+    void setSelectedHidden(bool hidden);
+    // Veusz getClipboardWidgetMime(): the clipboard as widget mime text
+    // (images only by type unless `convertImages`), or empty
+    QString clipboardWidgetText(bool convertImages) const;
+    void selectPath(const QString& path);
+    // Veusz slotViewPreviousPage(), slotViewNextPage(): the page `step`
+    // pages from the one shown
+    void showPage(int step);
+    // the paths of the document's pages, and the index of the one shown
+    QStringList pagePaths() const;
+    int shownPage() const;
+    void onSelectionChanged();
+    void updateActions();
+    // Veusz slotFileReload(): the document read again from its file
+    void reloadFile();
+    // Veusz printDialog()
+    void printDialog();
+    void showError(const QString& msg);
+    void about();
+
+    // Nearest widget, from the selection upwards, that accepts `type`.
+    Widget* insertionParent(const QString& type) const;
+    Widget* selectedWidget() const;
+
+    std::unique_ptr<Document> m_doc;
+    std::unique_ptr<CommandInterface> m_ci;
+    WidgetTreeModel* m_treeModel = nullptr;
+    QTreeView* m_tree = nullptr;
+    PropertyEditor* m_properties = nullptr;
+    FormattingTabs* m_formatting = nullptr; // (Veusz FormatDock)
+    DataBrowser* m_data = nullptr;
+    ConsoleWindow* m_console = nullptr; // (builds with Python; kept across documents)
+    PageView* m_pageView = nullptr;
+    QScrollArea* m_pageScroll = nullptr; // holds the page view
+    QStackedWidget* m_modes = nullptr;   // the page or the dataset editor
+    DataEditor* m_dataEditor = nullptr;
+    bool m_dataMode = false;
+    QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
+    QAction* m_modePlot = nullptr;
+    QAction* m_modeData = nullptr;
+    QLabel* m_zoomLabel = nullptr;
+    QLabel* m_axisValuesLabel = nullptr;
+    // Feusz (dataset_editor.md §6.3): the selected cells' sum, ... in the Data mode
+    QLabel* m_summaryLabel = nullptr;
+    QLabel* m_pageLabel = nullptr;
+    // Veusz pickerlabel: the point the data picker read, shown in Pick mode
+    QLabel* m_pickerLabel = nullptr;
+    void showPicked(const QString& text);
+    QList<QAction*> m_zoomActions;
+    // Veusz' toolbars (main, data, view, insert and edit)
+    void createToolbars();
+    QString m_selectedPath;
+    QStringList m_selectedPaths; // all selected (kept across model resets)
+    QString m_filename;
+    // the embedded plot being edited (editOlePlot), and what it is in
+    ole::EditChannel* m_oleLink = nullptr;
+    QString m_oleHost;
+    bool saveOlePlot();
+    void closeOleLink();
+    void oleLinkClosed();
+    // Veusz MainWindow.dirname: where the open and save dialogs start
+    QString m_dirname;
+    void setDialogDirectory(const QString& dir);
+
+    QAction* m_undo = nullptr;
+    QAction* m_fileReload = nullptr;
+    // Veusz file.trust and securitylabel: shown while untrusted
+    QAction* m_fileTrust = nullptr;
+    QToolButton* m_securityLabel = nullptr;
+    void updateSecurity();
+    void askTrustDocument();
+    // Veusz checkUnsafe(): may the Python program `filename` run? (maybe
+    // adding its folder to the trusted ones)
+    bool askRunPython(const QString& filename, const QString& why);
+    // (kept for the page views of later documents)
+    PageView::ClickMode m_clickMode = PageView::ClickMode::Select;
+    QAction* m_redo = nullptr;
+    QAction* m_delete = nullptr;
+    QAction* m_rename = nullptr;
+    QAction* m_cut = nullptr;
+    QAction* m_copy = nullptr;
+    QAction* m_paste = nullptr;
+    QAction* m_duplicate = nullptr;
+    QAction* m_toFront = nullptr;
+    QAction* m_toBack = nullptr;
+    QAction* m_moveUp = nullptr;
+    QAction* m_moveDown = nullptr;
+    QAction* m_show = nullptr;
+    QAction* m_hide = nullptr;
+    QAction* m_prevPage = nullptr;
+    QAction* m_nextPage = nullptr;
+    QList<QAction*> m_insertActions;
+};
+
+} // namespace feusz::app

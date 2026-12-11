@@ -1,0 +1,33 @@
+=== d1	Dataset
+ImportString('d1(numeric)','''
+1.503414e+01
+1.771985e+01
+1.603614e+01
+1.697182e+01
+1.408432e+01
+1.375135e+01
+1.290579e+01
+1.474151e+01
+1.383836e+01
+1.370710e+01
+''')
+=== d1_x	DatasetExpression
+=== d2	Dataset
+ImportString('d2(numeric)','''
+1.298826e+01
+4.121945e+00
+4.666195e+00
+7.293386e+00
+1.682599e+00
+1.611030e+01
+1.834109e+01
+1.385013e+01
+6.923665e+00
+1.859132e+01
+''')
+=== d2_x	DatasetExpression
+=== label	DatasetText
+SetDataText('label', [
+    'Bees',
+    'Butterflys',
+])

@@ -1,0 +1,4109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The render module: distances, colours, line styles, the display list,
+// QPainter replay, the SVG writer and export.
+#include "core/commandinterface.h"
+#include "core/document.h"
+#include "core/error.h"
+#include "core/operations.h"
+#include "core/pngembed.h"
+#include "core/vszreader.h"
+#include "core/vszwriter.h"
+#include "render/axisticks.h"
+#include "render/beziers.h"
+#include "render/clip.h"
+#include "render/colormap.h"
+#include "render/contour.h"
+#include "render/contourtrace.h"
+#include "render/controls.h"
+#include "render/displaylist.h"
+#include "render/emfwriter.h"
+#include "render/export.h"
+#include "render/fit.h"
+#include "render/histo.h"
+#include "render/markers.h"
+#include "render/numberformat.h"
+#include "render/painter.h"
+#include "render/picker.h"
+#include "render/recorder.h"
+#include "render/renderer.h"
+#include "render/style.h"
+#include "render/svgwriter.h"
+#include "render/text.h"
+#include "veuszcompare.h"
+
+#ifdef FEUSZ_WITH_PYTHON
+#include "python/runtime.h"
+#endif
+
+#include <QBuffer>
+#include <QDir>
+#include <QFileInfo>
+#include <QImageWriter>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QXmlStreamReader>
+
+#ifdef FEUSZ_HAVE_QTSVG
+#include <QSvgRenderer>
+#endif
+
+#include <cmath>
+#include <limits>
+#include <map>
+#include <numbers>
+#include <set>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+// (windows.h macros that are names here)
+#undef far
+#undef near
+#endif
+
+using namespace feusz;
+using namespace feusz::render;
+
+namespace {
+
+int countElements(const QByteArray& svg, const QString& name) {
+    QXmlStreamReader r(svg);
+    int n = 0;
+    while (!r.atEnd())
+        if (r.readNext() == QXmlStreamReader::StartElement && r.name() == name)
+            ++n;
+    return n;
+}
+
+// mean absolute difference per channel, 0..255
+double meanDiff(const QImage& a, const QImage& b) {
+    const QImage x = a.convertToFormat(QImage::Format_ARGB32);
+    const QImage y = b.convertToFormat(QImage::Format_ARGB32);
+    if (x.size() != y.size())
+        return 255;
+    double sum = 0;
+    for (int j = 0; j < x.height(); ++j)
+        for (int i = 0; i < x.width(); ++i) {
+            const QRgb p = x.pixel(i, j), q = y.pixel(i, j);
+            sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) +
+                   std::abs(qBlue(p) - qBlue(q)) + std::abs(qAlpha(p) - qAlpha(q));
+        }
+    return sum / (4.0 * x.width() * x.height());
+}
+
+LoadResult loadExample(Document& doc, const QString& path) {
+#ifdef FEUSZ_WITH_PYTHON
+    return loadDocumentFile(doc, path, python::loadOptions());
+#else
+    return loadDocumentFile(doc, path);
+#endif
+}
+
+DisplayList sampleList(bool withClip = true) {
+    DisplayList list(QSizeF(200, 100));
+    QPainterPath page;
+    page.addRect(0, 0, 200, 100);
+    list.fillPath(page, Qt::white);
+    QPainterPath box;
+    box.addRect(20, 20, 80, 60);
+    Stroke s;
+    s.color = QColor(0, 0, 255);
+    s.width = 4;
+    s.join = Join::Miter;
+    list.drawPath(box, Fill{QColor(255, 0, 0, 128)}, s);
+    QPainterPath circle;
+    circle.addEllipse(QPointF(150, 50), 30, 30);
+    if (withClip) {
+        list.beginClip(circle);
+        QPainterPath big;
+        big.addRect(110, 0, 90, 100);
+        list.fillPath(big, QColor(0, 160, 0));
+        list.endClip();
+    } else {
+        list.fillPath(circle, QColor(0, 160, 0));
+    }
+    Stroke dash;
+    dash.width = 2;
+    dash.cap = Cap::Flat;
+    dash.dashes = {8, 4};
+    QPainterPath line;
+    line.moveTo(10, 95);
+    line.lineTo(190, 95);
+    list.strokePath(line, dash);
+    return list;
+}
+
+} // namespace
+
+class TestRender : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        registerWidgetActions();
+#ifdef FEUSZ_WITH_PYTHON
+        python::installExpressionEvaluator();
+#endif
+    }
+
+    // what dragging a label needs: Veusz round2delt() (values from Veusz
+    // 4.2.1), axes inverted, the label's boxes
+    void labelControls() {
+        QCOMPARE(round2delt(0.123456, 0.124987), 0.123);
+        QCOMPARE(round2delt(12.3456, 12.4), 12.3);
+        QCOMPARE(round2delt(1234.5, 1236.1), 1234.0);
+        QCOMPARE(round2delt(-0.5123, -0.5168), -0.512);
+        QCOMPARE(round2delt(0.000123456, 0.000123999), 0.0001234);
+        QCOMPARE(round2delt(5.0, 5.01), 5.0);
+        QCOMPARE(round2delt(0.99999, 1.00001), 0.9); // (cut, not rounded)
+        QVERIFY(std::isnan(round2delt(NAN, 1)));
+        // as round2delt() where that is within a step; finer elsewhere
+        QCOMPARE(roundNear(0.123456, 0.124987), 0.123);
+        QCOMPARE(round2delt(0.2981, 0.3005), 0.2);
+        QCOMPARE(roundNear(0.298137, 0.3005), 0.2981);
+        QCOMPARE(roundNear(0.5099, 0.5101), 0.5099);
+        QCOMPARE(roundNear(5.0, 5.0), 5.0);
+
+        const AxisInverse lin{false, 10, 110, 0, 50};
+        QCOMPARE(lin(60), 25.0);
+        const AxisInverse lg{true, 0, 100, 1, 100};
+        QVERIFY(std::abs(lg(50) - 10) < 1e-9);
+
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('d', [0.1])\n"
+                                        "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('label', name='l', autoadd=False)\nTo('l')\n"
+                                        "Set('label', 'Text')\n"
+                                        "Set('xPos', [0.25, 0.75])\nSet('yPos', [0.5, 0.5])\n"
+                                        "To('..')\n"
+                                        "Add('label', name='ds', autoadd=False)\nTo('ds')\n"
+                                        "Set('label', 'Data')\nSet('xPos', 'd')\n"))
+                    .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        // two for the first label; none for the one placed by a dataset
+        QCOMPARE(r.labelBoxes.size(), size_t(2));
+        const double cm = 720.0 / 25.4;
+        const LabelBox& b = r.labelBoxes[1];
+        QCOMPARE(b.path, QStringLiteral("/p/l"));
+        QCOMPARE(b.index, 1);
+        QVERIFY(!b.axes);
+        QCOMPARE(b.cross, QPointF(7.5 * cm, 2.5 * cm));
+        QVERIFY(b.bounds.width() > 0 && b.bounds.height() > 0);
+        // (left aligned, its baseline at the position)
+        QVERIFY(std::abs(b.bounds.left() - b.cross.x()) < 1e-9);
+        const QPointF pos = b.position(QPointF(5 * cm, 1 * cm));
+        QVERIFY(std::abs(pos.x() - 0.5) < 1e-12);
+        QVERIFY(std::abs(pos.y() - 0.8) < 1e-12);
+    }
+
+    // plan §8.2: a dragged box snaps edge or centre to the nearest target
+    // within the tolerance, across and down on their own, with guides
+    void snapping() {
+        const std::vector<QRectF> targets{QRectF(0, 0, 100, 100), QRectF(60, 10, 20, 20)};
+        // left edge 3 from the page's middle (50), top 2 from the box's top
+        Snap s = snapRect(QRectF(53, 12, 2, 2), targets, 4);
+        QCOMPARE(s.offset, QPointF(-3, -2));
+        QVERIFY(std::any_of(s.guides.begin(), s.guides.end(), [](const QLineF& g) {
+            return g.x1() == 50 && g.x2() == 50 && g.y1() == 0 && g.y2() == 100;
+        }));
+        QVERIFY(std::any_of(s.guides.begin(), s.guides.end(),
+                            [](const QLineF& g) { return g.y1() == 10 && g.y2() == 10; }));
+        // the nearest wins: right edge 1 from the box's left (60)
+        s = snapRect(QRectF(47, 40, 12, 5), targets, 4);
+        QCOMPARE(s.offset.x(), 1.0);
+        // nothing near: not moved, no guides
+        s = snapRect(QRectF(20, 40, 5, 5), targets, 4);
+        QCOMPARE(s.offset, QPointF());
+        QVERIFY(s.guides.empty());
+        // a point
+        s = snapRect(QRectF(QPointF(98, 71), QSizeF()), targets, 4);
+        QCOMPARE(s.offset, QPointF(2, 0));
+        // (Feusz) a grid of 15: the left edge 2 from 15, nothing near in y
+        s = snapRect(QRectF(13, 36, 10, 4), {}, 2.5, 15);
+        QCOMPARE(s.offset, QPointF(2, 0));
+        QVERIFY(s.guides.empty());
+        // (plan §8.2) an axis' box has its major ticks' page coordinates
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.Set(QStringLiteral("graph1/x/min"), 0.0);
+        ci.Set(QStringLiteral("graph1/x/max"), 10.0);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const auto x = std::find_if(r.axisBoxes.begin(), r.axisBoxes.end(), [](const AxisBox& a) {
+            return a.path.endsWith(QLatin1String("/x"));
+        });
+        QVERIFY(x != r.axisBoxes.end());
+        QCOMPARE(x->ticks.size(), size_t(6)); // 0, 2, ..., 10
+        QVERIFY(qAbs(x->inverse(x->ticks[1]) - 2) < 1e-9);
+    }
+
+    // Veusz _GraphResizableBox: a shape's corners, rotator and how
+    // dragging them changes it; the boxes of rects and ellipses
+    void shapeControls() {
+        ShapeBox s;
+        s.center = QPointF(100, 100);
+        s.size = QSizeF(40, 20);
+        QCOMPARE(s.corner(0), QPointF(80, 90));
+        QCOMPARE(s.corner(3), QPointF(120, 110));
+        QCOMPARE(s.rotator(), QPointF(100, 90));
+        // the opposite corner stays
+        ShapeBox t = s;
+        t.dragCorner(QPointF(130, 120), false);
+        QCOMPARE(t.size, QSizeF(50, 30));
+        QCOMPARE(t.center, QPointF(105, 105));
+        QCOMPARE(t.corner(0), s.corner(0));
+        // ... or the centre
+        t = s;
+        t.dragCorner(QPointF(130, 120), true);
+        QCOMPARE(t.size, QSizeF(60, 40));
+        QCOMPARE(t.center, s.center);
+        // rotation: clockwise on the page, from the top
+        t = s;
+        t.dragRotator(QPointF(110, 100));
+        QCOMPARE(t.angle, 90.0);
+        const QPointF c1 = t.corner(1) - QPointF(110, 120);
+        QVERIFY(std::abs(c1.x()) < 1e-9 && std::abs(c1.y()) < 1e-9);
+        t.dragRotator(QPointF(90, 90));
+        QCOMPARE(t.angle, 315.0);
+        // a rotated box keeps its far corner too
+        t.angle = 30;
+        const ShapeBox r = t;
+        t.dragCorner(r.corner(3) + QPointF(5, 7), false);
+        const QPointF far = t.corner(0) - r.corner(0);
+        QVERIFY(std::abs(far.x()) < 1e-9 && std::abs(far.y()) < 1e-9);
+        QCOMPARE(t.angle, 30.0);
+        // (plan §8.2) keeping its proportions: grown to the larger ratio
+        t = s;
+        t.dragCorner(QPointF(130, 105), false, true); // 50 wide, 15 high
+        QCOMPARE(t.size, QSizeF(50, 25));
+        QCOMPARE(t.corner(0), s.corner(0));
+        t = s;
+        t.dragCorner(QPointF(110, 115), true, true); // 20 wide, 30 high
+        QCOMPARE(t.size, QSizeF(60, 30));
+        QCOMPARE(t.center, s.center);
+        // an edge's middle dragged: that side only
+        QCOMPARE(s.edgeMiddle(0), s.rotator());
+        QCOMPARE(s.edgeMiddle(1), QPointF(120, 100));
+        t = s;
+        t.dragEdge(1, QPointF(130, 140), false);
+        QCOMPARE(t.size, QSizeF(50, 20));
+        QCOMPARE(t.center, QPointF(105, 100));
+        t = s;
+        t.dragEdge(0, QPointF(0, 80), false); // (the bottom stays)
+        QCOMPARE(t.size, QSizeF(40, 30));
+        QCOMPARE(t.center, QPointF(100, 95));
+        t = s;
+        t.dragEdge(3, QPointF(70, 0), true);
+        QCOMPARE(t.size, QSizeF(60, 20));
+        QCOMPARE(t.center, s.center);
+        // rotated, the far edge stays
+        t = s;
+        t.angle = 30;
+        const ShapeBox u = t;
+        t.dragEdge(2, u.edgeMiddle(2) + QPointF(-3, 9), false);
+        const QPointF top = t.edgeMiddle(0) - u.edgeMiddle(0);
+        QVERIFY(std::abs(top.x()) < 1e-9 && std::abs(top.y()) < 1e-9);
+        QVERIFY(t.size.height() > u.size.height());
+        QCOMPARE(t.size.width(), u.size.width());
+        // resized by factors about a point of its own: its left edge's
+        // middle stays, turned too
+        t = s;
+        t.angle = 30;
+        const QPointF left = t.edgeMiddle(3);
+        t.scaleAbout(QPointF(-1, 0), 1.5, 2);
+        QCOMPARE(t.size, QSizeF(60, 40));
+        const QPointF kept = t.edgeMiddle(3) - left;
+        QVERIFY(std::abs(kept.x()) < 1e-9 && std::abs(kept.y()) < 1e-9);
+        // the rotation in steps (PowerPoint's Shift: 15 degrees)
+        t = s;
+        t.dragRotator(QPointF(110, 96), 15); // (about 68 degrees)
+        QCOMPARE(t.angle, 75.0);
+        t.dragRotator(QPointF(100, 80), 15); // (0, not 360)
+        QCOMPARE(t.angle, 0.0);
+
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('d', [0.1])\n"
+                                        "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('rect', name='r', autoadd=False)\nTo('r')\n"
+                                        "Set('xPos', [0.5])\nSet('yPos', [0.5])\n"
+                                        "Set('width', [0.2])\nSet('height', [0.4])\n"
+                                        "Set('rotate', [10])\nTo('..')\n"
+                                        "Add('ellipse', name='e', autoadd=False)\nTo('e')\n"
+                                        "Set('width', 'd')\n"))
+                    .ok);
+        const RenderResult res = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(res.shapeBoxes.size(), size_t(1)); // (not the ellipse sized by data)
+        const ShapeBox& b = res.shapeBoxes[0];
+        const double cm = 720.0 / 25.4;
+        QCOMPARE(b.path, QStringLiteral("/p/r"));
+        QCOMPARE(b.center, QPointF(5 * cm, 2.5 * cm));
+        QVERIFY(std::abs(b.size.width() - 2 * cm) < 1e-9);
+        QVERIFY(std::abs(b.size.height() - 2 * cm) < 1e-9);
+        QCOMPARE(b.angle, 10.0);
+        const QPointF pos = b.position(b.center);
+        QVERIFY(std::abs(pos.x() - 0.5) < 1e-12 && std::abs(pos.y() - 0.5) < 1e-12);
+    }
+
+    // plan §8.2 (Veusz #824): sizeMode "axes" makes widths and heights
+    // spans of the axes, the edges at the position's value plus and minus
+    // half; dragging gives them back as such
+    void sizeModeAxes() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                                        "Add('axis', name='x', autoadd=False)\n"
+                                        "Add('axis', name='y', autoadd=False)\n"
+                                        "Set('y/direction', 'vertical')\n"
+                                        "Set('x/min', 0.)\nSet('x/max', 10.)\n"
+                                        "Set('y/min', 0.)\nSet('y/max', 10.)\n"
+                                        "Add('rect', name='r', autoadd=False)\nTo('r')\n"
+                                        "Set('positioning', 'axes')\nSet('sizeMode', 'axes')\n"
+                                        "Set('xPos', [5])\nSet('yPos', [5])\n"
+                                        "Set('width', [4])\nSet('height', [2])\n"))
+                    .ok);
+        RenderResult res = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(res.shapeBoxes.size(), size_t(1));
+        ShapeBox b = res.shapeBoxes[0];
+        QVERIFY(b.sizeAxes);
+        QVERIFY(std::abs(b.size.width() - b.posn.width() * 0.4) < 1e-9);
+        QVERIFY(std::abs(b.size.height() - b.posn.height() * 0.2) < 1e-9);
+        QVERIFY(std::abs(b.center.x() - b.posn.center().x()) < 1e-9);
+        std::array<double, 4> v = b.values();
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(std::abs(v[size_t(i)] - std::array{5.0, 5.0, 4.0, 2.0}[size_t(i)]) < 1e-9);
+        // made wider by a fifth of the graph: 2 more
+        b.size.rwidth() += b.posn.width() * 0.2;
+        v = b.values();
+        QVERIFY(std::abs(v[2] - 6) < 1e-9 && std::abs(v[0] - 5) < 1e-9);
+
+        // a log axis: the edges at 1 and 19, the box between them
+        CommandInterface ci(doc);
+        ci.Set(QStringLiteral("/p/g/x/log"), true);
+        ci.Set(QStringLiteral("/p/g/x/min"), 1.0);
+        ci.Set(QStringLiteral("/p/g/x/max"), 100.0);
+        ci.Set(QStringLiteral("/p/g/r/xPos"), QVariantList{10});
+        ci.Set(QStringLiteral("/p/g/r/width"), QVariantList{18});
+        res = renderPage(doc, *pages(doc)[0]);
+        b = res.shapeBoxes[0];
+        const double left = b.posn.left(),
+                     right = b.posn.left() + b.posn.width() * std::log10(19) / 2;
+        QVERIFY(std::abs(b.center.x() - b.size.width() / 2 - left) < 1e-6);
+        QVERIFY(std::abs(b.center.x() + b.size.width() / 2 - right) < 1e-6);
+        v = b.values();
+        QVERIFY(std::abs(v[0] - 10) < 1e-6 && std::abs(v[2] - 18) < 1e-6);
+
+        // Feusz' own settings are saved only when not at their defaults
+        QVERIFY(documentSaveText(doc).contains(QStringLiteral("Set('sizeMode', 'axes')")));
+        ci.Set(QStringLiteral("/p/g/r/sizeMode"), QStringLiteral("relative"));
+        QVERIFY(!documentSaveText(doc).contains(QStringLiteral("sizeMode")));
+        QVERIFY(!styleSheetSaveText(doc).contains(QStringLiteral("sizeMode")));
+    }
+
+    // Veusz ImageFile and SVGFile: a picture from embedded data in its box,
+    // its aspect kept; Feusz crops it (plan §8.2) without changing it
+    void pictures() {
+        QImage img(4, 2, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QByteArray png;
+        {
+            QBuffer buf(&png);
+            buf.open(QIODevice::WriteOnly);
+            QVERIFY(img.save(&buf, "PNG"));
+        }
+        const QByteArray svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'>"
+                               "<rect width='20' height='10' fill='#0000ff'/></svg>";
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Set('width', '10cm')\nSet('height', '10cm')\n"
+                                        "Add('imagefile', name='i', autoadd=False)\nTo('i')\n"
+                                        "Set('filename', '{embedded}')\n"
+                                        "Set('embeddedImageData', '%1')\n"
+                                        "Set('width', [0.4])\nSet('height', [0.4])\n"
+                                        "Set('Border/hide', True)\nTo('..')\n"
+                                        "Add('svgfile', name='s', autoadd=False)\nTo('s')\n"
+                                        "Set('filename', '{embedded}')\n"
+                                        "Set('embeddedSVGData', '%2')\n"
+                                        "Set('width', [0.4])\nSet('height', [0.4])\n"
+                                        "Set('Border/hide', True)\n")
+                             .arg(QString::fromLatin1(png.toBase64()),
+                                  QString::fromLatin1(svg.toBase64())))
+                    .ok);
+        const double cm = 720.0 / 25.4;
+        const auto image = [&] {
+            const RenderResult r = renderPage(doc, *pages(doc)[0]);
+            for (const Item& item : r.list.items())
+                if (const auto* i = std::get_if<ImageItem>(&item))
+                    return *i;
+            return ImageItem{};
+        };
+        const auto blue = [&] {
+            const RenderResult r = renderPage(doc, *pages(doc)[0]);
+            QRectF bounds;
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item))
+                    if (p->fill && p->fill->color == QColor(Qt::blue))
+                        bounds |= p->path.boundingRect();
+            return bounds;
+        };
+        ImageItem i = image();
+        QCOMPARE(i.image.size(), QSize(4, 2));
+        // (4cm across, half as high, in the middle)
+        QVERIFY(std::abs(i.target.width() - 4 * cm) < 1e-6);
+        QVERIFY(std::abs(i.target.height() - 2 * cm) < 1e-6);
+        QVERIFY(std::abs(i.target.center().y() - 5 * cm) < 1e-6);
+        QRectF b = blue();
+        QVERIFY(std::abs(b.width() - 4 * cm) < 0.01 && std::abs(b.height() - 2 * cm) < 0.01);
+
+        // the left half cropped: a square of 2 by 2 pixels, 4cm square
+        CommandInterface ci(doc);
+        ci.Set(QStringLiteral("/p/i/cropLeft"), 0.5);
+        ci.Set(QStringLiteral("/p/s/cropRight"), 0.5);
+        i = image();
+        QCOMPARE(i.image.size(), QSize(2, 2));
+        QVERIFY(std::abs(i.target.width() - 4 * cm) < 1e-6);
+        QVERIFY(std::abs(i.target.height() - 4 * cm) < 1e-6);
+        // (the SVG drawn twice as large, clipped to the part kept: 4cm square)
+        b = blue();
+        QVERIFY(std::abs(b.width() - 8 * cm) < 0.01 && std::abs(b.height() - 4 * cm) < 0.01);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        bool clipped = false;
+        for (const Item& item : r.list.items())
+            if (const auto* c = std::get_if<ClipBegin>(&item)) {
+                const QRectF cb = c->path.boundingRect();
+                clipped = clipped || (std::abs(cb.width() - 4 * cm) < 0.01 &&
+                                      std::abs(cb.height() - 4 * cm) < 0.01 &&
+                                      std::abs(cb.left() - b.left()) < 0.01);
+            }
+        QVERIFY(clipped);
+        QVERIFY(documentSaveText(doc).contains(QStringLiteral("Set('cropLeft', 0.5)")));
+    }
+
+    // Veusz ControlKey: the places a key snaps to, its settings when
+    // dropped, and its box
+    void keyControls() {
+        KeyBox k;
+        k.parent = QRectF(0, 0, 200, 100);
+        k.bounds = QRectF(150, 70, 40, 20);
+        k.textheight = 5;
+        QCOMPARE(k.place(QStringLiteral("left"), QStringLiteral("top")), QPointF(5, 5));
+        QCOMPARE(k.place(QStringLiteral("centre"), QStringLiteral("centre")), QPointF(80, 40));
+        QCOMPARE(k.place(QStringLiteral("right"), QStringLiteral("bottom")), QPointF(155, 75));
+        // within the tolerance of a place: its names, no manual fractions
+        auto s = k.settings(QRectF(157, 73, 40, 20), 5);
+        QCOMPARE(s.horzPosn, QStringLiteral("right"));
+        QCOMPARE(s.vertPosn, QStringLiteral("bottom"));
+        QCOMPARE(s.horzManual, 0.0);
+        s = k.settings(QRectF(4, 76, 40, 20), 5);
+        QCOMPARE(s.horzPosn, QStringLiteral("left"));
+        QCOMPARE(s.vertPosn, QStringLiteral("bottom"));
+        // elsewhere: manual, from the left and the bottom
+        QVERIFY(!k.snap(QRectF(100, 40, 40, 20), 5));
+        s = k.settings(QRectF(100, 40, 40, 20), 5);
+        QCOMPARE(s.horzPosn, QStringLiteral("manual"));
+        QCOMPARE(s.vertPosn, QStringLiteral("manual"));
+        QCOMPARE(s.horzManual, 0.5);
+        QCOMPARE(s.vertManual, 0.4);
+
+        Document doc;
+        QVERIFY(
+            loadCommandScript(doc, QStringLiteral("Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                                  "Add('graph', name='g', autoadd=True)\nTo('g')\n"
+                                                  "Add('xy', name='xy')\nTo('xy')\n"
+                                                  "Set('xData', [1, 2, 3])\n"
+                                                  "Set('yData', [1, 2, 3])\n"
+                                                  "Set('key', 'A line')\nTo('..')\n"
+                                                  "Add('key', name='k')\n"))
+                .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(r.keyBoxes.size(), size_t(1));
+        const KeyBox& b = r.keyBoxes[0];
+        QCOMPARE(b.path, QStringLiteral("/p/g/k"));
+        QVERIFY(b.textheight > 0 && b.bounds.width() > 0 && b.bounds.height() > 0);
+        // where the default places it, and snapped there again
+        const QPointF at = b.place(QStringLiteral("right"), QStringLiteral("bottom"));
+        QVERIFY(std::abs(b.bounds.left() - at.x()) < 1e-9);
+        QVERIFY(std::abs(b.bounds.top() - at.y()) < 1e-9);
+        QVERIFY(b.parent.contains(b.bounds));
+        QCOMPARE(b.settings(b.bounds, 1).horzPosn, QStringLiteral("right"));
+    }
+
+    // Veusz ControlLine: a line's ends, and the settings for new ones
+    void lineControls() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('d', [0.1])\n"
+                                        "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('line', name='la', autoadd=False)\nTo('la')\n"
+                                        "Set('xPos', [0.2])\nSet('yPos', [0.5])\n"
+                                        "Set('length', [0.5])\nSet('angle', [0])\nTo('..')\n"
+                                        "Add('line', name='pp', autoadd=False)\nTo('pp')\n"
+                                        "Set('mode', 'point-to-point')\n"
+                                        "Set('xPos', [0.1, 0.2])\nSet('yPos', [0.1])\n"
+                                        "Set('xPos2', [0.9])\nSet('yPos2', [0.9])\nTo('..')\n"
+                                        "Add('line', name='ds', autoadd=False)\nTo('ds')\n"
+                                        "Set('xPos', 'd')\n"))
+                    .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        // one, and two cycling the point-to-point line's ends; none for
+        // the line placed by a dataset
+        QCOMPARE(r.lineBoxes.size(), size_t(3));
+        const double cm = 720.0 / 25.4;
+        // (children are drawn last first)
+        const auto find = [&](const QString& path, int index) {
+            for (const LineBox& b : r.lineBoxes)
+                if (b.path == path && b.index == index)
+                    return b;
+            return LineBox();
+        };
+        const LineBox la = find(QStringLiteral("/p/la"), 0);
+        const LineBox pp1 = find(QStringLiteral("/p/pp"), 1);
+        QCOMPARE(la.path, QStringLiteral("/p/la"));
+        QVERIFY(la.lengthAngle);
+        QCOMPARE(la.p1, QPointF(2 * cm, 2.5 * cm));
+        QVERIFY(std::abs(la.p2.x() - 7 * cm) < 1e-9 && std::abs(la.p2.y() - 2.5 * cm) < 1e-9);
+        QVERIFY(!pp1.lengthAngle);
+        QCOMPARE(pp1.p1, QPointF(2 * cm, 4.5 * cm));
+        QCOMPARE(pp1.p2, QPointF(9 * cm, 0.5 * cm));
+
+        // the second end 1cm up: the length and angle to it
+        const auto v = la.values(la.p1, la.p2 - QPointF(0, cm), 0.1);
+        QCOMPARE(v.size(), size_t(4));
+        QCOMPARE(v[0].name, QStringLiteral("xPos"));
+        QVERIFY(!LineBox::changes(0.2, v[0])); // (the first end stays)
+        QCOMPARE(v[2].name, QStringLiteral("length"));
+        QVERIFY(std::abs(v[2].exact - std::hypot(5, 1) / 10) < 1e-12);
+        QCOMPARE(v[3].name, QStringLiteral("angle"));
+        QVERIFY(std::abs(v[3].exact - (360 - std::atan(0.2) * 180 / std::numbers::pi)) < 1e-9);
+        QVERIFY(LineBox::changes(0, v[3]));
+        // rounded to what 0.1pt changes
+        QVERIFY(std::abs(v[3].rounded - v[3].exact) < 0.1);
+        QVERIFY(v[3].rounded != v[3].exact);
+
+        const auto pp = pp1.values(QPointF(0, 5 * cm), QPointF(5 * cm, 0), 0.1);
+        QCOMPARE(pp[2].name, QStringLiteral("xPos2"));
+        QCOMPARE(pp[1].exact, 0.0);
+        QCOMPARE(pp[3].exact, 1.0);
+    }
+
+    // Veusz ControlAxisLine: an axis' ends, line and range dragged, and
+    // the settings they give
+    void axisControls() {
+        AxisBox h;
+        h.horizontal = true;
+        h.maxposn = QRectF(0, 0, 200, 100);
+        h.minpos = h.minorig = h.minzoom = 0;
+        h.maxpos = h.maxorig = h.maxzoom = 200;
+        h.axispos = h.axisorig = 100;
+        h.zoomable = true;
+        h.inverse = {false, 0, 200, 0, 10};
+        QVERIFY(!h.moved() && !h.zoomed());
+        AxisBox t = h;
+        QCOMPARE(t.dragHandle(0, 50), 0);
+        QVERIFY(t.moved());
+        auto f = t.fractions();
+        QCOMPARE(f.lower, 0.25);
+        QCOMPARE(f.upper, 1.0);
+        QCOMPARE(f.other, 0.0);
+        // crossing ends swap (and stay in the graph)
+        t = h;
+        QCOMPARE(t.dragHandle(0, 250), 1);
+        QCOMPARE(t.minpos, 200.0);
+        QCOMPARE(t.maxpos, 200.0);
+        // the line across, within the graph
+        t = h;
+        t.dragLine(50);
+        QCOMPARE(t.fractions().other, 0.5);
+        t.dragLine(-10);
+        QCOMPARE(t.axispos, 0.0);
+        QCOMPARE(t.fractions().other, 1.0);
+        // the range's ends: values there, rounded
+        t = h;
+        t.dragHandle(2, 20);
+        t.dragHandle(3, 180);
+        QVERIFY(t.zoomed() && !t.moved());
+        const auto r = t.range(0.5);
+        QCOMPARE(r.min, 1.0);
+        QCOMPARE(r.max, 9.0);
+        QCOMPARE(r.minRounded, 1.0);
+        QCOMPARE(r.maxRounded, 9.0);
+        QCOMPARE(t.resetSetting(2), 0);
+        QCOMPARE(t.resetSetting(3), 1);
+        // (an axis running backwards resets the other)
+        t.inverse = {false, 0, 200, 10, 0};
+        QCOMPARE(t.resetSetting(2), 1);
+        QCOMPARE(t.range(0.5).min, 1.0); // (lowest first)
+
+        // vertical: fractions from the bottom; its top end down to the
+        // middle is upperPosition 0.5
+        AxisBox v;
+        v.horizontal = false;
+        v.maxposn = QRectF(0, 0, 200, 100);
+        v.minpos = v.minorig = 0;
+        v.maxpos = v.maxorig = 100;
+        v.axispos = v.axisorig = 0;
+        v.dragHandle(0, 50);
+        f = v.fractions();
+        QCOMPARE(f.lower, 0.0);
+        QCOMPARE(f.upper, 0.5);
+        QCOMPARE(f.other, 0.0);
+
+        Document doc;
+        QVERIFY(
+            loadCommandScript(doc, QStringLiteral("Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                                  "Add('graph', name='g', autoadd=True)\nTo('g')\n"
+                                                  "Set('y/log', True)\n"
+                                                  "Set('x/min', 0.)\nSet('x/max', 4.)\n"
+                                                  "Set('y/min', 1.)\nSet('y/max', 100.)\n"))
+                .ok);
+        const RenderResult res = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(res.axisBoxes.size(), size_t(2));
+        for (const AxisBox& b : res.axisBoxes) {
+            QVERIFY(b.zoomable);
+            if (b.path == QLatin1String("/p/g/x")) {
+                QVERIFY(b.horizontal);
+                QCOMPARE(b.minpos, b.maxposn.left());
+                QCOMPARE(b.maxpos, b.maxposn.right());
+                QCOMPARE(b.axispos, b.maxposn.bottom());
+                QVERIFY(std::abs(b.inverse((b.minpos + b.maxpos) / 2) - 2) < 1e-9);
+            } else {
+                QCOMPARE(b.path, QStringLiteral("/p/g/y"));
+                QVERIFY(!b.horizontal);
+                QCOMPARE(b.axispos, b.maxposn.left());
+                // log: the middle is 10
+                QVERIFY(std::abs(b.inverse((b.minpos + b.maxpos) / 2) - 10) < 1e-9);
+            }
+        }
+
+        // Veusz's graph tools on that graph
+        for (const AxisBox& b : res.axisBoxes) {
+            const QPointF mid = b.maxposn.center();
+            QVERIFY(b.contains(mid));
+            QVERIFY(!b.contains(b.maxposn.topLeft() - QPointF(1, 1)));
+            // recentred on the middle: unchanged; zoomed in by 1/0.8
+            auto [lo, hi] = b.zoomOnPoint(mid, 1);
+            if (b.horizontal) {
+                QVERIFY(std::abs(lo - 0) < 1e-9 && std::abs(hi - 4) < 1e-9);
+                std::tie(lo, hi) = b.zoomOnPoint(mid, 1 / 0.8);
+                QVERIFY(std::abs(lo - 0.4) < 1e-9 && std::abs(hi - 3.6) < 1e-9);
+                // a rectangle over the middle half, rounded
+                const QPointF q1(b.maxposn.left() + b.maxposn.width() / 4, mid.y());
+                const QPointF q2(b.maxposn.right() - b.maxposn.width() / 4, mid.y());
+                std::tie(lo, hi) = b.zoomRect(q2, q1, 0.5);
+                QCOMPARE(lo, 1.0);
+                QCOMPARE(hi, 3.0);
+            } else {
+                QVERIFY(std::abs(lo - 1) < 1e-9 && std::abs(hi - 100) < 1e-9);
+            }
+        }
+    }
+
+    // Veusz widgets/pickable.py: expected values from Veusz 4.2.1's
+    // GenericPickable on the same points
+    void picker() {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        auto set = [](std::vector<double> x, std::vector<double> y, std::vector<double> px,
+                      std::vector<double> py) {
+            PickSet s;
+            s.path = QStringLiteral("/p/g/s");
+            s.xlabel = QStringLiteral("x");
+            s.ylabel = QStringLiteral("y");
+            s.bounds = QRectF(0, 0, 100, 100);
+            s.x = std::move(x);
+            s.y = std::move(y);
+            s.px = std::move(px);
+            s.py = std::move(py);
+            return s;
+        };
+        const std::vector<PickSet> sets = {
+            // runs right to left, with a point not finite
+            set({1, 2, 3, 4, 5}, {5, 6, 7, 8, 9}, {50, 40, nan, 20, 10}, {50, 50, 50, 50, 50}),
+            // a point off the bounds
+            set({1, 2, 3, 4}, {1, 2, 3, 4}, {10, 30, 200, 70}, {20, 20, 20, 20}),
+            set({1, 2}, {3, 4}, {10, 90}, {80, 80}),
+        };
+        const QPointF at(31, 49);
+        PickInfo i = pickPoint(sets, 0, at);
+        QCOMPARE(i.set, 0);
+        QCOMPARE(i.pos, QPointF(40, 50));
+        QCOMPARE(i.x, 2.0);
+        QCOMPARE(i.y, 6.0);
+        QVERIFY(std::abs(i.distance - 9.055385138137417) < 1e-12);
+        QCOMPARE(i.index, qsizetype(1));
+        QCOMPARE(i.sign, -1);
+        QCOMPARE(pickPoint(sets, 0, at, true).distance, 9.0);
+        QCOMPARE(pickPoint(sets, 1, at, true).distance, 1.0);
+        QCOMPARE(pickPoint(sets, 2, at).index, qsizetype(0));
+        // the nearest of all
+        QCOMPARE(pickNearest(sets, at).set, 0);
+        QCOMPARE(pickNearest(sets, QPointF(31, 21)).set, 1);
+        QVERIFY(!pickNearest({}, at));
+
+        // along: right is left on the page here; the point not finite is
+        // skipped, and there is nothing beyond the ends
+        const PickInfo r = pickNext(sets, i, true);
+        QCOMPARE(r.index, qsizetype(0));
+        QCOMPARE(r.pos, QPointF(50, 50));
+        QCOMPARE(r.sign, -1);
+        QVERIFY(!pickNext(sets, r, true));
+        const PickInfo l = pickNext(sets, i, false);
+        QCOMPARE(l.index, qsizetype(3));
+        QCOMPARE(pickNext(sets, l, false).index, qsizetype(4));
+        // (a point off the bounds still decides the sign, as in Veusz, but
+        // is skipped)
+        const PickInfo p = pickPoint(sets, 1, QPointF(65, 0));
+        QCOMPARE(p.index, qsizetype(3));
+        QCOMPARE(p.sign, -1);
+        QCOMPARE(pickNext(sets, p, true).index, qsizetype(1));
+        QVERIFY(!pickNext(sets, p, false));
+
+        // up and down: the other sets, nearest above or below
+        const PickInfo up = pickVertical(sets, i, 31, true);
+        QCOMPARE(up.set, 1);
+        QCOMPARE(up.pos, QPointF(30, 20));
+        const PickInfo down = pickVertical(sets, i, 31, false);
+        QCOMPARE(down.set, 2);
+        QCOMPARE(down.pos, QPointF(10, 80));
+        QVERIFY(!pickVertical(sets, up, 31, true));
+
+        // Veusz slotUpdatePickerLabel(): "%.5g", 1-based indices for xy
+        // plotters only
+        PickSet t = sets[0];
+        PickInfo v = i;
+        v.x = 1234567;
+        v.y = 0.000012345678;
+        QCOMPARE(pickText(t, v, QStringLiteral("s"), 5),
+                 QStringLiteral("s: x = 1.2346e+06, y = 1.2346e-05"));
+        t.indexed = true;
+        v.y = -1 / 3.;
+        QCOMPARE(pickText(t, v, QStringLiteral("s"), 3),
+                 QStringLiteral("s: x[2] = 1.23e+06, y[2] = -0.333"));
+
+        // recorded while rendering: xy plotters with both datasets (in the
+        // order of the tree), not those of one only
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('a', [1., 2., 3.])\nSetData('b', [2., 4., 8.])\n"
+                                        "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Add('graph', name='g', autoadd=True)\nTo('g')\n"
+                                        "Set('x/min', 0.)\nSet('x/max', 4.)\n"
+                                        "Set('y/min', 0.)\nSet('y/max', 10.)\n"
+                                        "Add('xy', name='one', xData='a', yData='b')\n"
+                                        "Add('xy', name='two', xData='b', yData='a')\n"
+                                        "Add('xy', name='three', xData='', yData='a')\n"))
+                    .ok);
+        const RenderResult res = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(res.pickSets.size(), size_t(2));
+        const PickSet& one = res.pickSets[0];
+        QCOMPARE(one.path, QStringLiteral("/p/g/one"));
+        QCOMPARE(res.pickSets[1].path, QStringLiteral("/p/g/two"));
+        QCOMPARE(one.xlabel, QStringLiteral("a"));
+        QCOMPARE(one.ylabel, QStringLiteral("b"));
+        QVERIFY(one.indexed && !one.xdate);
+        QCOMPARE(one.y, (std::vector<double>{2, 4, 8}));
+        QCOMPARE(one.px.size(), size_t(3));
+        // (x 2 is the middle of the graph, y 8 is 80% up)
+        QVERIFY(std::abs(one.px[1] - one.bounds.center().x()) < 1e-9);
+        QVERIFY(std::abs(one.py[2] - (one.bounds.bottom() - 0.8 * one.bounds.height())) < 1e-9);
+        const PickInfo near = pickNearest(res.pickSets, QPointF(one.px[1] + 1, one.py[1]));
+        QCOMPARE(near.set, 0);
+        QCOMPARE(pickText(one, near, QStringLiteral("one"), 5),
+                 QStringLiteral("one: a[2] = 2, b[2] = 4"));
+
+        // and the points of a polar graph, labelled by data1 and data2
+        Document polar;
+        QVERIFY(loadCommandScript(
+                    polar, QStringLiteral("SetData('r', [0., 1., 2.])\n"
+                                          "SetData('t', [0., 90., 180.])\n"
+                                          "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                          "Add('polar', name='g')\nTo('g')\n"
+                                          "Add('nonorthpoint', name='n', data1='r', data2='t')\n"))
+                    .ok);
+        const RenderResult pr = renderPage(polar, *pages(polar)[0]);
+        QCOMPARE(pr.pickSets.size(), size_t(1));
+        const PickSet& n = pr.pickSets[0];
+        QCOMPARE(n.path, QStringLiteral("/p/g/n"));
+        QCOMPARE(n.xlabel, QStringLiteral("r"));
+        QCOMPARE(n.ylabel, QStringLiteral("t"));
+        QCOMPARE(n.px.size(), size_t(3));
+        // (radius 0 is the middle of the graph)
+        QVERIFY(std::abs(n.px[0] - n.bounds.center().x()) < 1e-6);
+        QVERIFY(std::abs(n.py[0] - n.bounds.center().y()) < 1e-6);
+        const PickInfo atOne = pickNearest(pr.pickSets, QPointF(n.px[1], n.py[1]));
+        QCOMPARE(atOne.index, qsizetype(1));
+        QCOMPARE(pickText(n, atOne, QStringLiteral("n"), 5),
+                 QStringLiteral("n: r[2] = 1, t[2] = 90"));
+    }
+
+    // Veusz ControlSceneRotation: a scene's box, rotation by each control
+    // and the angles of a rotation
+    void sceneControls() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Add('scene3d', name='s', autoadd=False)\nTo('s')\n"
+                                        "Set('xRotation', 30.)\nSet('yRotation', 20.)\n"
+                                        "Set('zRotation', 10.)\n"
+                                        "Add('graph3d', name='g', autoadd=True)\n"))
+                    .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(r.sceneBoxes.size(), size_t(1));
+        SceneBox s = r.sceneBoxes[0];
+        QCOMPARE(s.path, QStringLiteral("/p/s"));
+        // its angles back from its rotation (Veusz rotM_to_angles())
+        const std::array<double, 3> a = s.angles();
+        QCOMPARE(a[0], 30.0);
+        QCOMPARE(a[1], 20.0);
+        QCOMPARE(a[2], 10.0);
+        // the box drawn within the scene
+        for (const QPointF& p : s.corners())
+            QVERIFY(s.bounds.adjusted(-1, -1, 1, 1).contains(p));
+
+        // from no rotation: a degree per pixel, about one axis each
+        s.rotM = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        SceneBox t = s;
+        t.rotate(QPointF(0, 10), 1, false); // up and down: about x
+        QCOMPARE(t.angles()[0], -10.0);
+        QCOMPARE(t.angles()[1], 0.0);
+        t = s;
+        t.rotate(QPointF(10, 0), 2, false); // left and right: about y
+        QCOMPARE(t.angles()[1], -10.0);
+        t = s;
+        t.rotate(QPointF(10, 0), 3, false); // round: about z
+        QCOMPARE(t.angles()[2], -10.0);
+        t = s;
+        t.rotate(QPointF(5, 10), 0, false); // all ways: x and y
+        QVERIFY(t.angles()[0] < 0 && t.angles()[1] < 0);
+        t = s;
+        t.rotate(QPointF(5, 10), 0, true); // with Ctrl: x and z
+        QVERIFY(t.angles()[0] < 0 && t.angles()[2] < 0);
+        t = s;
+        t.rotate(QPointF(0, 0), 0, false);
+        QVERIFY(t.rotM == s.rotM);
+    }
+
+    // Veusz Distance.convertInverse(): back to the units of the setting
+    void distancesInverse() {
+        const double maxdim = 500;
+        QCOMPARE(distanceFromPt(720.0 / 25.4 * 1.25, QStringLiteral("1.7cm"), maxdim),
+                 QStringLiteral("1.25cm"));
+        QCOMPARE(distanceFromPt(72.0 / 25.4 * 3, QStringLiteral("5 mm"), maxdim),
+                 QStringLiteral("3mm"));
+        QCOMPARE(distanceFromPt(2.5, QStringLiteral("1pt"), maxdim), QStringLiteral("2.5pt"));
+        QCOMPARE(distanceFromPt(36, QStringLiteral("1inch"), maxdim), QStringLiteral("0.5in"));
+        QCOMPARE(distanceFromPt(36, QStringLiteral("2\""), maxdim), QStringLiteral("0.5in"));
+        // fractions and plain numbers become percentages
+        QCOMPARE(distanceFromPt(50, QStringLiteral("10%"), maxdim), QStringLiteral("10%"));
+        QCOMPARE(distanceFromPt(50, QStringLiteral("1/4"), maxdim), QStringLiteral("10%"));
+        QCOMPARE(distanceFromPt(1, QStringLiteral("0.1"), maxdim), QStringLiteral("0.2%"));
+        // three decimals, no trailing zeros; cm for what is not a distance
+        QCOMPARE(distanceFromPt(10, QStringLiteral("Auto"), maxdim), QStringLiteral("0.353cm"));
+        QCOMPARE(distanceFromPt(0, QStringLiteral("1cm"), maxdim), QStringLiteral("0cm"));
+        QCOMPARE(distanceFromPt(-72, QStringLiteral("1in"), maxdim), QStringLiteral("-1in"));
+
+        // the renderer gives the boxes of widgets placed by margins
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                                        "Set('leftMargin', '1cm')\nSet('rightMargin', '2cm')\n"
+                                        "Set('topMargin', '0.5cm')\n"
+                                        "Set('bottomMargin', '1cm')\n"))
+                    .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(r.marginBoxes.size(), size_t(1));
+        const double cm = 720.0 / 25.4;
+        QCOMPARE(r.marginBoxes[0].path, QStringLiteral("/p/g"));
+        QCOMPARE(r.marginBoxes[0].maximum, QRectF(0, 0, 10 * cm, 5 * cm));
+        QCOMPARE(r.marginBoxes[0].bounds, QRectF(QPointF(cm, 0.5 * cm), QPointF(8 * cm, 4 * cm)));
+    }
+
+    void distances() {
+        const double maxdim = 500;
+        QCOMPARE(distanceToPt(QStringLiteral("1cm"), maxdim).value(), 720.0 / 25.4);
+        QCOMPARE(distanceToPt(QStringLiteral("10mm"), maxdim).value(), 720.0 / 25.4);
+        QCOMPARE(distanceToPt(QStringLiteral("2pt"), maxdim).value(), 2.0);
+        QCOMPARE(distanceToPt(QStringLiteral(" 1.5in "), maxdim).value(), 108.0);
+        QCOMPARE(distanceToPt(QStringLiteral("1inch"), maxdim).value(), 72.0);
+        QCOMPARE(distanceToPt(QStringLiteral("2\""), maxdim).value(), 144.0);
+        QCOMPARE(distanceToPt(QStringLiteral("10%"), maxdim).value(), 50.0);
+        QCOMPARE(distanceToPt(QStringLiteral("1/4"), maxdim).value(), 125.0);
+        QCOMPARE(distanceToPt(QStringLiteral("0.1"), maxdim).value(), 50.0);
+        QCOMPARE(distanceToPt(QStringLiteral("5"), maxdim).value(), 5.0); // points
+        QCOMPARE(distanceToPt(QStringLiteral("-0.5cm"), maxdim).value(), -360.0 / 25.4);
+        QCOMPARE(distanceToPt(QStringLiteral(".5pt"), maxdim).value(), 0.5);
+        QVERIFY(!distanceToPt(QStringLiteral("Auto"), maxdim));
+        QVERIFY(!distanceToPt(QStringLiteral("1 furlong"), maxdim));
+        QVERIFY(!distanceToPt(QString(), maxdim));
+    }
+
+    void colors() {
+        Document doc;
+        // documents that do not choose a theme are old: black (Veusz
+        // sets default-latest in new documents)
+        QCOMPARE(DocColors(doc).get(QStringLiteral("theme3")), QColor(Qt::black));
+        QVERIFY(loadCommandScript(doc, QStringLiteral("Set('colorTheme', 'default-latest')\n")).ok);
+        DocColors c(doc);
+        QCOMPARE(c.get(QStringLiteral("theme1")), QColor(QStringLiteral("#e41a1c")));
+        QCOMPARE(c.get(QStringLiteral("theme17")), QColor(QStringLiteral("#e41a1c"))); // wraps
+        QCOMPARE(c.get(QStringLiteral("foreground")), QColor(Qt::black));
+        QCOMPARE(c.get(QStringLiteral("background")), QColor(Qt::white));
+        QCOMPARE(c.get(QStringLiteral("transparent")).alpha(), 0);
+        QCOMPARE(c.get(QStringLiteral("darkred")), QColor(0x8b, 0, 0)); // SVG names
+        const QColor half = c.get(QStringLiteral("#ff000080"));
+        QCOMPARE(half.red(), 255);
+        QCOMPARE(half.alpha(), 128);
+        QCOMPARE(c.indexName(2), QStringLiteral("#377eb8"));
+
+        // custom colours override, and extend, the theme
+        doc.replaceCustoms(CustomKind::Color,
+                           {{QStringLiteral("mine"), QStringLiteral("#123456")},
+                            {QStringLiteral("theme2"), QStringLiteral("#00ff00")},
+                            {QStringLiteral("theme20"), QStringLiteral("#0000ff")}});
+        DocColors d(doc);
+        QCOMPARE(d.get(QStringLiteral("mine")), QColor(QStringLiteral("#123456")));
+        QCOMPARE(d.get(QStringLiteral("theme2")), QColor(QStringLiteral("#00ff00")));
+        QCOMPARE(d.get(QStringLiteral("theme20")), QColor(QStringLiteral("#0000ff")));
+        QCOMPARE(d.get(QStringLiteral("theme21")), QColor(QStringLiteral("#e41a1c")));
+    }
+
+    void dashes() {
+        QVERIFY(dashPattern(QStringLiteral("solid")).empty());
+        QCOMPARE(dashPattern(QStringLiteral("dash3")), (std::vector<double>{8, 8}));
+        QCOMPARE(dashPattern(QStringLiteral("dashdot1")), (std::vector<double>{0.1, 4, 4, 4}));
+        QVERIFY(dashPattern(QStringLiteral("nonsense")).empty());
+    }
+
+    void displayList() {
+        DisplayList list(QSizeF(10, 10));
+        QPainterPath p;
+        p.addRect(0, 0, 5, 5);
+        list.fillPath(p, Qt::transparent);                // invisible: left out
+        list.strokePath(p, Stroke{QColor(Qt::black), 0}); // no width: left out
+        list.fillPath(QPainterPath(), Qt::red);
+        QVERIFY(list.isEmpty());
+        list.endClip(); // nothing open: ignored
+        QVERIFY(list.isEmpty());
+        list.beginClip(p);
+        QCOMPARE(list.openClips(), 1);
+        list.fillPath(p, Qt::red);
+        list.endClip();
+        QCOMPARE(list.openClips(), 0);
+        QCOMPARE(list.items().size(), size_t(3));
+    }
+
+    // plan §7.2 (Veusz emf_export.py): EMF records each sized, counted in
+    // the header, ending with EMR_EOF; on Windows, GDI's playback of the
+    // file draws what the display list does
+    void emfWriter() {
+        DisplayList list(QSizeF(200, 100));
+        QPainterPath page;
+        page.addRect(0, 0, 200, 100);
+        list.fillPath(page, Qt::white);
+        QPainterPath box;
+        box.addRect(10, 10, 60, 40);
+        list.fillPath(box, Qt::red);
+        Stroke thick;
+        thick.color = Qt::blue;
+        thick.width = 6;
+        thick.dashes = {12, 6};
+        thick.cap = Cap::Flat;
+        QPainterPath line;
+        line.moveTo(10, 80);
+        line.lineTo(190, 80);
+        list.strokePath(line, thick);
+        // a clip: only its left part of the green box shows
+        QPainterPath clip;
+        clip.addRect(100, 0, 40, 100);
+        list.beginClip(clip);
+        QPainterPath green;
+        green.addEllipse(QRectF(100, 10, 80, 40));
+        list.fillPath(green, Qt::green);
+        list.endClip();
+        TextItem text;
+        text.text = QStringLiteral("Feusz");
+        text.family = QStringLiteral("Arial");
+        text.size = 20;
+        text.origin = QPointF(150, 70);
+        list.drawText(text);
+        QImage pixels(2, 1, QImage::Format_ARGB32);
+        pixels.setPixel(0, 0, qRgba(255, 255, 0, 255));
+        pixels.setPixel(1, 0, qRgba(0, 0, 0, 0));
+        list.drawImage(pixels, QRectF(10, 55, 40, 10), false);
+
+        const QByteArray emf = writeEmf(list, EmfOptions{QStringLiteral("test")});
+        const auto u32 = [&](qsizetype at) {
+            return quint32(quint8(emf[at])) | quint32(quint8(emf[at + 1])) << 8 |
+                   quint32(quint8(emf[at + 2])) << 16 | quint32(quint8(emf[at + 3])) << 24;
+        };
+        QCOMPARE(u32(0), 1u); // EMR_HEADER
+        QCOMPARE(emf.mid(40, 4), QByteArray(" EMF"));
+        QCOMPARE(u32(48), quint32(emf.size()));
+        quint32 records = 0;
+        qsizetype at = 0;
+        std::set<quint32> types;
+        for (; at < emf.size(); ++records) {
+            const quint32 size = u32(at + 4);
+            QVERIFY(size >= 8 && size % 4 == 0);
+            types.insert(u32(at));
+            at += size;
+        }
+        QCOMPARE(at, emf.size());
+        QCOMPARE(records, u32(52));
+        QCOMPARE(u32(emf.size() - 20), 14u); // EMR_EOF
+        // a dashed pen, a clip path, a bitmap with transparency
+        for (quint32 t : {95u, 67u, 114u})
+            QVERIFY2(types.count(t), qPrintable(QString::number(t)));
+        QTemporaryDir tmp;
+        QVERIFY(exportList(list, tmp.filePath(QStringLiteral("x.emf"))).isEmpty());
+        QVERIFY(exportFormats().contains(QStringLiteral("emf")));
+
+#ifdef Q_OS_WIN
+        // played by GDI at 2 px per pt
+        HENHMETAFILE h =
+            SetEnhMetaFileBits(UINT(emf.size()), reinterpret_cast<const BYTE*>(emf.constData()));
+        QVERIFY(h);
+        ENHMETAHEADER header{};
+        GetEnhMetaFileHeader(h, sizeof(header), &header);
+        QCOMPARE(int(header.rclFrame.right), 7055); // (200 pt in 1/100 mm, less 1)
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = 400;
+        bmi.bmiHeader.biHeight = -200;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP dib = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        HGDIOBJ old = SelectObject(dc, dib);
+        RECT r{0, 0, 400, 200};
+        FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH)));
+        QVERIFY(PlayEnhMetaFile(dc, h, &r));
+        GdiFlush();
+        const QImage played =
+            QImage(static_cast<const uchar*>(bits), 400, 200, QImage::Format_RGB32).copy();
+        SelectObject(dc, old);
+        DeleteObject(dib);
+        DeleteDC(dc);
+        DeleteEnhMetaFile(h);
+        const auto at2 = [&](double x, double y) {
+            return QColor(played.pixel(int(x * 2), int(y * 2))).name();
+        };
+        QCOMPARE(at2(5, 5), QStringLiteral("#ffffff"));
+        QCOMPARE(at2(40, 30), QStringLiteral("#ff0000"));
+        QCOMPARE(at2(13, 80), QStringLiteral("#0000ff"));  // a dash
+        QCOMPARE(at2(25, 80), QStringLiteral("#ffffff"));  // a gap
+        QCOMPARE(at2(130, 30), QStringLiteral("#00ff00")); // in the clip
+        QCOMPARE(at2(160, 30), QStringLiteral("#ffffff")); // clipped
+        QCOMPARE(at2(20, 60), QStringLiteral("#ffff00"));  // the image
+        QCOMPARE(at2(40, 60), QStringLiteral("#ffffff"));  // its transparent pixel
+        int dark = 0;                                      // the text
+        for (int y = 100; y < 140; ++y)
+            for (int x = 300; x < 400; ++x)
+                dark += qGray(played.pixel(x, y)) < 100;
+        QVERIFY(dark > 200);
+#endif
+    }
+
+    // plan §7.4: a PNG export may hold the document, read back on opening;
+    // damage and changes are found, and compressed or newer forms refused
+    void pngEmbedding() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.Set(QStringLiteral("graph1/x/label"), QStringLiteral("Zeit τ"));
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("plot.png"));
+        ExportOptions options;
+        options.dpi = 30;
+        options.document = documentSaveText(doc, tmp.path());
+        QVERIFY(exportList(renderPage(doc, *pages(doc)[0]).list, file, options).isEmpty());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray png = f.readAll();
+        f.close();
+        // still an image
+        QImage image;
+        QVERIFY(image.loadFromData(png, "PNG"));
+        QVERIFY(image.width() > 10);
+        PngDocument d = documentFromPng(png);
+        QVERIFY(d.found && d.error.isEmpty());
+        QCOMPARE(d.text, options.document);
+        // opened as the document
+        Document back;
+        const LoadResult r = loadDocumentFile(back, file);
+        QVERIFY2(r.ok, qPrintable(r.error));
+        CommandInterface bi(back);
+        QCOMPARE(bi.Get(QStringLiteral("/page1/graph1/x/label")).toString(),
+                 QStringLiteral("Zeit τ"));
+        // embedded again: replaced, not added
+        const QByteArray again = embedDocumentInPng(png, QStringLiteral("To('/')\n"));
+        QCOMPARE(again.count("feusz.document"), qsizetype(1));
+        QCOMPARE(documentFromPng(again).text, QStringLiteral("To('/')\n"));
+        // a byte changed: its chunk's checksum
+        const qsizetype at = png.indexOf("feusz.document");
+        QByteArray damaged = png;
+        damaged[png.indexOf("graph1", at)] = 'G';
+        d = documentFromPng(damaged);
+        QVERIFY(d.found && d.text.isEmpty() && d.error.contains(QLatin1String("checksum")));
+        QVERIFY(embedDocumentInPng("not a PNG", QString()).isEmpty());
+        // ... with the checksum made again: the hash
+        const auto rechunk = [](QByteArray bytes, const QByteArray& from, const QByteArray& to) {
+            // the chunk's text changed and its CRC made again, as a tool would
+            const qsizetype key = bytes.indexOf("feusz.document");
+            const qsizetype start = key - 8;
+            const quint32 length =
+                quint32(quint8(bytes[start])) << 24 | quint32(quint8(bytes[start + 1])) << 16 |
+                quint32(quint8(bytes[start + 2])) << 8 | quint32(quint8(bytes[start + 3]));
+            QByteArray body = bytes.mid(start + 8, length);
+            body.replace(from, to);
+            const QByteArray typed = QByteArray("iTXt") + body;
+            quint32 c = 0xffffffffu;
+            for (char b : typed) {
+                c ^= quint8(b);
+                for (int k = 0; k < 8; ++k)
+                    c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+            }
+            c ^= 0xffffffffu;
+            QByteArray chunk;
+            for (quint32 v : {quint32(body.size())})
+                chunk.append(char(v >> 24))
+                    .append(char(v >> 16))
+                    .append(char(v >> 8))
+                    .append(char(v));
+            chunk += typed;
+            chunk.append(char(c >> 24)).append(char(c >> 16)).append(char(c >> 8)).append(char(c));
+            return bytes.left(start) + chunk + bytes.mid(start + 12 + length);
+        };
+        d = documentFromPng(rechunk(png, "graph1", "graph2"));
+        QVERIFY2(d.error.contains(QLatin1String("hash")), qPrintable(d.error));
+        d = documentFromPng(rechunk(png, "\"version\": 1", "\"version\": 2"));
+        QVERIFY2(d.error.contains(QLatin1String("newer")), qPrintable(d.error));
+        // compressed (flag 1): refused, not inflated
+        d = documentFromPng(rechunk(png, QByteArray("feusz.document\0\0", 16),
+                                    QByteArray("feusz.document\0\1", 16)));
+        QVERIFY2(d.error.contains(QLatin1String("compressed")), qPrintable(d.error));
+        // a plain PNG: none
+        const QString plain = tmp.filePath(QStringLiteral("plain.png"));
+        QVERIFY(exportList(renderPage(doc, *pages(doc)[0]).list, plain, ExportOptions{}).isEmpty());
+        Document none;
+        const LoadResult r2 = loadDocumentFile(none, plain);
+        QVERIFY(!r2.ok && r2.error.contains(QLatin1String("no Feusz document")));
+    }
+
+    void svgNumbers() {
+        QCOMPARE(svgNumber(1.0), QStringLiteral("1"));
+        QCOMPARE(svgNumber(-0.00001), QStringLiteral("0"));
+        QCOMPARE(svgNumber(2.5), QStringLiteral("2.5"));
+        QCOMPARE(svgNumber(1.0 / 3), QStringLiteral("0.3333"));
+        QCOMPARE(svgNumber(100), QStringLiteral("100"));
+        QPainterPath p;
+        p.addRect(1, 2, 3, 4);
+        QCOMPARE(svgPathData(p), QStringLiteral("M 1 2 L 4 2 L 4 6 L 1 6 L 1 2 Z"));
+    }
+
+    void svgStructure() {
+        const QByteArray svg = writeSvg(sampleList(), SvgOptions{QStringLiteral("Sample")});
+        QXmlStreamReader r(svg);
+        QVERIFY(r.readNextStartElement());
+        QCOMPARE(r.name(), QStringLiteral("svg"));
+        QCOMPARE(r.attributes().value(QStringLiteral("width")), QStringLiteral("200pt"));
+        QCOMPARE(r.attributes().value(QStringLiteral("viewBox")), QStringLiteral("0 0 200 100"));
+        QCOMPARE(countElements(svg, QStringLiteral("path")), 5); // 4 items + clip
+        QCOMPARE(countElements(svg, QStringLiteral("clipPath")), 1);
+        QCOMPARE(countElements(svg, QStringLiteral("title")), 1);
+        QVERIFY(svg.contains("fill-opacity=\"0.502\""));
+        QVERIFY(svg.contains("stroke-dasharray=\"8 4\""));
+        QVERIFY(svg.contains("stroke-linejoin=\"miter\""));
+        QVERIFY(svg.contains("clip-path=\"url(#clip1)\""));
+    }
+
+    // Veusz printPages() and printDialog()'s page order
+    void printing() {
+        QCOMPARE(printOrder(1, 3, false, 1), (std::vector<int>{0, 1, 2}));
+        QCOMPARE(printOrder(2, 3, true, 2), (std::vector<int>{2, 1, 2, 1}));
+        QVERIFY(printOrder(3, 2, false, 1).empty());
+
+        const DisplayList list = sampleList();
+        QByteArray data;
+        {
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::WriteOnly);
+            QPdfWriter pdf(&buffer);
+            QCOMPARE(paintPages({&list, &list, &list}, pdf), QString());
+        }
+        // three sheets in the PDF
+        static const QRegularExpression sheet(QStringLiteral("/Type\\s*/Page[^s]"));
+        QCOMPARE(QString::fromLatin1(data).count(sheet), 3);
+    }
+
+    void replayPixels() {
+        const QImage img = renderImage(sampleList(), 72);
+        QCOMPARE(img.size(), QSize(200, 100));
+        QCOMPARE(img.pixelColor(5, 5), QColor(Qt::white));
+        // half-transparent red over white
+        const QColor inside = img.pixelColor(60, 50);
+        QCOMPARE(inside.red(), 255);
+        QVERIFY(std::abs(inside.green() - 127) <= 2);
+        QCOMPARE(img.pixelColor(20, 50), QColor(0, 0, 255));  // the border
+        QCOMPARE(img.pixelColor(150, 50), QColor(0, 160, 0)); // inside the clip
+        QCOMPARE(img.pixelColor(115, 10), QColor(Qt::white)); // outside it
+        // twice the resolution, twice the pixels
+        QCOMPARE(renderImage(sampleList(), 144).size(), QSize(400, 200));
+    }
+
+#ifdef FEUSZ_HAVE_QTSVG
+    // plan §10.3: the SVG drawn by an independent renderer looks like the
+    // QPainter replay (Qt SVG stands in until resvg runs in CI; it
+    // ignores clipPath, so no clips here)
+    void svgMatchesReplay() {
+        const DisplayList list = sampleList(false);
+        const QImage replayed = renderImage(list, 144);
+        QSvgRenderer svg(writeSvg(list));
+        QVERIFY(svg.isValid());
+        QImage drawn(replayed.size(), QImage::Format_ARGB32_Premultiplied);
+        drawn.fill(Qt::transparent);
+        QPainter p(&drawn);
+        p.setRenderHint(QPainter::Antialiasing);
+        svg.render(&p);
+        p.end();
+        const double diff = meanDiff(replayed, drawn);
+        if (qEnvironmentVariableIsSet("FEUSZ_DUMP")) {
+            replayed.save(QStringLiteral("replayed.png"));
+            drawn.save(QStringLiteral("svg.png"));
+        }
+        QVERIFY2(diff < 1.0, qPrintable(QString::number(diff)));
+    }
+#endif
+
+    void exportFiles() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const DisplayList list = sampleList();
+        for (const char* ext : {"png", "jpg", "pdf", "svg"}) {
+            const QString f = dir.filePath(QStringLiteral("out.") + QLatin1String(ext));
+            QCOMPARE(exportList(list, f), QString());
+            QFile file(f);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray head = file.read(8);
+            if (qstrcmp(ext, "pdf") == 0)
+                QVERIFY(head.startsWith("%PDF"));
+            else if (qstrcmp(ext, "png") == 0)
+                QVERIFY(head.startsWith("\x89PNG"));
+            else if (qstrcmp(ext, "svg") == 0)
+                QVERIFY(head.startsWith("<?xml"));
+        }
+        QVERIFY(!exportList(list, dir.filePath(QStringLiteral("out.xyz"))).isEmpty());
+        const QImage png(dir.filePath(QStringLiteral("out.png")));
+        QCOMPARE(png.size(), QSize(278, 139)); // 100 dpi
+
+        // Veusz export_background: PNG files transparent where nothing is
+        // drawn (by default) or opaque; other formats always opaque
+        const DisplayList empty(QSizeF(72, 72));
+        ExportOptions o;
+        o.dpi = 72;
+        auto pixel = [&](const char* ext, const ExportOptions& opts) {
+            const QString f = dir.filePath(QStringLiteral("bg.") + QLatin1String(ext));
+            if (const QString e = exportList(empty, f, opts); !e.isEmpty())
+                qWarning() << e;
+            return QImage(f).pixelColor(10, 10);
+        };
+        QCOMPARE(pixel("png", o).alpha(), 0);
+        QCOMPARE(pixel("bmp", o), QColor(Qt::white));
+        QCOMPARE(exportFormats().contains(QStringLiteral("tif")),
+                 QImageWriter::supportedImageFormats().contains("tif"));
+        o.background = QColor(255, 0, 0, 128);
+        QCOMPARE(pixel("png", o), QColor(Qt::red));
+        QCOMPARE(pixel("bmp", o), QColor(Qt::red));
+        // without antialiasing only the colours drawn
+        o = ExportOptions();
+        o.antialias = false;
+        const QString aliased = dir.filePath(QStringLiteral("aliased.png"));
+        QCOMPARE(exportList(list, aliased, o), QString());
+        QVERIFY(QImage(aliased) != png);
+
+        // several pages in one PDF file, each its own size; not in others
+        const DisplayList wide(QSizeF(300, 150));
+        const QString pdf = dir.filePath(QStringLiteral("pages.pdf"));
+        QCOMPARE(exportLists({&list, &wide, &empty}, pdf), QString());
+        QFile pdfFile(pdf);
+        QVERIFY(pdfFile.open(QIODevice::ReadOnly));
+        const QByteArray pdfData = pdfFile.readAll();
+        QVERIFY(pdfData.contains("/Count 3"));
+        QStringList boxes;
+        auto it = QRegularExpression(QStringLiteral("/MediaBox \\[([^\\]]*)\\]"))
+                      .globalMatch(QString::fromLatin1(pdfData));
+        while (it.hasNext())
+            boxes << it.next().captured(1).simplified();
+        QCOMPARE(boxes.size(), 3);
+        QVERIFY2(boxes.contains(QStringLiteral("0 0 300.000000 150.000000")),
+                 qPrintable(boxes.join(u'|')));
+        QVERIFY2(boxes.contains(QStringLiteral("0 0 72.000000 72.000000")),
+                 qPrintable(boxes.join(u'|')));
+        QVERIFY(!exportLists({&list, &wide}, dir.filePath(QStringLiteral("two.svg"))).isEmpty());
+        QVERIFY(!exportLists({}, pdf).isEmpty());
+    }
+
+    // Veusz ExportDialog: file names for each page, and lists of pages
+    void exportNamesAndPages() {
+        const QString t = QStringLiteral("a_%PAGE00%_%PAGE%_%PAGE000%_%PAGENAME%.png");
+        QCOMPARE(exportFileName(t, 3, QStringLiteral("pg")), QStringLiteral("a_03_3_003_pg.png"));
+        QCOMPARE(exportFileName(t, 12, QStringLiteral("x")), QStringLiteral("a_12_12_012_x.png"));
+        QCOMPARE(exportFileName(t, 0, QString()), QStringLiteral("a_none_none_none_none.png"));
+        QVERIFY(hasPagePlaceholder(t));
+        QVERIFY(!hasPagePlaceholder(QStringLiteral("a.png")));
+
+        QString error;
+        const std::vector<int> visible{0, 1, 2, 3};
+        QCOMPARE(*parsePageList(QStringLiteral("1-2, 4"), 5, visible, error),
+                 (std::vector<int>{0, 1, 3}));
+        // (pages hidden or not there are left out, as in Veusz)
+        QCOMPARE(*parsePageList(QStringLiteral("4,5, 9"), 5, visible, error),
+                 (std::vector<int>{3}));
+        QVERIFY(parsePageList(QStringLiteral("2-1"), 5, visible, error)->empty());
+        QVERIFY(!parsePageList(QStringLiteral("1,x"), 5, visible, error));
+        QCOMPARE(error, QStringLiteral("Error: invalid list of pages"));
+    }
+
+    // pages and graph frames as Veusz draws them
+    void pageAndGraph() {
+        Document doc;
+        const LoadResult r =
+            loadCommandScript(doc, QStringLiteral("Set('colorTheme', 'default-latest')\n"
+                                                  "Set('width', '10cm')\n"
+                                                  "Set('height', '5cm')\n"
+                                                  "Add('page', name='page1', autoadd=False)\n"
+                                                  "To('page1')\n"
+                                                  "Set('Background/hide', False)\n"
+                                                  "Set('Background/color', 'theme2')\n"
+                                                  "Add('graph', name='graph1', autoadd=False)\n"
+                                                  "To('graph1')\n"
+                                                  "Set('leftMargin', '1cm')\n"
+                                                  "Set('rightMargin', '1cm')\n"
+                                                  "Set('topMargin', '0.5cm')\n"
+                                                  "Set('bottomMargin', '0.5cm')\n"
+                                                  "Set('Background/color', '#ffff00')\n"
+                                                  "Set('Border/width', '2pt')\n"
+                                                  "Add('axis', name='x', autoadd=False)\n"));
+        QVERIFY2(r.ok, qPrintable(r.error));
+        const auto ps = pages(doc);
+        QCOMPARE(ps.size(), size_t(1));
+        const double cm = 720.0 / 25.4;
+        QCOMPARE(pageSize(doc, *ps[0]), QSizeF(10 * cm, 5 * cm));
+        const RenderResult page = renderPage(doc, *ps[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const auto& items = page.list.items();
+        QVERIFY(items.size() > 2); // then the axis
+        const auto& bg = std::get<PathItem>(items[0]);
+        QCOMPARE(bg.fill->color, QColor(QStringLiteral("#377eb8")));
+        QCOMPARE(bg.path.boundingRect(), QRectF(0, 0, 10 * cm, 5 * cm));
+        const auto& frame = std::get<PathItem>(items[1]);
+        QCOMPARE(frame.fill->color, QColor(QStringLiteral("#ffff00")));
+        QCOMPARE(frame.stroke->width, 2.0);
+        QCOMPARE(frame.stroke->color, QColor(Qt::black));
+        QCOMPARE(frame.path.boundingRect(), QRectF(cm, 0.5 * cm, 8 * cm, 4 * cm));
+
+        // a fixed aspect ratio centres a narrower graph
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                                        "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                                        "Set('aspect', 1.0)\n"))
+                    .ok);
+        const RenderResult sq = renderPage(doc, *pages(doc)[0]);
+        const auto& f2 = std::get<PathItem>(sq.list.items().back());
+        QCOMPARE(f2.path.boundingRect(), QRectF(2.5 * cm, 0, 5 * cm, 5 * cm));
+    }
+
+    // Veusz AxisTicks
+    void axisTicks() {
+        AxisTicks t;
+        t.minval = 0;
+        t.maxval = 1;
+        t.compute();
+        QCOMPARE(t.tickvals.size(), size_t(6)); // 0, 0.2, ... 1
+        QCOMPARE(t.tickvals[1], 0.2);
+        QCOMPARE(t.minorticks.size(), size_t(21)); // every 0.05
+
+        // extended to the next tick
+        AxisTicks e;
+        e.minval = 0.03;
+        e.maxval = 0.97;
+        e.extendmin = e.extendmax = true;
+        e.compute();
+        QCOMPARE(e.minval, 0.0);
+        QCOMPARE(e.maxval, 1.0);
+
+        AxisTicks l;
+        l.minval = 1;
+        l.maxval = 1000;
+        l.logaxis = true;
+        l.compute();
+        QCOMPARE(l.tickvals.size(), size_t(4));
+        QVERIFY(qFuzzyCompare(l.tickvals[3], 1000.0));
+        QCOMPARE(l.minorticks.size(), size_t(3 * 8)); // 2..9 in each decade
+    }
+
+    // a function of x sets the range of the y axis from the plotted range
+    // of x (Veusz AxisDependHelper), then is drawn in 50 steps across it
+    void functions() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                                        "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                                        "Set('min', 0.0)\nSet('max', 2.0)\nTo('..')\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\nTo('..')\n"
+                                        "Add('function', name='f', autoadd=False)\nTo('f')\n"
+                                        "Set('function', 'x**2')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+#ifdef FEUSZ_WITH_PYTHON
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const PathItem* curve = nullptr;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->path.elementCount() == 50)
+                curve = p;
+        QVERIFY(curve);
+        const double cm = 720.0 / 25.4;
+        // y from 0 at the bottom to 4 at the top
+        QCOMPARE(curve->path.elementAt(0).x, 0.0);
+        QCOMPARE(curve->path.elementAt(0).y, 5 * cm);
+        QCOMPARE(curve->path.elementAt(49).x, 10 * cm);
+        QVERIFY(std::abs(curve->path.elementAt(49).y) < 1e-9);
+#else
+        // (nor its range, so the y axis is not drawn either)
+        QVERIFY(page.skippedTypes.contains(QStringLiteral("function (on an axis not drawn)")));
+        QVERIFY(page.skippedTypes.contains(QStringLiteral("axis (range from function)")));
+#endif
+    }
+
+    // grouped bars: each position shares 90% of the space between
+    // positions among the datasets, each bar filling 75% of its share
+    void bars() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral(
+                        "Set('colorTheme', 'default-latest')\n"
+                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                        "SetData('a', [1, 2, 3])\nSetData('b', [3, 2, 1])\n"
+                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                        "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                        "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                        "Set('min', 0.5)\nSet('max', 3.5)\nTo('..')\n"
+                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                        "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                        "Add('bar', name='bar1', autoadd=False)\nTo('bar1')\n"
+                        "Set('lengths', ('a', 'b'))\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::vector<const PathItem*> bars;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->stroke && p->path.toSubpathPolygons().size() == 3)
+                bars.push_back(p);
+        QCOMPARE(bars.size(), size_t(2)); // one path of 3 bars for each dataset
+        const double cm = 720.0 / 25.4, w = 10 * cm, h = 5 * cm;
+        // dataset a: from the left of its share of position 1 to the right
+        // of its share of position 3, up to 3 of 4
+        const QRectF a = bars[0]->path.boundingRect();
+        QVERIFY(std::abs(a.left() - w * (1.0 / 6 - 0.15 + 0.01875)) < 1e-9);
+        QVERIFY(std::abs(a.right() - w * (5.0 / 6 - 0.15 + 0.01875 + 0.1125)) < 1e-9);
+        QVERIFY(std::abs(a.top() - h / 4) < 1e-9);
+        QVERIFY(std::abs(a.bottom() - h) < 1e-9);
+        // automatic colours, one for each dataset
+        QCOMPARE(bars[0]->fill->color, QColor(QStringLiteral("#e41a1c")));
+        QVERIFY(bars[1]->fill->color != bars[0]->fill->color);
+    }
+
+    // text labels: placed relative to the page, with a border around
+    // the text grown by the margin, and one label per position
+    void labels() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc, QStringLiteral(
+                         "Set('width', '10cm')\nSet('height', '5cm')\n"
+                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                         "Add('label', name='l', autoadd=False)\nTo('l')\n"
+                         "Set('label', 'Hello')\nSet('xPos', [0.25, 0.75])\nSet('yPos', [0.5])\n"
+                         "Set('Border/hide', False)\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::vector<const TextItem*> texts;
+        std::vector<const PathItem*> borders;
+        for (const Item& item : page.list.items()) {
+            if (const auto* t = std::get_if<TextItem>(&item))
+                texts.push_back(t);
+            else if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke)
+                borders.push_back(p);
+        }
+        // the shorter of xPos and yPos sets the number of labels
+        QCOMPARE(texts.size(), size_t(1));
+        QCOMPARE(texts[0]->text, QStringLiteral("Hello"));
+        QCOMPARE(borders.size(), size_t(1));
+        // left and bottom aligned at the position, moved in by the margin
+        const double cm = 720.0 / 25.4, margin = 4;
+        const QRectF box = borders[0]->path.boundingRect();
+        QVERIFY(std::abs(box.left() - 2.5 * cm) < 1e-9);
+        QVERIFY(std::abs(box.bottom() - 2.5 * cm) < 1e-9);
+        QVERIFY(texts[0]->origin.x() > 2.5 * cm + margin - 1e-9);
+    }
+
+    // a "labels" axis shows the bars' labels at their positions in place
+    // of numbers; an xy plotter's labels are drawn beside its points
+    void labelAxes() {
+        const QString graph = QStringLiteral(
+            "Set('width', '10cm')\nSet('height', '5cm')\n"
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+            "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+            "Set('mode', 'labels')\nTo('..')\n"
+            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+            "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 10.0)\nTo('..')\n");
+        auto textsOf = [](const RenderResult& page, const QStringList& wanted) {
+            std::vector<const TextItem*> out;
+            for (const Item& item : page.list.items())
+                if (const auto* t = std::get_if<TextItem>(&item); t && wanted.contains(t->text))
+                    out.push_back(t);
+            return out;
+        };
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('l', [1, 2, 3])\n"
+                                        "SetDataText('names', ['one', 'two', 'three'])\n") +
+                             graph +
+                             QStringLiteral("Add('bar', name='b', autoadd=False)\nTo('b')\n"
+                                            "Set('lengths', ('l',))\nSet('labels', 'names')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const auto ticks = textsOf(page, {"one", "two", "three"});
+        QCOMPARE(ticks.size(), size_t(3));
+        QVERIFY(ticks[0]->origin.x() < ticks[1]->origin.x());
+        QVERIFY(ticks[1]->origin.x() < ticks[2]->origin.x());
+        QCOMPARE(ticks[0]->origin.y(), ticks[2]->origin.y());
+        QVERIFY(textsOf(page, {"0.5", "1", "1.5"}).empty()); // no numbers
+
+        Document xy;
+        QVERIFY(
+            loadCommandScript(
+                xy,
+                graph +
+                    QStringLiteral(
+                        "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                        "Set('xData', [1.0, 2.0])\nSet('yData', [5.0, 5.0])\nSet('labels', 'pt')\n"
+                        "Set('Label/posnVert', 'top')\n"))
+                .ok);
+        const RenderResult page2 = renderPage(xy, *pages(xy)[0]);
+        QCOMPARE(page2.skippedTypes, QStringList{});
+        // "pt" above each point; the axis labels only the first (the text
+        // is not repeated for them, as in Veusz)
+        const auto pts = textsOf(page2, {"pt"});
+        QCOMPARE(pts.size(), size_t(3));
+
+        // labels from a date dataset: ISO text (Veusz
+        // formatValsWithDatatypeToText()), as are a text label's
+        Document dates;
+        QVERIFY(
+            loadCommandScript(
+                dates, graph + QStringLiteral("To('/')\nImportString('when(date)', '''\n"
+                                              "2010-03-04T05:06:07\n2011-01-01\n''')\n"
+                                              "To('/page1/graph1')\n"
+                                              "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                                              "Set('xData', [1.0, 2.0])\nSet('yData', [5.0, 5.0])\n"
+                                              "Set('labels', 'when')\nTo('..')\n"
+                                              "Add('label', name='l', autoadd=False)\nTo('l')\n"
+                                              "Set('label', 'when')\n"))
+                .ok);
+        const RenderResult page3 = renderPage(dates, *pages(dates)[0]);
+        QCOMPARE(page3.skippedTypes, QStringList{});
+        // (the first also on the axis, labelled by the points)
+        QCOMPARE(textsOf(page3, {"2010-03-04T05:06:07"}).size(), size_t(3));
+        QCOMPARE(textsOf(page3, {"2011-01-01T00:00:00"}).size(), size_t(1));
+    }
+
+    // shapes: rectangles and ellipses of fractions of the graph's size,
+    // rotated about their centre; lines with arrows; polygons
+    void shapes() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral(
+                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                        "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                        "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                        "Set('Border/hide', True)\n"
+                        "Add('rect', name='r', autoadd=False)\nTo('r')\n"
+                        "Set('xPos', [0.5])\nSet('yPos', [0.5])\nSet('width', "
+                        "[0.2])\nSet('height', [0.2])\n"
+                        "Set('rotate', [90.0])\nSet('Fill/hide', False)\nSet('Fill/color', 'red')\n"
+                        "Set('Border/hide', True)\nTo('..')\n"
+                        "Add('ellipse', name='e', autoadd=False)\nTo('e')\n"
+                        "Set('xPos', [0.25])\nSet('yPos', [0.25])\nSet('width', "
+                        "[0.1])\nSet('height', [0.1])\n"
+                        "Set('Border/color', 'green')\nTo('..')\n"
+                        "Add('line', name='l', autoadd=False)\nTo('l')\n"
+                        "Set('xPos', [0.0])\nSet('yPos', [0.5])\nSet('length', [0.5])\n"
+                        "Set('arrowright', 'arrow')\nSet('Line/color', 'blue')\nTo('..')\n"
+                        "Add('polygon', name='p', autoadd=False)\nTo('p')\n"
+                        "Set('xPos', [0.8, 0.9, 0.9])\nSet('yPos', [0.1, 0.1, 0.2])\n"
+                        "Set('Line/hide', True)\nSet('Fill/color', 'cyan')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const double cm = 720.0 / 25.4;
+        auto near = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+        std::optional<QRectF> rect, ellipse, polygon, line, arrow;
+        for (const Item& item : page.list.items()) {
+            const auto* p = std::get_if<PathItem>(&item);
+            if (!p)
+                continue;
+            const QRectF box = p->path.boundingRect();
+            if (p->fill && p->fill->color == QColor(Qt::red))
+                rect = box;
+            else if (p->stroke && p->stroke->color == QColor(0, 128, 0))
+                ellipse = box;
+            else if (p->fill && p->fill->color == QColor(Qt::cyan))
+                polygon = box;
+            else if (p->fill && p->fill->color == QColor(Qt::blue))
+                arrow = box;
+            else if (p->stroke && p->stroke->color == QColor(Qt::blue))
+                line = box;
+        }
+        QVERIFY(rect && ellipse && polygon && line && arrow);
+        // rotated by 90 degrees: the height is a fifth of the width
+        QVERIFY(near(rect->width(), 0.2 * 5 * cm) && near(rect->height(), 0.2 * 10 * cm));
+        QVERIFY(near(rect->center().x(), 5 * cm) && near(rect->center().y(), 2.5 * cm));
+        QVERIFY(near(ellipse->width(), cm) && near(ellipse->height(), 0.5 * cm));
+        QVERIFY(near(ellipse->center().x(), 2.5 * cm) && near(ellipse->center().y(), 3.75 * cm));
+        QVERIFY(near(polygon->left(), 8 * cm) && near(polygon->right(), 9 * cm));
+        QVERIFY(near(polygon->top(), 4 * cm) && near(polygon->bottom(), 4.5 * cm));
+        // half the width long, the arrow (in the line's colour) at its end
+        QVERIFY(near(line->left(), 0) && near(line->right(), 5 * cm));
+        QVERIFY(near(line->center().y(), 2.5 * cm));
+        QVERIFY(arrow->contains(QPointF(5 * cm - 0.1, 2.5 * cm)));
+    }
+
+    // a fit is drawn as its function with the fitted parameters (Veusz
+    // fits again only when asked)
+    void fits() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc,
+                QStringLiteral(
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                    "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                    "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                    "Set('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                    "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 10.0)\nTo('..')\n"
+                    "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                    "Set('xData', [1.0, 2.0, 3.0])\nSet('yData', [3.0, 5.0, 7.0])\n"
+                    "Set('values', {'a': 1.0, 'b': 2.0})\nSet('Line/color', 'red')\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+#ifdef FEUSZ_WITH_PYTHON
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const double w = 100 * 72 / 25.4, h = 50 * 72 / 25.4;
+        int points = 0;
+        for (const Item& item : page.list.items()) {
+            const auto* p = std::get_if<PathItem>(&item);
+            if (!p || !p->stroke || p->stroke->color != QColor(Qt::red))
+                continue;
+            for (int i = 0; i < p->path.elementCount(); ++i) {
+                const double x = p->path.elementAt(i).x / w * 4;
+                const double y = (h - p->path.elementAt(i).y) / h * 10;
+                QVERIFY(std::abs(y - (1 + 2 * x)) < 1e-6);
+                ++points;
+            }
+        }
+        QVERIFY(points >= 2);
+#else
+        QVERIFY(page.skippedTypes.contains(QStringLiteral("fit (needs Python)")));
+#endif
+    }
+
+    // a box plot: the quartiles as a box, whiskers 1.5 times the
+    // interquartile range out (at most), the values beyond as outliers
+    void boxPlots() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc,
+                QStringLiteral(
+                    "SetData('d', [1.0, 2.0, 3.0, 4.0, 5.0, 100.0])\n"
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                    "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                    "Add('axis', name='x', autoadd=False)\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                    "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 120.0)\nTo('..')\n"
+                    "Add('boxplot', name='b', autoadd=False)\nTo('b')\n"
+                    "Set('values', ('d',))\nSet('Fill/color', 'red')\n"
+                    "Set('outliersmarker', 'square')\nSet('MarkersFill/color', 'blue')\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const double w = 100 * 72 / 25.4, h = 50 * 72 / 25.4;
+        auto ypos = [h](double v) { return h - v / 120 * h; };
+        std::vector<QRectF> boxes, outliers;
+        for (const Item& item : page.list.items()) {
+            const auto* p = std::get_if<PathItem>(&item);
+            if (p && p->fill && p->fill->color == QColor(Qt::red))
+                boxes.push_back(p->path.boundingRect());
+            if (p && p->fill && p->fill->color == QColor(Qt::blue))
+                outliers.push_back(p->path.boundingRect());
+        }
+        QCOMPARE(boxes.size(), size_t(1));
+        // quartiles 2.25 and 4.75; one box at 1 of the axis from 0.5 to 1.5
+        QVERIFY(std::abs(boxes[0].top() - ypos(4.75)) < 1e-6);
+        QVERIFY(std::abs(boxes[0].bottom() - ypos(2.25)) < 1e-6);
+        QVERIFY(std::abs(boxes[0].center().x() - w / 2) < 1e-6);
+        QVERIFY(std::abs(boxes[0].width() - w * 0.5 * 0.75) < 1e-6);
+        QCOMPARE(outliers.size(), size_t(1));
+        QVERIFY(std::abs(outliers[0].center().y() - ypos(100)) < 1e-6);
+    }
+
+    // numpy.histogram(): counts and edges as numpy gives them (values from
+    // numpy 2.5)
+    void histogramBins() {
+        const std::vector<double> a{0.1, 0.5, 0.5,  1.0, 1.7, 2.2, 2.5,
+                                    3.0, 3.0, 4.75, 5.5, 7.9, 8.0, 8.0};
+        auto counts = [&](int n, const QString& estimator) {
+            const auto h = numpyHistogram(a, std::nullopt, n, estimator, std::nullopt, 0.0, 8.0);
+            return h ? h->counts : std::vector<double>{};
+        };
+        using V = std::vector<double>;
+        QCOMPARE(counts(4, {}), (V{5, 4, 2, 3}));
+        QCOMPARE(counts(0, QStringLiteral("rice")), (V{4, 5, 1, 1, 3}));
+        QCOMPARE(counts(0, QStringLiteral("sturges")), (V{4, 5, 1, 1, 3}));
+        QCOMPARE(counts(0, QStringLiteral("sqrt")), (V{5, 4, 2, 3}));
+        QCOMPARE(counts(0, QStringLiteral("fd")), (V{7, 3, 4}));
+        QCOMPARE(counts(0, QStringLiteral("scott")), (V{9, 5}));
+        QCOMPARE(counts(0, QStringLiteral("doane")), (V{4, 3, 2, 1, 1, 3}));
+        QCOMPARE(counts(0, QStringLiteral("auto")), (V{4, 5, 1, 1, 3}));
+        QCOMPARE(counts(0, QStringLiteral("stone")), (V{9, 5}));
+        // stone: the number of bins of least estimated risk (numpy 2.5)
+        std::vector<double> b;
+        for (int i = 0; i < 150; ++i)
+            b.push_back(std::pow(std::fmod(i * 0.618034, 1.0), 2) * 10);
+        const double bmax = *std::max_element(b.begin(), b.end());
+        const auto stone =
+            numpyHistogram(b, std::nullopt, 0, QStringLiteral("stone"), std::nullopt, 0.0, bmax);
+        QVERIFY(stone);
+        QCOMPARE(stone->counts, (V{38, 14, 11, 10, 8, 8, 8, 6, 6, 6, 5, 5, 6, 5, 5, 4, 5}));
+        const auto ranged =
+            numpyHistogram(b, std::nullopt, 0, QStringLiteral("stone"), std::nullopt, 1.0, 8.0);
+        QVERIFY(ranged);
+        QCOMPARE(ranged->counts, (V{39, 26, 22}));
+
+        // given edges, weighted
+        V weights;
+        for (size_t i = 0; i < a.size(); ++i)
+            weights.push_back(double(i) * 0.5);
+        const auto e = numpyHistogram(a, weights, 0, {}, V{0, 1, 2.5, 8}, 0, 8);
+        QVERIFY(e);
+        QCOMPARE(e->counts, (V{1.5, 6.0, 38.0}));
+        // weighted, within a range
+        const auto w = numpyHistogram(a, V(a.size(), 2.0), 3, {}, std::nullopt, 0.5, 3.0);
+        QVERIFY(w);
+        QCOMPARE(w->counts, (V{6.0, 2.0, 8.0}));
+        QCOMPARE(w->edges, (V{0.5, 1.3333333333333335, 2.166666666666667, 3.0}));
+    }
+
+    // a histogram widget: the bins of its data as steps from zero
+    void histograms() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral(
+                        "SetData('d', [0.5, 1.5, 1.5, 2.5, 2.5, 2.5])\n"
+                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                        "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                        "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                        "Add('axis', name='x', autoadd=False)\n"
+                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                        "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                        "Add('histo', name='h', autoadd=False)\nTo('h')\n"
+                        "Set('data', 'd')\nSet('numbins', 3)\nSet('color', 'red')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const double h = 50 * 72 / 25.4;
+        std::vector<QPointF> line;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && !p->fill && p->stroke && p->stroke->color == QColor(Qt::red))
+                for (int i = 0; i < p->path.elementCount(); ++i)
+                    line.push_back(p->path.elementAt(i));
+        // steps at 1, 2 and 3 counts across the bins
+        QCOMPARE(line.size(), size_t(6));
+        for (size_t i = 0; i < 6; ++i)
+            QVERIFY(std::abs(line[i].y() - (h - double(i / 2 + 1) / 4 * h)) < 1e-6);
+    }
+
+    // Veusz bezier_fit_cubic_tight(): one cubic per segment, the inner
+    // control points along the chords of the neighbouring points
+    void bezierTight() {
+        const QPolygonF pts{{0, 0}, {1, 1}, {2, 0}};
+        const QPolygonF c = bezierFitCubicTight(pts, 0.5);
+        // f1 = 0.5 / 1.5 and f2 = 0.5 / 3 for the first segment; the
+        // reverse for the last
+        const QPolygonF want{{0, 0}, {1.0 / 3, 1.0 / 3}, {2.0 / 3, 1},       {1, 1},
+                             {1, 1}, {4.0 / 3, 1},       {5.0 / 3, 1.0 / 3}, {2, 0}};
+        QCOMPARE(c.size(), want.size());
+        for (qsizetype i = 0; i < c.size(); ++i)
+            QVERIFY2(QLineF(c[i], want[i]).length() < 1e-12, qPrintable(QString::number(i)));
+        // two points: a straight cubic
+        QCOMPARE(bezierFitCubicTight(QPolygonF{{0, 0}, {3, 4}}, 0.5),
+                 (QPolygonF{{0, 0}, {0, 0}, {3, 4}, {3, 4}}));
+        QVERIFY(bezierFitCubicTight(QPolygonF{{0, 0}}, 0.5).isEmpty());
+        // a cubic continuing the last starts no new subpath
+        QPainterPath path;
+        addCubicsToPainterPath(path, c);
+        QCOMPARE(path.elementCount(), 7);
+        QCOMPARE(path.elementAt(1).type, QPainterPath::CurveToElement);
+        QCOMPARE(path.elementAt(4).type, QPainterPath::CurveToElement);
+    }
+
+    // Veusz bezier_fit_cubic_multi(): cubics that pass through the ends
+    // and within the error of every point
+    void bezierMulti() {
+        // points along a straight line: one cubic
+        const QPolygonF straight{{0, 0}, {10, 10}, {20, 20}, {30, 30}};
+        const QPolygonF one = bezierFitCubicMulti(straight, 0.1, int(straight.size()) + 1);
+        QCOMPARE(one.size(), 4);
+        QCOMPARE(one.first(), QPointF(0, 0));
+        QCOMPARE(one.last(), QPointF(30, 30));
+        // a sine wave: the curve passes near every point
+        QPolygonF wave;
+        for (int i = 0; i <= 40; ++i)
+            wave << QPointF(i * 10, 100 * std::sin(i * 0.3));
+        wave << QPointF(qQNaN(), 0) << wave.last(); // (NaNs and repeats skipped)
+        const QPolygonF c = bezierFitCubicMulti(wave, 0.1, int(wave.size()) + 1);
+        QVERIFY(c.size() >= 8);
+        QCOMPARE(c.size() % 4, 0);
+        QCOMPARE(c.first(), wave.first());
+        QCOMPARE(c.last(), wave[40]);
+        QPainterPath path;
+        addCubicsToPainterPath(path, c);
+        QCOMPARE(path.elementAt(0).type, QPainterPath::MoveToElement);
+        for (int k = 1; k < path.elementCount(); ++k)
+            QVERIFY(path.elementAt(k).type != QPainterPath::MoveToElement);
+        const QPolygonF flat = path.toFillPolygon();
+        for (int i = 0; i <= 40; ++i) {
+            double best = 1e9;
+            for (qsizetype k = 0; k + 1 < flat.size(); ++k) {
+                const QPointF a = flat[k], b = flat[k + 1], d = b - a;
+                const double len2 = QPointF::dotProduct(d, d);
+                const double t =
+                    len2 > 0 ? std::clamp(QPointF::dotProduct(wave[i] - a, d) / len2, 0.0, 1.0)
+                             : 0.0;
+                best = std::min(best, QLineF(a + t * d, wave[i]).length());
+            }
+            QVERIFY2(best < 1.0, qPrintable(QStringLiteral("%1: %2").arg(i).arg(best)));
+        }
+        QVERIFY(bezierFitCubicMulti(QPolygonF{{1, 1}, {1, 1}}, 0.1, 3).isEmpty());
+    }
+
+    // PlotLine/interpType: the xy widget is drawn (it was skipped), its
+    // line as Bezier curves through the points and filled below them
+    void xyBezierLines() {
+        for (const QString interp :
+             {QStringLiteral("tight-Bezier"), QStringLiteral("loose-Bezier")}) {
+            Document doc;
+            QVERIFY(loadCommandScript(
+                        doc, QStringLiteral(
+                                 "SetData('x', [0, 1, 2, 3, 4])\nSetData('y', [0, 3, 1, 4, 2])\n"
+                                 "Set('width', '10cm')\nSet('height', '5cm')\n"
+                                 "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                 "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                 "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                                 "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                                 "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                                 "Set('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                                 "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                 "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 4.0)\n"
+                                 "To('..')\n"
+                                 "Add('xy', name='xy1', autoadd=False)\nTo('xy1')\n"
+                                 "Set('marker', 'none')\nSet('PlotLine/color', 'red')\n"
+                                 "Set('PlotLine/interpType', '%1')\n"
+                                 "Set('FillBelow/hide', False)\nSet('FillBelow/color', 'blue')\n")
+                                 .arg(interp))
+                        .ok);
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            QCOMPARE(page.skippedTypes, QStringList{});
+            const QPainterPath* line = nullptr;
+            const QPainterPath* fill = nullptr;
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item)) {
+                    if (!p->fill && p->stroke && p->stroke->color == QColor(Qt::red))
+                        line = &p->path;
+                    else if (p->fill && !p->stroke)
+                        fill = &p->path;
+                }
+            QVERIFY2(line, qPrintable(interp));
+            QVERIFY(fill);
+            int curves = 0;
+            for (int i = 0; i < line->elementCount(); ++i)
+                curves += line->elementAt(i).type == QPainterPath::CurveToElement;
+            QVERIFY(curves >= 1);
+            // through the first and last points (plotter coordinates: 5cm
+            // high, y from 0 at the bottom to 4 at the top)
+            const double w = 100 * 72 / 25.4, h = 50 * 72 / 25.4;
+            QVERIFY(QLineF(line->elementAt(0), QPointF(0, h)).length() < 1e-6);
+            QVERIFY(QLineF(line->currentPosition(), QPointF(w, h / 2)).length() < 1e-6);
+            // the fill closes down to the bottom edge
+            QVERIFY(QLineF(fill->currentPosition(), QPointF(0, h)).length() < 1e-6);
+        }
+    }
+
+    // Veusz Contour keyLevels: a key entry for each level, as its labels
+    // format it, with the level's line; other plotters' entries (here an
+    // image's) have no symbol (the keys were skipped)
+    void contourKeys() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "SetData2D('z', [[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]], xrange=(0, 3), "
+                             "yrange=(0, 2))\n"
+                             "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                             "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                             "Add('axis', name='x', autoadd=False)\n"
+                             "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                             "Set('direction', 'vertical')\nTo('..')\n"
+                             "Add('contour', name='c', autoadd=False)\nTo('c')\n"
+                             "Set('data', 'z')\nSet('numLevels', 3)\nSet('min', 0.5)\n"
+                             "Set('max', 1.5)\nSet('keyLevels', True)\n"
+                             "Set('ContourLabels/format', '%.2f')\n"
+                             "Set('Lines/lines', [('solid', '1pt', 'red', False), "
+                             "('solid', '1pt', 'blue', False)])\nTo('..')\n"
+                             "Add('image', name='i', autoadd=False)\nTo('i')\n"
+                             "Set('data', 'z')\nSet('key', 'boxes')\nTo('..')\n"
+                             "Add('key', name='k', autoadd=False)\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        QStringList texts;
+        for (const Item& item : page.list.items())
+            if (const auto* t = std::get_if<TextItem>(&item))
+                texts << t->text;
+        for (const char* t : {"0.50", "1.00", "1.50", "boxes"})
+            QVERIFY2(texts.contains(QLatin1String(t)), t);
+        // the key's lines: short and horizontal, red, blue, red
+        QStringList keyLines;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                const QRectF b = p->path.boundingRect();
+                if (b.height() < 1e-9 && b.width() > 0 && b.width() < 40)
+                    keyLines << p->stroke->color.name();
+            }
+        QCOMPARE(keyLines, (QStringList{QStringLiteral("#ff0000"), QStringLiteral("#0000ff"),
+                                        QStringLiteral("#ff0000")}));
+    }
+
+    // Veusz MarkerFill with a Qt fill style: drawn (they were skipped),
+    // the patterns as hatching within each marker, the dense ones solid
+    void patternedMarkers() {
+        auto render = [](const QString& extra) {
+            Document doc;
+            const bool ok =
+                loadCommandScript(
+                    doc, QStringLiteral("SetData('d', [1.0, 2.0, 2.0, 3.0, 9.0])\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('axis', name='x', autoadd=False)\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\nTo('..')\n") +
+                             extra)
+                    .ok;
+            return ok ? renderPage(doc, *pages(doc)[0]) : RenderResult();
+        };
+        auto hatchLines = [](const RenderResult& r) {
+            // the hatching: lines 1 device pixel wide in red
+            int n = 0;
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && !p->fill && p->stroke && p->stroke->color == QColor(Qt::red) &&
+                    std::abs(p->stroke->width - 0.8) < 1e-9)
+                    ++n;
+            return n;
+        };
+        auto redFills = [](const RenderResult& r) {
+            int n = 0;
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->fill && p->fill->color == QColor(Qt::red))
+                    ++n;
+            return n;
+        };
+        const QString xy = QStringLiteral(
+            "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+            "Set('xData', [0.2, 0.5, 0.8])\nSet('yData', [0.2, 0.5, 0.8])\n"
+            "Set('marker', 'square')\nSet('markerSize', '20pt')\nSet('PlotLine/hide', True)\n"
+            "Set('MarkerFill/color', 'red')\nSet('MarkerFill/style', '%1')\n");
+        const RenderResult hatched = render(xy.arg(QStringLiteral("cross")));
+        QCOMPARE(hatched.skippedTypes, QStringList{});
+        QVERIFY(hatchLines(hatched) >= 3); // (one set per marker)
+        QCOMPARE(redFills(hatched), 0);
+        // a dense pattern: solid
+        const RenderResult dense = render(xy.arg(QStringLiteral("50% dense")));
+        QCOMPARE(dense.skippedTypes, QStringList{});
+        QCOMPARE(hatchLines(dense), 0);
+        QCOMPARE(redFills(dense), 3);
+
+        const RenderResult histo = render(QStringLiteral(
+            "Add('histo', name='h', autoadd=False)\nTo('h')\nSet('data', 'd')\n"
+            "Set('marker', 'square')\nSet('markerSize', '10pt')\n"
+            "Set('MarkerFill/color', 'red')\nSet('MarkerFill/style', 'vertical')\n"));
+        QCOMPARE(histo.skippedTypes, QStringList{});
+        QVERIFY(hatchLines(histo) >= 1);
+        const RenderResult box = render(QStringLiteral(
+            "Add('boxplot', name='b', autoadd=False)\nTo('b')\nSet('values', ('d',))\n"
+            "Set('MarkersFill/color', 'red')\nSet('MarkersFill/style', 'forward diagonals')\n"));
+        QCOMPARE(box.skippedTypes, QStringList{});
+        QVERIFY(hatchLines(box) >= 1);
+    }
+
+    // Veusz Axis "match": an axis takes the plotted range of another, in
+    // its graph or elsewhere (the path from the axis' parent)
+    void matchedAxes() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                                        "Set('min', 100.0)\nSet('max', 600.0)\nTo('..')\n"
+                                        "Add('axis', name='x2', autoadd=False)\nTo('x2')\n"
+                                        "Set('otherPosition', 0.5)\nSet('match', 'x')\nTo('..')\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\nTo('..')\nTo('..')\n"
+                                        "Add('graph', name='graph2', autoadd=False)\nTo('graph2')\n"
+                                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                                        "Set('match', '../graph1/x')\nTo('..')\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\nSet('match', 'nowhere')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        QMap<QString, int> labels;
+        for (const Item& item : page.list.items())
+            if (const auto* t = std::get_if<TextItem>(&item))
+                ++labels[t->text];
+        // the major ticks of 100 to 600 on each of the three x axes
+        for (const char* l : {"100", "200", "300", "400", "500", "600"})
+            QVERIFY2(labels.value(QLatin1String(l)) == 3,
+                     qPrintable(QStringLiteral("%1: %2")
+                                    .arg(QLatin1String(l))
+                                    .arg(labels.value(QLatin1String(l)))));
+        // an axis matching none that exists keeps its own range (0 to 1)
+        QCOMPARE(labels.value(QStringLiteral("0.2")), 2);
+    }
+
+    // a broken axis: each part of its range in its own place along the
+    // axis, with a gap of 0.05 of its length; plotters are drawn in each
+    void brokenAxes() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc,
+                QStringLiteral(
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                    "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                    "Add('axis-broken', name='x', autoadd=False)\nTo('x')\n"
+                    "Set('min', 0.0)\nSet('max', 10.0)\nSet('breakPoints', [2.0, 8.0])\nTo('..')\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                    "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 2.0)\nTo('..')\n"
+                    "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                    "Set('xData', [1.0, 5.0, 9.0])\nSet('yData', [1.0, 1.0, 1.0])\n"
+                    "Set('marker', 'square')\nSet('MarkerFill/color', 'red')\n"
+                    "Set('PlotLine/hide', True)\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const double w = 100 * 72 / 25.4;
+        std::vector<double> xs;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->fill->color == QColor(Qt::red))
+                xs.push_back(p->path.boundingRect().center().x());
+        // 0-2 over 0-0.475 of the width, 8-10 over 0.525-1; 5 is in the gap
+        QCOMPARE(xs.size(), size_t(2));
+        std::sort(xs.begin(), xs.end());
+        QVERIFY(std::abs(xs[0] - 0.2375 * w) < 1e-6);
+        QVERIFY(std::abs(xs[1] - 0.7625 * w) < 1e-6);
+
+        // dates (Veusz AxisBroken: date ticks for each part, not
+        // extended): 2010 to 2011 broken from April to October
+        Document dates;
+        QVERIFY(
+            loadCommandScript(
+                dates, QStringLiteral(
+                           "Set('width', '10cm')\nSet('height', '5cm')\n"
+                           "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                           "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                           "Add('axis-broken', name='x', autoadd=False)\nTo('x')\n"
+                           "Set('mode', 'datetime')\nSet('min', 31536000.0)\n"
+                           "Set('max', 63072000.0)\nSet('breakPoints', [39312000.0, 55123200.0])\n"
+                           "To('..')\n"
+                           "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                           "Set('direction', 'vertical')\nTo('..')\n"))
+                .ok);
+        const RenderResult page2 = renderPage(dates, *pages(dates)[0]);
+        QCOMPARE(page2.skippedTypes, QStringList{});
+        QStringList labels;
+        for (const Item& item : page2.list.items())
+            if (const auto* t = std::get_if<TextItem>(&item))
+                labels << t->text;
+        // dates in both parts, none in the gap (labels that would
+        // overlap are left out, so not every tick is labelled)
+        int first = 0, second = 0;
+        for (const QString& l : labels) {
+            const QDate d = QDate::fromString(l, Qt::ISODate);
+            if (!d.isValid())
+                continue;
+            QVERIFY2(d < QDate(2010, 4, 1) || d > QDate(2010, 10, 1), qPrintable(l));
+            (d < QDate(2010, 4, 1) ? first : second)++;
+        }
+        QVERIFY2(first > 0 && second > 0, qPrintable(labels.join(QLatin1Char(' '))));
+    }
+
+    // Veusz plottedLog(): a date axis set to log is plotted linearly
+    // (with its range kept positive, as Veusz' log setting does)
+    void logDateAxes() {
+        auto render = [](bool log) {
+            Document doc;
+            std::vector<std::pair<QString, QPointF>> out;
+            const bool ok =
+                loadCommandScript(
+                    doc, QStringLiteral("Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                                        "Set('mode', 'datetime')\nSet('log', %1)\nTo('..')\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\nTo('..')\n"
+                                        "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                                        "Set('xData', [31536000.0, 63072000.0])\n"
+                                        "Set('yData', [0.0, 1.0])\nSet('marker', 'square')\n"
+                                        "Set('MarkerFill/color', 'red')\n")
+                             .arg(log ? QStringLiteral("True") : QStringLiteral("False")))
+                    .ok;
+            if (!ok)
+                return out;
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            if (!page.skippedTypes.isEmpty())
+                return out;
+            for (const Item& item : page.list.items()) {
+                if (const auto* t = std::get_if<TextItem>(&item))
+                    out.emplace_back(t->text, t->origin);
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->fill && p->fill->color == QColor(Qt::red))
+                    out.emplace_back(QStringLiteral("marker"), p->path.boundingRect().center());
+            }
+            return out;
+        };
+        const auto linear = render(false);
+        QVERIFY(linear.size() > 4);
+        QCOMPARE(render(true), linear);
+    }
+
+    // polar and ternary graphs: points at their radius and angle, or
+    // their three fractions
+    // every item records the widget that drew it; views find the widget
+    // drawn at a point as Veusz PaintHelper.identifyWidgetAtPoint() does
+    void owners() {
+        DisplayList inner(QSizeF(100, 100));
+        {
+            const OwnerScope o(inner, QStringLiteral("/p/g/inner"));
+            QPainterPath dot;
+            dot.addRect(70, 70, 10, 10);
+            inner.fillPath(dot, Qt::red);
+        }
+        DisplayList list(QSizeF(100, 100));
+        QPainterPath all;
+        all.addRect(0, 0, 100, 100);
+        list.fillPath(all, Qt::white); // no owner
+        {
+            const OwnerScope page(list, QStringLiteral("/p"));
+            QPainterPath box;
+            box.addRect(10, 10, 50, 50);
+            list.fillPath(box, Qt::blue);
+            {
+                const OwnerScope graph(list, QStringLiteral("/p/g"));
+                QPainterPath line;
+                line.moveTo(20, 20);
+                line.lineTo(40, 20);
+                Stroke s;
+                s.width = 2;
+                list.strokePath(line, s);
+                list.append(inner);                  // keeps its owner
+                list.fillPath(box, Qt::transparent); // not added
+            }
+            QPainterPath clipped;
+            clipped.addRect(80, 10, 10, 10);
+            list.beginClip(all);
+            list.fillPath(clipped, Qt::green);
+            list.endClip();
+        }
+        QCOMPARE(list.items().size(), size_t(7));
+        QCOMPARE(list.ownerOf(0), QString());
+        QCOMPARE(list.ownerOf(1), QStringLiteral("/p"));
+        QCOMPARE(list.ownerOf(2), QStringLiteral("/p/g"));
+        QCOMPARE(list.ownerOf(3), QStringLiteral("/p/g/inner"));
+        QCOMPARE(list.ownerOf(5), QStringLiteral("/p"));
+        QCOMPARE(list.ownerOf(99), QString());
+        // (and those it was drawn in)
+        QCOMPARE(list.ownersOf(3), (QStringList{QStringLiteral("/p"), QStringLiteral("/p/g"),
+                                                QStringLiteral("/p/g/inner")}));
+        QCOMPARE(list.ownersOf(0), QStringList());
+
+        // the last widget drawing there
+        QCOMPARE(render::widgetAt(list, QPointF(30, 20), 1), QStringLiteral("/p/g"));
+        QCOMPARE(render::widgetAt(list, QPointF(30, 40), 1), QStringLiteral("/p"));
+        QCOMPARE(render::widgetAt(list, QPointF(75, 75), 1), QStringLiteral("/p/g/inner"));
+        QCOMPARE(render::widgetAt(list, QPointF(85, 15), 1), QStringLiteral("/p"));
+        QCOMPARE(render::widgetAt(list, QPointF(95, 95), 1), QString());
+        // seen larger, the box tested is smaller in points: near the line
+        // (2 points) it is found at 1 pixel per point, not at 10
+        QCOMPARE(render::widgetAt(list, QPointF(30, 24), 1), QStringLiteral("/p/g"));
+        QCOMPARE(render::widgetAt(list, QPointF(30, 24), 10), QStringLiteral("/p"));
+
+        // what a widget and its children drew
+        QCOMPARE(render::drawnBounds(list, QStringLiteral("/p/g/inner")), QRectF(70, 70, 10, 10));
+        const QRectF g = render::drawnBounds(list, QStringLiteral("/p/g"));
+        QVERIFY(g.contains(QRectF(20, 20, 60, 60)));
+        QVERIFY(!g.contains(QPointF(85, 15)));
+        QCOMPARE(render::drawnBounds(list, QStringLiteral("/q")), QRectF());
+        // as far as it shows: in its clip and on the page
+        {
+            DisplayList far(QSizeF(100, 100));
+            const OwnerScope o(far, QStringLiteral("/p/g"));
+            QPainterPath clip, huge;
+            clip.addRect(10, 20, 30, 40);
+            huge.addRect(-1e5, 30, 2e5, 1e5);
+            far.beginClip(clip);
+            far.fillPath(huge, Qt::red);
+            far.endClip();
+            huge.translate(1e5 + 90, 0);
+            far.fillPath(huge, Qt::red);
+            QCOMPARE(render::drawnBounds(far, QStringLiteral("/p/g")), QRectF(10, 30, 90, 70));
+            // with what it drew of another (a graph drawing its grid's axis)
+            {
+                const OwnerScope axis(far, QStringLiteral("/p/x"));
+                QPainterPath tick;
+                tick.addRect(5, 5, 2, 2);
+                far.fillPath(tick, Qt::red);
+            }
+            QCOMPARE(render::drawnBounds(far, QStringLiteral("/p/g")), QRectF(5, 5, 95, 95));
+            QCOMPARE(render::drawnBounds(far, QStringLiteral("/p/x")), QRectF(5, 5, 2, 2));
+        }
+
+        // the renderer sets them: plotters, and axes drawn by their graph
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('x', [0.0, 1.0, 2.0, 3.0, 4.0])\n"
+                                        "SetData('y', [0.0, 1.0, 4.0, 9.0, 16.0])\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('axis', name='x', autoadd=False)\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\n"
+                                        "To('..')\nAdd('xy', name='xy1', autoadd=False)\n"))
+                    .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        QSet<QString> owners;
+        for (size_t i = 0; i < r.list.items().size(); ++i)
+            owners.insert(r.list.ownerOf(i));
+        // (the page draws nothing itself, by default)
+        QCOMPARE(owners,
+                 (QSet<QString>{QStringLiteral("/page1/graph1"), QStringLiteral("/page1/graph1/x"),
+                                QStringLiteral("/page1/graph1/y"),
+                                QStringLiteral("/page1/graph1/xy1")}));
+    }
+
+    // QPainter drawing recorded into a display list (as Veusz' SVG export
+    // keeps it): transform, pen and brush; width 0 is a device pixel
+    void recorder() {
+        DisplayList list(QSizeF(100, 100));
+        {
+            DisplayListDevice device(list, QSizeF(100, 100), 0.8);
+            QPainter p(&device);
+            p.translate(10, 20);
+            p.scale(2, 2);
+            p.setPen(QPen(QColor(Qt::red), 1.5, Qt::DashLine));
+            p.setBrush(QColor(Qt::blue));
+            const QPointF tri[3] = {{0, 0}, {10, 0}, {0, 10}};
+            p.drawPolygon(tri, 3);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(Qt::green), 0));
+            p.drawLine(QPointF(0, 0), QPointF(5, 5));
+            p.setPen(Qt::NoPen);
+            p.drawLine(QPointF(0, 0), QPointF(5, 5)); // nothing to draw
+        }
+        QCOMPARE(list.items().size(), size_t(2));
+        const auto& poly = std::get<PathItem>(list.items()[0]);
+        QVERIFY(poly.fill && poly.fill->color == QColor(Qt::blue));
+        QVERIFY(poly.stroke && poly.stroke->color == QColor(Qt::red));
+        QVERIFY(qFuzzyCompare(poly.stroke->width, 3.0));
+        QCOMPARE(poly.stroke->dashes, (std::vector<double>{12, 6})); // Qt's 4, 2 widths
+        QCOMPARE(poly.path.boundingRect(), QRectF(10, 20, 20, 20));
+        QCOMPARE(poly.path.elementCount(), 3);
+        const auto& line = std::get<PathItem>(list.items()[1]);
+        QVERIFY(!line.fill && line.stroke);
+        QVERIFY(qFuzzyCompare(line.stroke->width, 0.8)); // (cosmetic: not scaled)
+        QCOMPARE(line.path.pointAtPercent(1), QPointF(20, 30));
+
+        // items moved into place (text keeps its size, turns with the
+        // transform)
+        DisplayList local, out;
+        TextItem t;
+        t.text = QStringLiteral("a");
+        t.origin = QPointF(1, 0);
+        local.drawText(t);
+        QTransform tr;
+        tr.translate(10, 10);
+        tr.rotate(90);
+        appendTransformed(out, local, tr);
+        const auto& moved = std::get<TextItem>(out.items()[0]);
+        QVERIFY(std::abs(moved.origin.x() - 10) < 1e-9 && std::abs(moved.origin.y() - 11) < 1e-9);
+        QVERIFY(std::abs(moved.angle - 90) < 1e-9);
+    }
+
+    // Veusz Scene3D, Graph3D, Axis3D: the graph's box and axes with their
+    // labels; axes whose range a plotter sets are not drawn while the
+    // plotter is not
+    void scene3D() {
+        const QString script = QStringLiteral(
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('scene3d', name='s', autoadd=False)\nTo('s')\n"
+            "Add('graph3d', name='g', autoadd=False)\nTo('g')\n"
+            "Add('axis3d', name='x', autoadd=False)\nTo('x')\nSet('label', 'Xlabel')\nTo('..')\n"
+            "Add('axis3d', name='y', autoadd=False)\nTo('y')\nSet('direction', 'y')\nTo('..')\n"
+            "Add('axis3d', name='z', autoadd=False)\nTo('z')\nSet('direction', 'z')\n"
+            "Set('min', 0.0)\nSet('max', 1.0)\nTo('..')\n");
+        auto texts = [](const RenderResult& r) {
+            QStringList out;
+            for (const Item& item : r.list.items())
+                if (const auto* t = std::get_if<TextItem>(&item))
+                    out << t->text;
+            return out;
+        };
+        Document doc;
+        QVERIFY(loadCommandScript(doc, script).ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(r.skippedTypes, QStringList{});
+        QVERIFY(texts(r).contains(QStringLiteral("Xlabel")));
+        QVERIFY(texts(r).contains(QStringLiteral("0.4")));
+        int strokes = 0;
+        for (const Item& item : r.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke)
+                ++strokes;
+        QVERIFY(strokes >= 12); // (at least the border's edges)
+
+        // Veusz Point3D: markers at the points, whose data set the ranges
+        // of the automatic axes (x and y here; z is 0 to 1)
+        Document points;
+        QVERIFY(
+            loadCommandScript(
+                points, script + QStringLiteral("Add('point3d', name='p', autoadd=False)\nTo('p')\n"
+                                                "Set('xData', [0.0, 5.0, 10.0])\n"
+                                                "Set('yData', [1.0, 2.0, 3.0])\n"
+                                                "Set('zData', [0.1, 0.5, 2.0])\n"
+                                                "Set('marker', 'square')\n"
+                                                "Set('MarkerFill/color', 'red')\n"))
+                .ok);
+        const RenderResult rp = renderPage(points, *pages(points)[0]);
+        QCOMPARE(rp.skippedTypes, QStringList{});
+        int markers = 0;
+        for (const Item& item : rp.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->fill->color == QColor(Qt::red))
+                ++markers;
+        QCOMPARE(markers, 2); // (the point outside the z range is clipped)
+        QVERIFY(texts(rp).contains(QStringLiteral("8")));
+        QVERIFY(texts(rp).contains(QStringLiteral("2.5")));
+
+        // Veusz Function3D: a surface z=fn(x,y) over the x and y axes sets
+        // the range of z (which needs x's and y's first); a line
+        // x,y,z=fns(t) in the plotter's automatic colour
+        Document function;
+        QVERIFY(loadCommandScript(
+                    function,
+                    QString(script).replace(QStringLiteral("Set('min', 0.0)\nSet('max', 1.0)\n"),
+                                            QString()) +
+                        QStringLiteral("Add('function3d', name='f', autoadd=False)\nTo('f')\n"
+                                       "Set('mode', 'z=fn(x,y)')\nSet('fnz', 'x*y*10')\n"
+                                       "Set('Surface/hide', True)\nSet('GridLine/color', 'red')\n"
+                                       "To('..')\n"
+                                       "Add('function3d', name='l', autoadd=False)\nTo('l')\n"
+                                       "Set('fnx', 't')\nSet('fny', 't')\nSet('fnz', 't')\n"))
+                    .ok);
+        const RenderResult rf = renderPage(function, *pages(function)[0]);
+#ifdef FEUSZ_WITH_PYTHON
+        QCOMPARE(rf.skippedTypes, QStringList{});
+        QVERIFY(texts(rf).contains(QStringLiteral("10"))); // (z: 0 to 10)
+        int grid = 0, line = 0;
+        const QColor autoColor = Context(function, {}).color(QStringLiteral("theme2"));
+        for (const Item& item : rf.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                grid += p->stroke->color == QColor(Qt::red);
+                line += p->stroke->color == autoColor;
+            }
+        QVERIFY(grid > 20 && line > 0);
+#else
+        QCOMPARE(rf.skippedTypes,
+                 (QStringList{QStringLiteral("axis3d (range from function3d)"),
+                              QStringLiteral("function3d (on an axis not drawn)")}));
+#endif
+
+        // Veusz Volume3D: a box around each point, coloured by its value
+        // (grey map, opaque); its points set the ranges of x and y
+        Document volume;
+        QVERIFY(loadCommandScript(
+                    volume,
+                    script + QStringLiteral("Add('volume3d', name='v', autoadd=False)\nTo('v')\n"
+                                            "Set('xData', [0.0, 4.0, 0.0, 4.0])\n"
+                                            "Set('yData', [0.0, 0.0, 3.0, 3.0])\n"
+                                            "Set('zData', [0.25, 0.25, 0.75, 0.75])\n"
+                                            "Set('DataColor/points', [0.0, 1.0, 2.0, 3.0])\n"
+                                            "Set('DataColor/max', 3.0)\n"
+                                            "Set('transparency', 0)\n"))
+                    .ok);
+        const RenderResult rv = renderPage(volume, *pages(volume)[0]);
+        QCOMPARE(rv.skippedTypes, QStringList{});
+        QVERIFY(texts(rv).contains(QStringLiteral("2.5")));
+        QVERIFY(texts(rv).contains(QStringLiteral("3")));
+        int grey = 0;
+        for (const Item& item : rv.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->fill) {
+                const QColor c = p->fill->color;
+                grey += c.red() == c.green() && c.green() == c.blue() && c.alpha() == 255;
+            }
+        QVERIFY(grey >= 4 * 2); // (at least two faces of each box)
+
+        // Veusz Surface3D: a mesh of the 2D dataset's values over its
+        // pixel edges (x 0 to 4, y 0 to 2); its values set z's range
+        Document surface;
+        QVERIFY(loadCommandScript(
+                    surface,
+                    QString(script).replace(QStringLiteral("Set('min', 0.0)\nSet('max', 1.0)\n"),
+                                            QString()) +
+                        QStringLiteral("To('/')\n"
+                                       "SetData2D('d', [[1.0, 2.0], [3.0, 5.0]], "
+                                       "xrange=(0, 4), yrange=(0, 2))\n"
+                                       "To('/page1/s/g')\n"
+                                       "Add('surface3d', name='s', autoadd=False)\nTo('s')\n"
+                                       "Set('data', 'd')\nSet('Surface/color', 'red')\n"))
+                    .ok);
+        const RenderResult rs = renderPage(surface, *pages(surface)[0]);
+        QCOMPARE(rs.skippedTypes, QStringList{});
+        QVERIFY(texts(rs).contains(QStringLiteral("4")));
+        QVERIFY(texts(rs).contains(QStringLiteral("5")));
+        bool red = false;
+        for (const Item& item : rs.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->fill)
+                red = red || (p->fill->color.red() > p->fill->color.green() &&
+                              p->fill->color.red() > p->fill->color.blue());
+        QVERIFY(red); // (lit, so not exactly red)
+    }
+
+    void nonOrthGraphs() {
+        const double w = 100 * 72 / 25.4, c = w / 2;
+        auto markers = [](const RenderResult& page) {
+            std::vector<QPointF> out;
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->fill && p->fill->color == QColor(Qt::red))
+                    out.push_back(p->path.boundingRect().center());
+            return out;
+        };
+        const QString start =
+            QStringLiteral("Set('width', '10cm')\nSet('height', '10cm')\n"
+                           "Add('page', name='page1', autoadd=False)\nTo('page1')\n");
+        const QString margins =
+            QStringLiteral("Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                           "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n");
+        const QString point =
+            QStringLiteral("Add('nonorthpoint', name='p', autoadd=False)\nTo('p')\n"
+                           "Set('data1', [%1])\nSet('data2', [%2])\nSet('marker', 'square')\n"
+                           "Set('MarkerFill/color', 'red')\nSet('PlotLine/hide', True)\n");
+
+        // radius 1 of 2 at 90 degrees (anticlockwise from the right): up
+        Document polar;
+        QVERIFY(loadCommandScript(
+                    polar, start +
+                               QStringLiteral("Add('polar', name='g', autoadd=False)\n"
+                                              "To('g')\nSet('maxradius', 2.0)\n") +
+                               margins + point.arg(QStringLiteral("1.0"), QStringLiteral("90.0")))
+                    .ok);
+        const RenderResult p = renderPage(polar, *pages(polar)[0]);
+        QCOMPARE(p.skippedTypes, QStringList{});
+        auto pm = markers(p);
+        QCOMPARE(pm.size(), size_t(1));
+        QVERIFY(std::abs(pm[0].x() - c) < 1e-6);
+        QVERIFY(std::abs(pm[0].y() - (c - c / 2)) < 1e-6);
+        // the spoke labels go anticlockwise too: 90° at the top
+        bool label = false;
+        for (const Item& item : p.list.items())
+            if (const auto* t = std::get_if<TextItem>(&item); t && t->text == QStringLiteral("90°"))
+                label = t->origin.y() < c / 4;
+        QVERIFY(label);
+
+        // equal fractions: the centre of the triangle (as tall as it can
+        // be in the square)
+        Document ternary;
+        QVERIFY(loadCommandScript(ternary,
+                                  start +
+                                      QStringLiteral("Add('ternary', name='g', autoadd=False)\n"
+                                                     "To('g')\n") +
+                                      margins +
+                                      point.arg(100. / 3, 0, 'g', 17).arg(100. / 3, 0, 'g', 17))
+                    .ok);
+        const RenderResult t = renderPage(ternary, *pages(ternary)[0]);
+        QCOMPARE(t.skippedTypes, QStringList{});
+        auto tm = markers(t);
+        QCOMPARE(tm.size(), size_t(1));
+        const double height = std::sqrt(3.) * c;
+        QVERIFY(std::abs(tm[0].x() - c) < 1e-6);
+        QVERIFY(std::abs(tm[0].y() - (c + height / 2 - height / 3)) < 1e-6);
+    }
+
+    // Feusz' contour tracer: lines through the crossings of the grid's
+    // edges, higher values on their left; bands as outlines
+    void contourTracer() {
+        auto area = [](const ContourLine& l) {
+            double a = 0;
+            for (size_t i = 0; i + 1 < l.size(); ++i)
+                a += l[i].x() * l[i + 1].y() - l[i + 1].x() * l[i].y();
+            return a / 2;
+        };
+        // a peak in the middle: a closed diamond, anticlockwise
+        const ContourTracer peak({0, 1, 2}, {0, 1, 2}, {{0, 0, 0}, {0, 2, 0}, {0, 0, 0}});
+        const auto loops = peak.lines(1);
+        QCOMPARE(loops.size(), size_t(1));
+        QCOMPARE(loops[0].size(), size_t(5));
+        QCOMPARE(loops[0].front(), loops[0].back());
+        QVERIFY(std::abs(area(loops[0]) - 0.5) < 1e-12);
+        for (const QPointF& p : loops[0])
+            QVERIFY(std::abs(std::abs(p.x() - 1) + std::abs(p.y() - 1) - 0.5) < 1e-12);
+
+        // a slope: an open line where z is 0.5, going down with z > 0.5
+        // on its left
+        const ContourTracer slope({0, 1, 2}, {0, 1}, {{0, 1, 2}, {0, 1, 2}});
+        const auto open = slope.lines(0.5);
+        QCOMPARE(open.size(), size_t(1));
+        QCOMPARE(open[0], (ContourLine{{0.5, 1}, {0.5, 0}}));
+        QVERIFY(slope.lines(3).empty());
+
+        // the band 0.5 <= z < 1.5 of the slope: the strip 0.5 <= x <= 1.5
+        const auto band = slope.band(0.5, 1.5);
+        QCOMPARE(band.size(), size_t(1));
+        QVERIFY(std::abs(std::abs(area(band[0])) - 1) < 1e-12);
+        for (const QPointF& p : band[0])
+            QVERIFY(p.x() >= 0.5 && p.x() <= 1.5 && p.y() >= 0 && p.y() <= 1);
+
+        // cells with missing values are left out
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const ContourTracer holed({0, 1, 2}, {0, 1}, {{0, 1, 2}, {0, nan, 2}});
+        QVERIFY(holed.lines(0.5).empty());
+        QVERIFY(holed.band(0.5, 1.5).empty());
+
+        // a level the values only reach: the line runs along them
+        const ContourTracer floor({0, 1, 2}, {0, 1}, {{0, 1, 2}, {0, 1, 2}});
+        const auto edge = floor.lines(0);
+        QCOMPARE(edge.size(), size_t(1));
+        QCOMPARE(edge[0], (ContourLine{{0, 1}, {0, 0}}));
+    }
+
+    // a contour plot: its levels (Veusz calculateLevels()) traced on the
+    // dataset's pixel centres, one line per level here
+    void contours() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc, QStringLiteral(
+                         "SetData2D('z', [[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]], xrange=(0, 3), "
+                         "yrange=(0, 2))\n"
+                         "Set('width', '10cm')\nSet('height', '5cm')\n"
+                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                         "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                         "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                         "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                         "Add('axis', name='x', autoadd=False)\nTo('x')\nSet('autoRange', "
+                         "'exact')\nTo('..')\n"
+                         "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                         "Set('direction', 'vertical')\nSet('autoRange', 'exact')\nTo('..')\n"
+                         "Add('contour', name='c', autoadd=False)\nTo('c')\n"
+                         "Set('data', 'z')\nSet('numLevels', 3)\nSet('min', 0.5)\nSet('max', 1.5)\n"
+                         "Set('Lines/lines', [('solid', '1pt', 'red', False)])\n"))
+                .ok);
+        const Widget& c = *pages(doc)[0]->children()[0]->children()[2];
+        const ContourLevels lev = contourLevels(c, 0, 2);
+        QCOMPARE(lev.levels, (std::vector<double>{0.5, 1.0, 1.5}));
+        QVERIFY(lev.sublevels.empty());
+
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        // pixel centres 0.5, 1.5, 2.5 across 3 x units: vertical lines at
+        // x = 1, 1.5 and 2 units
+        const double w = 100 * 72 / 25.4;
+        std::vector<double> xs;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->stroke && p->stroke->color == QColor(Qt::red)) {
+                const QRectF b = p->path.boundingRect();
+                QVERIFY(b.width() < 1e-9);
+                xs.push_back(b.left());
+            }
+        QCOMPARE(xs.size(), size_t(3));
+        QVERIFY(std::abs(xs[0] - w / 3) < 1e-6);
+        QVERIFY(std::abs(xs[1] - w / 2) < 1e-6);
+        QVERIFY(std::abs(xs[2] - w * 2 / 3) < 1e-6);
+    }
+
+    // Veusz mml_re: MathML text (not drawn yet, rather than as markup)
+    void mathML() {
+        QVERIFY(isMathML(QStringLiteral(" <math display='block'>\n<mi>x</mi></math >\n")));
+        QVERIFY(!isMathML(QStringLiteral("x <math><mi>x</mi></math>")));
+        QVERIFY(!isMathML(QStringLiteral("<math><mi>x</mi>")));
+    }
+
+    // Veusz _StdRenderer: "%{{ expr }}%" in text is replaced by the value
+    // of expr, with Veusz' text functions; untrusted documents' expressions
+    // must pass the allow-list
+    void textExpressions() {
+        Document doc;
+        QVERIFY(loadCommandScript(doc, QStringLiteral("SetData('a', [1.0, 5.0, 2.0])\n"
+                                                      "Set('width', '15cm')\n"))
+                    .ok);
+        doc.setFileName(QDir(QDir::tempPath()).filePath(QStringLiteral("a_b.vsz")));
+        QCOMPARE(expandTextExpressions(doc, QStringLiteral("plain")), QStringLiteral("plain"));
+#ifdef FEUSZ_WITH_PYTHON
+        QVERIFY(canExpandTextExpressions());
+        auto expand = [&](const char* t) {
+            return expandTextExpressions(doc, QString::fromUtf8(t));
+        };
+        QCOMPARE(expand("x %{{ 1 + 2 }}% y %{{max(DATA('a'))}}%"), QStringLiteral("x 3 y 5.0"));
+        QCOMPARE(expand("%{{ SETTING('/width') }}%"), QStringLiteral("15cm"));
+        // BASENAME() and ESCAPE() give text for the markup: _ ^ {} [] and
+        // \ escaped (Veusz latexEscape())
+        QCOMPARE(expand("%{{ BASENAME() }}%"), QStringLiteral("a\\_b.vsz"));
+        QCOMPARE(expand("%{{ ESCAPE('\\\\x^') }}%"), QStringLiteral("{\\backslash}x\\^"));
+        QVERIFY(
+            expand("%{{ DATA('nothing') }}%").startsWith(QStringLiteral("* Evaluation error: ")));
+        // not allowed in an untrusted document: attribute access
+        QVERIFY(!doc.isTrusted());
+        QCOMPARE(expand("%{{ ''.join }}%"), QStringLiteral("* Evaluation error *"));
+        QCOMPARE(expand("%{{ ( }}%"), QStringLiteral("* Evaluation error *"));
+#else
+        QVERIFY(!canExpandTextExpressions());
+#endif
+    }
+
+    // function axes: values are a function of t, the value of a linked
+    // axis or a free variable spread evenly over the axis (t**2 is
+    // monotonic, as Veusz requires, only from t = 0)
+    void functionAxes() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc, QStringLiteral(
+                         "Set('width', '10cm')\nSet('height', '5cm')\n"
+                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                         "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                         "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                         "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                         "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                         "Set('min', 0.0)\nSet('max', 2.0)\nTo('..')\n"
+                         "Add('axis-function', name='f', autoadd=False)\nTo('f')\n"
+                         "Set('linked', True)\nSet('linkedaxis', 'x')\nSet('function', 't**2')\n"
+                         "Set('mint', 0.0)\nSet('otherPosition', 1.0)\nTo('..')\n"
+                         "Add('axis-function', name='g', autoadd=False)\nTo('g')\n"
+                         "Set('direction', 'vertical')\nSet('function', 't**2')\nSet('mint', 0.0)\n"
+                         "Set('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                         "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                         "Set('xAxis', 'f')\nSet('yAxis', 'g')\n"
+                         "Set('xData', [0.25, 1.0])\nSet('yData', [0.25, 1.0])\n"
+                         "Set('marker', 'square')\nSet('PlotLine/hide', True)\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+#ifdef FEUSZ_WITH_PYTHON
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::vector<QPointF> centres;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->path.boundingRect().width() < 20)
+                centres.push_back(p->path.boundingRect().center());
+        QCOMPARE(centres.size(), size_t(2));
+        // f = t**2 of x: 0.25 at x = 0.5, 1 at x = 1; g: t from 0 to 2
+        // over the height
+        const double cm = 720.0 / 25.4;
+        auto near = [](double a, double b) { return std::abs(a - b) < 0.05; };
+        QVERIFY(near(centres[0].x(), 2.5 * cm));
+        QVERIFY(near(centres[0].y(), 3.75 * cm));
+        QVERIFY(near(centres[1].x(), 5 * cm));
+        QVERIFY(near(centres[1].y(), 2.5 * cm));
+#else
+        QVERIFY(page.skippedTypes.contains(QStringLiteral("axis-function (needs Python)")));
+#endif
+    }
+
+    // an image of a 2D dataset: small ones as a box per pixel (row 0 at
+    // the bottom), larger ones as a bitmap over the data's range
+    void images() {
+        const QString graph = QStringLiteral(
+            "Set('width', '10cm')\nSet('height', '5cm')\n"
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+            "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+            "Set('min', 0.0)\nSet('max', 2.0)\nTo('..')\n"
+            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+            "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 2.0)\nTo('..')\n"
+            "Add('image', name='image1', autoadd=False)\nTo('image1')\n"
+            "Set('data', 'img')\nSet('colorMap', 'grey')\n");
+        Document doc;
+        QVERIFY(loadCommandScript(doc, QStringLiteral("SetData2D('img', [[0.0, 1.0], [2.0, 3.0]], "
+                                                      "xrange=(0, 2), yrange=(0, 2))\n") +
+                                           graph)
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::map<int, QRectF> boxes; // grey level -> box
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->stroke && p->stroke->color == p->fill->color)
+                boxes[p->fill->color.red()] = p->path.boundingRect();
+        QCOMPARE(boxes.size(), size_t(4));
+        QVERIFY(boxes.count(0) && boxes.count(85) && boxes.count(170) && boxes.count(255));
+        // 0 at the bottom left, 1 to its right, 2 above it
+        QVERIFY(std::abs(boxes[85].left() - boxes[0].right()) < 1e-9);
+        QVERIFY(std::abs(boxes[170].bottom() - boxes[0].top()) < 1e-9);
+        QVERIFY(std::abs(boxes[255].left() - boxes[170].right()) < 1e-9);
+
+        // 40 x 40 values: a bitmap
+        QStringList rows;
+        for (int y = 0; y < 40; ++y) {
+            QStringList row;
+            for (int x = 0; x < 40; ++x)
+                row << QString::number(x + y) + QStringLiteral(".0");
+            rows << QLatin1Char('[') + row.join(QStringLiteral(", ")) + QLatin1Char(']');
+        }
+        Document big;
+        QVERIFY(loadCommandScript(
+                    big, QStringLiteral("SetData2D('img', [") + rows.join(QStringLiteral(", ")) +
+                             QStringLiteral("], xrange=(0, 2), yrange=(0, 2))\n") + graph)
+                    .ok);
+        const RenderResult page2 = renderPage(big, *pages(big)[0]);
+        QCOMPARE(page2.skippedTypes, QStringList{});
+        std::vector<const ImageItem*> images;
+        for (const Item& item : page2.list.items())
+            if (const auto* im = std::get_if<ImageItem>(&item))
+                images.push_back(im);
+        QCOMPARE(images.size(), size_t(1));
+        QCOMPARE(images[0]->image.size(), QSize(40, 40));
+        QCOMPARE(images[0]->image.pixelColor(0, 39), QColor(0, 0, 0));       // bottom left
+        QCOMPARE(images[0]->image.pixelColor(39, 0), QColor(255, 255, 255)); // top right
+        // over the whole graph (the axes are the data's range)
+        QVERIFY(images[0]->target.width() > 200 && images[0]->target.height() > 50);
+    }
+
+    // Veusz drawNonlinearImage(): on a log axis, resample-pixels maps the
+    // pixels to a linear bitmap (each output pixel the input pixel at its
+    // centre), cropped to the graph; resample-smooth scales one rendered
+    // at a quarter of the size
+    void nonlinearResampledImages() {
+        const QString script = QStringLiteral(
+            "SetData2D('img', [[0.0, 1.0, 2.0, 3.0]], xedge=[1.0, 10.0, 100.0, 1000.0, "
+            "10000.0], yedge=[0.0, 1.0])\n"
+            "Set('width', '10cm')\nSet('height', '5cm')\n"
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+            "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+            "Set('log', True)\nSet('min', 1.0)\nSet('max', %2)\nTo('..')\n"
+            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+            "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+            "Add('image', name='image1', autoadd=False)\nTo('image1')\n"
+            "Set('data', 'img')\nSet('colorMap', 'grey')\nSet('drawMode', '%1')\n");
+        auto images = [&](const QString& mode, const QString& xmax) {
+            Document doc;
+            std::vector<ImageItem> out;
+            if (!loadCommandScript(doc, script.arg(mode, xmax)).ok)
+                return out;
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            if (!page.skippedTypes.isEmpty())
+                return out;
+            for (const Item& item : page.list.items())
+                if (const auto* im = std::get_if<ImageItem>(&item))
+                    out.push_back(*im);
+            return out;
+        };
+        // the axis to 1000: not cropped (Veusz trimGrid() keeps the last
+        // pixel when the axis ends on its edge), four equal quarters
+        const auto pixels = images(QStringLiteral("resample-pixels"), QStringLiteral("1000.0"));
+        QCOMPARE(pixels.size(), size_t(1));
+        const QImage& im = pixels[0].image;
+        QCOMPARE(QSizeF(im.size()), pixels[0].target.size());
+        const int w = im.width(), y = im.height() / 2;
+        QVERIFY(w > 200);
+        QCOMPARE(im.pixelColor(w / 8, y), QColor(0, 0, 0));
+        QCOMPARE(im.pixelColor(3 * w / 8, y), QColor(85, 85, 85));
+        QCOMPARE(im.pixelColor(5 * w / 8, y), QColor(170, 170, 170));
+        QCOMPARE(im.pixelColor(7 * w / 8, y), QColor(255, 255, 255));
+        QCOMPARE(im.pixelColor(w / 4 - 2, y), QColor(0, 0, 0));
+        QCOMPARE(im.pixelColor(w / 4 + 2, y), QColor(85, 85, 85));
+
+        // to 100: cropped to the two pixels within the graph
+        const auto cropped = images(QStringLiteral("resample-pixels"), QStringLiteral("100.0"));
+        QCOMPARE(cropped.size(), size_t(1));
+        const QImage& ic = cropped[0].image;
+        // (the graph is 3/4 of the uncropped image, which runs a pixel past it)
+        QVERIFY(std::abs(cropped[0].target.width() - pixels[0].target.width() * 3 / 4) < 2);
+        QCOMPARE(ic.pixelColor(ic.width() / 4, y), QColor(0, 0, 0));
+        QCOMPARE(ic.pixelColor(3 * ic.width() / 4, y), QColor(85, 85, 85));
+
+        const auto smooth = images(QStringLiteral("resample-smooth"), QStringLiteral("1000.0"));
+        QCOMPARE(smooth.size(), size_t(1));
+        QCOMPARE(smooth[0].target, pixels[0].target);
+        QCOMPARE(smooth[0].image.size(), im.size());
+        QCOMPARE(smooth[0].image.pixelColor(3 * w / 8, y), QColor(85, 85, 85));
+    }
+
+    // a colour bar: the colour map of the widget it names as a strip of
+    // 128 steps, with an axis of its values
+    void colorBars() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData2D('img', [[0.0, 1.0], [2.0, 3.0]])\n"
+                                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('axis', name='x', autoadd=False)\n"
+                                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                        "Set('direction', 'vertical')\nTo('..')\n"
+                                        "Add('image', name='image1', autoadd=False)\nTo('image1')\n"
+                                        "Set('data', 'img')\nSet('colorMap', 'grey')\nTo('..')\n"
+                                        "Add('colorbar', name='cb', autoadd=False)\nTo('cb')\n"
+                                        "Set('widgetName', 'image1')\nSet('label', 'level')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::vector<const ImageItem*> images;
+        QStringList texts;
+        for (const Item& item : page.list.items()) {
+            if (const auto* im = std::get_if<ImageItem>(&item))
+                images.push_back(im);
+            if (const auto* t = std::get_if<TextItem>(&item))
+                texts << t->text;
+        }
+        QCOMPARE(images.size(), size_t(1));
+        QCOMPARE(images[0]->image.size(), QSize(128, 1));
+        QCOMPARE(images[0]->image.pixelColor(0, 0), QColor(0, 0, 0));
+        QCOMPARE(images[0]->image.pixelColor(127, 0), QColor(255, 255, 255));
+        QVERIFY(texts.contains(QStringLiteral("level")));
+        QVERIFY(texts.contains(QStringLiteral("3")));
+    }
+
+    // Veusz colour maps: interpolated, stepped, inverted, custom and
+    // generated maps; scalings to 0..1
+    void colorMaps() {
+        Document doc;
+        const ColorMap grey = colorMap(doc, QStringLiteral("grey"), false);
+        QCOMPARE(colorOfFraction(0, grey), QColor(0, 0, 0));
+        QCOMPARE(colorOfFraction(0.5, grey), QColor(128, 128, 128)); // rounded
+        QCOMPARE(colorOfFraction(2, grey), QColor(255, 255, 255));   // clipped
+        QCOMPARE(colorOfFraction(NAN, grey).alpha(), 0);
+        QCOMPARE(colorOfFraction(0, colorMap(doc, QStringLiteral("grey"), true)),
+                 QColor(255, 255, 255));
+        // unknown names are grey
+        QCOMPARE(colorMap(doc, QStringLiteral("no such map"), false), grey);
+        // two steps of grey: black below a half, white above
+        const ColorMap steps = colorMap(doc, QStringLiteral("grey-step2"), false);
+        QCOMPARE(steps.size(), size_t(3));
+        QCOMPARE(colorOfFraction(0.4, steps), QColor(0, 0, 0));
+        QCOMPARE(colorOfFraction(0.6, steps), QColor(255, 255, 255));
+        QCOMPARE(colorMap(doc, QStringLiteral("cubehelix(0.5,-1.5,1,1)"), false).size(),
+                 size_t(64));
+        // a custom map, given as (R, G, B)
+        QVERIFY(
+            loadCommandScript(
+                doc, QStringLiteral("AddCustom('colormap', 'mine', ((255, 0, 0), (0, 0, 255)))\n"))
+                .ok);
+        const ColorMap mine = colorMap(doc, QStringLiteral("mine"), false);
+        QCOMPARE(colorOfFraction(0, mine), QColor(255, 0, 0));
+        QCOMPARE(colorOfFraction(1, mine), QColor(0, 0, 255));
+
+        QCOMPARE(applyScaling(5, QStringLiteral("linear"), 0, 10), 0.5);
+        QCOMPARE(applyScaling(100, QStringLiteral("log"), 1, 10000), 0.5);
+        QCOMPARE(applyScaling(-1, QStringLiteral("sqrt"), 0, 4), 0.0);
+        QCOMPARE(applyScaling(1, QStringLiteral("sqrt"), 0, 4), 0.5);
+        QCOMPARE(applyScaling(2, QStringLiteral("squared"), 0, 4), 0.25);
+    }
+
+    // xy points coloured through the fill's colour map and sized by
+    // scalePoints
+    void coloredPoints() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral(
+                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                        "Set('min', 0.0)\nSet('max', 3.0)\nTo('..')\n"
+                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                        "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+                        "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                        "Set('xData', [1.0, 2.0])\nSet('yData', [0.5, 0.5])\n"
+                        "Set('marker', 'square')\nSet('PlotLine/hide', True)\n"
+                        "Set('Color/points', [0.0, 10.0])\nSet('Color/max', 10.0)\n"
+                        "Set('scalePoints', [1.0, 2.0])\nSet('MarkerFill/colorMap', 'grey')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::vector<const PathItem*> markers;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->path.boundingRect().width() < 20)
+                markers.push_back(p);
+        QCOMPARE(markers.size(), size_t(2));
+        QCOMPARE(markers[0]->fill->color, QColor(0, 0, 0));
+        QCOMPARE(markers[1]->fill->color, QColor(255, 255, 255));
+        QCOMPARE(markers[1]->path.boundingRect().width(),
+                 2 * markers[0]->path.boundingRect().width());
+        QCOMPARE(markers[1]->stroke->width, 2 * markers[0]->stroke->width); // scaleLine
+    }
+
+    // (Feusz, plan §8.3) a 2D line coloured by the Color dataset, as Veusz
+    // colours 3D lines: segment i in the colour of value i
+    void coloredLine() {
+        const auto lines = [](const QString& extra) {
+            Document doc;
+            const LoadResult r = loadCommandScript(
+                doc,
+                QStringLiteral(
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                    "Set('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                    "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+                    "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                    "Set('xData', [1.0, 2.0, 3.0])\nSet('yData', [0.2, 0.5, 0.8])\n"
+                    "Set('marker', 'none')\nSet('Color/points', [0.0, 5.0, 10.0])\n"
+                    "Set('Color/max', 10.0)\n") +
+                    extra);
+            std::vector<QColor> out;
+            if (!r.ok)
+                return out;
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->stroke && !p->fill && p->path.elementCount() >= 2 &&
+                    p->path.boundingRect().width() > 50 && p->path.boundingRect().width() < 200)
+                    out.push_back(p->stroke->color);
+            return out;
+        };
+        // (Veusz' documents: no colour map for the line, one line)
+        QCOMPARE(lines({}), std::vector<QColor>{QColor(Qt::black)});
+        const std::vector<QColor> colored =
+            lines(QStringLiteral("Set('PlotLine/colorMap', 'grey')\n"));
+        QCOMPARE(colored.size(), size_t(2));
+        QCOMPARE(colored[0], QColor(0, 0, 0));
+        QVERIFY(qAbs(colored[1].red() - 128) <= 1);
+        const std::vector<QColor> inverted = lines(QStringLiteral(
+            "Set('PlotLine/colorMap', 'grey')\nSet('PlotLine/colorMapInvert', True)\n"));
+        QCOMPARE(inverted.size(), size_t(2));
+        QCOMPARE(inverted[0], QColor(255, 255, 255));
+    }
+
+    // (Feusz, plan §8.4) fill between the line and other values (matplotlib
+    // fill_between with where= and interpolate=True)
+    void fillBetween() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral(
+                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                        "Set('min', 0.0)\nSet('max', 4.0)\nTo('..')\n"
+                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                        "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+                        "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                        "Set('xData', [1.0, 2.0, 3.0])\nSet('yData', [0.2, 0.8, 0.2])\n"
+                        "Set('marker', 'none')\n"
+                        "Set('FillBelow/hide', False)\nSet('FillBelow/color', 'red')\n"
+                        "Set('FillBelow/toData', [0.5, 0.5, 0.5])\n"
+                        "Set('FillAbove/hide', False)\nSet('FillAbove/color', 'blue')\n"
+                        "Set('FillAbove/toData', [0.5, 0.5, 0.5])\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        std::vector<QRectF> red, blue;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->fill) {
+                if (p->fill->color == QColor(Qt::red))
+                    red.push_back(p->path.boundingRect());
+                else if (p->fill->color == QColor(Qt::blue))
+                    blue.push_back(p->path.boundingRect());
+            }
+        QCOMPARE(red.size(), size_t(1));
+        QCOMPARE(blue.size(), size_t(2));
+        const double unit = red[0].width(); // (x 1.5 to 2.5)
+        QVERIFY(unit > 10);
+        QVERIFY(qAbs(blue[0].width() - unit / 2) < 0.01);
+        QVERIFY(qAbs(blue[1].left() - red[0].right()) < 0.01);
+        // the red area reaches from the line's peak to the 0.5 line
+        QVERIFY(qAbs(red[0].height() - blue[0].height()) < 0.01);
+    }
+
+    // (Feusz, plan §8.4) a marker for each point, from a text dataset or
+    // names separated by commas; unknown names use Marker
+    void perPointMarkers() {
+        const auto markerWidths = [](const QString& markers) {
+            Document doc;
+            const LoadResult r = loadCommandScript(
+                doc,
+                QStringLiteral(
+                    "SetDataText('m', ['square', 'none', 'nothing'])\n"
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                    "Set('min', 0.0)\nSet('max', 5.0)\nTo('..')\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                    "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+                    "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                    "Set('xData', [1.0, 2.0, 3.0, 4.0])\nSet('yData', [0.5, 0.5, 0.5, 0.5])\n"
+                    "Set('PlotLine/hide', True)\nSet('marker', 'circle')\n") +
+                    QStringLiteral("Set('markers', '%1')\n").arg(markers));
+            std::vector<int> out; // elements of each marker's path, left to right
+            if (!r.ok)
+                return out;
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            std::vector<std::pair<double, int>> found;
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->fill && p->path.boundingRect().width() < 20)
+                    found.push_back({p->path.boundingRect().center().x(), p->path.elementCount()});
+            std::sort(found.begin(), found.end());
+            for (const auto& f : found)
+                out.push_back(f.second);
+            return out;
+        };
+        const std::vector<int> circles = markerWidths(QString());
+        QCOMPARE(circles.size(), size_t(4));
+        // square, none (no marker), unknown (circle), then repeated: square
+        const std::vector<int> fromData = markerWidths(QStringLiteral("m"));
+        QCOMPARE(fromData.size(), size_t(3));
+        QVERIFY(fromData[0] != circles[0]);
+        QCOMPARE(fromData[1], circles[0]);
+        QCOMPARE(fromData[2], fromData[0]);
+        QCOMPARE(markerWidths(QStringLiteral("square, circle")),
+                 std::vector<int>({fromData[0], circles[0], fromData[0], circles[0]}));
+    }
+
+    // (Feusz, plan §8.4) gradient fills: in the display list, on screen
+    // and in SVG
+    void gradientFills() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Set('width', '10cm')\nSet('height', '10cm')\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('rect', name='r', autoadd=False)\nTo('r')\n"
+                                        "Set('xPos', 0.5)\nSet('yPos', 0.5)\nSet('width', 1.0)\n"
+                                        "Set('height', 1.0)\nSet('positioning', 'relative')\n"
+                                        "Set('Border/hide', True)\nSet('Fill/hide', False)\n"
+                                        "Set('Fill/color', 'red')\n"
+                                        "Set('Fill/gradient', 'horizontal')\n"
+                                        "Set('Fill/gradientColor', 'blue')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const PathItem* rect = nullptr;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->fill && p->fill->gradient)
+                rect = p;
+        QVERIFY(rect);
+        QCOMPARE(rect->fill->color, QColor(Qt::red));
+        QCOMPARE(rect->fill->gradient->color2, QColor(Qt::blue));
+        QCOMPARE(rect->fill->gradient->kind, Gradient::Kind::Horizontal);
+        const QImage image = renderImage(page.list, 20, Qt::white, true);
+        const QColor left = image.pixelColor(3, image.height() / 2);
+        const QColor right = image.pixelColor(image.width() - 4, image.height() / 2);
+        QVERIFY2(left.red() > 200 && left.blue() < 50, qPrintable(left.name()));
+        QVERIFY2(right.blue() > 200 && right.red() < 50, qPrintable(right.name()));
+        const QByteArray svg = writeSvg(page.list);
+        QVERIFY(svg.contains("<linearGradient"));
+        QVERIFY(svg.contains("fill=\"url(#grad"));
+        QVERIFY(svg.contains("stop-color=\"#0000ff\""));
+    }
+
+    // (Feusz, plan §8.4) exact major tick steps with an offset, and minor
+    // divisions (matplotlib MultipleLocator, AutoMinorLocator)
+    void tickSteps() {
+        struct Ticks {
+            QStringList labels;
+            int minor = 0;
+        };
+        const auto ticks = [](const QString& axis) {
+            Document doc;
+            Ticks out;
+            if (!loadCommandScript(
+                     doc,
+                     QStringLiteral("Set('width', '10cm')\nSet('height', '10cm')\n"
+                                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                    "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                                    "Set('autoMirror', False)\n") +
+                         axis)
+                     .ok)
+                return out;
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            for (const Item& item : page.list.items()) {
+                if (const auto* t = std::get_if<TextItem>(&item))
+                    out.labels << t->text;
+                else if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                    // the minor ticks: 3pt long
+                    const QPainterPath& path = p->path;
+                    if (path.elementCount() < 2 || path.elementCount() % 2)
+                        continue;
+                    bool minor = true;
+                    for (int i = 0; i + 1 < path.elementCount(); i += 2)
+                        minor = minor &&
+                                qAbs(QLineF(path.elementAt(i), path.elementAt(i + 1)).length() -
+                                     3) < 0.01;
+                    if (minor)
+                        out.minor += path.elementCount() / 2;
+                }
+            }
+            return out;
+        };
+        const Ticks fixed = ticks(
+            QStringLiteral("Set('min', 0.0)\nSet('max', 1.0)\nSet('MajorTicks/step', 0.3)\n"
+                           "Set('MajorTicks/offset', 0.1)\nSet('MinorTicks/divisions', 3)\n"));
+        QCOMPARE(fixed.labels, QStringList({QStringLiteral("0.1"), QStringLiteral("0.4"),
+                                            QStringLiteral("0.7"), QStringLiteral("1")}));
+        // (2 in each of the 3 intervals, and 0 = 0.1 - 0.3 + 2 * 0.1)
+        QCOMPARE(fixed.minor, 7);
+        // inside a given range
+        QCOMPARE(
+            ticks(QStringLiteral("Set('min', 0.05)\nSet('max', 0.93)\n"
+                                 "Set('MajorTicks/step', 0.25)\n"))
+                .labels,
+            QStringList({QStringLiteral("0.25"), QStringLiteral("0.5"), QStringLiteral("0.75")}));
+        // an automatic range extends to the step
+        QCOMPARE(ticks(QStringLiteral("Set('MajorTicks/step', 0.25)\nTo('..')\n"
+                                      "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                                      "Set('direction', 'vertical')\nSet('autoMirror', False)\n"
+                                      "Set('TickLabels/hide', True)\nTo('..')\n"
+                                      "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                                      "Set('xData', [0.05, 0.93])\nSet('yData', [0.5, 0.5])\n"
+                                      "Set('marker', 'none')\n"))
+                     .labels,
+                 QStringList({QStringLiteral("0"), QStringLiteral("0.25"), QStringLiteral("0.5"),
+                              QStringLiteral("0.75"), QStringLiteral("1")}));
+    }
+
+    // Veusz utils.fitLM() on a straight line, with the covariance of
+    // weighted least squares
+    void fitLMLine() {
+        const std::vector<double> x{0, 1, 2, 3, 4, 5};
+        const std::vector<double> y{1.1, 2.9, 5.2, 6.8, 9.1, 11.0};
+        const std::vector<double> err{0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
+        const FitFunction line = [](const std::vector<double>& p, const std::vector<double>& xs) {
+            std::vector<double> out;
+            for (double v : xs)
+                out.push_back(p[0] + p[1] * v);
+            return out;
+        };
+        QStringList log;
+        const FitLMResult r = fitLM(line, {0, 1}, x, y, err, log);
+        // the least-squares solution
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (size_t i = 0; i < x.size(); ++i) {
+            sx += x[i];
+            sy += y[i];
+            sxx += x[i] * x[i];
+            sxy += x[i] * y[i];
+        }
+        const double n = double(x.size()), det = n * sxx - sx * sx;
+        const double b = (n * sxy - sx * sy) / det, a = (sy - b * sx) / n;
+        QVERIFY(r.converged);
+        QVERIFY2(std::abs(r.params[0] - a) < 1e-3, qPrintable(log.join(u'\n')));
+        QVERIFY(std::abs(r.params[1] - b) < 1e-3);
+        QCOMPARE(r.dof, 4);
+        double chi2 = 0;
+        for (size_t i = 0; i < x.size(); ++i)
+            chi2 += std::pow((a + b * x[i] - y[i]) / 0.5, 2);
+        QVERIFY(std::abs(r.chi2 - chi2) < 1e-4);
+        // covariance: inverse of (X^T X) / sigma^2
+        QCOMPARE(r.covariance.size(), size_t(4));
+        QVERIFY(std::abs(r.covariance[0] - 0.25 * sxx / det) < 1e-5);
+        QVERIFY(std::abs(r.covariance[3] - 0.25 * n / det) < 1e-5);
+        QVERIFY(std::abs(r.covariance[1] + 0.25 * sx / det) < 1e-5);
+        QVERIFY(log.last().startsWith(QStringLiteral("chi^2 = ")));
+    }
+
+    // Veusz Fit.actionFit() through Action('fit'): values, chi2, dof,
+    // redchi2, outExpr and the output label, undoable at once
+    void fitAction() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('xd', [0, 1, 2, 3, 4, 5, 6, 7])\n"
+                                        "SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0, 30, 40])\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('axis', name='x', autoadd=False)\n"
+                                        "Add('axis', name='y', autoadd=False)\n"
+                                        "Set('y/direction', 'vertical')\n"
+                                        "Add('label', name='out', autoadd=False)\n"
+                                        "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                                        "Set('xData', 'xd')\nSet('yData', 'yd')\n"
+                                        "Set('fitMax', 5.5)\nSet('outLabel', 'out')\n"))
+                    .ok);
+        CommandInterface ci(doc);
+        ci.Action(QStringLiteral("fit"), QStringLiteral("/page1/graph1/fit1"));
+        const Widget* fit = doc.resolveWidget(doc.root(), QStringLiteral("/page1/graph1/fit1"));
+        const QVariantMap values =
+            fit->settings().setting(QStringLiteral("values"))->value().toMap();
+        QVERIFY2(std::abs(values.value(QStringLiteral("a")).toDouble() - 1.0381) < 1e-3,
+                 qPrintable(ci.lastActionLog().join(u'\n')));
+        QVERIFY(std::abs(values.value(QStringLiteral("b")).toDouble() - 1.9914) < 1e-3);
+        QCOMPARE(fit->settings().setting(QStringLiteral("dof"))->value(), QVariant(qlonglong(4)));
+        // (absolute errors of 0.05, by default)
+        QVERIFY(ci.lastActionLog().contains(
+            QStringLiteral("Warning: No errors on values. Assuming absolute 0.05 errors.")));
+        const QString expr = fit->settings().setting(QStringLiteral("outExpr"))->value().toString();
+        QVERIFY2(QRegularExpression(QStringLiteral("^1\\.03\\d+ \\+ 1\\.99\\d+\\*xd$"))
+                     .match(expr)
+                     .hasMatch(),
+                 qPrintable(expr));
+        const QString label = doc.resolveWidget(doc.root(), QStringLiteral("/page1/graph1/out"))
+                                  ->settings()
+                                  .setting(QStringLiteral("label"))
+                                  ->value()
+                                  .toString();
+        QVERIFY2(label.startsWith(QStringLiteral("a = 1.038\\\\b = 1.991\\\\\\chi^{2}_{\\nu} = ")),
+                 qPrintable(label));
+        doc.undo();
+        QCOMPARE(fit->settings().setting(QStringLiteral("dof"))->value(), QVariant(qlonglong(-1)));
+
+        // (Feusz) the fitter chosen: Veusz' own
+        ci.Set(QStringLiteral("/page1/graph1/fit1/fitter"), QStringLiteral("lm"));
+        ci.Action(QStringLiteral("fit"), QStringLiteral("/page1/graph1/fit1"));
+        QVERIFY(ci.lastActionLog().contains(QStringLiteral("Simple L-M fitting:")));
+        QVERIFY(std::abs(fit->settings()
+                             .setting(QStringLiteral("values"))
+                             ->value()
+                             .toMap()
+                             .value(QStringLiteral("b"))
+                             .toDouble() -
+                         1.9914) < 1e-3);
+#endif
+    }
+
+    // scipy.stats.t.ppf
+    void studentT() {
+        QVERIFY(std::abs(studentTQuantile(0.975, 4) - 2.7764451051977934) < 1e-9);
+        QVERIFY(std::abs(studentTQuantile(0.8413447460685429, 10) - 1.052562415257336) < 1e-9);
+        QVERIFY(std::abs(studentTQuantile(0.025, 1) + 12.706204736174705) < 1e-8);
+        QVERIFY(std::abs(studentTQuantile(0.5, 3)) < 1e-12);
+    }
+
+    // (Feusz, plan §8.4) a fit's statistics, named as lmfit's, and its
+    // confidence and prediction bands
+    void fitStatisticsLine() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral("SetData('xd', [0, 1, 2, 3, 4, 5])\n"
+                                   "SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0],\n"
+                                   "        symerr=[0.5, 0.5, 0.5, 0.5, 0.5, 0.5])\n"
+                                   "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                   "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                   "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                                   "Set('xData', 'xd')\nSet('yData', 'yd')\n"
+                                   "Set('values', {'a': 1.0380952380952, 'b': 1.9914285714286})\n"))
+                    .ok);
+        const FitStatistics st = fitStatistics(doc, QStringLiteral("/page1/graph1/fit1"));
+        QCOMPARE(st.ndata, 6);
+        QCOMPARE(st.nvarys, 2);
+        QCOMPARE(st.nfree, 4);
+        QVERIFY(std::abs(st.chisqr - 0.42819047619) < 1e-8);
+        QVERIFY(std::abs(st.redchi - 0.42819047619 / 4) < 1e-8);
+        // (numpy: equal weights, so the usual r^2)
+        QVERIFY(std::abs(st.rsquared - 0.9984599311) < 1e-8);
+        QVERIFY(std::abs(st.aic - (6 * std::log(0.42819047619 / 6) + 4)) < 1e-6);
+        // stderr: sqrt(sigma^2 sxx / det * redchi)
+        const double redchi = 0.42819047619 / 4;
+        QVERIFY(std::abs(st.stderrs[0] - std::sqrt(0.25 * 55 / 105. * redchi)) < 1e-6);
+        QVERIFY(std::abs(st.stderrs[1] - std::sqrt(0.25 * 6 / 105. * redchi)) < 1e-6);
+        QVERIFY(std::abs(st.correl[1] - (-15 / std::sqrt(55. * 6))) < 1e-6);
+        QCOMPARE(st.residual.size(), size_t(6));
+        QVERIFY(std::abs(st.residual[0] - (1.0380952380952 - 1.1) / 0.5) < 1e-9);
+        // the band at x = 2: t(0.8413, 4) * sqrt(g C g), g = (1, x)
+        const std::vector<double> band = fitBand(st, {2.0}, 1, false);
+        const double var = st.covar[0] + 4 * st.covar[1] + 4 * st.covar[3];
+        QVERIFY(std::abs(band[0] - studentTQuantile((std::erf(1 / std::sqrt(2.)) + 1) / 2, 4) *
+                                       std::sqrt(var)) < 1e-6);
+        const std::vector<double> pred = fitBand(st, {2.0}, 1, true);
+        QVERIFY(pred[0] > band[0]);
+#endif
+    }
+
+    // (Feusz, plan §8.4) the band drawn around a fit: grey, half
+    // transparent, around the curve
+    void fitBandDrawn() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc, QStringLiteral("SetData('xd', [0, 1, 2, 3, 4, 5])\n"
+                                    "SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0])\n"
+                                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                    "Add('axis', name='x', autoadd=False)\n"
+                                    "Add('axis', name='y', autoadd=False)\n"
+                                    "Set('y/direction', 'vertical')\n"
+                                    "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                                    "Set('xData', 'xd')\nSet('yData', 'yd')\n"
+                                    "Set('values', {'a': 1.0380952380952, 'b': 1.9914285714286})\n"
+                                    "Set('Band/hide', False)\nSet('Band/sigma', 2.0)\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const PathItem* band = nullptr;
+        const PathItem* curve = nullptr;
+        // (the curve: drawn next)
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item)) {
+                if (p->fill && p->fill->color.alpha() < 255)
+                    band = p;
+                else if (band && !curve && p->stroke)
+                    curve = p;
+            }
+        QVERIFY(band);
+        QVERIFY(curve);
+        QCOMPARE(band->fill->color.rgb(), QColor(0x80, 0x80, 0x80).rgb());
+        // the curve's middle inside the band
+        QCOMPARE(curve->path.elementCount(), 50);
+        QVERIFY(band->path.contains(QPointF(curve->path.elementAt(25))));
+        QVERIFY(band->path.boundingRect().height() > curve->path.boundingRect().height());
+        // (none by default)
+        Document plain;
+        QVERIFY(loadCommandScript(
+                    plain, QStringLiteral("SetData('xd', [0, 1, 2])\nSetData('yd', [1, 3, 5])\n"
+                                          "Add('page', name='page1', autoadd=False)\n"
+                                          "To('page1')\nAdd('graph', name='graph1')\n"
+                                          "To('graph1')\nAdd('fit', name='fit1')\n"
+                                          "Set('fit1/xData', 'xd')\nSet('fit1/yData', 'yd')\n"))
+                    .ok);
+        for (const Item& item : renderPage(plain, *pages(plain)[0]).list.items())
+            if (const auto* p = std::get_if<PathItem>(&item))
+                QVERIFY(!(p->fill && p->fill->color.alpha() < 255));
+#endif
+    }
+
+    // (Feusz, plan §8.4) implicit functions F(x, y) = 0: the zero contour
+    // on a grid, refined where it crosses (quadtree), joined into lines
+    void implicitCircle() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        // the stroked lines and how far their points are from the unit circle
+        // (in data units: the axes from -2 to 2 over 10cm)
+        const auto trace = [](const QString& extra, int& lines, double& error) {
+            Document doc;
+            if (!loadCommandScript(
+                     doc,
+                     QStringLiteral("Set('width', '10cm')\nSet('height', '10cm')\n"
+                                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                    "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                                    "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                                    "Set('Border/hide', True)\n"
+                                    "Add('axis', name='x', autoadd=False)\n"
+                                    "Add('axis', name='y', autoadd=False)\n"
+                                    "Set('x/min', -2.0)\nSet('x/max', 2.0)\n"
+                                    "Set('y/min', -2.0)\nSet('y/max', 2.0)\n"
+                                    "Set('y/direction', 'vertical')\n"
+                                    "Set('x/hide', True)\nSet('y/hide', True)\n"
+                                    "Add('implicit', name='c', autoadd=False)\nTo('c')\n"
+                                    "Set('function', 'x**2 + y**2 - 1')\nSet('steps', 10)\n") +
+                         extra)
+                     .ok)
+                return false;
+            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            if (!page.skippedTypes.isEmpty())
+                return false;
+            const double cm = 720.0 / 25.4;
+            lines = 0;
+            error = 0;
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                    ++lines;
+                    for (int i = 0; i < p->path.elementCount(); ++i) {
+                        const double x = p->path.elementAt(i).x / (2.5 * cm) - 2;
+                        const double y = 2 - p->path.elementAt(i).y / (2.5 * cm);
+                        error = std::max(error, std::abs(std::hypot(x, y) - 1));
+                    }
+                }
+            return true;
+        };
+        int lines = 0;
+        double grid = 0, fine = 0;
+        QVERIFY(trace({}, lines, grid));
+        QCOMPARE(lines, 1);
+        QVERIFY2(grid > 0.005 && grid < 0.05, qPrintable(QString::number(grid)));
+        QVERIFY(
+            trace(QStringLiteral("Set('precision', 'quadtree')\nSet('depth', 4)\n"), lines, fine));
+        // (one closed line from the cells' pieces)
+        QCOMPARE(lines, 1);
+        QVERIFY2(fine < grid / 20, qPrintable(QString::number(fine)));
+#endif
+    }
+
+    // (Feusz, plan §8.4) relative stacking: each bar from the end of the
+    // one beneath it, positive up and negative down; missing values add
+    // nothing; the key's order reversed if asked
+    void barsStackedRelative() {
+        Document doc;
+        QVERIFY(
+            loadCommandScript(
+                doc, QStringLiteral("SetData('a', [2.0, -1.0])\nSetData('b', [-1.0, nan])\n"
+                                    "SetData('c', [1.0, -2.0])\n"
+                                    "Set('width', '10cm')\nSet('height', '10cm')\n"
+                                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                    "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                                    "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                                    "Add('axis', name='x', autoadd=False)\n"
+                                    "Add('axis', name='y', autoadd=False)\n"
+                                    "Set('y/direction', 'vertical')\n"
+                                    "Set('y/min', -4.0)\nSet('y/max', 4.0)\n"
+                                    "Add('bar', name='bar1', autoadd=False)\nTo('bar1')\n"
+                                    "Set('lengths', ('a', 'b', 'c'))\n"
+                                    "Set('keys', ('A', 'B', 'C'))\n"
+                                    "Set('mode', 'stacked-relative')\nSet('keyOrder', 'reversed')\n"
+                                    "To('..')\nAdd('key', name='key1', autoadd=False)\n"
+                                    "Set('key1/Background/hide', True)\n"
+                                    "Set('key1/Border/hide', True)\n"))
+                .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        // the bars' value ranges (y: 4 at the top, -4 at the bottom of 10cm)
+        const double cm = 720.0 / 25.4;
+        const auto value = [&](double y) { return 4 - y / (10 * cm) * 8; };
+        std::vector<std::pair<double, double>> bars; // (low, high) of each bar drawn
+        QStringList keys;
+        for (const Item& item : page.list.items()) {
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->fill) {
+                // (not the key's symbols, nor the page)
+                for (const QPolygonF& poly : p->path.toSubpathPolygons()) {
+                    const QRectF b = poly.boundingRect();
+                    if (b.height() > 0.5 * cm && b.height() < 9 * cm)
+                        bars.emplace_back(std::round(value(b.bottom()) * 100) / 100,
+                                          std::round(value(b.top()) * 100) / 100);
+                }
+            } else if (const auto* t = std::get_if<TextItem>(&item)) {
+                if (t->text.size() == 1)
+                    keys << t->text;
+            }
+        }
+        // a: 0..2 and -1..0; b: -1..0 (the second missing); c: 2..3 and -3..-1
+        const std::vector<std::pair<double, double>> expected{
+            {0, 2}, {-1, 0}, {-1, 0}, {2, 3}, {-3, -1}};
+        QCOMPARE(bars, expected);
+        QCOMPARE(keys,
+                 QStringList({QStringLiteral("C"), QStringLiteral("B"), QStringLiteral("A")}));
+    }
+
+    // (Feusz) iminuit as the fitter, as Veusz uses it when installed:
+    // the same minimum, and its errors
+    void fitMinuit() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('xd', [0, 1, 2, 3, 4, 5])\n"
+                                        "SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0],\n"
+                                        "        symerr=[0.5, 0.5, 0.5, 0.5, 0.5, 0.5])\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                                        "Set('xData', 'xd')\nSet('yData', 'yd')\n"
+                                        "Set('fitter', 'iminuit')\n"))
+                    .ok);
+        QStringList log;
+        FitReport report;
+        try {
+            report = fitWidget(doc, QStringLiteral("/page1/graph1/fit1"), log);
+        } catch (const Error& e) {
+            if (e.message().contains(QStringLiteral("not installed")))
+                QSKIP("iminuit is not installed");
+            QFAIL(qPrintable(e.message()));
+        }
+        QVERIFY(log.contains(QStringLiteral("Fitting via Minuit:")));
+        QCOMPARE(report.names, QStringList({QStringLiteral("a"), QStringLiteral("b")}));
+        QVERIFY(std::abs(report.values[0] - 1.0381) < 1e-3);
+        QVERIFY(std::abs(report.values[1] - 1.9914) < 1e-3);
+        // sigma 0.5: errors sqrt(0.25 sxx / det) and sqrt(0.25 n / det)
+        QVERIFY(std::abs(report.errors[0] - std::sqrt(0.25 * 55 / 105.)) < 1e-3);
+        QVERIFY(std::abs(report.errors[1] - std::sqrt(0.25 * 6 / 105.)) < 1e-3);
+        QCOMPARE(report.dof, 4);
+#endif
+    }
+
+    // a vector field draws a line twice the base length per unit vector
+    // through each cell centre; with arrows, a filled head on each
+    void vectorFields() {
+        const QString script = QStringLiteral(
+            "SetData2D('dx', [[1.0, 0.0]], xrange=(0, 2), yrange=(0, 1))\n"
+            "SetData2D('dy', [[0.0, 1.0]], xrange=(0, 2), yrange=(0, 1))\n"
+            "Set('width', '10cm')\nSet('height', '5cm')\n"
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+            "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+            "Set('min', 0.0)\nSet('max', 2.0)\nTo('..')\n"
+            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+            "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+            "Add('vectorfield', name='v', autoadd=False)\nTo('v')\n"
+            "Set('data1', 'dx')\nSet('data2', 'dy')\nSet('Line/color', 'red')\n");
+        auto redPaths = [](const RenderResult& page) {
+            std::vector<const PathItem*> out;
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->stroke && p->stroke->color == QColor(Qt::red))
+                    out.push_back(p);
+            return out;
+        };
+        Document doc;
+        QVERIFY(loadCommandScript(doc, script).ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        const auto lines = redPaths(page);
+        QCOMPARE(lines.size(), size_t(1));
+        const QPainterPath& p = lines[0]->path;
+        QCOMPARE(p.elementCount(), 4);
+        // (1, 0): horizontal, 20pt long; (0, 1): vertical, 20pt long
+        QCOMPARE(p.elementAt(1).x - p.elementAt(0).x, 20.0);
+        QCOMPARE(p.elementAt(1).y, p.elementAt(0).y);
+        QCOMPARE(p.elementAt(2).y - p.elementAt(3).y, 20.0);
+        QCOMPARE(p.elementAt(2).x, p.elementAt(3).x);
+        QVERIFY(p.elementAt(3).x > p.elementAt(1).x); // in the second cell
+
+        Document arrows;
+        QVERIFY(
+            loadCommandScript(arrows, script + QStringLiteral("Set('arrowfront', 'arrow')\n")).ok);
+        const RenderResult page2 = renderPage(arrows, *pages(arrows)[0]);
+        QCOMPARE(page2.skippedTypes, QStringList{});
+        int heads = 0, shafts = 0;
+        for (const PathItem* item : redPaths(page2))
+            (item->fill ? heads : shafts)++;
+        QCOMPARE(heads, 2);
+        QCOMPARE(shafts, 2);
+
+        // patterned arrow heads: hatched within each head, outlined
+        Document hatched;
+        QVERIFY(loadCommandScript(hatched,
+                                  script + QStringLiteral("Set('arrowfront', 'arrow')\n"
+                                                          "Set('Fill/style', 'forward diagonals')\n"
+                                                          "Set('Fill/color', 'blue')\n"))
+                    .ok);
+        const RenderResult page3 = renderPage(hatched, *pages(hatched)[0]);
+        QCOMPARE(page3.skippedTypes, QStringList{});
+        int blue = 0, redFilled = 0;
+        for (const Item& item : page3.list.items())
+            if (const auto* pi = std::get_if<PathItem>(&item)) {
+                blue += pi->stroke && pi->stroke->color == QColor(Qt::blue);
+                redFilled += pi->fill && pi->fill->color == QColor(Qt::red);
+            }
+        QVERIFY(blue >= 2);     // hatching lines
+        QCOMPARE(redFilled, 0); // (no solid heads)
+        QCOMPARE(int(redPaths(page3).size()), 4);
+
+        // the line hidden (Veusz: a NoPen): heads filled, no shafts
+        Document noLine;
+        QVERIFY(loadCommandScript(noLine, script + QStringLiteral("Set('arrowfront', 'arrow')\n"
+                                                                  "Set('Line/hide', True)\n"
+                                                                  "Set('Fill/color', 'green')\n"))
+                    .ok);
+        const RenderResult page4 = renderPage(noLine, *pages(noLine)[0]);
+        QCOMPARE(page4.skippedTypes, QStringList{});
+        int green = 0, stroked = 0;
+        for (const Item& item : page4.list.items())
+            if (const auto* pi = std::get_if<PathItem>(&item)) {
+                green += pi->fill && pi->fill->color == QColor(0, 128, 0);
+                stroked += pi->stroke && pi->stroke->color == QColor(Qt::red);
+            }
+        QCOMPARE(green, 2);
+        QCOMPARE(stroked, 0);
+    }
+
+    // a key lists the plotters with keys in order, one row each, in
+    // the bottom right corner by default; two columns split the entries
+    void keys() {
+        const QString script = QStringLiteral(
+            "Set('width', '10cm')\nSet('height', '5cm')\n"
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+            "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+            "Set('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+            "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+            "Add('xy', name='a', autoadd=False)\nTo('a')\n"
+            "Set('xData', [0.5])\nSet('yData', [0.5])\nSet('key', 'First')\nTo('..')\n"
+            "Add('xy', name='b', autoadd=False)\nTo('b')\n"
+            "Set('xData', [0.5])\nSet('yData', [0.5])\nTo('..')\n"
+            "Add('xy', name='c', autoadd=False)\nTo('c')\n"
+            "Set('xData', [0.5])\nSet('yData', [0.5])\nSet('key', 'Second')\nTo('..')\n"
+            "Add('key', name='key1', autoadd=False)\nTo('key1')\n");
+        auto keyTexts = [](const RenderResult& page) {
+            std::vector<const TextItem*> out;
+            for (const Item& item : page.list.items())
+                if (const auto* t = std::get_if<TextItem>(&item);
+                    t && (t->text == QLatin1String("First") || t->text == QLatin1String("Second")))
+                    out.push_back(t);
+            return out;
+        };
+        Document doc;
+        QVERIFY(loadCommandScript(doc, script).ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        auto texts = keyTexts(page);
+        QCOMPARE(texts.size(), size_t(2));
+        QCOMPARE(texts[0]->text, QStringLiteral("First"));
+        QVERIFY(texts[1]->origin.y() > texts[0]->origin.y());
+        QCOMPARE(texts[1]->origin.x(), texts[0]->origin.x());
+
+        Document two;
+        QVERIFY(loadCommandScript(two, script + QStringLiteral("Set('columns', 2)\n")).ok);
+        const RenderResult page2 = renderPage(two, *pages(two)[0]);
+        texts = keyTexts(page2);
+        QCOMPARE(texts.size(), size_t(2));
+        QCOMPARE(texts[1]->origin.y(), texts[0]->origin.y());
+        QVERIFY(texts[1]->origin.x() > texts[0]->origin.x());
+    }
+
+    // Veusz' line and polygon clipping (qtloops)
+    void clipping() {
+        const QRectF box(0, 0, 10, 10);
+        QPointF a(-5, 5), b(15, 5);
+        QVERIFY(clipLine(box, a, b));
+        QCOMPARE(a, QPointF(0, 5));
+        QCOMPARE(b, QPointF(10, 5));
+        QPointF c(-5, -5), d(-1, 20);
+        QVERIFY(!clipLine(box, c, d));
+
+        // a polyline leaving and entering the box gives two parts
+        const QPolygonF zig{{1, 1}, {5, 5}, {5, 20}, {8, 20}, {8, 5}};
+        const auto parts = clipPolyline(box, zig);
+        QCOMPARE(parts.size(), 2);
+        QCOMPARE(parts[0], QPolygonF({{1, 1}, {5, 5}, {5, 10}}));
+        QCOMPARE(parts[1], QPolygonF({{8, 10}, {8, 5}}));
+
+        // a triangle cut by the box
+        const QPolygonF tri = clipPolygon(QPolygonF{{5, 5}, {15, 5}, {5, 15}}, box);
+        QCOMPARE(tri.boundingRect(), QRectF(5, 5, 5, 5));
+    }
+
+    // Veusz' marker shapes
+    void markers() {
+        QVERIFY(markerCodes().contains(QStringLiteral("circle")));
+        QVERIFY(markerCodes().size() > 80);
+        for (const QString& name : markerCodes())
+            QVERIFY2(markerShape(name, 3, 0.5).has_value(), qPrintable(name));
+        const auto circle = markerShape(QStringLiteral("circle"), 3, 0.5);
+        QVERIFY(circle->fill);
+        QCOMPARE(circle->path.boundingRect(), QRectF(-3, -3, 6, 6));
+        QVERIFY(!markerShape(QStringLiteral("linecross"), 3, 0.5)->fill);
+        QVERIFY(!markerShape(QStringLiteral("nonsense"), 3, 0.5));
+        QCOMPARE(markerAreaScale(QStringLiteral("square")), 0.886);
+
+        // markers at points, leaving out repeats and points outside
+        DisplayList out;
+        MarkerStyle style;
+        style.name = QStringLiteral("square");
+        style.size = 2;
+        style.fill = Fill{Qt::red};
+        plotMarkers(out, {10, 10, 20, 500}, {10, 10, 20, 20}, style, QRectF(0, 0, 100, 100));
+        QCOMPARE(out.items().size(), size_t(2));
+        QCOMPARE(std::get<PathItem>(out.items()[1]).path.boundingRect(), QRectF(18, 18, 4, 4));
+    }
+
+    // Veusz DateTicks: whole days across a few days, whole months across a
+    // year; dates formatted with %VD
+    void dateTicks() {
+        const double start = 0; // 2009-01-01
+        DateTicks days;
+        days.minval = start + 3600;
+        days.maxval = start + 5 * 86400 + 3600;
+        days.numticks = 5;
+        days.extendmin = days.extendmax = true;
+        QVERIFY(days.compute());
+        QCOMPARE(days.autoformat, QStringLiteral("%VDY-%VDm-%VDd"));
+        // extended a day beyond the rounded dates, as Veusz does: from the
+        // day before the start (rounded down) to the day after the end
+        QCOMPARE(days.minval, start - 86400);
+        QCOMPARE(days.maxval, start + 6 * 86400);
+        QCOMPARE(days.tickvals.size(), size_t(8));
+        // (the hyphens are the format's own, not minus signs)
+        QCOMPARE(formatNumber(days.tickvals[1], days.autoformat), QStringLiteral("2009-01-01"));
+
+        DateTicks months;
+        months.minval = 0;
+        months.maxval = 365 * 86400; // 2010-01-01
+        months.numticks = 6;
+        QVERIFY(months.compute());
+        QCOMPARE(months.autoformat, QStringLiteral("%VDY-%VDm"));
+        QCOMPARE(months.tickvals.size(), size_t(7)); // every two months
+        QCOMPARE(formatNumber(months.tickvals[1], QStringLiteral("%VDb")), QStringLiteral("Mar"));
+        QCOMPARE(formatNumber(1.5, QStringLiteral("%VDVS")), QStringLiteral("1.5"));
+    }
+
+    // Veusz formatNumber()
+    void numberFormat() {
+        const QString minus = QString(QChar(0x2212));
+        QCOMPARE(formatNumber(0.5, QStringLiteral("%Vg")), QStringLiteral("0.5"));
+        QCOMPARE(formatNumber(-2, QStringLiteral("%Vg")), minus + QStringLiteral("2"));
+        QCOMPARE(formatNumber(1e5, QStringLiteral("%Vg")), QStringLiteral("10^{5}"));
+        QCOMPARE(formatNumber(1e-3, QStringLiteral("%Vg")),
+                 QStringLiteral("10^{") + minus + QStringLiteral("3}"));
+        QCOMPARE(formatNumber(25000, QStringLiteral("%Vg")),
+                 QStringLiteral("2.5") + QChar(0x00d7) + QStringLiteral("10^{4}"));
+        QCOMPARE(formatNumber(1500, QStringLiteral("%Ve")),
+                 QStringLiteral("1.5") + QChar(0x00d7) + QStringLiteral("10^{3}"));
+        QCOMPARE(formatNumber(1500, QStringLiteral("%VE")), QStringLiteral("1.5k"));
+        QCOMPARE(formatNumber(3.14159, QStringLiteral("%.2f m")), QStringLiteral("3.14 m"));
+        QCOMPARE(formatNumber(0.5, QStringLiteral("%g"), QLatin1Char(',')), QStringLiteral("0,5"));
+        QCOMPARE(formatNumber(7.9, QStringLiteral("%d%%")), QStringLiteral("7%"));
+        QCOMPARE(formatNumber(1, QStringLiteral("%x")), QStringLiteral("FormatError"));
+    }
+
+    void hatching() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Set('Background/hide', False)\n"
+                                        "Set('Background/style', 'cross')\n"
+                                        "Set('Background/backhide', False)\n"
+                                        "Set('Background/backcolor', 'yellow')\n"))
+                    .ok);
+        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const auto& items = page.list.items();
+        // back fill, clip, the hatch lines, end of clip
+        QCOMPARE(items.size(), size_t(4));
+        QCOMPARE(std::get<PathItem>(items[0]).fill->color, QColor(Qt::yellow));
+        QVERIFY(std::holds_alternative<ClipBegin>(items[1]));
+        const auto& lines = std::get<PathItem>(items[2]);
+        QVERIFY(lines.stroke && !lines.fill);
+        QVERIFY(lines.path.elementCount() > 20);
+        QVERIFY(std::holds_alternative<ClipEnd>(items[3]));
+    }
+
+    // Veusz' rich text, laid out with the self test's fixed metrics
+    // (height = size, advance = size/2 per character, ascent 0.1 size)
+    void richText() {
+        Document doc;
+        Context ctx(doc, QSizeF(100, 100));
+        ctx.setMetrics(selfTestMetrics());
+        Font font;
+        font.size = 10;
+        auto texts = [](const DisplayList& l) {
+            std::vector<TextItem> out;
+            for (const Item& i : l.items())
+                if (const auto* t = std::get_if<TextItem>(&i))
+                    out.push_back(*t);
+            return out;
+        };
+
+        // superscript: 0.6 of the size, raised by 0.4 of the line height
+        DisplayList list(QSizeF(100, 100));
+        TextRenderer(ctx, font, Qt::black, 0, 0, QStringLiteral("x^{2}_i\\alpha")).render(list);
+        auto t = texts(list);
+        QCOMPARE(t.size(), size_t(4));
+        QCOMPARE(t[0].text, QStringLiteral("x"));
+        // bottom-left alignment: the baseline is moved up by the ascent
+        QCOMPARE(t[0].origin, QPointF(0, 0));
+        QCOMPARE(t[1].text, QStringLiteral("2"));
+        QCOMPARE(t[1].size, 6.0);
+        QCOMPARE(t[1].origin, QPointF(5, -4));
+        QCOMPARE(t[2].text, QStringLiteral("i"));
+        QCOMPARE(t[2].origin, QPointF(5, 0.6)); // same x: a multiscript
+        QCOMPARE(t[3].text, QString(QChar(0x3b1)));
+        QCOMPARE(t[3].origin.x(), 8.0);
+
+        // alignment: right and centred vertically on a digit's height
+        TextRenderer right(ctx, font, Qt::black, 100, 50, QStringLiteral("ab"), 1, 0);
+        const auto b = right.bounds();
+        QCOMPARE(b[0], 90.0);
+        QCOMPARE(b[1], 45.0);
+        QCOMPARE(b[2], 100.0);
+        QCOMPARE(b[3], 55.0);
+        DisplayList l2(QSizeF(100, 100));
+        right.render(l2);
+        QCOMPARE(texts(l2)[0].origin, QPointF(90, 55));
+
+        // non-ASCII characters count as XML references in the self test
+        TextRenderer minus(ctx, font, Qt::black, 0, 0, QString(QChar(0x2212)) + QLatin1Char('1'));
+        QCOMPARE(minus.dimensions().width(), 8 * 5.0 + 1);
+
+        // lines, bold, fractions (a rule between the parts)
+        DisplayList l3(QSizeF(100, 100));
+        TextRenderer(ctx, font, Qt::black, 0, 0, QStringLiteral("\\bold{a}\\\\\\frac{1}{2}"))
+            .render(l3);
+        t = texts(l3);
+        QCOMPARE(t.size(), size_t(3));
+        QVERIFY(t[0].bold);
+        QCOMPARE(t[0].origin.y(), -10.0);         // the first line is above
+        QCOMPARE(t[1].text, QStringLiteral("2")); // the denominator first
+        QCOMPARE(t[1].size, 5.0);
+        int strokes = 0;
+        for (const Item& i : l3.items())
+            strokes += std::holds_alternative<PathItem>(i);
+        QCOMPARE(strokes, 1);
+
+        // rotated text turns about its anchor
+        DisplayList l4(QSizeF(100, 100));
+        TextRenderer(ctx, font, Qt::black, 50, 50, QStringLiteral("ab"), 0, 0, 90).render(l4);
+        t = texts(l4);
+        QCOMPARE(t[0].angle, 90.0);
+        QCOMPARE(t[0].origin, QPointF(45, 45)); // reads downwards, centred
+
+        // colours and sizes
+        DisplayList l5(QSizeF(100, 100));
+        TextRenderer(ctx, font, Qt::black, 0, 0, QStringLiteral("\\color{red}{a}\\size{+2}{b}c"))
+            .render(l5);
+        t = texts(l5);
+        QCOMPARE(t[0].color, QColor(Qt::red));
+        QCOMPARE(t[1].size, 12.0);
+        QCOMPARE(t[2].origin.x(), 11.0);
+
+        QCOMPARE(latexEscape(QStringLiteral("a_b\\c{")), QStringLiteral("a\\_b{\\backslash}c\\{"));
+        DisplayList l6(QSizeF(100, 100));
+        TextRenderer(ctx, font, Qt::black, 0, 0, latexEscape(QStringLiteral("a_b\\c"))).render(l6);
+        QString all;
+        for (const TextItem& ti : texts(l6))
+            all += ti.text;
+        QCOMPARE(all, QStringLiteral("a_b\\c"));
+    }
+
+    void overlaps() {
+        OverlapTester tester;
+        tester.add(RotatedRect{0, 0, 10, 10, 0});
+        QVERIFY(tester.willOverlap(RotatedRect{8, 0, 10, 10, 0}));
+        QVERIFY(!tester.willOverlap(RotatedRect{11, 0, 10, 10, 0}));
+        // a diamond fits in the corner gap of a square
+        QVERIFY(!tester.willOverlap(RotatedRect{11, 11, 10, 10, std::numbers::pi / 4}));
+    }
+
+    // plan §10.3: the first page of each bundled example, laid out with
+    // Veusz' self-test metrics, against Veusz' own self-test rendering.
+    // Everything Feusz draws must be found there; how much of Veusz'
+    // drawing Feusz covers is reported (FEUSZ_COMPARE_VERBOSE=1 for
+    // details, FEUSZ_COMPARE_DUMP=<example> for all units of one).
+    void veuszComparison() {
+        // the bundled examples, then the documents of Veusz' self test
+        // (tools/spec_extract/copy_selftests.py)
+        struct File {
+            QDir dir;
+            QString name;
+            bool extra = false;
+        };
+        std::vector<File> files;
+        for (const char* d : {FEUSZ_GOLDEN_DIR, FEUSZ_SELFTEST_DIR}) {
+            const QDir dir(QString::fromUtf8(d));
+            for (const QString& f :
+                 dir.entryList({QStringLiteral("*.selftest")}, QDir::Files, QDir::Name))
+                files.push_back({dir, f});
+        }
+        QVERIFY(files.size() > 70);
+        // FEUSZ_COMPARE_EXTRA=<dir>: also compare documents that cannot be
+        // published (an owner's own, made with
+        // tools/spec_extract/make_selftests.py): <dir> holds the
+        // references, the documents are there or in its parent. They are
+        // reported, but do not fail the test.
+        if (const QString extra = qEnvironmentVariable("FEUSZ_COMPARE_EXTRA"); !extra.isEmpty()) {
+            const QDir dir(extra);
+            for (const QString& f :
+                 dir.entryList({QStringLiteral("*.selftest")}, QDir::Files, QDir::Name))
+                files.push_back({dir, f, true});
+        }
+        int extraFeusz = 0, extraVeusz = 0, extraMatched = 0, extraCompared = 0;
+        const bool verbose = qEnvironmentVariableIsSet("FEUSZ_COMPARE_VERBOSE");
+        int feuszTotal = 0, veuszTotal = 0, matchedTotal = 0, compared = 0;
+        QStringList problems, withoutData;
+        for (const auto& [golden, f, extra] : files) {
+            const QString base = f.chopped(QStringLiteral(".selftest").size());
+            const QString name = extra ? QStringLiteral("extra/") + base : base;
+            Document doc;
+            // a .vsz, or a document saved as HDF5 (.vszh5)
+            QString path;
+            for (const QString& dir : {golden.path(), golden.filePath(QStringLiteral(".."))})
+                for (const char* ext : {".vsz", ".vszh5"})
+                    if (const QString p = QDir(dir).filePath(base + QLatin1String(ext));
+                        path.isEmpty() && QFileInfo::exists(p))
+                        path = p;
+            if (path.isEmpty())
+                continue;
+            const LoadResult loaded = loadExample(doc, path);
+            if (!loaded.ok)
+                continue; // Python programs need the runtime
+            const auto ps = pages(doc);
+            if (ps.empty())
+                continue;
+            QFile file(golden.filePath(f));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QString error;
+            const auto veusz = test::veuszUnits(file.readAll(), &error);
+            QVERIFY2(error.isEmpty(), qPrintable(f + QStringLiteral(": ") + error));
+            RenderOptions options;
+            options.metrics = &selfTestMetrics();
+            const RenderResult rendered = renderPage(doc, *ps[0], options);
+            const auto feusz = test::listUnits(rendered.list);
+            const test::Comparison c = test::compareUnits(feusz, veusz);
+            // FEUSZ_COMPARE_DUMP=<example>: every Feusz unit, all points
+            if (qEnvironmentVariable("FEUSZ_COMPARE_DUMP") == name) {
+                for (const test::Unit& u : feusz) {
+                    QString pts;
+                    for (const QPointF& p : u.points)
+                        pts += QStringLiteral(" %1,%2").arg(p.x(), 0, 'f', 2).arg(p.y(), 0, 'f', 2);
+                    qInfo("  feusz %s:%s", qPrintable(u.describe()), qPrintable(pts));
+                }
+                for (const test::Unit& u : veusz) {
+                    QString pts;
+                    for (const QPointF& p : u.points)
+                        pts += QStringLiteral(" %1,%2").arg(p.x(), 0, 'f', 2).arg(p.y(), 0, 'f', 2);
+                    qInfo("  veusz %s:%s", qPrintable(u.describe()), qPrintable(pts));
+                }
+            }
+            if (extra) {
+                ++extraCompared;
+                extraFeusz += c.feuszUnits;
+                extraVeusz += c.veuszUnits;
+                extraMatched += c.matched;
+            } else {
+                ++compared;
+                feuszTotal += c.feuszUnits;
+                veuszTotal += c.veuszUnits;
+                matchedTotal += c.matched;
+            }
+            // Feusz traces contours its own way (not with Veusz'
+            // matplotlib tracer): its lines are Veusz', but labels along
+            // them may go elsewhere (and so more or fewer of them fit)
+            static const QStringList movedLabels{QStringLiteral("contour_labels")};
+            const bool labelsMoved =
+                movedLabels.contains(name) &&
+                c.unmatched.filter(QRegularExpression(QStringLiteral("^text "))).size() ==
+                    c.unmatched.size();
+            // data Feusz cannot import yet (HDF5, FITS, import plugins):
+            // the drawing differs where it depends on the data
+            const bool dataMissing = loaded.preservedCount > 0;
+            if (dataMissing)
+                withoutData << name;
+            if (!c.unmatched.isEmpty() && !labelsMoved && !dataMissing && !extra)
+                problems << name + QStringLiteral(": ") + c.unmatched.first();
+            if (verbose) {
+                qInfo("%s: %d/%d Veusz units drawn, %d Feusz units unmatched", qPrintable(name),
+                      c.matched, c.veuszUnits, int(c.unmatched.size()));
+                for (const QString& w : loaded.warnings)
+                    qInfo("  load warning: %s", qPrintable(w));
+                if (!rendered.skippedTypes.isEmpty())
+                    qInfo("  not drawn: %s",
+                          qPrintable(rendered.skippedTypes.join(QStringLiteral(", "))));
+                for (const QString& u : c.unmatched)
+                    qInfo("  unmatched %s", qPrintable(u));
+                for (const QString& m : c.missing)
+                    qInfo("  missing %s", qPrintable(m));
+            }
+        }
+        qInfo("Veusz comparison: %d documents, %d of %d Veusz units drawn (%.1f%%), %d Feusz "
+              "units unmatched",
+              compared, matchedTotal, veuszTotal, 100.0 * matchedTotal / std::max(1, veuszTotal),
+              feuszTotal - matchedTotal);
+        if (extraCompared > 0)
+            qInfo("Extra documents: %d documents, %d of %d Veusz units drawn (%.1f%%), %d Feusz "
+                  "units unmatched",
+                  extraCompared, extraMatched, extraVeusz,
+                  100.0 * extraMatched / std::max(1, extraVeusz), extraFeusz - extraMatched);
+        if (!withoutData.isEmpty())
+            qInfo("data not imported (not checked): %s",
+                  qPrintable(withoutData.join(QStringLiteral(", "))));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+        QVERIFY(compared > 30);
+    }
+
+    // every bundled example renders without problems
+    void examples() {
+        const QDir golden(QStringLiteral(FEUSZ_GOLDEN_DIR));
+        const QStringList files =
+            golden.entryList({QStringLiteral("*.vsz")}, QDir::Files, QDir::Name);
+        QVERIFY(!files.isEmpty());
+        int rendered = 0;
+        for (const QString& f : files) {
+            Document doc;
+            if (!loadDocumentFile(doc, golden.filePath(f)).ok)
+                continue; // Python programs need the runtime (test_golden covers it)
+            for (const Widget* page : pages(doc)) {
+                const RenderResult r = renderPage(doc, *page);
+                QCOMPARE(r.list.openClips(), 0);
+                QVERIFY2(r.list.pageSize().width() > 0, qPrintable(f));
+                QVERIFY(!writeSvg(r.list).isEmpty());
+                ++rendered;
+            }
+        }
+        QVERIFY(rendered > 40);
+    }
+};
+
+QTEST_MAIN(TestRender)
+#include "test_render.moc"

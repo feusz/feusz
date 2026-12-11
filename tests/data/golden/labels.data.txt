@@ -1,0 +1,1 @@
+ImportFile('labels.dat', 'x y label', linked=True)

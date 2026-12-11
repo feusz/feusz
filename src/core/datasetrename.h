@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Renaming a dataset, and following the places that refer to it by name
+// (Feusz addition, plan §8.2 and docs/plan/dataset_editor.md E9).
+//
+// Veusz renames a dataset (OperationDatasetRename) without changing
+// what refers to it, so plots lose their data. Feusz finds the
+// references as Veusz resolves them:
+// - settings: a DatasetExtended value that is the name, or an
+//   expression naming it (Veusz evalDatasetExpression() and
+//   substituteDatasets()); a DatasetOrStr that is the name; the names
+//   of a Datasets list;
+// - derived datasets: dataset expressions (1D, 2D, x/y/z), histogram
+//   and filter inputs;
+// and lists what it cannot change (filter input lists, plugin fields,
+// Python statements kept verbatim).
+#pragma once
+
+#include <QString>
+
+#include <memory>
+#include <set>
+#include <vector>
+
+namespace feusz {
+
+class Document;
+class Operation;
+
+// A place that refers to a dataset by name
+struct DatasetReference {
+    // a setting path ("/page1/graph1/xy1/xData"), or "dataset NAME" for
+    // a derived dataset
+    QString where;
+    // what refers there, for the user: "xData", "expression", ...
+    QString what;
+    // false: Feusz cannot change it (`why` says why)
+    bool changeable = true;
+    QString why;
+};
+
+// Veusz substituteDatasets(): whether `expr` names dataset `name`
+// (as a word between Python operators, possibly with a _data, _serr,
+// _perr or _nerr part, or `back-quoted`)
+bool expressionNamesDataset(const QString& expr, const QString& name);
+
+// `expr` with dataset `from` named `to` instead. `to` is back-quoted if
+// it is not a plain identifier. Sets `ok` false (and returns `expr`) if a
+// reference cannot be written with the new name (a back-quoted name
+// cannot have a part, as in `x`_serr).
+QString renameDatasetInExpression(const QString& expr, const QString& from, const QString& to,
+                                  bool* ok = nullptr);
+
+// The places in `doc` that refer to dataset `name`, whether or not it
+// exists (for a name that does not, the references a dataset of that
+// name would get). Settings are given where they are used: a widget
+// setting that follows the style sheet is listed, the style sheet's
+// setting is changed. `newName`: whether each can be changed is for a
+// rename to it (by default, to a plain identifier).
+std::vector<DatasetReference> datasetReferences(const Document& doc, const QString& name,
+                                                const QString& newName = {});
+
+// The datasets of `doc` that something refers to: those for which
+// datasetReferences() is not empty, found in one walk of the document.
+// `under`: only those the settings of widget `under` and the widgets in
+// it refer to (Feusz, dataset_editor.md §4: "Show data").
+std::set<QString> referencedDatasets(const Document& doc, const QString& under = {});
+
+// Why a rename of dataset `name` would be lost when the document is
+// opened again (its saved form makes the old name), or empty
+QString datasetRenameCaveat(const Document& doc, const QString& name);
+
+// The operation renaming dataset `from` to `to` (Veusz
+// OperationDatasetRename: a linked file remembers the rename), with the
+// references changed too if `references`. One undo step. Throws
+// feusz::Error if `from` does not exist, `to` is taken or not a valid
+// dataset name (Veusz validateDatasetName(): not blank, no back-quote).
+std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& from,
+                                                  const QString& to, bool references);
+
+} // namespace feusz

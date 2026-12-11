@@ -1,0 +1,1 @@
+ImportFileCSV('3d_errors.csv', linked=True, numericlocale='en_GB')

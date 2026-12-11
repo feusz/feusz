@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/readcsv.h"
+
+#include "core/dates.h"
+#include "core/error.h"
+#include "core/pyrepr.h"
+
+#include <QHash>
+#include <QLocale>
+#include <QRegularExpression>
+
+#include <cmath>
+#include <limits>
+
+namespace feusz {
+
+// --------------------------------------------------------------------------
+// Python csv module (Modules/_csv.c, parse_process_char)
+
+std::vector<QStringList> parsePythonCsv(const QString& text, QChar delimiter, QChar quote,
+                                        bool skipInitialSpace) {
+    enum State { StartRecord, StartField, InField, InQuotedField, QuoteInQuotedField, EatCrnl };
+    std::vector<QStringList> rows;
+    QStringList fields;
+    QString field;
+    State state = StartRecord;
+    int lineNo = 0;
+
+    auto saveField = [&] {
+        fields << field;
+        field.clear();
+    };
+    auto endRecord = [&] {
+        rows.push_back(fields);
+        fields.clear();
+    };
+    // returns true at the end of a record
+    auto process = [&](std::optional<QChar> ch) -> bool {
+        const bool eol = !ch;
+        const QChar c = ch.value_or(QChar());
+        const bool nl = !eol && (c == QLatin1Char('\n') || c == QLatin1Char('\r'));
+        switch (state) {
+        case StartRecord:
+            if (eol)
+                return true; // empty line: []
+            if (nl) {
+                state = EatCrnl;
+                return false;
+            }
+            state = StartField;
+            [[fallthrough]];
+        case StartField:
+            if (nl || eol) {
+                saveField();
+                state = eol ? StartRecord : EatCrnl;
+                return eol;
+            }
+            if (c == quote)
+                state = InQuotedField;
+            else if (c == QLatin1Char(' ') && skipInitialSpace)
+                ;
+            else if (c == delimiter)
+                saveField();
+            else {
+                field += c;
+                state = InField;
+            }
+            return false;
+        case InField:
+            if (nl || eol) {
+                saveField();
+                state = eol ? StartRecord : EatCrnl;
+                return eol;
+            }
+            if (c == delimiter) {
+                saveField();
+                state = StartField;
+            } else {
+                field += c;
+            }
+            return false;
+        case InQuotedField:
+            if (eol)
+                return false;
+            if (c == quote)
+                state = QuoteInQuotedField;
+            else
+                field += c;
+            return false;
+        case QuoteInQuotedField:
+            if (!eol && c == quote) {
+                field += c; // "" is "
+                state = InQuotedField;
+            } else if (!eol && c == delimiter) {
+                saveField();
+                state = StartField;
+            } else if (nl || eol) {
+                saveField();
+                state = eol ? StartRecord : EatCrnl;
+                return eol;
+            } else {
+                field += c;
+                state = InField;
+            }
+            return false;
+        case EatCrnl:
+            if (nl)
+                return false;
+            if (eol) {
+                state = StartRecord;
+                return true;
+            }
+            throw Error(QStringLiteral("Error in line %1: new-line character seen in unquoted "
+                                       "field")
+                            .arg(lineNo));
+        }
+        return false;
+    };
+
+    qsizetype start = 0;
+    while (start < text.size()) {
+        const qsizetype nl = text.indexOf(QLatin1Char('\n'), start);
+        const qsizetype end = nl < 0 ? text.size() : nl + 1;
+        ++lineNo;
+        for (qsizetype i = start; i < end; ++i)
+            process(text[i]);
+        if (process(std::nullopt))
+            endRecord();
+        start = end;
+    }
+    // end of data inside a quoted field: Python returns what it has
+    if (!field.isEmpty() || state == InQuotedField) {
+        saveField();
+        endRecord();
+    }
+    return rows;
+}
+
+// --------------------------------------------------------------------------
+// Veusz ReadCSV
+
+namespace {
+
+struct NextValue {};
+
+const double kNaN = std::numeric_limits<double>::quiet_NaN();
+
+class CsvReader {
+public:
+    explicit CsvReader(const CsvOptions& p)
+        : m_p(p), m_locale(p.numericLocale), m_datere(dateFormatToRegex(p.dateFormat)) {
+        if (!m_datere.isValid())
+            throw Error(QStringLiteral("Invalid date regular expression"));
+    }
+
+    void readData(const QString& text) {
+        if (m_p.delimiter.size() != 1)
+            throw Error(QStringLiteral("\"delimiter\" must be a 1-character string"));
+        if (m_p.textDelimiter.size() != 1)
+            throw Error(QStringLiteral("\"quotechar\" must be a 1-character string"));
+        const std::vector<QStringList> rows =
+            parsePythonCsv(text, m_p.delimiter[0], m_p.textDelimiter[0], m_p.skipWhitespace);
+
+        std::vector<QStringList> lines;
+        if (m_p.readRows) {
+            // _FileReaderRows: columns of the whole file
+            qsizetype maxlength = 0;
+            for (const QStringList& r : rows)
+                maxlength = std::max(maxlength, r.size());
+            for (qsizetype c = 0; c < maxlength; ++c) {
+                QStringList col;
+                for (const QStringList& r : rows)
+                    col << (c < r.size() ? r[c] : QString());
+                lines.push_back(col);
+            }
+        } else {
+            // _FileReaderCols: rows padded to the longest so far
+            qsizetype maxlen = 0;
+            for (QStringList r : rows) {
+                maxlen = std::max(maxlen, r.size());
+                while (r.size() < maxlen)
+                    r << QString();
+                lines.push_back(r);
+            }
+        }
+
+        for (size_t li = size_t(std::max(0, m_p.rowsIgnore)); li < lines.size(); ++li) {
+            const QStringList& line = lines[li];
+            for (int colnum = 0; colnum < line.size(); ++colnum) {
+                try {
+                    handleVal(colnum, line[colnum]);
+                } catch (const NextValue&) {
+                }
+            }
+        }
+    }
+
+    // Veusz setData()
+    std::map<QString, std::shared_ptr<const Dataset>> datasets() const {
+        std::map<QString, std::shared_ptr<const Dataset>> out;
+        for (const auto& [name, values] : m_data) {
+            if (name.contains(QChar(0)))
+                continue;
+            std::vector<QVariantList> cols;
+            std::vector<bool> present;
+            for (const QString& k : {name, name + QChar(0) + QStringLiteral("+-"),
+                                     name + QChar(0) + QStringLiteral("+"),
+                                     name + QChar(0) + QStringLiteral("-")}) {
+                auto it = m_data.find(k);
+                present.push_back(it != m_data.end());
+                cols.push_back(it != m_data.end() ? it->second : QVariantList{});
+            }
+            qsizetype maxlen = 0;
+            for (size_t i = 0; i < cols.size(); ++i)
+                if (present[i])
+                    maxlen = std::max(maxlen, cols[i].size());
+            for (size_t i = 0; i < cols.size(); ++i)
+                if (present[i])
+                    while (cols[i].size() < maxlen)
+                        cols[i] << kNaN;
+
+            const QString type = m_nametypes.value(name);
+            if (type == QLatin1String("string")) {
+                QStringList strings;
+                for (const QVariant& v : cols[0])
+                    strings << (v.metaType().id() == QMetaType::QString ? v.toString()
+                                                                         : pyReprFloat(v.toDouble()));
+                out[name] = std::make_shared<DatasetText>(strings);
+                continue;
+            }
+            auto numeric = [&](size_t i) -> std::optional<Column> {
+                if (!present[i])
+                    return std::nullopt;
+                Column c;
+                for (const QVariant& v : cols[i]) {
+                    if (v.metaType().id() != QMetaType::Double)
+                        throw Error(QStringLiteral("Could not convert data of '%1' to numbers")
+                                        .arg(name));
+                    c.push_back(v.toDouble());
+                }
+                return c;
+            };
+            if (type == QLatin1String("date"))
+                out[name] = std::make_shared<DatasetDateTime>(*numeric(0));
+            else // Dataset(data, serr=+-, perr=+, nerr=-)
+                out[name] = std::make_shared<Dataset1D>(*numeric(0), numeric(1), numeric(3),
+                                                        numeric(2));
+        }
+        return out;
+    }
+
+private:
+    static QString pyStrip(const QString& s) { return s.trimmed(); }
+
+    QString generateName(int column) const {
+        return QStringLiteral("%1%2%3%4")
+            .arg(m_p.prefix, m_p.readRows ? QStringLiteral("row") : QStringLiteral("col"))
+            .arg(column + 1)
+            .arg(m_p.suffix);
+    }
+
+    // returns (type, name)
+    std::pair<QString, QString> getNameAndColType(int colnum, const QString& colval) {
+        QString name = pyStrip(colval);
+        if (name == QLatin1String("+") || name == QLatin1String("-") ||
+            name == QLatin1String("+-")) {
+            int prevcol = colnum - 1;
+            while (prevcol >= 0) {
+                if (!m_colnames.contains(prevcol))
+                    break;
+                const QString n = m_colnames.value(prevcol);
+                if (!n.isEmpty() && n.back() != QLatin1Char('+') && n.back() != QLatin1Char('-')) {
+                    name = n + QChar(0) + name;
+                    QString& prevtype = m_coltypes[size_t(prevcol)];
+                    if (prevtype == QLatin1String("unknown"))
+                        prevtype = QStringLiteral("float");
+                    else if (prevtype != QLatin1String("float"))
+                        break;
+                    return {QStringLiteral("float"), name};
+                }
+                --prevcol;
+            }
+            name = generateName(colnum);
+        }
+        static const std::pair<const char*, const char*> typecodes[] = {
+            {"(string)", "string"}, {"(text)", "string"},   {"(date)", "date"},
+            {"(time)", "date"},     {"(float)", "float"},   {"(numeric)", "float"},
+            {"(number)", "float"}};
+        QString dtype = QStringLiteral("unknown");
+        for (const auto& [code, type] : typecodes) {
+            if (name.endsWith(QLatin1String(code))) {
+                dtype = QLatin1String(type);
+                name = pyStrip(name.chopped(qsizetype(qstrlen(code))));
+                break;
+            }
+        }
+        return {dtype, m_p.prefix + name + m_p.suffix};
+    }
+
+    void setNameAndType(int colnum, const QString& colname, QString coltype) {
+        while (size_t(colnum) >= m_coltypes.size())
+            m_coltypes.emplace_back();
+        if (m_nametypes.contains(colname))
+            coltype = m_nametypes.value(colname);
+        else
+            m_nametypes.insert(colname, coltype);
+        m_coltypes[size_t(colnum)] = coltype;
+        m_colnames.insert(colnum, colname);
+        m_colignore.insert(colnum, m_p.headerIgnore);
+        m_colblanks.insert(colnum, 0);
+        m_data.try_emplace(colname);
+    }
+
+    std::optional<double> toDate(const QString& val) const {
+        return dateFromFormatMatch(m_datere.match(val));
+    }
+
+    QString guessType(const QString& val) const {
+        bool ok = false;
+        m_locale.toDouble(val, &ok);
+        if (ok)
+            return QStringLiteral("float");
+        return toDate(val) ? QStringLiteral("date") : QStringLiteral("string");
+    }
+
+    void newValueInBlankColumn(int colnum, const QString& col) {
+        if (m_p.headerMode == QLatin1String("1st")) {
+            const auto [type, name] = getNameAndColType(colnum, col);
+            setNameAndType(colnum, pyStrip(name), type);
+            throw NextValue();
+        }
+        if (m_p.headerMode == QLatin1String("none")) {
+            setNameAndType(colnum, generateName(colnum), guessType(col));
+            return;
+        }
+        const QString dtype = guessType(col);
+        if (dtype == QLatin1String("string")) {
+            const auto [type, name] = getNameAndColType(colnum, col);
+            setNameAndType(colnum, pyStrip(name), type);
+            throw NextValue();
+        }
+        setNameAndType(colnum, generateName(colnum), dtype);
+    }
+
+    void newUnknownDataValue(int colnum, const QString& col) {
+        if (pyStrip(col).isEmpty()) {
+            if (m_p.blanksAreData)
+                ++m_colblanks[colnum];
+            throw NextValue();
+        }
+        const QString dtype = guessType(col);
+        const QString name = m_colnames.value(colnum);
+        m_nametypes.insert(name, dtype);
+        m_coltypes[size_t(colnum)] = dtype;
+        for (int i = 0; i < m_colblanks.value(colnum); ++i)
+            m_data[name] << (dtype == QLatin1String("string") ? QVariant(QString()) : QVariant(kNaN));
+        m_colblanks.insert(colnum, 0);
+    }
+
+    void handleFailedConversion(int colnum, const QString& col) {
+        if (pyStrip(col).isEmpty()) {
+            if (m_p.blanksAreData)
+                m_data[m_colnames.value(colnum)] << kNaN;
+        } else if (m_p.headerMode == QLatin1String("1st")) {
+            m_data[m_colnames.value(colnum)] << kNaN;
+        } else {
+            const auto [type, name] = getNameAndColType(colnum, col);
+            setNameAndType(colnum, pyStrip(name), type);
+        }
+    }
+
+    void handleVal(int colnum, const QString& col) {
+        if (!m_colnames.contains(colnum)) {
+            if (pyStrip(col).isEmpty())
+                return;
+            newValueInBlankColumn(colnum, col);
+        }
+        if (m_colignore.value(colnum) > 0) {
+            --m_colignore[colnum];
+            return;
+        }
+        if (m_coltypes[size_t(colnum)] == QLatin1String("unknown"))
+            newUnknownDataValue(colnum, col);
+
+        const QString ctype = m_coltypes[size_t(colnum)];
+        QVariant v;
+        if (ctype == QLatin1String("float")) {
+            bool ok = false;
+            const double d = m_locale.toDouble(col, &ok);
+            if (ok)
+                v = d;
+        } else if (ctype == QLatin1String("date")) {
+            if (const auto d = toDate(col))
+                v = *d;
+        } else if (ctype == QLatin1String("string")) {
+            v = col;
+        } else {
+            throw Error(QStringLiteral("Invalid type in CSV reader"));
+        }
+        if (v.isValid())
+            m_data[m_colnames.value(colnum)] << v;
+        else
+            handleFailedConversion(colnum, col);
+    }
+
+    const CsvOptions& m_p;
+    QLocale m_locale;
+    QRegularExpression m_datere;
+    QHash<int, QString> m_colnames;
+    std::vector<QString> m_coltypes;
+    QHash<QString, QString> m_nametypes;
+    QHash<int, int> m_colignore, m_colblanks;
+    std::map<QString, QVariantList> m_data;
+};
+
+} // namespace
+
+std::map<QString, std::shared_ptr<const Dataset>> readCsv(const QString& text,
+                                                          const CsvOptions& options) {
+    if (options.headerMode != QLatin1String("multi") && options.headerMode != QLatin1String("1st") &&
+        options.headerMode != QLatin1String("none"))
+        throw Error(QStringLiteral("Invalid headermode"));
+    CsvReader r(options);
+    r.readData(text);
+    return r.datasets();
+}
+
+} // namespace feusz

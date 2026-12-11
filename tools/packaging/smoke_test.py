@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Check an installed Feusz (plan §11): run it from the command line to
+export documents, with an environment that has no Python or Qt of the
+build's, and check that it used the Python installed with it.
+
+    python -I tools/packaging/smoke_test.py FEUSZ OUTDIR
+
+FEUSZ is the installed program (feusz.exe, feusz.app/Contents/MacOS/feusz,
+or an AppImage); OUTDIR receives the exported files.
+"""
+
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "tests" / "data" / "golden"
+
+# a document that is a Python program (run only with --unsafe-mode):
+# it writes where its Python and numpy are
+PROBE = """import sys, numpy
+open(%r, 'w').write(sys.base_prefix + chr(10) + numpy.__file__)
+SetData('x', numpy.linspace(0, 1, 5))
+To(Add('page'))
+To(Add('graph'))
+Add('xy', xData='x', yData='x')
+"""
+
+
+def environment():
+    env = dict(os.environ)
+    for name in ("PYTHONHOME", "PYTHONPATH", "FEUSZ_PYTHONHOME", "QT_PLUGIN_PATH",
+                 "QML2_IMPORT_PATH", "VIRTUAL_ENV"):
+        env.pop(name, None)
+    if os.name == "nt":
+        # (Windows finds DLLs on PATH: keep only Windows' own folders)
+        system = os.environ.get("SystemRoot", r"C:\Windows")
+        env["PATH"] = os.pathsep.join([os.path.join(system, "System32"), system])
+    if sys.platform.startswith("linux"):
+        # (CI machines have no display; the AppImage includes the offscreen
+        # platform for this. Windows and macOS export without a window.)
+        env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    else:
+        env.pop("QT_QPA_PLATFORM", None)
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"  # (no FUSE on CI machines)
+    return env
+
+
+def run(feusz, args):
+    print("$ feusz " + " ".join(args), flush=True)
+    r = subprocess.run([str(feusz)] + args, env=environment(), capture_output=True, text=True,
+                       timeout=600)
+    if r.stdout.strip():
+        print(r.stdout.strip())
+    if r.stderr.strip():
+        print(r.stderr.strip())
+    return r.returncode
+
+
+def main():
+    feusz = pathlib.Path(sys.argv[1]).resolve()
+    out = pathlib.Path(sys.argv[2]).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    failures = []
+
+    def check(ok, what):
+        print(("ok    " if ok else "FAIL  ") + what, flush=True)
+        if not ok:
+            failures.append(what)
+
+    for name, ext in (("barplots", "pdf"), ("3d_surface", "png"), ("contour_labels", "svg")):
+        target = out / (name + "." + ext)
+        code = run(feusz, ["--export", str(target), str(EXAMPLES / (name + ".vsz"))])
+        check(code == 0 and target.is_file() and target.stat().st_size > 1000,
+              "%s exported as %s" % (name, ext))
+    # a document that is a Python program is refused without --unsafe-mode
+    target = out / "mandelbrot.png"
+    code = run(feusz, ["--export", str(target), str(EXAMPLES / "mandelbrot.vsz")])
+    check(code != 0 and not target.exists(), "a Python program needs --unsafe-mode")
+    code = run(feusz, ["--unsafe-mode", "--export", str(target), str(EXAMPLES / "mandelbrot.vsz")])
+    check(code == 0 and target.is_file(), "mandelbrot (a Python program) exported")
+
+    # the Python and numpy installed with Feusz, not the build's
+    report = out / "python.txt"
+    probe = out / "probe.vsz"
+    probe.write_text(PROBE % str(report), encoding="utf-8")
+    code = run(feusz, ["--unsafe-mode", "--export", str(out / "probe.png"), str(probe)])
+    lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
+    print("\n".join("  " + line for line in lines))
+    check(code == 0 and len(lines) == 2, "the probe ran")
+    if len(lines) == 2:
+        home = pathlib.PurePath(lines[0])
+        build = pathlib.Path(sys.base_prefix).resolve()
+        check(home.name == "python" and pathlib.Path(lines[0]).resolve() != build,
+              "Feusz used its own Python (%s)" % home)
+        check(pathlib.PurePath(lines[1]).is_relative_to(home), "and its own numpy")
+
+    if failures:
+        print("%d check(s) failed" % len(failures))
+        return 1
+    print("all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

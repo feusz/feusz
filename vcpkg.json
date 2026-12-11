@@ -1,0 +1,10 @@
+{
+  "name": "feusz",
+  "version-semver": "0.0.1",
+  "description": "Libraries vcpkg provides for Feusz (Qt and Python are installed separately)",
+  "license": "GPL-3.0-or-later",
+  "dependencies": [
+    "hdf5"
+  ],
+  "builtin-baseline": "693ddcaf46f18fa9db0ace1ff4a1b764630fc626"
+}

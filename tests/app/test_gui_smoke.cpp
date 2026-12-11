@@ -1,0 +1,7398 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Offscreen smoke test of the main window. Set FEUSZ_SMOKE_SCREENSHOT to
+// a file path to save a rendering of the window for visual review.
+#include "core/commandinterface.h"
+#include "core/dataset.h"
+#include "core/derived.h"
+#include "core/document.h"
+#include "core/error.h"
+#include "core/expression.h"
+#include "core/operations.h"
+#include "core/pngembed.h"
+#include "core/preferences.h"
+#include "core/pyrepr.h"
+#include "core/readhdf5.h"
+#include "core/vszreader.h"
+#include "databrowser.h"
+#include "tabletext.h"
+#ifdef FEUSZ_WITH_PYTHON
+#include "consolewindow.h"
+#endif
+#include "aboutdialog.h"
+#include "capturedialog.h"
+#include "customdialog.h"
+#include "datacreate2ddialog.h"
+#include "datacreatedialog.h"
+#include "dataeditor.h"
+#include "exportdialog.h"
+#include "filterdialog.h"
+#include "fullscreenview.h"
+#include "histodatadialog.h"
+#include "historyview.h"
+#include "icons.h"
+#include "imageclipboard.h"
+#include "importdialog.h"
+#include "importtreemodel.h"
+#include "mainwindow.h"
+#include "oleclipboard.h"
+#include "olelink/editlink.h"
+#include "pageview.h"
+#include "plugindialog.h"
+#include "preferencesdialog.h"
+#include "propertyeditor.h"
+#include "reloaddialog.h"
+#include "render/emfwriter.h"
+#include "render/renderer.h"
+#include "render/style.h"
+#include "render/text.h"
+#include "settingicons.h"
+#include "shortcutsdialog.h"
+#include "stylesheetdialog.h"
+#include "textformat.h"
+#include "translation.h"
+#include "tutorial.h"
+#include "uicolors.h"
+#include "updatecheck.h"
+#include "widgettreemodel.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDataStream>
+#include <QDesktopServices>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDockWidget>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QIcon>
+#include <QImage>
+#include <QKeySequenceEdit>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
+#include <QListWidget>
+#include <QLocalServer>
+#include <QDialog>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPdfWriter>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QStyle>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QTableView>
+#include <QTableWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextEdit>
+#include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+#include <QTreeView>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QWheelEvent>
+
+#include <cmath>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <numbers>
+#include <optional>
+#include <thread>
+
+using feusz::app::DataBrowser;
+using feusz::app::DataCreateDialog;
+using feusz::app::DataEditor;
+using feusz::app::datasetDescription;
+using feusz::app::ImportDialog;
+using feusz::app::MainWindow;
+using feusz::app::PageView;
+using feusz::app::PropertyEditor;
+using feusz::app::TutorialDock;
+
+// Presses `button` in the next message box shown (waiting for it)
+static void answerNextBox(QMessageBox::StandardButton button) {
+    auto* timer = new QTimer(qApp);
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, button] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (!box)
+            return;
+        timer->stop();
+        timer->deleteLater();
+        if (QAbstractButton* b = box->button(button))
+            b->click();
+        else
+            box->reject();
+    });
+    timer->start(10);
+}
+
+// receives the URLs the application opens
+class UrlCatcher : public QObject {
+    Q_OBJECT
+
+public:
+    QList<QUrl> urls;
+
+public slots:
+    void open(const QUrl& url) { urls << url; }
+};
+
+class TestGuiSmoke : public QObject {
+    Q_OBJECT
+
+private:
+    static QAction* action(QWidget* w, const QString& text) {
+        for (QAction* a : w->findChildren<QAction*>())
+            if (a->text() == text)
+                return a;
+        return nullptr;
+    }
+
+    static int countRows(const QAbstractItemModel* m, const QModelIndex& parent = {}) {
+        int n = m->rowCount(parent);
+        int total = n;
+        for (int r = 0; r < n; ++r)
+            total += countRows(m, m->index(r, 0, parent));
+        return total;
+    }
+
+private slots:
+    void initTestCase() {
+        // (the preferences of a test user, not the real ones)
+        QStandardPaths::setTestModeEnabled(true);
+        // (a run that failed may have left some set)
+        feusz::Preferences::instance().resetAll();
+        // (the data navigator's datasets as a plain list, unless a test
+        // groups them)
+        feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
+                                                QStringLiteral("none"));
+    }
+
+    // (Feusz, for its OLE server) feusz --ole-presentation: before each
+    // save to the document, the first page as EMF, drawn as the window
+    // draws it (expressions evaluated); a save elsewhere leaves it
+    // Editing a plot embedded by Feusz' OLE server (feusz --ole-edit):
+    // linked to a stand-in of the server, Feusz gets the plot, and Save
+    // puts it back, with its first page as drawn here (expressions
+    // evaluated), until the server closes the link
+    void oleEdit() {
+        const QString text =
+            QStringLiteral("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                           "Add('graph', name='graph1')\nTo('graph1')\n"
+                           "Add('xy', name='xy1', autoadd=False)\nTo('xy1')\n"
+                           "Set('xData', '[1, 2, 3]')\nSet('yData', '[2, 4, 8]')\n");
+        const QString name =
+            QStringLiteral("feusz-test-%1").arg(QCoreApplication::applicationPid());
+        // the stand-in server, in a thread of its own (Feusz waits for it):
+        // it answers the first save with "taken", the second "not", and
+        // then closes the link
+        std::promise<void> listening;
+        std::mutex lock;
+        std::vector<feusz::ole::EditMessage> received;
+        std::thread server([&] {
+            QLocalServer listener;
+            listener.setSocketOptions(QLocalServer::UserAccessOption);
+            const bool ok = listener.listen(name);
+            listening.set_value();
+            if (!ok || !listener.waitForNewConnection(20000))
+                return;
+            feusz::ole::EditChannel link(listener.nextPendingConnection());
+            const auto take = [&](std::optional<feusz::ole::EditMessage> m) {
+                std::lock_guard<std::mutex> guard(lock);
+                if (m)
+                    received.push_back(*m);
+                return m.has_value();
+            };
+            if (!take(link.waitForMessage(20000)))
+                return;
+            link.send({feusz::ole::EditMessage::Plot,
+                       text,
+                       {},
+                       0,
+                       QStringLiteral("Document1 - Microsoft Word")});
+            if (!take(link.waitForMessage(20000)))
+                return;
+            link.send({feusz::ole::EditMessage::Saved, {}, {}, 1, {}});
+            if (!take(link.waitForMessage(20000)))
+                return;
+            link.send({feusz::ole::EditMessage::Saved, {}, {}, 0, QStringLiteral("Not now.")});
+            link.waitForMessage(500);
+            link.close();
+        });
+        listening.get_future().wait();
+        QString boxText;
+        const auto closeBox = [&boxText] {
+            QTimer::singleShot(0, [&boxText] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    boxText = box->text();
+                    box->close();
+                }
+            });
+        };
+        MainWindow w;
+        QVERIFY(w.editOlePlot(name, QStringLiteral("key")));
+        QVERIFY(w.editsOlePlot());
+        QVERIFY(w.fileName().isEmpty());
+        QVERIFY(w.windowTitle().contains(QStringLiteral("Document1 - Microsoft Word")));
+        QCOMPARE(w.document()->root()->children().size(), size_t(1));
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            QCOMPARE(received.size(), size_t(1));
+            QCOMPARE(received[0].type, feusz::ole::EditMessage::Hello);
+            QCOMPARE(received[0].text, QStringLiteral("key"));
+            QCOMPARE(received[0].value, feusz::ole::editLinkVersion);
+        }
+        QAction* save = nullptr;
+        for (QAction* a : w.findChildren<QAction*>())
+            if (a->shortcut() == QKeySequence(QKeySequence::Save))
+                save = a;
+        QVERIFY(save);
+        // taken
+        w.document()->setModified(true);
+        save->trigger();
+        QVERIFY(!w.document()->isModified());
+        QByteArray drawn;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            QCOMPARE(received.size(), size_t(2));
+            QCOMPARE(received[1].type, feusz::ole::EditMessage::Save);
+            // (the document as saved: the plot's widgets)
+            QVERIFY(received[1].text.contains(QStringLiteral("Add('xy', name='xy1'")));
+            drawn = received[1].presentation;
+        }
+        const auto* page = feusz::render::pages(*w.document()).front();
+        QCOMPARE(drawn,
+                 feusz::render::writeEmf(feusz::render::renderPage(*w.document(), *page).list));
+#ifdef FEUSZ_WITH_PYTHON
+        // (the expressions are evaluated: drawn otherwise without them)
+        feusz::ExpressionEvaluator* evaluator = feusz::expressionEvaluator();
+        feusz::setExpressionEvaluator(nullptr);
+        const QByteArray unevaluated =
+            feusz::render::writeEmf(feusz::render::renderPage(*w.document(), *page).list);
+        feusz::setExpressionEvaluator(evaluator);
+        QVERIFY(evaluator);
+        QVERIFY(drawn != unevaluated);
+#endif
+        // not taken: the user is told why
+        w.document()->setModified(true);
+        closeBox();
+        save->trigger();
+        QVERIFY(w.document()->isModified());
+        QVERIFY(boxText.contains(QStringLiteral("Not now.")));
+        // the server closing the link: the user is told (a box, closed
+        // here), and the plot is no longer saved into
+        boxText.clear();
+        QTimer closer;
+        QObject::connect(&closer, &QTimer::timeout, [&boxText] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                boxText = box->text();
+                box->close();
+            }
+        });
+        closer.start(50);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.editsOlePlot(), 10000);
+        QTRY_VERIFY(!boxText.isEmpty());
+        closer.stop();
+        server.join();
+        QVERIFY(!w.windowTitle().contains(QStringLiteral("Microsoft Word")));
+    }
+
+    // A plot the server does not give (no server, or it closes the link):
+    // Feusz says so and keeps its document
+    void oleEditFails() {
+        MainWindow w;
+        QString boxText;
+        QTimer::singleShot(0, [&boxText] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                boxText = box->text();
+                box->close();
+            }
+        });
+        QVERIFY(!w.editOlePlot(
+            QStringLiteral("feusz-test-none-%1").arg(QCoreApplication::applicationPid()),
+            QStringLiteral("key")));
+        QVERIFY(!boxText.isEmpty());
+        QVERIFY(!w.editsOlePlot());
+    }
+
+    // Opening a command-line document must survive initial widget layout and
+    // painting; OLE editors exercise this path rather than File > Open.
+    void commandLineDocument() {
+        QTemporaryDir dir;
+        const QString filename = dir.filePath(QStringLiteral("startup.fsz"));
+        QFile file(filename);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("Add('page', name='page1')\nTo('page1')\n"
+                   "Add('graph', name='graph1')\n");
+        file.close();
+        QString executable =
+            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("feusz"));
+#ifdef Q_OS_WIN
+        executable += QStringLiteral(".exe");
+#endif
+        QProcess editor;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("FEUSZ_TEST_MODE"), QStringLiteral("1"));
+        editor.setProcessEnvironment(environment);
+        editor.start(executable, {filename});
+        QVERIFY2(editor.waitForStarted(), qPrintable(editor.errorString()));
+        QTest::qWait(2000);
+        const bool running = editor.state() == QProcess::Running;
+        const QByteArray error = editor.readAllStandardError();
+        if (running) {
+            editor.terminate();
+            if (!editor.waitForFinished(3000)) {
+                editor.kill();
+                editor.waitForFinished();
+            }
+        }
+        QVERIFY2(running, error.constData());
+    }
+
+    void newDocumentAndInsert() {
+        MainWindow w;
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        QVERIFY(tree);
+        // root + page1 + graph1 + x + y
+        QCOMPARE(countRows(tree->model()), 5);
+
+        // graph1 is selected: insert an xy plotter and a function
+        QAction* addXy = action(&w, QStringLiteral("Add xy"));
+        QVERIFY(addXy);
+        QVERIFY(addXy->isEnabled());
+        addXy->trigger();
+        action(&w, QStringLiteral("Add function"))->trigger();
+        QCOMPARE(countRows(tree->model()), 7);
+
+        // property editors show the selected widget's settings
+        const auto editors = w.findChildren<PropertyEditor*>();
+        QCOMPARE(editors.size(), 2);
+        for (PropertyEditor* e : editors)
+            QVERIFY(e->topLevelItemCount() > 0);
+
+        // undo both insertions
+        QAction* undo = action(&w, QStringLiteral("&Undo add"));
+        QVERIFY(undo);
+        undo->trigger();
+        action(&w, QStringLiteral("&Undo add"))->trigger();
+        QCOMPARE(countRows(tree->model()), 5);
+
+        const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT");
+        if (!shot.isEmpty()) {
+            action(&w, QStringLiteral("&Redo add"))->trigger();
+            QTest::qWait(50);
+            QVERIFY(w.grab().save(shot));
+        }
+    }
+
+    // Veusz widget actions: a button in the property editor (the grid's
+    // Zero margins here; the fit's needs Python)
+    void actionButtons() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("grid"));
+        ci.To(QStringLiteral("grid1"));
+        ci.Add(QStringLiteral("graph"));
+        PropertyEditor editor(&doc, PropertyEditor::Mode::Properties);
+        editor.setWidgetPath(QStringLiteral("/page1/grid1"));
+        const auto buttons = editor.findChildren<QPushButton*>();
+        QPushButton* zero = nullptr;
+        for (QPushButton* b : buttons)
+            if (b->text() == QStringLiteral("Zero margins"))
+                zero = b;
+        QVERIFY(zero);
+        zero->click();
+        QTRY_COMPARE(
+            doc.resolveSetting(nullptr, QStringLiteral("/page1/grid1/graph1/leftMargin"))->value(),
+            QVariant(QStringLiteral("0cm")));
+        // (not for other widgets)
+        editor.setWidgetPath(QStringLiteral("/page1/grid1/graph1"));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        for (QPushButton* b : editor.findChildren<QPushButton*>())
+            QVERIFY(b->text() != QStringLiteral("Zero margins"));
+    }
+
+    // the editor of a setting (by its path) in either property editor
+    // the property editors, those of all the formatting tabs made (the
+    // tab shown stays)
+    static QList<PropertyEditor*> allEditors(QWidget& w) {
+        if (auto* tabs = w.findChild<feusz::app::FormattingTabs*>()) {
+            const int shown = tabs->currentIndex();
+            for (const QString& g : tabs->groups())
+                tabs->showGroup(g);
+            tabs->setCurrentIndex(shown);
+        }
+        return w.findChildren<PropertyEditor*>();
+    }
+
+    static QWidget* editorOf(MainWindow& w, const QString& path) {
+        for (PropertyEditor* e : allEditors(w))
+            for (QTreeWidgetItemIterator it(e); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole + 1).toString() == path)
+                    return feusz::app::PropertyEditor::valueEditor(e->itemWidget(*it, 1));
+        return nullptr;
+    }
+
+    static QStringList comboItems(const QComboBox* c) {
+        QStringList out;
+        for (int i = 0; i < c->count(); ++i)
+            out << c->itemText(i);
+        return out;
+    }
+
+    // Veusz setting/controls.py: editors for colours, integers, datasets,
+    // axes and fonts
+    void settingEditors() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("editors.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("SetData('a', [1.0, 2.0])\nSetData('b', [3.0, 4.0])\n"
+                    "SetDataText('t', ['p', 'q'])\nSetData2D('img', [[1.0, 2.0], [3.0, 4.0]])\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Add('axis', name='x', autoadd=False)\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                    "Set('direction', 'vertical')\nTo('..')\n"
+                    "Add('axis', name='x2', autoadd=False)\n"
+                    "Add('xy', name='xy1', autoadd=False)\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        // select xy1 (root, page1, graph1, then its fourth child)
+        const QModelIndex graph = model->index(0, 0, model->index(0, 0, model->index(0, 0)));
+        tree->setCurrentIndex(model->index(3, 0, graph));
+        QCOMPARE(tree->currentIndex().data().toString(), QStringLiteral("xy1"));
+        const QString xy = QStringLiteral("/page1/graph1/xy1/");
+
+        // datasets of the dimensions and type wanted
+        auto* xData = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("xData")));
+        QVERIFY(xData);
+        QCOMPARE(comboItems(xData),
+                 (QStringList{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("x")}));
+        QCOMPARE(xData->currentText(), QStringLiteral("x")); // (not a dataset)
+        auto* labels = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("labels")));
+        QVERIFY(labels);
+        QVERIFY(comboItems(labels).contains(QStringLiteral("t")));
+        QVERIFY(!comboItems(labels).contains(QStringLiteral("a")));
+        xData->setCurrentIndex(0);
+        emit xData->activated(0);
+        QTRY_COMPARE(editorOf(w, xy + QStringLiteral("xData"))->property("currentText").toString(),
+                     QStringLiteral("a"));
+
+        // axes in the setting's direction, up the tree
+        auto* xAxis = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("xAxis")));
+        QVERIFY(xAxis);
+        QCOMPARE(comboItems(xAxis), (QStringList{QStringLiteral("x"), QStringLiteral("x2")}));
+        auto* yAxis = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("yAxis")));
+        QCOMPARE(comboItems(yAxis), QStringList{QStringLiteral("y")});
+
+        // colours: the document's, with swatches
+        QWidget* color = editorOf(w, xy + QStringLiteral("color"));
+        QVERIFY(color);
+        auto* colors = color->findChild<QComboBox*>();
+        QVERIFY(colors);
+        QCOMPARE(colors->currentText(), QStringLiteral("auto"));
+        QCOMPARE(colors->itemText(0), QStringLiteral("auto"));
+        QVERIFY(comboItems(colors).contains(QStringLiteral("theme1")));
+        QVERIFY(!colors->itemIcon(colors->findText(QStringLiteral("red"))).isNull());
+        QVERIFY(color->findChild<QToolButton*>());
+        const int red = colors->findText(QStringLiteral("red"));
+        colors->setCurrentIndex(red);
+        emit colors->activated(red);
+        QTRY_COMPARE(
+            editorOf(w, xy + QStringLiteral("color"))->findChild<QComboBox*>()->currentText(),
+            QStringLiteral("red"));
+
+        // style choices with Veusz' icons; distances in points
+        auto iconOf = [&](const QString& setting, const QString& value) {
+            auto* c = qobject_cast<QComboBox*>(editorOf(w, xy + setting));
+            return c ? c->itemIcon(c->findText(value)) : QIcon();
+        };
+        QVERIFY(!iconOf(QStringLiteral("marker"), QStringLiteral("circle")).isNull());
+        QVERIFY(!iconOf(QStringLiteral("PlotLine/style"), QStringLiteral("dashed")).isNull());
+        QVERIFY(!iconOf(QStringLiteral("FillBelow/style"), QStringLiteral("forward 2")).isNull());
+        QCOMPARE(qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("PlotLine/style")))
+                     ->iconSize(),
+                 QSize(24, 8));
+        auto* size = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("markerSize")));
+        QVERIFY(size);
+        QVERIFY(comboItems(size).contains(QStringLiteral("0.25pt")));
+        QCOMPARE(size->currentText(), QStringLiteral("3pt"));
+
+        // integers within their limits (thinfactor: 1 to 1000000)
+        auto* thin = qobject_cast<QSpinBox*>(editorOf(w, xy + QStringLiteral("thinfactor")));
+        QVERIFY(thin);
+        QCOMPARE(thin->minimum(), 1);
+        QCOMPARE(thin->value(), 1);
+        thin->setValue(3);
+        QTRY_COMPARE(
+            qobject_cast<QSpinBox*>(editorOf(w, xy + QStringLiteral("thinfactor")))->value(), 3);
+
+        // font families (the label font of an axis)
+        const QString family = QStringLiteral("/page1/graph1/x/Label/font");
+        tree->setCurrentIndex(model->index(0, 0, graph));
+        auto* font = qobject_cast<QComboBox*>(editorOf(w, family));
+        QVERIFY(font);
+        QVERIFY(font->isEditable());
+
+        // distances: the number in other units (the graph's margins,
+        // 1.7cm by default)
+        tree->setCurrentIndex(graph);
+        auto* margin =
+            qobject_cast<QComboBox*>(editorOf(w, QStringLiteral("/page1/graph1/leftMargin")));
+        QVERIFY(margin);
+        QCOMPARE(margin->currentText(), QStringLiteral("1.7cm"));
+        QCOMPARE(comboItems(margin),
+                 (QStringList{QStringLiteral("1.7pt"), QStringLiteral("1.7cm"),
+                              QStringLiteral("1.7mm"), QStringLiteral("1.7in"),
+                              QStringLiteral("1.7%"), QStringLiteral("1/1.7")}));
+    }
+
+    // Veusz ControlMarginBox: a selected graph is resized by its corners
+    // and moved by its edges; its margins keep their units
+    void dragMarginBox() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("graph.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Set('leftMargin', '2cm')\nSet('rightMargin', '2cm')\n"
+                    "Set('topMargin', '2cm')\nSet('bottomMargin', '20mm')\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        // (the page is selected: its box, from the top left)
+        QVERIFY(view->marginBox());
+        QCOMPARE(view->marginBox()->topLeft(), QPointF(0, 0));
+        tree->setCurrentIndex(model->index(0, 0, model->index(0, 0, model->index(0, 0))));
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/graph1"));
+        QVERIFY(view->marginBox());
+        const QRectF box = *view->marginBox();
+        const double cm = 720.0 / 25.4;
+
+        auto setting = [&](const QString& name) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/graph1/") + name)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+            QTest::mouseMove(view, view->viewPos(to).toPoint());
+            QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        };
+        auto near = [&](const QString& text, double expected) {
+            // within a view pixel
+            const auto pt = feusz::render::distanceToPt(text, 1000);
+            return pt && std::abs(*pt - expected) <= 1.5 / view->zoomFactor();
+        };
+
+        // the top left corner, 1cm in and down: left and top margins grow
+        drag(box.topLeft(), box.topLeft() + QPointF(cm, cm));
+        QTRY_VERIFY(setting(QStringLiteral("leftMargin")).endsWith(QLatin1String("cm")));
+        QVERIFY2(near(setting(QStringLiteral("leftMargin")), 3 * cm),
+                 qPrintable(setting(QStringLiteral("leftMargin"))));
+        QVERIFY(near(setting(QStringLiteral("topMargin")), 3 * cm));
+        QCOMPARE(setting(QStringLiteral("rightMargin")), QStringLiteral("2cm"));
+        QCOMPARE(setting(QStringLiteral("bottomMargin")), QStringLiteral("20mm")); // (in mm)
+
+        // one step to undo
+        QAction* undo = action(&w, QStringLiteral("&Undo resize margins"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_COMPARE(setting(QStringLiteral("leftMargin")), QStringLiteral("2cm"));
+        QCOMPARE(*view->marginBox(), box);
+
+        // the top edge, 1cm left: moved, as large as it was
+        const QPointF top((box.left() + box.right()) / 2, box.top());
+        drag(top, top - QPointF(cm, 0));
+        QTRY_VERIFY(near(setting(QStringLiteral("leftMargin")), cm));
+        QVERIFY(near(setting(QStringLiteral("rightMargin")), 3 * cm));
+        QCOMPARE(setting(QStringLiteral("topMargin")), QStringLiteral("2cm"));
+        // not out of the page: 5cm further left stops at its edge
+        const QRectF moved = *view->marginBox();
+        const QPointF top2((moved.left() + moved.right()) / 2, moved.top());
+        drag(top2, top2 - QPointF(5 * cm, 0));
+        QTRY_COMPARE(setting(QStringLiteral("leftMargin")), QStringLiteral("0cm"));
+        QVERIFY(near(setting(QStringLiteral("rightMargin")), 4 * cm));
+
+        // away from the handles, a click still selects: the graph inside
+        // (its background), the page outside
+        QTest::mouseClick(view, Qt::LeftButton, {}, view->viewPos(box.center()).toPoint());
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/graph1"));
+        QTest::mouseClick(view, Qt::LeftButton, {},
+                          view->viewPos(QPointF(box.right() + cm, box.center().y())).toPoint());
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1"));
+        QCOMPARE(view->marginBox()->topLeft(), QPointF(0, 0)); // (the page's)
+    }
+
+    // Veusz Page and Root ControlMarginBox: a page's corners change its
+    // size (in the units it has); the document's, all pages'
+    void dragPageSize() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("page.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Set('width', '15cm')\nSet('height', '100mm')\n"
+                    "Add('page', name='page1', autoadd=False)\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1"));
+        const double cm = 720.0 / 25.4;
+        QVERIFY(view->marginBox());
+        const QRectF page = *view->marginBox();
+        QVERIFY(std::abs(page.width() - 15 * cm) < 1e-6);
+        QVERIFY(std::abs(page.height() - 10 * cm) < 1e-6);
+
+        auto value = [&](const QString& path) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == path)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            if (auto* l = qobject_cast<QLineEdit*>(e))
+                return l->text();
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+            QTest::mouseMove(view, view->viewPos(to).toPoint());
+            QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        };
+        auto pt = [&](const QString& text) {
+            return feusz::render::distanceToPt(text, 0).value_or(-1);
+        };
+
+        // the bottom right corner 1cm out: the page's own size, in the
+        // document's units (cm and mm)
+        drag(page.bottomRight(), page.bottomRight() + QPointF(cm, cm));
+        QTRY_VERIFY(value(QStringLiteral("/page1/width")).endsWith(QLatin1String("cm")) &&
+                    std::abs(pt(value(QStringLiteral("/page1/width"))) - 16 * cm) <
+                        1.5 / view->zoomFactor());
+        QVERIFY2(value(QStringLiteral("/page1/height")).endsWith(QLatin1String("mm")),
+                 qPrintable(value(QStringLiteral("/page1/height"))));
+        QVERIFY(std::abs(pt(value(QStringLiteral("/page1/height"))) - 11 * cm) <
+                1.5 / view->zoomFactor());
+        QTRY_VERIFY(std::abs(view->marginBox()->width() - 16 * cm) < 1.5 / view->zoomFactor());
+        // (edges do not move it)
+        const QRectF grown = *view->marginBox();
+        drag(QPointF(grown.center().x(), grown.bottom()),
+             QPointF(grown.center().x(), grown.bottom() + cm));
+        QCOMPARE(*view->marginBox(), grown);
+        QAction* undo = action(&w, QStringLiteral("&Undo change page size"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_VERIFY(std::abs(view->marginBox()->width() - 15 * cm) < 1e-6);
+
+        // the document selected: its size
+        view->setSelectedPath(QStringLiteral("/"));
+        QVERIFY(view->marginBox());
+        drag(page.bottomRight(), page.bottomRight() - QPointF(cm, 0));
+        QTRY_VERIFY(std::abs(view->marginBox()->width() - 14 * cm) < 1.5 / view->zoomFactor());
+        view->setSelectedPath(QStringLiteral("/page1"));
+        QTRY_VERIFY(std::abs(view->marginBox()->width() - 14 * cm) < 1.5 / view->zoomFactor());
+    }
+
+    // Veusz ControlMovableBox: a label's positions are dragged with their
+    // text; the new position is rounded to what a pixel changes
+    void dragLabel() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("label.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('label', name='label1', autoadd=False)\nTo('label1')\n"
+                    "Set('label', 'Some text')\n"
+                    "Set('xPos', [0.25])\nSet('yPos', [0.5])\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QVERIFY(view->labelBoxes().empty()); // (the page is selected)
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        tree->setCurrentIndex(model->index(0, 0, model->index(0, 0, model->index(0, 0))));
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/label1"));
+        QCOMPARE(view->labelBoxes().size(), size_t(1));
+        const QRectF box = view->labelBoxes()[0];
+        const double cm = 720.0 / 25.4;
+        QVERIFY(!view->marginBox());
+
+        auto value = [&](const QString& name) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/label1/") + name)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            if (auto* l = qobject_cast<QLineEdit*>(e))
+                return l->text();
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        QCOMPARE(value(QStringLiteral("xPos")), QStringLiteral("0.25"));
+
+        // its text, 1cm right and 1cm up: 0.1 and 0.2 of the page further
+        const QPointF from = box.center(), to = from + QPointF(cm, -cm);
+        QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+        QTest::mouseMove(view, view->viewPos(to).toPoint());
+        QVERIFY(view->labelBoxes()[0] != box); // (shown where it is going)
+        QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        QTRY_VERIFY(value(QStringLiteral("xPos")) != QStringLiteral("0.25"));
+        bool ok = false;
+        const double x = value(QStringLiteral("xPos")).toDouble(&ok);
+        QVERIFY2(ok && std::abs(x - 0.35) < 0.005, qPrintable(value(QStringLiteral("xPos"))));
+        const double y = value(QStringLiteral("yPos")).toDouble(&ok);
+        QVERIFY2(ok && std::abs(y - 0.7) < 0.005, qPrintable(value(QStringLiteral("yPos"))));
+        // rounded: no more than 4 decimals at this size
+        QVERIFY(value(QStringLiteral("xPos")).size() <= 6);
+        // the box follows
+        QTRY_VERIFY(std::abs(view->labelBoxes()[0].left() - (box.left() + cm)) < 2);
+
+        QAction* undo = action(&w, QStringLiteral("&Undo move label"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("xPos")), QStringLiteral("0.25"));
+        QCOMPARE(value(QStringLiteral("yPos")), QStringLiteral("0.5"));
+    }
+
+    // plan §8.2: a widget moved over a graph snaps to its axes' major ticks
+    void tickSnapping() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.Set(QStringLiteral("/page1/graph1/x/min"), 0.0);
+        ci.Set(QStringLiteral("/page1/graph1/x/max"), 10.0);
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("label"));
+        ci.Set(QStringLiteral("label1/label"), QStringLiteral("text"));
+        ci.Set(QStringLiteral("label1/xPos"), QVariantList{0.3});
+        ci.Set(QStringLiteral("label1/yPos"), QVariantList{0.5});
+        w.selectWidget(QStringLiteral("/page1/graph1/label1"), QStringLiteral("new"));
+        auto* view = w.findChild<PageView*>();
+        QTRY_COMPARE(view->labelBoxes().size(), size_t(1));
+        const QRectF box = view->labelBoxes()[0];
+        const auto x = std::find_if(view->axisBoxes().begin(), view->axisBoxes().end(),
+                                    [](const feusz::render::AxisBox& a) {
+                                        return a.path == QLatin1String("/page1/graph1/x");
+                                    });
+        QVERIFY(x != view->axisBoxes().end());
+        const double tick = x->ticks[3]; // (6)
+        const double pixel = view->displayList().pageSize().width() / view->pageRect().width();
+        // its left edge dragged 2 pixels past the tick
+        const QPointF from = box.center();
+        const QPointF to = from + QPointF(tick + 2 * pixel - box.left(), 0);
+        QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+        QTest::mouseMove(view, view->viewPos(to).toPoint());
+        QVERIFY(!view->snapGuides().empty());
+        QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        QTRY_VERIFY(view->labelBoxes().size() == 1 && view->labelBoxes()[0] != box);
+        QVERIFY2(std::abs(view->labelBoxes()[0].left() - tick) < pixel,
+                 qPrintable(QStringLiteral("%1 %2").arg(view->labelBoxes()[0].left()).arg(tick)));
+    }
+
+    // Veusz PR #840 (plan §8.2): the long-text editor's formatting buttons
+    // wrap the selection in Veusz' markup, undoably; Ctrl+B, I and U do so
+    // there and in the one-line text editors
+    void labelFormatting() {
+        // (every palette entry a symbol the text renderer knows)
+        for (const QStringList* names :
+             {&feusz::app::TextFormatBar::greekLetters(), &feusz::app::TextFormatBar::symbols()})
+            for (const QString& n : *names)
+                QVERIFY2(!feusz::render::textSymbol(n).isEmpty(), qPrintable(n));
+
+        MainWindow w;
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("label"));
+        w.selectWidget(QStringLiteral("/page1/graph1/label1"), QStringLiteral("new"));
+        const auto cellFor = [&](const QString& path) -> QWidget* {
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == path)
+                        return p->itemWidget(*it, 1);
+            return nullptr;
+        };
+        QWidget* cell = nullptr;
+        QTRY_VERIFY((cell = cellFor(QStringLiteral("/page1/graph1/label1/label"))));
+        auto* more = cell->findChild<QToolButton*>(QStringLiteral("EditTextButton"));
+        more->click();
+        auto* edit = more->findChild<QTextEdit*>(QStringLiteral("TextPopup"));
+        auto* bar = more->findChild<QWidget*>(QStringLiteral("TextFormatBar"));
+        QVERIFY(edit && bar);
+        const auto button = [&](const char* name) {
+            return bar->findChild<QToolButton*>(QLatin1String(name));
+        };
+        edit->setPlainText(QStringLiteral("abc"));
+        edit->selectAll();
+        button("FormatBold")->click();
+        QCOMPARE(edit->toPlainText(), QStringLiteral("\\bold{abc}"));
+        edit->undo(); // (one step)
+        QCOMPARE(edit->toPlainText(), QStringLiteral("abc"));
+        // nothing selected: put in, the cursor inside
+        edit->moveCursor(QTextCursor::End);
+        button("FormatSuperscript")->click();
+        QTest::keyClicks(edit, QStringLiteral("2"));
+        QCOMPARE(edit->toPlainText(), QStringLiteral("abc^{2}"));
+        edit->selectAll();
+        QTest::keyClick(edit, Qt::Key_I, Qt::ControlModifier);
+        QCOMPARE(edit->toPlainText(), QStringLiteral("\\italic{abc^{2}}"));
+        edit->moveCursor(QTextCursor::End);
+        bar->findChild<QMenu*>(QStringLiteral("FormatSizeMenu"))->actions()[3]->trigger();
+        QTest::keyClicks(edit, QStringLiteral("x"));
+        QVERIFY(edit->toPlainText().endsWith(QStringLiteral("\\size{12pt}{x}")));
+        bar->findChild<QMenu*>(QStringLiteral("FormatColorMenu"))->actions()[1]->trigger();
+        QVERIFY(edit->toPlainText().endsWith(QStringLiteral("{x\\color{red}{}}")));
+        edit->setPlainText(QStringLiteral("T = "));
+        edit->moveCursor(QTextCursor::End);
+        bar->findChild<QToolButton*>(QStringLiteral("Symbol\\alpha"))->click();
+        QCOMPARE(edit->toPlainText(), QStringLiteral("T = \\alpha"));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QTRY_COMPARE(w.document()
+                         ->resolveSetting(nullptr, QStringLiteral("/page1/graph1/label1/label"))
+                         ->toUIText(),
+                     QStringLiteral("T = \\alpha"));
+
+        // a one-line editor (an axis' label): Ctrl+B on the selection
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        QTRY_VERIFY((cell = cellFor(QStringLiteral("/page1/graph1/x/label"))));
+        auto* line = qobject_cast<QLineEdit*>(PropertyEditor::valueEditor(cell));
+        QVERIFY(line);
+        line->setFocus();
+        line->setText(QStringLiteral("time"));
+        line->selectAll();
+        QTest::keyClick(line, Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(line->text(), QStringLiteral("\\bold{time}"));
+        line->undo();
+        QCOMPARE(line->text(), QStringLiteral("time"));
+    }
+
+    // plan §8.2: a picture's edge dragged with Ctrl crops it there, its box
+    // following, as one step
+    void cropPicture() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QImage img(4, 2, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        QVERIFY(img.save(&buf, "PNG"));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Remove(QStringLiteral("graph1"));
+        ci.Set(QStringLiteral("width"), QStringLiteral("10cm"));
+        ci.Set(QStringLiteral("height"), QStringLiteral("10cm"));
+        ci.Add(QStringLiteral("imagefile"));
+        ci.To(QStringLiteral("imagefile1"));
+        ci.Set(QStringLiteral("filename"), QStringLiteral("{embedded}"));
+        ci.Set(QStringLiteral("embeddedImageData"), QString::fromLatin1(png.toBase64()));
+        ci.Set(QStringLiteral("width"), QVariantList{0.4});
+        ci.Set(QStringLiteral("height"), QVariantList{0.2});
+        w.selectWidget(QStringLiteral("/page1/imagefile1"), QStringLiteral("new"));
+        auto* view = w.findChild<PageView*>();
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(1));
+        const feusz::render::ShapeBox box = view->shapeBoxes()[0];
+        const double cm = 72 / 2.54;
+        const auto get = [&](const char* name) {
+            const QVariant v = ci.Get(QLatin1String(name));
+            return v.typeId() == QMetaType::QVariantList ? v.toList()[0].toDouble() : v.toDouble();
+        };
+        // the left edge 1cm in: a quarter of the picture cut, the box 3cm
+        // wide, its right edge staying (not at its middle, which resizes)
+        const QPointF from = (3 * box.corner(0) + box.corner(2)) / 4;
+        const QPointF to = from + QPointF(cm, 0);
+        QTest::mousePress(view, Qt::LeftButton, Qt::ControlModifier, view->viewPos(from).toPoint());
+        QMouseEvent move(QEvent::MouseMove, view->viewPos(to), view->mapToGlobal(view->viewPos(to)),
+                         Qt::NoButton, Qt::LeftButton, Qt::ControlModifier);
+        QApplication::sendEvent(view, &move);
+        QTest::mouseRelease(view, Qt::LeftButton, Qt::ControlModifier, view->viewPos(to).toPoint());
+        QTRY_VERIFY(get("cropLeft") > 0);
+        const double pixel = 10 * cm / view->pageRect().width(); // (points)
+        const double tol = 2 * pixel / (10 * cm);
+        QVERIFY2(std::abs(get("cropLeft") - 0.25) < tol,
+                 qPrintable(QString::number(get("cropLeft"))));
+        QVERIFY(std::abs(get("width") - 0.3) < tol);
+        QVERIFY(std::abs(get("xPos") - 0.55) < tol);
+        w.document()->undo();
+        QCOMPARE(get("cropLeft"), 0.0);
+        QCOMPARE(get("width"), 0.4);
+    }
+
+    // Veusz PlotWindow.updateControlGraphs(): every selected shape shows its
+    // controls, and each can be dragged; other widgets are outlined
+    void multipleSelectedShapes() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Set(QStringLiteral("width"), QStringLiteral("10cm"));
+        ci.Set(QStringLiteral("height"), QStringLiteral("10cm"));
+        for (const char* name : {"rect1", "rect2"}) {
+            ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QLatin1String(name)}});
+            const QString r = QLatin1String(name) + QLatin1Char('/');
+            ci.Set(r + QStringLiteral("xPos"), QVariantList{name[4] == '1' ? 0.25 : 0.75});
+            ci.Set(r + QStringLiteral("yPos"), QVariantList{0.5});
+            ci.Set(r + QStringLiteral("width"), QVariantList{0.2});
+            ci.Set(r + QStringLiteral("height"), QVariantList{0.2});
+        }
+        auto* view = w.findChild<PageView*>();
+        w.selectWidget(QStringLiteral("/page1/rect1"), QStringLiteral("new"));
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(1));
+        emit view->widgetClicked(QStringLiteral("/page1/rect2"), Qt::ControlModifier);
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(2));
+        QVERIFY(view->isSelected(QStringLiteral("/page1/rect1")));
+        QVERIFY(view->isSelected(QStringLiteral("/page1/rect2")));
+        QVERIFY(!view->isSelected(QStringLiteral("/page1/graph1")));
+        // and with a graph too: the shapes' controls kept (the graph outlined)
+        emit view->widgetClicked(QStringLiteral("/page1/graph1"), Qt::ControlModifier);
+        QVERIFY(view->isSelected(QStringLiteral("/page1/graph1")));
+        QCOMPARE(view->shapeBoxes().size(), size_t(2));
+        emit view->widgetClicked(QStringLiteral("/page1/graph1"), Qt::ControlModifier);
+
+        // the one not current moved by its edge: the other moves as far
+        // (plan §8.2; in Veusz each moves alone), in one step
+        const QString current = view->selectedPath();
+        QVERIFY(current.startsWith(QLatin1String("/page1/rect")));
+        feusz::render::ShapeBox box;
+        for (const feusz::render::ShapeBox& b : view->shapeBoxes())
+            if (b.path != current)
+                box = b;
+        QVERIFY(!box.path.isEmpty());
+        const double cm = 72 / 2.54;
+        // (the left edge, not at its middle, which resizes)
+        const QPointF from = (3 * box.corner(0) + box.corner(2)) / 4;
+        const QPointF to = from + QPointF(0, cm);
+        QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, view->viewPos(from).toPoint());
+        QMouseEvent move(QEvent::MouseMove, view->viewPos(to), view->mapToGlobal(view->viewPos(to)),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(view, &move);
+        QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, view->viewPos(to).toPoint());
+        const auto yPos = [&](const QString& path) {
+            return ci.Get(path + QStringLiteral("/yPos")).toList()[0].toDouble();
+        };
+        QTRY_VERIFY(yPos(box.path) != 0.5);
+        QCOMPARE(yPos(current), yPos(box.path));
+        QVERIFY(std::abs(yPos(current) - 0.4) < 0.01); // (1cm down a 10cm page)
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("move widgets"));
+        w.document()->undo();
+        QCOMPARE(yPos(box.path), 0.5);
+        QCOMPARE(yPos(current), 0.5);
+
+        // the arrow keys move both too
+        const auto xPos = [&](const QString& path) {
+            return ci.Get(path + QStringLiteral("/xPos")).toList()[0].toDouble();
+        };
+        const double x1 = xPos(box.path), x2 = xPos(current);
+        view->setFocus();
+        QTest::keyClick(view, Qt::Key_Right, Qt::ShiftModifier);
+        QTRY_VERIFY(xPos(box.path) > x1);
+        QVERIFY(std::abs((xPos(current) - x2) - (xPos(box.path) - x1)) < 1e-9);
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("move widgets"));
+    }
+
+    // plan §8.2: shapes handled as in PowerPoint: dragged from inside (and
+    // chosen so if not yet), resized by their edges' middles, corners
+    // keeping proportions with Shift and resizing about the centre with
+    // Ctrl, moves kept across or down with Shift, rotated in 15 degree
+    // steps with Shift, copied when let go with Ctrl or by Ctrl+D; Esc,
+    // Ctrl+A and Tab choose
+    void powerPointHandling() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Remove(QStringLiteral("graph1"));
+        ci.Set(QStringLiteral("width"), QStringLiteral("10cm"));
+        ci.Set(QStringLiteral("height"), QStringLiteral("10cm"));
+        for (const char* name : {"rect1", "rect2"}) {
+            ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QLatin1String(name)}});
+            const QString r = QLatin1String(name) + QLatin1Char('/');
+            ci.Set(r + QStringLiteral("xPos"), QVariantList{name[4] == '1' ? 0.3 : 0.7});
+            ci.Set(r + QStringLiteral("yPos"), QVariantList{0.5});
+            ci.Set(r + QStringLiteral("width"), QVariantList{0.2});
+            ci.Set(r + QStringLiteral("height"), QVariantList{0.2});
+        }
+        const QString rect1 = QStringLiteral("/page1/rect1"),
+                      rect2 = QStringLiteral("/page1/rect2");
+        auto* view = w.findChild<PageView*>();
+        w.selectWidget(rect1, QStringLiteral("new"));
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(1));
+        const double cm = 72 / 2.54;
+        const auto get = [&](const QString& path, const char* name) {
+            const QVariant v = ci.Get(path + QLatin1Char('/') + QLatin1String(name));
+            return v.typeId() == QMetaType::QVariantList ? v.toList()[0].toDouble() : v.toDouble();
+        };
+        const auto box = [&](const QString& path) {
+            for (const feusz::render::ShapeBox& b : view->shapeBoxes())
+                if (b.path == path)
+                    return b;
+            return feusz::render::ShapeBox();
+        };
+        const auto drag = [&](QPointF from, QPointF to, Qt::KeyboardModifiers mods = {}) {
+            QTest::mousePress(view, Qt::LeftButton, mods, view->viewPos(from).toPoint());
+            QMouseEvent move(QEvent::MouseMove, view->viewPos(to),
+                             view->mapToGlobal(view->viewPos(to)), Qt::NoButton, Qt::LeftButton,
+                             mods);
+            QApplication::sendEvent(view, &move);
+            QTest::mouseRelease(view, Qt::LeftButton, mods, view->viewPos(to).toPoint());
+        };
+        const auto near = [](double v, double expected) { return std::abs(v - expected) < 0.005; };
+        auto* doc = w.document();
+
+        // inside, not moved: a click (nothing changes)
+        const feusz::render::ShapeBox b1 = box(rect1);
+        drag(b1.center, b1.center);
+        QCOMPARE(get(rect1, "yPos"), 0.5);
+        QCOMPARE(view->selectedPath(), rect1);
+        // dragged from inside: moved (Veusz moves shapes by their edges only)
+        drag(b1.center, b1.center + QPointF(0, cm));
+        QTRY_VERIFY(get(rect1, "yPos") != 0.5);
+        QVERIFY(near(get(rect1, "yPos"), 0.4));
+        doc->undo();
+        // with Shift, across only
+        drag(b1.center, b1.center + QPointF(cm, 0.3 * cm), Qt::ShiftModifier);
+        QTRY_VERIFY(get(rect1, "xPos") != 0.3);
+        QVERIFY(near(get(rect1, "xPos"), 0.4));
+        QCOMPARE(get(rect1, "yPos"), 0.5);
+        doc->undo();
+
+        // a shape not selected, dragged from inside: chosen and moved
+        QTRY_COMPARE(get(rect1, "xPos"), 0.3);
+        const QPointF c2(7 * cm, 5 * cm);
+        drag(c2, c2 + QPointF(0, -cm));
+        QCOMPARE(view->selectedPath(), rect2);
+        QVERIFY(!view->isSelected(rect1));
+        QTRY_VERIFY(get(rect2, "yPos") != 0.5);
+        QVERIFY(near(get(rect2, "yPos"), 0.6));
+        doc->undo();
+        QTRY_COMPARE(get(rect2, "yPos"), 0.5);
+
+        // the right edge's middle: wider only, the left edge staying
+        feusz::render::ShapeBox b2 = box(rect2);
+        drag(b2.edgeMiddle(1), b2.edgeMiddle(1) + QPointF(cm, 0.5 * cm));
+        QTRY_VERIFY(get(rect2, "width") != 0.2);
+        QVERIFY(near(get(rect2, "width"), 0.3));
+        QVERIFY(near(get(rect2, "xPos"), 0.75));
+        QCOMPARE(get(rect2, "height"), 0.2);
+        doc->undo();
+        // a corner with Shift: its proportions kept
+        QTRY_COMPARE(get(rect2, "width"), 0.2);
+        b2 = box(rect2);
+        drag(b2.corner(3), b2.corner(3) + QPointF(cm, 0), Qt::ShiftModifier);
+        QTRY_VERIFY(get(rect2, "width") != 0.2);
+        QVERIFY(near(get(rect2, "width"), 0.3));
+        QVERIFY(near(get(rect2, "height"), 0.3));
+        doc->undo();
+        // ... with Ctrl, about the centre
+        QTRY_COMPARE(get(rect2, "width"), 0.2);
+        b2 = box(rect2);
+        drag(b2.corner(3), b2.corner(3) + QPointF(cm, cm), Qt::ControlModifier);
+        QTRY_VERIFY(get(rect2, "width") != 0.2);
+        QVERIFY(near(get(rect2, "width"), 0.4));
+        QCOMPARE(get(rect2, "xPos"), 0.7);
+        doc->undo();
+        // the rotator, with Shift: to 15 degrees (81.5 to 75)
+        QTRY_COMPARE(get(rect2, "width"), 0.2);
+        b2 = box(rect2);
+        drag(view->pagePos(view->rotatorPos(b2)), b2.center + QPointF(2 * cm, -0.3 * cm),
+             Qt::ShiftModifier);
+        QTRY_VERIFY(get(rect2, "rotate") != 0);
+        QCOMPARE(get(rect2, "rotate"), 75.0);
+        doc->undo();
+
+        // let go with Ctrl: a copy moved, chosen; the shape staying
+        QTRY_COMPARE(get(rect2, "rotate"), 0.0);
+        b2 = box(rect2);
+        drag(b2.center, b2.center + QPointF(0, 2 * cm), Qt::ControlModifier);
+        QTRY_VERIFY(view->selectedPath() != rect2);
+        const QString copy = view->selectedPath();
+        QVERIFY(copy.startsWith(QLatin1String("/page1/rect")));
+        QVERIFY(near(get(copy, "yPos"), 0.3));
+        QVERIFY(near(get(copy, "xPos"), 0.7));
+        QCOMPARE(get(rect2, "yPos"), 0.5);
+        QCOMPARE(doc->undoDescription(), QStringLiteral("duplicate widget"));
+        doc->undo();
+        // Ctrl+D: beside it
+        w.selectWidget(rect1, QStringLiteral("new"));
+        auto* duplicate = w.findChild<QAction*>(QStringLiteral("EditDuplicate"));
+        QVERIFY(duplicate && duplicate->isEnabled());
+        duplicate->trigger();
+        QTRY_VERIFY(view->selectedPath() != rect1);
+        QVERIFY(near(get(view->selectedPath(), "xPos"), 0.325));
+        QVERIFY(near(get(view->selectedPath(), "yPos"), 0.475));
+        doc->undo();
+
+        // Esc: the page; Ctrl+A: all on it; Tab: one after another
+        w.selectWidget(rect1, QStringLiteral("new"));
+        view->setFocus();
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1"));
+        QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);
+        QVERIFY(view->isSelected(rect1));
+        QVERIFY(view->isSelected(rect2));
+        QTest::keyClick(view, Qt::Key_Escape);
+        QTest::keyClick(view, Qt::Key_Tab);
+        QCOMPARE(view->selectedPath(), rect1);
+        QTest::keyClick(view, Qt::Key_Tab);
+        QCOMPARE(view->selectedPath(), rect2);
+        QTest::keyClick(view, Qt::Key_Tab, Qt::ShiftModifier);
+        QCOMPARE(view->selectedPath(), rect1);
+        QVERIFY(view->hasFocus());
+
+        // both selected: one resized by an edge, the other as much, each
+        // keeping its own left edge, in one step
+        QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(2));
+        b2 = box(rect2);
+        drag(b2.edgeMiddle(1), b2.edgeMiddle(1) + QPointF(cm, 0));
+        QTRY_VERIFY(get(rect2, "width") != 0.2);
+        QVERIFY(near(get(rect2, "width"), 0.3));
+        QVERIFY(near(get(rect1, "width"), 0.3));
+        QVERIFY(near(get(rect1, "xPos"), 0.35));
+        QCOMPARE(get(rect1, "height"), 0.2);
+        QCOMPARE(doc->undoDescription(), QStringLiteral("adjust shapes"));
+        doc->undo();
+        // ... and turned: both by as many degrees
+        QTRY_COMPARE(get(rect1, "width"), 0.2);
+        b2 = box(rect2);
+        drag(view->pagePos(view->rotatorPos(b2)), b2.center + QPointF(2 * cm, -0.3 * cm),
+             Qt::ShiftModifier);
+        QTRY_VERIFY(get(rect2, "rotate") != 0);
+        QCOMPARE(get(rect2, "rotate"), 75.0);
+        QCOMPARE(get(rect1, "rotate"), 75.0);
+        QCOMPARE(get(rect1, "xPos"), 0.3); // (about its own centre)
+    }
+
+    // plan §8.2: a widget dragged near the page's or another widget's edge
+    // or centre snaps to it, showing guides; not with Alt
+    void dragSnapping() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Remove(QStringLiteral("graph1"));
+        ci.Set(QStringLiteral("width"), QStringLiteral("10cm"));
+        ci.Set(QStringLiteral("height"), QStringLiteral("5cm"));
+        ci.Add(QStringLiteral("rect"));
+        ci.Set(QStringLiteral("rect1/xPos"), QVariantList{0.5});
+        ci.Set(QStringLiteral("rect1/yPos"), QVariantList{0.5});
+        ci.Set(QStringLiteral("rect1/width"), QVariantList{0.2});
+        ci.Set(QStringLiteral("rect1/height"), QVariantList{0.4});
+        w.selectWidget(QStringLiteral("/page1/rect1"), QStringLiteral("new"));
+        auto* view = w.findChild<PageView*>();
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(1));
+        const feusz::render::ShapeBox box = view->shapeBoxes()[0];
+        const double cm = 72 / 2.54;
+        const double pixel = 10 * cm / view->pageRect().width(); // (points)
+        const auto xPos = [&] {
+            return ci.Get(QStringLiteral("/page1/rect1/xPos")).toList()[0].toDouble();
+        };
+        // the left edge (moving it) 1cm and 3 pixels right: its left edge
+        // snaps to the page's middle, a guide shown meanwhile
+        const auto drag = [&](Qt::KeyboardModifiers mods, QPointF by = {}) {
+            const QPointF from = (3 * box.corner(0) + box.corner(2)) / 4;
+            const QPointF to = from + (by.isNull() ? QPointF(cm + 3 * pixel, 0) : by);
+            QTest::mousePress(view, Qt::LeftButton, mods, view->viewPos(from).toPoint());
+            QMouseEvent move(QEvent::MouseMove, view->viewPos(to),
+                             view->mapToGlobal(view->viewPos(to)), Qt::NoButton, Qt::LeftButton,
+                             mods);
+            QApplication::sendEvent(view, &move);
+            const bool guides = !view->snapGuides().empty();
+            QTest::mouseRelease(view, Qt::LeftButton, mods, view->viewPos(to).toPoint());
+            return guides;
+        };
+        QVERIFY(drag({}));
+        QVERIFY(view->snapGuides().empty()); // (gone when let go)
+        QTRY_VERIFY(xPos() != 0.5);
+        QVERIFY2(std::abs(xPos() - 0.6) < 0.001, qPrintable(QString::number(xPos())));
+        w.document()->undo();
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(1));
+        QVERIFY(!drag(Qt::AltModifier));
+        QTRY_VERIFY(xPos() != 0.5);
+        QVERIFY2(xPos() - 0.6 > 2 * pixel / (10 * cm), qPrintable(QString::number(xPos())));
+        // (Feusz) View > Snap to Grid: the left edge, 5 mm and 2 pixels on
+        // from 4 cm, snaps to the 5 mm grid's line at 4.5 cm
+        w.document()->undo();
+        QTRY_COMPARE(view->shapeBoxes().size(), size_t(1));
+        auto* grid = w.findChild<QAction*>(QStringLiteral("ViewSnapGrid"));
+        QVERIFY(grid && !grid->isChecked());
+        grid->trigger();
+        QVERIFY(feusz::Preferences::instance().value(QStringLiteral("snap_grid")).toBool());
+        drag({}, QPointF(cm / 2 + 2 * pixel, 0));
+        QTRY_VERIFY(xPos() != 0.5);
+        QVERIFY2(std::abs(xPos() - 0.55) < 0.001, qPrintable(QString::number(xPos())));
+        grid->trigger();
+        feusz::Preferences::instance().reset(QStringLiteral("snap_grid"));
+    }
+
+    // plan §8.2: Edit > Arrange lines up the widgets selected by their
+    // edges or centres, or spaces them evenly, as one step
+    void arrangeWidgets() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Remove(QStringLiteral("graph1"));
+        const double xs[] = {0.2, 0.5, 0.7}, ws[] = {0.1, 0.2, 0.1}, ys[] = {0.2, 0.5, 0.8};
+        for (int i = 0; i < 3; ++i) {
+            ci.Add(QStringLiteral("rect"));
+            const QString r = QStringLiteral("rect%1/").arg(i + 1);
+            ci.Set(r + QStringLiteral("xPos"), QVariantList{xs[i]});
+            ci.Set(r + QStringLiteral("yPos"), QVariantList{ys[i]});
+            ci.Set(r + QStringLiteral("width"), QVariantList{ws[i]});
+            ci.Set(r + QStringLiteral("height"), QVariantList{0.1});
+        }
+        const auto x = [&](int i) {
+            return ci.Get(QStringLiteral("/page1/rect%1/xPos").arg(i)).toList()[0].toDouble();
+        };
+        auto* menu = w.findChild<QMenu*>(QStringLiteral("EditArrange"));
+        const auto act = [&](const char* name) {
+            return w.findChild<QAction*>(QStringLiteral("EditArrange.") + QLatin1String(name));
+        };
+        // one selected: nothing to line up
+        w.selectWidget(QStringLiteral("/page1/rect1"), QStringLiteral("new"));
+        emit menu->aboutToShow();
+        QVERIFY(!act("AlignLeft")->isEnabled());
+        w.selectWidget(QStringLiteral("/page1/rect2"), QStringLiteral("add"));
+        emit menu->aboutToShow();
+        QVERIFY(act("AlignLeft")->isEnabled());
+        QVERIFY(!act("DistributeAcross")->isEnabled());
+        w.selectWidget(QStringLiteral("/page1/rect3"), QStringLiteral("add"));
+        emit menu->aboutToShow();
+        QVERIFY(act("DistributeAcross")->isEnabled());
+
+        // left edges: at the leftmost (0.15)
+        act("AlignLeft")->trigger();
+        QTRY_VERIFY(std::abs(x(2) - 0.25) < 0.002);
+        QVERIFY(std::abs(x(1) - 0.2) < 0.002);
+        QVERIFY(std::abs(x(3) - 0.2) < 0.002);
+        w.document()->undo(); // (one step)
+        QTRY_VERIFY(std::abs(x(2) - 0.5) < 1e-9);
+        QCOMPARE(x(3), 0.7);
+        // spaced across: the gaps between them equal (0.1), the outer two
+        // staying
+        act("DistributeAcross")->trigger();
+        QTRY_VERIFY(std::abs(x(2) - 0.45) < 0.002);
+        QVERIFY(std::abs(x(1) - 0.2) < 0.002);
+        QVERIFY(std::abs(x(3) - 0.7) < 0.002);
+    }
+
+    // Veusz ControlResizableBox: a rect is resized by its corners, moved by
+    // its edges and rotated by the handle on its top edge
+    void dragShape() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("rect.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('rect', name='rect1', autoadd=False)\nTo('rect1')\n"
+                    "Set('xPos', [0.5])\nSet('yPos', [0.5])\n"
+                    "Set('width', [0.2])\nSet('height', [0.4])\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QVERIFY(view->shapeBoxes().empty());
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        tree->setCurrentIndex(model->index(0, 0, model->index(0, 0, model->index(0, 0))));
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/rect1"));
+        QCOMPARE(view->shapeBoxes().size(), size_t(1));
+        const feusz::render::ShapeBox box = view->shapeBoxes()[0];
+        const double cm = 720.0 / 25.4;
+
+        // (the document's, as the editor shows it)
+        auto value = [&](const QString& name) {
+            return w.document()
+                ->resolveSetting(nullptr, QStringLiteral("/page1/rect1/") + name)
+                ->toUIText();
+        };
+        auto near = [&](const char* name, double expected) {
+            bool ok = false;
+            const double v = value(QLatin1String(name)).toDouble(&ok);
+            if (!ok || std::abs(v - expected) > 0.005)
+                qWarning() << name << value(QLatin1String(name));
+            return ok && std::abs(v - expected) <= 0.005;
+        };
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+            QTest::mouseMove(view, view->viewPos(to).toPoint());
+            QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        };
+
+        // the bottom right corner, 1cm right and down: the top left stays
+        drag(box.corner(3), box.corner(3) + QPointF(cm, cm));
+        QTRY_VERIFY(value(QStringLiteral("width")) != QStringLiteral("0.2"));
+        QVERIFY(near("width", 0.3));
+        QVERIFY(near("height", 0.6));
+        QVERIFY(near("xPos", 0.55));
+        QVERIFY(near("yPos", 0.4));
+        QAction* undo = action(&w, QStringLiteral("&Undo adjust shape"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("width")), QStringLiteral("0.2"));
+
+        // the left edge, 1cm right: moved (not at its middle, which resizes)
+        const QPointF left = (3 * box.corner(0) + box.corner(2)) / 4;
+        drag(left, left + QPointF(cm, 0));
+        QTRY_VERIFY(near("xPos", 0.6));
+        QVERIFY(near("yPos", 0.5));
+        QCOMPARE(value(QStringLiteral("width")), QStringLiteral("0.2"));
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("xPos")), QStringLiteral("0.5"));
+
+        // the rotator, to the right of the centre: a quarter turn
+        // (the angle is not rounded: within the half pixel of the mouse's
+        // position, whatever the view's scale)
+        drag(view->pagePos(view->rotatorPos(box)), box.center + QPointF(2 * cm, 0));
+        QTRY_VERIFY(value(QStringLiteral("rotate")) != QStringLiteral("0"));
+        QVERIFY2(std::abs(value(QStringLiteral("rotate")).toDouble() - 90) < 0.5,
+                 qPrintable(value(QStringLiteral("rotate"))));
+        QTRY_VERIFY(std::abs(view->shapeBoxes()[0].angle - 90) < 0.5);
+    }
+
+    // Veusz ControlKey: a key is dragged anywhere in it; dropped near a
+    // place keys are aligned to it takes its name, elsewhere fractions
+    void dragKey() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("key.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=True)\nTo('graph1')\n"
+                    "Add('xy', name='xy1')\nTo('xy1')\n"
+                    "Set('xData', [1, 2, 3])\nSet('yData', [1, 2, 3])\n"
+                    "Set('key', 'A line')\nTo('..')\n"
+                    "Add('key', name='key1')\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QVERIFY(!view->keyBox());
+        view->setSelectedPath(QStringLiteral("/page1/graph1/key1"));
+        QVERIFY(view->keyBox());
+        const QRectF box = *view->keyBox();
+        QVERIFY(view->selectedKey());
+        const QRectF graph = view->selectedKey()->parent; // (within its axes)
+        const double th = view->selectedKey()->textheight;
+
+        auto value = [&](const QString& name) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/graph1/key1/") + name)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            if (auto* l = qobject_cast<QLineEdit*>(e))
+                return l->text();
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        // (selected in the tree too, for its settings)
+        emit view->widgetClicked(QStringLiteral("/page1/graph1/key1"));
+        QTRY_COMPARE(value(QStringLiteral("horzPosn")), QStringLiteral("right"));
+        auto drag = [&](QPointF by) {
+            const QPointF from = view->keyBox()->center();
+            QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+            QTest::mouseMove(view, view->viewPos(from + by).toPoint());
+            QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(from + by).toPoint());
+        };
+
+        // to a fifth right of and above the graph's middle (its centre
+        // snaps): manual, as fractions from the left and bottom
+        const QPointF to = graph.center() + QPointF(graph.width(), -graph.height()) / 5;
+        drag(to - box.center());
+        QTRY_COMPARE(value(QStringLiteral("horzPosn")), QStringLiteral("manual"));
+        QCOMPARE(value(QStringLiteral("vertPosn")), QStringLiteral("manual"));
+        const QRectF manual = *view->keyBox();
+        QVERIFY(std::abs(manual.center().x() - to.x()) < 3 / view->zoomFactor());
+        const double hm = value(QStringLiteral("horzManual")).toDouble();
+        QVERIFY2(std::abs(hm - (manual.left() - graph.left()) / graph.width()) < 1e-3,
+                 qPrintable(value(QStringLiteral("horzManual"))));
+        QAction* undo = action(&w, QStringLiteral("&Undo move key"));
+        QVERIFY(undo);
+
+        // to the top left, a few pixels short of it: snapped
+        const QPointF target =
+            graph.topLeft() + QPointF(th, th) + QPointF(4, 4) / view->zoomFactor();
+        drag(target - view->keyBox()->topLeft());
+        QTRY_COMPARE(value(QStringLiteral("horzPosn")), QStringLiteral("left"));
+        QCOMPARE(value(QStringLiteral("vertPosn")), QStringLiteral("top"));
+        QTRY_VERIFY(std::abs(view->keyBox()->left() - (graph.left() + th)) < 1e-6);
+
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("horzPosn")), QStringLiteral("manual"));
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("horzPosn")), QStringLiteral("right"));
+        QCOMPARE(*view->keyBox(), box);
+    }
+
+    // Veusz ControlLine: a line's ends are dragged alone, the line by
+    // both; values that did not move are kept
+    void dragLine() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("line.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Set('width', '10cm')\nSet('height', '5cm')\n"
+                    "Add('line', name='line1', autoadd=False)\nTo('line1')\n"
+                    "Set('xPos', [0.2])\nSet('yPos', [0.5])\n"
+                    "Set('length', [0.5])\nSet('angle', [0])\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QVERIFY(view->lineBoxes().empty());
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        tree->setCurrentIndex(model->index(0, 0, model->index(0, 0, model->index(0, 0))));
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/line1"));
+        QCOMPARE(view->lineBoxes().size(), size_t(1));
+        const feusz::render::LineBox line = view->lineBoxes()[0];
+        const double cm = 720.0 / 25.4;
+
+        auto value = [&](const QString& name) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/line1/") + name)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            if (auto* l = qobject_cast<QLineEdit*>(e))
+                return l->text();
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+            QTest::mouseMove(view, view->viewPos(to).toPoint());
+            QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        };
+
+        // the second end 1cm up: its length and angle, the first end kept
+        drag(line.p2, line.p2 - QPointF(0, cm));
+        QTRY_VERIFY(value(QStringLiteral("angle")) != QStringLiteral("0"));
+        const double angle = value(QStringLiteral("angle")).toDouble();
+        QVERIFY2(std::abs(angle - (360 - std::atan(0.2) * 180 / std::numbers::pi)) < 0.5,
+                 qPrintable(value(QStringLiteral("angle"))));
+        QVERIFY2(std::abs(value(QStringLiteral("length")).toDouble() - std::hypot(5, 1) / 10) <
+                     0.005,
+                 qPrintable(value(QStringLiteral("length"))));
+        QCOMPARE(value(QStringLiteral("xPos")), QStringLiteral("0.2"));
+        QCOMPARE(value(QStringLiteral("yPos")), QStringLiteral("0.5"));
+        QAction* undo = action(&w, QStringLiteral("&Undo adjust lines"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("angle")), QStringLiteral("0"));
+
+        // the line, by its middle 1cm right: moved, as long as it was
+        drag((line.p1 + line.p2) / 2, (line.p1 + line.p2) / 2 + QPointF(cm, 0));
+        QTRY_VERIFY(value(QStringLiteral("xPos")) != QStringLiteral("0.2"));
+        QVERIFY(std::abs(value(QStringLiteral("xPos")).toDouble() - 0.3) < 0.005);
+        QCOMPARE(value(QStringLiteral("yPos")), QStringLiteral("0.5"));
+        QCOMPARE(value(QStringLiteral("length")), QStringLiteral("0.5"));
+        QCOMPARE(value(QStringLiteral("angle")), QStringLiteral("0"));
+        QTRY_VERIFY(std::abs(view->lineBoxes()[0].p1.x() - (line.p1.x() + cm)) < 2);
+    }
+
+    // Veusz ControlAxisLine: an axis' ends and line move it, the handles
+    // beside it zoom it, a double click on one resets that end
+    void dragAxis() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("axis.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=True)\nTo('graph1')\n"
+                    "Set('x/min', 0.)\nSet('x/max', 10.)\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QVERIFY(!view->axisBox());
+        emit view->widgetClicked(QStringLiteral("/page1/graph1/x"));
+        QTRY_COMPARE(view->selectedPath(), QStringLiteral("/page1/graph1/x"));
+        QVERIFY(view->axisBox());
+        const feusz::render::AxisBox axis = *view->axisBox();
+        QVERIFY(axis.horizontal && axis.zoomable);
+        const double len = axis.maxpos - axis.minpos;
+
+        auto value = [&](const QString& name) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/graph1/x/") + name)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            if (auto* l = qobject_cast<QLineEdit*>(e))
+                return l->text();
+            if (auto* s = qobject_cast<QSlider*>(e))
+                return QString::number(s->value());
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mousePress(view, Qt::LeftButton, {}, view->viewPos(from).toPoint());
+            QTest::mouseMove(view, view->viewPos(to).toPoint());
+            QTest::mouseRelease(view, Qt::LeftButton, {}, view->viewPos(to).toPoint());
+        };
+        auto near = [&](const char* name, double expected, double tol) {
+            bool ok = false;
+            const double v = value(QLatin1String(name)).toDouble(&ok);
+            if (!ok || std::abs(v - expected) > tol)
+                qWarning() << name << value(QLatin1String(name));
+            return ok && std::abs(v - expected) <= tol;
+        };
+
+        // the left end, a quarter along: lowerPosition
+        drag(view->axisHandle(axis, 0), view->axisHandle(axis, 0) + QPointF(len / 4, 0));
+        QTRY_VERIFY(near("lowerPosition", 0.25, 0.006));
+        QVERIFY(near("upperPosition", 1, 0));
+        QAction* undo = action(&w, QStringLiteral("&Undo adjust axis"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_VERIFY(near("lowerPosition", 0, 0));
+
+        // the line, half the graph up: otherPosition
+        const QPointF mid((axis.minpos + axis.maxpos) / 2, axis.axispos);
+        drag(mid, mid - QPointF(0, axis.maxposn.height() / 2));
+        QTRY_VERIFY(near("otherPosition", 0.5, 0.006));
+        undo->trigger();
+        QTRY_VERIFY(near("otherPosition", 0, 0));
+
+        // the range's left end, a tenth along: min is about 1
+        drag(view->axisHandle(axis, 2), view->axisHandle(axis, 2) + QPointF(len / 10, 0));
+        QTRY_VERIFY(near("min", 1, 0.05));
+        QCOMPARE(value(QStringLiteral("max")), QStringLiteral("10"));
+        // a double click on it: Auto
+        const auto zoomed = *view->axisBox();
+        QTest::mouseDClick(view, Qt::LeftButton, {},
+                           view->viewPos(view->axisHandle(zoomed, 2)).toPoint());
+        QTRY_COMPARE(value(QStringLiteral("min")), QStringLiteral("Auto"));
+        QAction* undoReset = action(&w, QStringLiteral("&Undo reset axis"));
+        QVERIFY(undoReset);
+    }
+
+    // plan §8.2: a selected 3D scene is rotated by dragging inside it (a
+    // click there still chooses), zoomed by the wheel over it, and seen
+    // from a side chosen in the page's menu
+    void sceneMouse() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Remove(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("scene3d"));
+        ci.To(QStringLiteral("scene3d1"));
+        ci.Add(QStringLiteral("graph3d"));
+        auto* view = w.findChild<PageView*>();
+        w.selectWidget(QStringLiteral("/page1/scene3d1"), QStringLiteral("new"));
+        QTRY_VERIFY(view->sceneBox().has_value());
+        const auto get = [&](const char* name) {
+            return ci.Get(QStringLiteral("/page1/scene3d1/") + QLatin1String(name));
+        };
+        // the views: the side named nearest the viewer (its face drawn
+        // larger than the opposite one)
+        const auto face = [&](int axis, bool high) {
+            const auto c = view->sceneBox()->corners();
+            QRectF r;
+            for (int i = 0; i < 8; ++i)
+                if (bool(i & (1 << axis)) == high)
+                    r |= QRectF(c[size_t(i)], QSizeF(1e-9, 1e-9));
+            return r.width() * r.height();
+        };
+        const auto nearer = [&](int axis, bool high) {
+            return face(axis, high) > face(axis, !high);
+        };
+        QMenu* menu = w.createPageMenu();
+        auto* views = menu->findChild<QMenu*>(QStringLiteral("SceneViews"));
+        QVERIFY(views);
+        const struct {
+            const char* name;
+            int axis;
+            bool high;
+        } sides[] = {{"Front", 2, false}, {"Back", 2, true}, {"Left", 0, false},
+                     {"Right", 0, true},  {"Top", 1, true},  {"Bottom", 1, false}};
+        for (const auto& side : sides) {
+            views->findChild<QAction*>(QStringLiteral("SceneView.") + QLatin1String(side.name))
+                ->trigger();
+            QTRY_VERIFY(view->sceneBox().has_value());
+            QVERIFY2(nearer(side.axis, side.high), side.name);
+        }
+        menu->findChild<QAction*>(QStringLiteral("SceneView.Isometric"))->trigger();
+        QVERIFY(nearer(0, true) && nearer(1, true) && nearer(2, false));
+        delete menu;
+        w.document()->undo(); // (each one step)
+        QCOMPARE(get("xRotation").toDouble(), 90.0);
+
+        // the wheel: the size from Auto, then larger
+        QCOMPARE(get("size").toString(), QStringLiteral("Auto"));
+        const QRectF b = view->sceneBox()->bounds;
+        const QPointF mid = view->viewPos(b.center());
+        const auto wheel = [&](int delta) {
+            QWheelEvent e(mid, view->mapToGlobal(mid), QPoint(), QPoint(0, delta), Qt::NoButton, {},
+                          Qt::NoScrollPhase, false);
+            QApplication::sendEvent(view, &e);
+        };
+        wheel(120);
+        QTRY_VERIFY(get("size").toString() != QStringLiteral("Auto"));
+        const double size = get("size").toDouble();
+        QVERIFY(size > 0);
+        wheel(120);
+        QTRY_VERIFY(get("size").toDouble() > size * 1.05);
+
+        // (plan §8.2) dragging inside with Shift: panned, the box drawn
+        // with it meanwhile, as one step
+        const double pixel = view->displayList().pageSize().width() / view->pageRect().width();
+        const QPointF corner0 = view->sceneBox()->corners()[0];
+        const double rotX = get("xRotation").toDouble();
+        QTest::mousePress(view, Qt::LeftButton, Qt::ShiftModifier, mid.toPoint());
+        QTest::mouseMove(view, (mid + QPointF(40, -20)).toPoint());
+        const QPointF moved = view->sceneBox()->corners()[0] - corner0;
+        QVERIFY2(std::abs(moved.x() - 40 * pixel) < 1e-6 && std::abs(moved.y() + 20 * pixel) < 1e-6,
+                 qPrintable(QStringLiteral("%1 %2").arg(moved.x()).arg(moved.y())));
+        QTest::mouseRelease(view, Qt::LeftButton, Qt::ShiftModifier,
+                            (mid + QPointF(40, -20)).toPoint());
+        QTRY_VERIFY(get("xOffset").toDouble() != 0);
+        // (rounded to two or three figures)
+        QVERIFY(std::abs(get("xOffset").toDouble() - 40 * pixel / b.width()) < 0.005);
+        QVERIFY(std::abs(get("yOffset").toDouble() + 20 * pixel / b.height()) < 0.005);
+        QCOMPARE(get("xRotation").toDouble(), rotX);
+        // (drawn there: the box's corner moved as far)
+        QTRY_VERIFY((view->sceneBox()->corners()[0] - corner0 - moved).manhattanLength() <
+                    2 * pixel);
+        w.document()->undo();
+        QTRY_COMPARE(get("xOffset").toDouble(), 0.0);
+        QCOMPARE(get("yOffset").toDouble(), 0.0);
+
+        // dragging inside: rotated
+        const double y0 = get("yRotation").toDouble();
+        QTest::mousePress(view, Qt::LeftButton, {}, mid.toPoint());
+        QTest::mouseMove(view, (mid + QPointF(20, 0)).toPoint());
+        QTest::mouseRelease(view, Qt::LeftButton, {}, (mid + QPointF(20, 0)).toPoint());
+        QTRY_VERIFY(get("yRotation").toDouble() != y0);
+        // a click inside: not rotated, the scene chosen (Feusz' 3D drawing
+        // is the scene's); from the page too
+        const double y1 = get("yRotation").toDouble();
+        const QPointF corner = view->viewPos(view->sceneBox()->corners()[3]);
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        QTest::mouseClick(view, Qt::LeftButton, {}, corner.toPoint());
+        QTRY_COMPARE(view->selectedPath(), QStringLiteral("/page1/scene3d1"));
+        QTest::mouseClick(view, Qt::LeftButton, {}, mid.toPoint());
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/scene3d1"));
+        QCOMPARE(get("yRotation").toDouble(), y1);
+    }
+
+    // Veusz ControlSceneRotation: dragging a scene's controls rotates it
+    void rotateScene() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("scene.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('scene3d', name='scene1', autoadd=False)\nTo('scene1')\n"
+                    "Set('xRotation', 0.)\nSet('yRotation', 0.)\nSet('zRotation', 0.)\n"
+                    "Add('graph3d', name='graph1', autoadd=True)\n");
+        }
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        QVERIFY(!view->sceneBox());
+        emit view->widgetClicked(QStringLiteral("/page1/scene1"));
+        QTRY_COMPARE(view->selectedPath(), QStringLiteral("/page1/scene1"));
+        QVERIFY(view->sceneBox());
+        QVERIFY(view->marginBox()); // (and its margins)
+        if (const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT"); !shot.isEmpty())
+            QVERIFY(view->grab().save(QFileInfo(shot).path() + QLatin1Char('/') +
+                                      QFileInfo(shot).completeBaseName() +
+                                      QStringLiteral("-scene.png")));
+
+        auto value = [&](const QString& name) {
+            QWidget* e = nullptr;
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/scene1/") + name)
+                        e = feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            if (auto* l = qobject_cast<QLineEdit*>(e))
+                return l->text();
+            // (a slider and its number: Veusz FloatSlider)
+            if (auto* l = e ? e->findChild<QLineEdit*>() : nullptr)
+                return l->text();
+            auto* c = qobject_cast<QComboBox*>(e);
+            return c ? c->currentText() : QString();
+        };
+        auto drag = [&](int mode, QPoint by) {
+            const QPoint from = view->sceneControl(mode).center().toPoint();
+            QTest::mousePress(view, Qt::LeftButton, {}, from);
+            QTest::mouseMove(view, from + by);
+            QTest::mouseRelease(view, Qt::LeftButton, {}, from + by);
+        };
+
+        // left and right by 10 pixels: 10 degrees about y
+        const auto before = view->sceneBox()->corners();
+        drag(2, QPoint(10, 0));
+        QTRY_VERIFY(value(QStringLiteral("yRotation")).toDouble() == -10);
+        QCOMPARE(value(QStringLiteral("xRotation")).toDouble(), 0.0);
+        QTRY_VERIFY(view->sceneBox()->corners() != before);
+        QAction* undo = action(&w, QStringLiteral("&Undo rotate scene"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_COMPARE(value(QStringLiteral("yRotation")).toDouble(), 0.0);
+        // up and down: about x
+        drag(1, QPoint(0, 10));
+        QTRY_VERIFY(value(QStringLiteral("xRotation")).toDouble() == -10);
+    }
+
+    // Veusz ImportDialog: a file previewed and imported with the Standard
+    // and CSV tabs, with a prefix and tags; undoable
+    void importDialog() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString dat = tmp.filePath(QStringLiteral("values.dat"));
+        const QString csv = tmp.filePath(QStringLiteral("table.csv"));
+        {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2\n3 4\n5 x\n");
+            QFile g(csv);
+            QVERIFY(g.open(QIODevice::WriteOnly));
+            g.write("a,b\n1,2\n3,4\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QAction* open = w.findChild<QAction*>(QStringLiteral("DataImport"));
+        QVERIFY(open);
+        QCOMPARE(open->shortcut(), QKeySequence(QStringLiteral("Ctrl+I")));
+        open->trigger();
+        auto* d = w.findChild<ImportDialog*>();
+        QVERIFY(d);
+        open->trigger(); // (the same one again)
+        QCOMPARE(w.findChildren<ImportDialog*>().size(), 1);
+        QVERIFY(!d->importButton()->isEnabled()); // (no file)
+
+        // a text file: previewed, read with a descriptor
+        d->setFileName(dat);
+        QVERIFY(d->importButton()->isEnabled());
+        auto* preview = d->findChild<QWidget*>(QStringLiteral("StandardTab"))
+                            ->findChild<QPlainTextEdit*>(QStringLiteral("Preview"));
+        QVERIFY(preview->toPlainText().startsWith(QLatin1String("1 2\n3 4")));
+        d->findChild<QComboBox*>(QStringLiteral("Descriptor"))->setEditText(QStringLiteral("x y"));
+        d->findChild<QComboBox*>(QStringLiteral("Prefix"))->setEditText(QStringLiteral("p_"));
+        d->findChild<QComboBox*>(QStringLiteral("Tags"))->setEditText(QStringLiteral("t1 t2"));
+        d->importButton()->click();
+        const QStringList result = d->lastResult();
+        QVERIFY2(result.contains(QStringLiteral("1 conversions failed for dataset \"y\"")),
+                 qPrintable(result.join(QLatin1Char('|'))));
+        QVERIFY(result.contains(QStringLiteral("p_x: 1D (length 3)")));
+        QVERIFY(result.contains(QStringLiteral("p_y: 1D (length 3)")));
+        QVERIFY(result.last().startsWith(QLatin1String("Datasets were linked to file")));
+        QCOMPARE(preview->toPlainText(), result.join(QLatin1Char('\n')));
+        // in the document, tagged
+        auto* data = w.findChild<DataBrowser*>()->view();
+        const auto row = [&](const QString& name) -> QTreeWidgetItem* {
+            for (int i = 0; i < data->topLevelItemCount(); ++i)
+                if (data->topLevelItem(i)->text(0) == name)
+                    return data->topLevelItem(i);
+            return nullptr;
+        };
+        QTRY_VERIFY(row(QStringLiteral("p_x")));
+        QCOMPARE(row(QStringLiteral("p_x"))->text(data->columnCount() - 1),
+                 QStringLiteral("t1 t2"));
+        QAction* undo = action(&w, QStringLiteral("&Undo import data"));
+        QVERIFY(undo);
+        undo->trigger();
+        QTRY_VERIFY(!row(QStringLiteral("p_x")));
+
+        // a CSV file: its tab chosen by its extension, the rows shown
+        d->reset();
+        d->setFileName(csv);
+        d->guessTab();
+        QCOMPARE(d->tabs()->currentWidget()->objectName(), QStringLiteral("CsvTab"));
+        auto* table = d->findChild<QTableWidget*>(QStringLiteral("CsvPreview"));
+        QTRY_COMPARE(table->rowCount(), 3);
+        QCOMPARE(table->columnCount(), 2);
+        QCOMPARE(table->item(0, 1)->text(), QStringLiteral("b"));
+        if (const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT"); !shot.isEmpty())
+            QVERIFY(d->grab().save(QFileInfo(shot).path() + QLatin1Char('/') +
+                                   QFileInfo(shot).completeBaseName() +
+                                   QStringLiteral("-import.png")));
+        // (a delimiter of two characters cannot be read)
+        auto* delim = d->findChild<QComboBox*>(QStringLiteral("Delimiter"));
+        delim->setEditText(QStringLiteral(",,"));
+        QVERIFY(!d->importButton()->isEnabled());
+        delim->setEditText(QStringLiteral(","));
+        QVERIFY(d->importButton()->isEnabled());
+        d->findChild<QCheckBox*>(QStringLiteral("Linked"))->setChecked(false);
+        d->importButton()->click();
+        QCOMPARE(d->lastResult(), (QStringList{QStringLiteral("Imported data for datasets:"),
+                                               QStringLiteral("a: 1D (length 2)"),
+                                               QStringLiteral("b: 1D (length 2)")}));
+        QCOMPARE(table->rowCount(), 3); // (the result)
+        QTRY_VERIFY(row(QStringLiteral("a")) && row(QStringLiteral("b")));
+        QVERIFY(action(&w, QStringLiteral("&Undo import CSV data")));
+
+        // a matrix with the 2D tab, its X range given; results and
+        // problems shown in its preview
+        const QString mat = tmp.filePath(QStringLiteral("matrix.txt"));
+        {
+            QFile f(mat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2 3\n4 5 6\n");
+        }
+        d->reset();
+        auto* twod = d->findChild<QWidget*>(QStringLiteral("TwoDTab"));
+        d->tabs()->setCurrentWidget(twod);
+        d->setFileName(mat);
+        auto* twodPreview = twod->findChild<QPlainTextEdit*>(QStringLiteral("Preview"));
+        QVERIFY(twodPreview->toPlainText().startsWith(QLatin1String("1 2 3")));
+        d->importButton()->click();
+        QCOMPARE(twodPreview->toPlainText(),
+                 QStringLiteral("At least one dataset needs to be given"));
+        twod->findChild<QLineEdit*>(QStringLiteral("Datasets"))->setText(QStringLiteral("img"));
+        twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->setText(QStringLiteral("10"));
+        twod->findChild<QLineEdit*>(QStringLiteral("XMax"))->setText(QStringLiteral("40"));
+        auto* gridAtEdge = twod->findChild<QCheckBox*>(QStringLiteral("GridAtEdge"));
+        gridAtEdge->setChecked(true); // (clears and disables the ranges)
+        QVERIFY(twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->text().isEmpty());
+        QVERIFY(!twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->isEnabled());
+        gridAtEdge->setChecked(false);
+        twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->setText(QStringLiteral("10"));
+        twod->findChild<QLineEdit*>(QStringLiteral("XMax"))->setText(QStringLiteral("40"));
+        QVERIFY(!twod->findChild<QComboBox*>(QStringLiteral("CsvDelimiter"))->isEnabled());
+        d->importButton()->click();
+        QCOMPARE(twodPreview->toPlainText(),
+                 QString::fromUtf8("Successfully read datasets:\n"
+                                   "img: 2D (2×3), numeric, x=10->40, y=0->2"));
+        QTRY_VERIFY(row(QStringLiteral("img")));
+        QVERIFY(action(&w, QStringLiteral("&Undo import 2D data")));
+
+        // ... and as n-dimensional data, reshaped
+        auto* nd = d->findChild<QWidget*>(QStringLiteral("NDTab"));
+        d->tabs()->setCurrentWidget(nd);
+        auto* ndPreview = nd->findChild<QPlainTextEdit*>(QStringLiteral("Preview"));
+        nd->findChild<QLineEdit*>(QStringLiteral("Dataset"))->setText(QStringLiteral("n"));
+        auto* shape = nd->findChild<QComboBox*>(QStringLiteral("Shape"));
+        QCOMPARE(shape->currentText(), QStringLiteral("Auto"));
+        shape->setEditText(QStringLiteral("3 a"));
+        d->importButton()->click();
+        QCOMPARE(ndPreview->toPlainText(), QStringLiteral("Shape entries should be integers"));
+        shape->setEditText(QStringLiteral("4, 2"));
+        d->importButton()->click();
+        QVERIFY2(ndPreview->toPlainText().startsWith(QLatin1String("Error importing datasets:\n ")),
+                 qPrintable(ndPreview->toPlainText()));
+        shape->setEditText(QStringLiteral("3x2"));
+        d->importButton()->click();
+        QCOMPARE(ndPreview->toPlainText(),
+                 QString::fromUtf8("Successfully read:\nn: ND (3×2), numeric"));
+        QTRY_VERIFY(row(QStringLiteral("n")));
+
+        // a binary file: the Plugins tab and its plugin chosen by the
+        // extension, the plugin's fields given; problems in the preview
+        const QString bin = tmp.filePath(QStringLiteral("bytes.bin"));
+        {
+            QFile f(bin);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray("AB\0", 3));
+        }
+        d->reset();
+        d->setFileName(bin);
+        d->guessTab();
+        auto* plugins = d->tabs()->currentWidget();
+        QCOMPARE(plugins->objectName(), QStringLiteral("PluginTab"));
+        QCOMPARE(plugins->findChild<QComboBox*>(QStringLiteral("Plugin"))->currentText(),
+                 QStringLiteral("Binary import"));
+        QVERIFY(plugins->findChild<QLabel*>(QStringLiteral("PluginDescription"))
+                    ->text()
+                    .startsWith(QLatin1String("Binary import (Jeremy Sanders)\n")));
+        auto* pluginPreview = plugins->findChild<QPlainTextEdit*>(QStringLiteral("Preview"));
+        QCOMPARE(pluginPreview->toPlainText(),
+                 QStringLiteral("File length: 3 bytes\n0000  41 42 00   AB."));
+        QVERIFY(d->importButton()->isEnabled());
+        d->importButton()->click();
+        QCOMPARE(pluginPreview->toPlainText(),
+                 QStringLiteral("Please provide a name for the dataset"));
+        plugins->findChild<QLineEdit*>(QStringLiteral("name"))->setText(QStringLiteral("bytes"));
+        plugins->findChild<QComboBox*>(QStringLiteral("datatype"))
+            ->setCurrentText(QStringLiteral("uint8"));
+        plugins->findChild<QSpinBox*>(QStringLiteral("offset"))->setValue(1);
+        d->importButton()->click();
+        QCOMPARE(pluginPreview->toPlainText(),
+                 QStringLiteral("Imported data for datasets:\nbytes: 1D (length 2)"));
+        QTRY_VERIFY(row(QStringLiteral("bytes")));
+        QVERIFY(action(&w, QStringLiteral("&Undo import using plugin")));
+        // (other plugins have their own fields)
+        plugins->findChild<QComboBox*>(QStringLiteral("Plugin"))
+            ->setCurrentText(QStringLiteral("QDP import"));
+        QVERIFY(!plugins->findChild<QSpinBox*>(QStringLiteral("offset")));
+        QVERIFY(plugins->findChild<QPlainTextEdit*>(QStringLiteral("names")));
+    }
+
+    // Veusz ConsoleWindow: Python statements and document commands
+    // ("Cmd a b" too), values of expressions printed, statements over
+    // several lines, errors as tracebacks, the history; the variables
+    // kept when another document is opened
+    void consoleWindow() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("Feusz was built without Python");
+#else
+        MainWindow w;
+        w.show();
+        auto* c = w.findChild<feusz::app::ConsoleWindow*>();
+        QVERIFY(c);
+        QVERIFY(c->isHidden());
+        const auto output = [&] { return c->output()->toPlainText(); };
+        qsizetype from = output().size();
+        const auto newOutput = [&] {
+            const QString text = output().mid(from);
+            from = output().size();
+            return text;
+        };
+        c->enter(QStringLiteral("1+2"));
+        QCOMPARE(newOutput(), QStringLiteral(">>> 1+2\n3\n"));
+        QVERIFY(!c->isHidden()); // (shown for the output)
+        c->enter(QStringLiteral("x = 5"));
+        c->enter(QStringLiteral("x*2"));
+        QCOMPARE(newOutput(), QStringLiteral(">>> x = 5\n>>> x*2\n10\n"));
+
+        // document commands, also typed without brackets
+        c->enter(QStringLiteral("SetData 'y' [1,2]"));
+        c->enter(QStringLiteral("Add('page')"));
+        QCOMPARE(newOutput(), QStringLiteral(">>> SetData 'y' [1,2]\n>>> Add('page')\n'page2'\n"));
+        bool found = false;
+        auto* list = w.findChild<DataBrowser*>()->view();
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+            found = found || list->topLevelItem(i)->text(0) == QLatin1String("y");
+        QVERIFY(found);
+
+        // a statement of several lines
+        c->enter(QStringLiteral("for i in range(2):"));
+        QCOMPARE(c->prompt()->text(), QStringLiteral("..."));
+        c->enter(QStringLiteral("    print(i)"));
+        c->enter(QString());
+        QCOMPARE(c->prompt()->text(), QStringLiteral(">>>"));
+        QCOMPARE(newOutput(),
+                 QStringLiteral(">>> for i in range(2):\n...     print(i)\n... \n0\n1\n"));
+
+        // errors
+        c->enter(QStringLiteral("1/0"));
+        QVERIFY(newOutput().contains(QLatin1String("ZeroDivisionError: division by zero")));
+        c->enter(QStringLiteral("Export('x.pdf')"));
+        QVERIFY(newOutput().contains(QLatin1String("Export() is not supported by Feusz yet")));
+        c->enter(QStringLiteral("input()"));
+        QVERIFY(newOutput().contains(QLatin1String("Interactive input not supported")));
+
+        // commands typed; the history, by prefix
+        for (const char* typed : {"x*2", "y2 = 1", "x+1"}) {
+            QTest::keyClicks(c->input(), QLatin1String(typed));
+            QTest::keyClick(c->input(), Qt::Key_Return);
+        }
+        QCOMPARE(newOutput(), QStringLiteral(">>> x*2\n10\n>>> y2 = 1\n>>> x+1\n6\n"));
+        QTest::keyClicks(c->input(), QStringLiteral("x"));
+        QTest::keyClick(c->input(), Qt::Key_Up);
+        QCOMPARE(c->input()->text(), QStringLiteral("x+1"));
+        QTest::keyClick(c->input(), Qt::Key_Up); // (skipping y2 = 1)
+        QCOMPARE(c->input()->text(), QStringLiteral("x*2"));
+        QTest::keyClick(c->input(), Qt::Key_Down);
+        QTest::keyClick(c->input(), Qt::Key_Down);
+        QCOMPARE(c->input()->text(), QStringLiteral("x"));
+        c->input()->clear();
+
+        // another document: the same console and variables
+        QTemporaryDir tmp;
+        const QString vsz = tmp.filePath(QStringLiteral("z.vsz"));
+        {
+            QFile f(vsz);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("SetData('z', [1])\n");
+        }
+        QVERIFY(w.openFile(vsz, false));
+        QCOMPARE(w.findChild<feusz::app::ConsoleWindow*>(), c);
+        c->enter(QStringLiteral("x"));
+        c->enter(QStringLiteral("GetDatasets()"));
+        QCOMPARE(newOutput(), QStringLiteral(">>> x\n5\n>>> GetDatasets()\n['z']\n"));
+#endif
+    }
+
+    // Veusz DataCreate2DDialog: a function of x and y, an expression of
+    // 2D datasets and x, y, z values made into datasets (with Python);
+    // steps checked; datasets re-edited, also from the dataset editor
+    void dataCreate2DDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("DataCreate2D"))->trigger();
+            QVERIFY(w.findChild<feusz::app::DataCreate2DDialog*>());
+        }
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("b c"), QVariantList{3.0, 4.0});
+        feusz::app::DataCreate2DDialog d(&doc);
+        const auto combo = [&](const char* name) {
+            return d.findChild<QComboBox*>(QLatin1String(name));
+        };
+        auto* create = d.findChild<QPushButton*>(QStringLiteral("CreateButton"));
+        auto* status = d.findChild<QLabel*>(QStringLiteral("Status"));
+        // 1D datasets offered, escaped as in expressions
+        QCOMPARE(combo("XExpr")->itemText(0), QStringLiteral("a"));
+        QCOMPARE(combo("XExpr")->itemText(1), QStringLiteral("`b c`"));
+        QVERIFY(!create->isEnabled());
+
+        d.findChild<QRadioButton*>(QStringLiteral("FromXYFunc"))->click();
+        combo("NameEdit")->setEditText(QStringLiteral("f"));
+        combo("XExpr")->setEditText(QStringLiteral("0:1"));
+        combo("YExpr")->setEditText(QStringLiteral("0:2:1"));
+        combo("ZExpr")->setEditText(QStringLiteral("x+y"));
+        QVERIFY(!create->isEnabled()); // (not min:max:step)
+        combo("XExpr")->setEditText(QStringLiteral("0:1:0.5"));
+        QVERIFY(create->isEnabled());
+        create->click();
+        if (!feusz::expressionEvaluator()) {
+            QVERIFY2(status->text().startsWith(QLatin1String("Failed to create dataset 'f' (")),
+                     qPrintable(status->text()));
+            ci.SetData2DXYFunc(
+                QStringLiteral("f"), QVariant::fromValue(feusz::PyTuple{{0.0, 1.0, 0.5}}),
+                QVariant::fromValue(feusz::PyTuple{{0.0, 2.0, 1.0}}), QStringLiteral("x+y"), true);
+        } else {
+            QCOMPARE(status->text(), QStringLiteral("Created dataset 'f'"));
+            QCOMPARE(doc.dataset(QStringLiteral("f"))->veuszClass(),
+                     QStringLiteral("Dataset2DXYFunc"));
+            // an expression of it, as values
+            d.findChild<QRadioButton*>(QStringLiteral("From2DExpr"))->click();
+            QVERIFY(!combo("XExpr")->isEnabled());
+            QCOMPARE(combo("ZExpr")->itemText(0), QStringLiteral("f"));
+            d.findChild<QCheckBox*>(QStringLiteral("LinkCheck"))->setChecked(false);
+            combo("NameEdit")->setEditText(QStringLiteral("g"));
+            combo("ZExpr")->setEditText(QStringLiteral("f*2"));
+            create->click();
+            QCOMPARE(status->text(), QStringLiteral("Created dataset 'g'"));
+            const auto& g =
+                dynamic_cast<const feusz::Dataset2D&>(*doc.dataset(QStringLiteral("g")));
+            QCOMPARE(g.columnCount(), 3);
+            QCOMPARE(g.rowCount(), 3);
+            QCOMPARE(g.rows()[2][2], 6.0); // ((1+2)*2)
+            // an empty result fails
+            combo("ZExpr")->setEditText(QStringLiteral("nosuchdataset"));
+            create->click();
+            QVERIFY2(status->text().startsWith(QLatin1String("Failed to create dataset 'g'")),
+                     qPrintable(status->text()));
+        }
+
+        // re-editing
+        QVERIFY(d.reEdit(QStringLiteral("f")));
+        QVERIFY(d.findChild<QRadioButton*>(QStringLiteral("FromXYFunc"))->isChecked());
+        QCOMPARE(combo("XExpr")->currentText(), QStringLiteral("0:1:0.5"));
+        QCOMPARE(combo("YExpr")->currentText(), QStringLiteral("0:2:1"));
+        QCOMPARE(combo("ZExpr")->currentText(), QStringLiteral("x+y"));
+        QVERIFY(!d.reEdit(QStringLiteral("a")));
+        QVERIFY(feusz::app::DataEditor::canRecreate(doc, QStringLiteral("f")));
+        QVERIFY(!feusz::app::DataEditor::canRecreate(doc, QStringLiteral("a")));
+    }
+
+    // Veusz HistoDataDialog: a histogram made; bad parameters; bins
+    // generated, added and removed; a histogram re-edited
+    void histogramDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("DataHistogram"))->trigger();
+            QVERIFY(w.findChild<feusz::app::HistoDataDialog*>());
+        }
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0, 4.0});
+        feusz::app::HistoDataDialog d(&doc);
+        const auto combo = [&](const char* name) {
+            return d.findChild<QComboBox*>(QLatin1String(name));
+        };
+        auto* status = d.findChild<QLabel*>(QStringLiteral("Status"));
+        auto* apply = d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+        QCOMPARE(combo("InDataset")->itemText(0), QStringLiteral("a"));
+        combo("InDataset")->setEditText(QStringLiteral("a"));
+        combo("OutDataset")->setEditText(QStringLiteral("a"));
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Invalid parameters: Output datasets cannot be "
+                                                "the same as input datasets"));
+        combo("OutDataset")->setEditText(QStringLiteral("hv"));
+        combo("OutBins")->setEditText(QStringLiteral("hb"));
+        combo("MinVal")->setEditText(QStringLiteral("x"));
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Invalid parameters: Invalid minimum value"));
+        combo("MinVal")->setEditText(QStringLiteral("Auto"));
+        d.findChild<QSpinBox*>(QStringLiteral("NumBins"))->setValue(2);
+        d.findChild<QRadioButton*>(QStringLiteral("fractions"))->click();
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Created datasets \"hb\" and \"hv\""));
+        const auto hv =
+            std::dynamic_pointer_cast<const feusz::Dataset1D>(doc.evaluated(QStringLiteral("hv")));
+        QCOMPARE(hv->data(), (feusz::Column{0.5, 0.5}));
+        QCOMPARE(doc.dataset(QStringLiteral("hv"))->saveText(QStringLiteral("hv")), QString());
+
+        // bins: generated from the parameters, added, removed
+        auto* bins = d.findChild<QListView*>(QStringLiteral("ManualBins"))->model();
+        d.findChild<QPushButton*>(QStringLiteral("BinGenerate"))->click();
+        QCOMPARE(bins->rowCount(), 3);
+        QCOMPARE(bins->index(1, 0).data().toDouble(), 2.5);
+        d.findChild<QPushButton*>(QStringLiteral("BinAdd"))->click();
+        QCOMPARE(bins->rowCount(), 4);
+        QCOMPARE(bins->index(0, 0).data().toDouble(), 0.0);
+        QVERIFY(bins->setData(bins->index(0, 0), QStringLiteral("5"), Qt::EditRole));
+        QVERIFY(!bins->setData(bins->index(0, 0), QStringLiteral("x"), Qt::EditRole));
+        auto* view = d.findChild<QListView*>(QStringLiteral("ManualBins"));
+        view->selectionModel()->select(bins->index(1, 0), QItemSelectionModel::ClearAndSelect);
+        d.findChild<QPushButton*>(QStringLiteral("BinRemove"))->click();
+        QCOMPARE(bins->rowCount(), 3);
+        // manual bins are sorted
+        combo("OutDataset")->setEditText(QStringLiteral("hv2"));
+        combo("OutBins")->setEditText(QString());
+        apply->click();
+        const auto& hv2 =
+            dynamic_cast<const feusz::DatasetHistoValues&>(*doc.dataset(QStringLiteral("hv2")));
+        QCOMPARE(hv2.params()->binmanual.toList(), (QVariantList{2.5, 4.0, 5.0}));
+
+        // re-editing the first histogram, from its bins dataset
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Reset)->click();
+        QCOMPARE(bins->rowCount(), 0);
+        QVERIFY(d.reEdit(QStringLiteral("hb")));
+        QCOMPARE(combo("InDataset")->currentText(), QStringLiteral("a"));
+        QCOMPARE(combo("OutDataset")->currentText(), QStringLiteral("hv"));
+        QCOMPARE(combo("OutBins")->currentText(), QStringLiteral("hb"));
+        QCOMPARE(d.findChild<QSpinBox*>(QStringLiteral("NumBins"))->value(), 2);
+        QCOMPARE(combo("MaxVal")->currentText(), QStringLiteral("Auto"));
+        QVERIFY(d.findChild<QRadioButton*>(QStringLiteral("fractions"))->isChecked());
+        QVERIFY(!d.reEdit(QStringLiteral("a")));
+        QVERIFY(feusz::app::DataEditor::canRecreate(doc, QStringLiteral("hv")));
+    }
+
+    // Veusz FilterDialog: missing settings reported; checked datasets
+    // filtered (with Python); a filter re-edited; checks kept while the
+    // document changes
+    void filterDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("DataFilter"))->trigger();
+            QVERIFY(w.findChild<feusz::app::FilterDialog*>());
+        }
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1.0, 2.0, 3.0, 4.0});
+        ci.SetData(QStringLiteral("y"), QVariantList{5.0, 6.0, 7.0, 8.0});
+        feusz::app::FilterDialog d(&doc);
+        const auto combo = [&](const char* name) {
+            return d.findChild<QComboBox*>(QLatin1String(name));
+        };
+        auto* status = d.findChild<QLabel*>(QStringLiteral("Status"));
+        auto* apply = d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Prefix and/or suffix must be entered"));
+        combo("Suffix")->setEditText(QStringLiteral("_f"));
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Enter a valid filter expression"));
+        combo("FilterExpr")->setEditText(QStringLiteral("x > 2"));
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Choose at least one dataset to filter"));
+
+        auto* browser = d.findChild<feusz::app::DataBrowser*>(QStringLiteral("FilterDatasets"));
+        QTreeWidget* view = browser->view();
+        QCOMPARE(view->topLevelItemCount(), 2);
+        view->topLevelItem(0)->setCheckState(0, Qt::Checked);
+        view->topLevelItem(1)->setCheckState(0, Qt::Checked);
+        QCOMPARE(browser->checkedNames(), (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+        d.findChild<QCheckBox*>(QStringLiteral("Invert"))->setChecked(true);
+        apply->click();
+        if (!feusz::expressionEvaluator()) {
+            QVERIFY2(status->text().endsWith(QLatin1String("Invalid filter expression: 'x > 2'")),
+                     qPrintable(status->text()));
+            ci.FilterDatasets(QStringLiteral("x > 2"), {QStringLiteral("x"), QStringLiteral("y")},
+                              QString(), QStringLiteral("_f"), true, false);
+        } else {
+            QCOMPARE(status->text(), QStringLiteral("Filtered 2 datasets"));
+            const auto yf = std::dynamic_pointer_cast<const feusz::Dataset1D>(
+                doc.evaluated(QStringLiteral("y_f")));
+            QCOMPARE(yf->data(), (feusz::Column{5.0, 6.0}));
+        }
+        // checks kept as datasets are added
+        QCOMPARE(view->topLevelItemCount(), 4);
+        QCOMPARE(browser->checkedNames(), (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Reset)->click();
+        QCOMPARE(status->text(), QStringLiteral("Dialog reset"));
+        QVERIFY(browser->checkedNames().isEmpty());
+        QCOMPARE(view->topLevelItem(0)->checkState(0), Qt::Unchecked);
+        QVERIFY(d.reEdit(QStringLiteral("y_f")));
+        QCOMPARE(combo("FilterExpr")->currentText(), QStringLiteral("x > 2"));
+        QCOMPARE(combo("Suffix")->currentText(), QStringLiteral("_f"));
+        QVERIFY(d.findChild<QCheckBox*>(QStringLiteral("Invert"))->isChecked());
+        QCOMPARE(browser->checkedNames(), (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+        QVERIFY(!d.reEdit(QStringLiteral("x")));
+        QVERIFY(feusz::app::DataEditor::canRecreate(doc, QStringLiteral("x_f")));
+    }
+
+    // Veusz PluginDialog: the Operations menu; a plugin run from its
+    // dialog; bad fields and plugin errors reported; list fields; plugin
+    // datasets re-edited
+    // the undo history panel (plan §8.2): choosing a step undoes or redoes
+    // back to it
+    void historyPanel() {
+        MainWindow w;
+        auto* dock = w.findChild<QDockWidget*>(QStringLiteral("HistoryDock"));
+        QVERIFY(dock);
+        QVERIFY(dock->isHidden());
+        auto* view = dock->findChild<feusz::app::HistoryView*>();
+        QVERIFY(view);
+        feusz::Document& doc = *w.document();
+        doc.clearHistory();
+        QCOMPARE(view->count(), 1);
+        feusz::CommandInterface ci(doc);
+        ci.Set(QStringLiteral("/page1/width"), QStringLiteral("10cm"));
+        ci.Set(QStringLiteral("/page1/width"), QStringLiteral("11cm"));
+        ci.Set(QStringLiteral("/page1/width"), QStringLiteral("12cm"));
+        QCOMPARE(view->count(), 4);
+        QCOMPARE(view->currentRow(), 3);
+        const auto width = [&] { return ci.Get(QStringLiteral("/page1/width")).toString(); };
+        view->setCurrentRow(1);
+        QCOMPARE(width(), QStringLiteral("10cm"));
+        QCOMPARE(view->count(), 4);
+        QCOMPARE(view->currentRow(), 1);
+        QVERIFY(view->item(3)->foreground() != view->item(1)->foreground());
+        view->setCurrentRow(3);
+        QCOMPARE(width(), QStringLiteral("12cm"));
+        view->setCurrentRow(0);
+        QVERIFY(!doc.canUndo());
+        // a new step forgets those undone
+        ci.Set(QStringLiteral("/page1/width"), QStringLiteral("9cm"));
+        QCOMPARE(view->count(), 2);
+        QCOMPARE(view->currentRow(), 1);
+    }
+
+    // Veusz Tools menu: the tools plugins (plugins/toolsplugin.py)
+    void toolsPlugins() {
+        MainWindow w;
+        auto* tools = w.findChild<QMenu*>(QStringLiteral("ToolsMenu"));
+        QVERIFY(tools);
+        emit tools->aboutToShow();
+        if (!feusz::expressionEvaluator()) {
+            QCOMPARE(tools->actions().size(), 1);
+            QVERIFY(tools->actions().first()->text().contains(QLatin1String("Python")));
+            return;
+        }
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("Tools.Colors.Sequence")));
+        auto* replaceText = w.findChild<QAction*>(QStringLiteral("Tools.General.Replace text"));
+        QVERIFY(replaceText);
+        QCOMPARE(replaceText->text(), QStringLiteral("Replace text…"));
+
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("y"), QVariantList{3.0, 4.0});
+        ci.SetData(QStringLiteral("y2"), QVariantList{5.0, 6.0});
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("x/label"), QStringLiteral("time (s)"));
+        const auto get = [&](const QString& path) { return ci.Get(path).toString(); };
+        using feusz::app::PluginDialog;
+        const auto run = [&](const QString& plugin, const QVariantMap& fields) {
+            QVariantMap f = fields;
+            f.insert(QStringLiteral("currentwidget"), QStringLiteral("/"));
+            return PluginDialog::run(&w, doc, plugin, f, PluginDialog::Kind::Tools);
+        };
+
+        // colours in sequence (in HSV from the first to the second); one
+        // undoable step
+        const QString before = get(QStringLiteral("/page1/graph1/xy1/color"));
+        QCOMPARE(run(QStringLiteral("Create color sequence"),
+                     {{QStringLiteral("color1"), QStringLiteral("#ff0000")},
+                      {QStringLiteral("color2"), QStringLiteral("#4000ff")}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1/color")), QStringLiteral("#ff0000"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy2/color")), QStringLiteral("#4000ff"));
+        doc.undo();
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1/color")), before);
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy2/color")), before);
+        ci.Set(QStringLiteral("/page1/graph1/xy1/color"), QStringLiteral("#ff0000"));
+
+        // replacing a colour, as Qt reads it
+        QCOMPARE(run(QStringLiteral("Replace colors"),
+                     {{QStringLiteral("color1"), QStringLiteral("red")},
+                      {QStringLiteral("color2"), QStringLiteral("blue")}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1/color")), QStringLiteral("blue"));
+
+        // text
+        QCOMPARE(run(QStringLiteral("Replace text"),
+                     {{QStringLiteral("text1"), QStringLiteral("(s)")},
+                      {QStringLiteral("text2"), QStringLiteral("(ms)")}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/x/label")), QStringLiteral("time (ms)"));
+
+        // font sizes, following the stylesheet
+        const double size = get(QStringLiteral("/page1/graph1/x/Label/size")).chopped(2).toDouble();
+        QCOMPARE(run(QStringLiteral("Increase font sizes"), {{QStringLiteral("delta"), 2.0}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/x/Label/size")),
+                 QStringLiteral("%1pt").arg(size + 2));
+
+        // a clone for each other dataset
+        QCOMPARE(run(QStringLiteral("Clone widgets for datasets"),
+                     {{QStringLiteral("widget"), QStringLiteral("/page1/graph1/xy1")},
+                      {QStringLiteral("ds1"), QStringLiteral("y")},
+                      {QStringLiteral("ds1repl"), QVariantList{QStringLiteral("y2")}}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1 y2/yData")), QStringLiteral("y2"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1/yData")), QStringLiteral("y"));
+
+        // colours along a colour map
+        QCOMPARE(run(QStringLiteral("Create color sequence using color map"),
+                     {{QStringLiteral("colormap"), QStringLiteral("grey")},
+                      {QStringLiteral("match"), QString()}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1/color")), QStringLiteral("#000000"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/xy1 y2/color")), QStringLiteral("#ffffff"));
+
+        // the dialog: the widget field lists the widgets, and Apply runs it
+        replaceText->trigger();
+        auto* d = w.findChild<PluginDialog*>();
+        QVERIFY(d);
+        QCOMPARE(d->kind(), PluginDialog::Kind::Tools);
+        auto* widget = d->findChild<QComboBox*>(QStringLiteral("widget"));
+        QVERIFY(widget);
+        QCOMPARE(widget->currentData().toString(), QStringLiteral("/"));
+        QVERIFY(widget->findData(QStringLiteral("/page1/graph1/xy1 y2")) >= 0);
+        d->findChild<QLineEdit*>(QStringLiteral("text1"))->setText(QStringLiteral("time"));
+        d->findChild<QLineEdit*>(QStringLiteral("text2"))->setText(QStringLiteral("t"));
+        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        QCOMPARE(d->findChild<QLabel*>(QStringLiteral("Status"))->text(), QStringLiteral("Done"));
+        QCOMPARE(get(QStringLiteral("/page1/graph1/x/label")), QStringLiteral("t (ms)"));
+
+        // colour maps and colours chosen from lists with previews
+        w.findChild<QAction*>(QStringLiteral("Tools.Colors.Colormap Sequence"))->trigger();
+        d = w.findChild<PluginDialog*>();
+        auto* cmap = d->findChild<QWidget*>(QStringLiteral("colormap"))
+                         ->findChild<QComboBox*>(QStringLiteral("Choice"));
+        QVERIFY(cmap);
+        QCOMPARE(cmap->currentText(), QStringLiteral("grey"));
+        QCOMPARE(cmap->iconSize(), QSize(32, 12));
+        const int viridis = cmap->findText(QStringLiteral("viridis"));
+        QVERIFY(viridis >= 0);
+        QVERIFY(!cmap->itemIcon(viridis).isNull());
+        QVERIFY(cmap->findText(QStringLiteral("grey-step5")) >= 0);
+        w.findChild<QAction*>(QStringLiteral("Tools.Colors.Replace"))->trigger();
+        d = w.findChild<PluginDialog*>();
+        auto* color = d->findChild<QWidget*>(QStringLiteral("color1"))
+                          ->findChild<QComboBox*>(QStringLiteral("Choice"));
+        QVERIFY(color);
+        QCOMPARE(color->currentText(), QStringLiteral("black"));
+        QVERIFY(color->findText(QStringLiteral("red")) >= 0);
+        QVERIFY(!color->itemIcon(color->findText(QStringLiteral("red"))).isNull());
+    }
+
+    // Veusz controls Colormap: the maps, with previews
+    void colormapEditor() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("image"));
+        w.selectWidget(QStringLiteral("/page1/graph1/image1"), QStringLiteral("new"));
+        QComboBox* combo = nullptr;
+        for (PropertyEditor* p : allEditors(w))
+            for (QTreeWidgetItemIterator it(p); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                    QStringLiteral("/page1/graph1/image1/colorMap"))
+                    combo = qobject_cast<QComboBox*>(
+                        PropertyEditor::valueEditor(p->itemWidget(*it, 1)));
+        QVERIFY(combo);
+        QCOMPARE(combo->currentText(), QStringLiteral("grey"));
+        QCOMPARE(combo->iconSize(), QSize(32, 12));
+        const int heat = combo->findText(QStringLiteral("heat"));
+        QVERIFY(heat >= 0);
+        QVERIFY(!combo->itemIcon(heat).isNull());
+        combo->setCurrentIndex(heat);
+        emit combo->activated(heat);
+        QTRY_COMPARE(ci.Get(QStringLiteral("/page1/graph1/image1/colorMap")).toString(),
+                     QStringLiteral("heat"));
+    }
+
+    void pluginDialog() {
+        // the text of the next message box, which is closed
+        QString boxText;
+        const auto closeBox = [&boxText] {
+            QTimer::singleShot(0, [&boxText] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    boxText = box->text();
+                    box->close();
+                }
+            });
+        };
+        {
+            MainWindow w;
+            auto* ops = w.findChild<QMenu*>(QStringLiteral("DataOps"));
+            QVERIFY(ops);
+            emit ops->aboutToShow();
+            if (!feusz::expressionEvaluator()) {
+                QCOMPARE(ops->actions().size(), 1);
+                QVERIFY(!ops->actions().first()->isEnabled());
+                QVERIFY(ops->actions().first()->text().contains(QLatin1String("Python")));
+                return;
+            }
+            auto* multiply = w.findChild<QAction*>(QStringLiteral("DataOps.Multiply.By constant"));
+            QVERIFY(multiply);
+            QCOMPARE(multiply->text(), QStringLiteral("By constant…"));
+            multiply->trigger();
+            auto* d = w.findChild<feusz::app::PluginDialog*>();
+            QVERIFY(d);
+            QCOMPARE(d->windowTitle(), QStringLiteral("Multiply: By constant"));
+        }
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1.0, 2.0, 3.0});
+        ci.SetData(QStringLiteral("t"), QVariantList{4.0});
+        const auto* info = feusz::app::PluginDialog::plugin(QStringLiteral("Multiply"));
+        QVERIFY(info);
+        feusz::app::PluginDialog d(&doc, *info);
+        auto* status = d.findChild<QLabel*>(QStringLiteral("Status"));
+        auto* apply = d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+        auto* in = d.findChild<QComboBox*>(QStringLiteral("ds_in"));
+        auto* factor = d.findChild<QComboBox*>(QStringLiteral("factor"));
+        auto* out = d.findChild<QComboBox*>(QStringLiteral("ds_out"));
+        QCOMPARE(in->itemText(0), QStringLiteral("t")); // (sorted)
+        QCOMPARE(factor->currentText(), QStringLiteral("1"));
+        in->setEditText(QStringLiteral("x"));
+        out->setEditText(QStringLiteral("y"));
+        factor->setEditText(QStringLiteral("abc"));
+        closeBox();
+        apply->click();
+        QCOMPARE(boxText, QStringLiteral("Invalid value for 'Factor': 'abc'"));
+        QVERIFY(!doc.dataset(QStringLiteral("y")));
+        factor->setEditText(QStringLiteral("2"));
+        apply->click();
+        QCOMPARE(status->text(), QStringLiteral("Created datasets: y"));
+        const auto y =
+            std::dynamic_pointer_cast<const feusz::Dataset1D>(doc.evaluated(QStringLiteral("y")));
+        QCOMPARE(y->data(), (feusz::Column{2.0, 4.0, 6.0}));
+        // the plugin's own error: nothing made
+        in->setEditText(QStringLiteral("nosuch"));
+        out->setEditText(QStringLiteral("y2"));
+        boxText.clear();
+        closeBox();
+        apply->click();
+        QVERIFY2(!boxText.isEmpty(), "no message box");
+        QVERIFY(!doc.dataset(QStringLiteral("y2")));
+        // in the list of datasets once made
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        QCOMPARE(in->itemText(0), QStringLiteral("a"));
+
+        // Reset; re-editing
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Reset)->click();
+        factor = d.findChild<QComboBox*>(QStringLiteral("factor"));
+        QCOMPARE(factor->currentText(), QStringLiteral("1"));
+        QCOMPARE(feusz::app::PluginDialog::pluginOf(doc, QStringLiteral("y")),
+                 QStringLiteral("Multiply"));
+        QVERIFY(d.reEdit(QStringLiteral("y")));
+        QCOMPARE(d.findChild<QComboBox*>(QStringLiteral("ds_in"))->currentText(),
+                 QStringLiteral("x"));
+        QCOMPARE(factor->currentText(), QStringLiteral("2"));
+        QVERIFY(!d.reEdit(QStringLiteral("x")));
+        QVERIFY(feusz::app::DataEditor::canRecreate(doc, QStringLiteral("y")));
+
+        // a list of datasets, with + and -
+        feusz::app::PluginDialog c(
+            &doc, *feusz::app::PluginDialog::plugin(QStringLiteral("Concatenate")));
+        auto* list = c.findChild<QWidget*>(QStringLiteral("ds_in"));
+        QCOMPARE(list->findChildren<QComboBox*>().size(), 1);
+        list->findChildren<QToolButton*>().first()->click(); // +
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        auto combos = list->findChildren<QComboBox*>();
+        QCOMPARE(combos.size(), 2);
+        combos[0]->setEditText(QStringLiteral("x"));
+        combos[1]->setEditText(QStringLiteral("t"));
+        c.findChild<QComboBox*>(QStringLiteral("ds_out"))->setEditText(QStringLiteral("cat"));
+        c.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        const auto cat =
+            std::dynamic_pointer_cast<const feusz::Dataset1D>(doc.evaluated(QStringLiteral("cat")));
+        QCOMPARE(cat->data(), (feusz::Column{1.0, 2.0, 3.0, 4.0}));
+        QVERIFY(c.reEdit(QStringLiteral("cat")));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        combos = list->findChildren<QComboBox*>();
+        QCOMPARE(combos.size(), 2);
+        QCOMPARE(combos[1]->currentText(), QStringLiteral("t"));
+    }
+
+    // Veusz ReloadData: nothing linked; datasets reloaded when opened and
+    // again, listed by file; reloaded when the file changes
+    void reloadDialog() {
+        {
+            MainWindow w;
+            auto* action = w.findChild<QAction*>(QStringLiteral("DataReload"));
+            QCOMPARE(action->shortcut(), QKeySequence(Qt::Key_F5));
+            action->trigger();
+            auto* d = w.findChild<feusz::app::ReloadDialog*>();
+            QVERIFY(d);
+            QCOMPARE(d->findChild<QPlainTextEdit*>(QStringLiteral("Output"))->toPlainText(),
+                     QStringLiteral("Nothing to do. No linked datasets."));
+        }
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("a.dat"));
+        const auto write = [&](const char* text) {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(text);
+        };
+        write("1 2\n");
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.ImportFile(dat, QStringLiteral("x y"), false, true);
+        feusz::app::ReloadDialog d(&doc);
+        auto* out = d.findChild<QPlainTextEdit*>(QStringLiteral("Output"));
+        QCOMPARE(out->toPlainText(), QStringLiteral("Reloaded (1)\n\nLinked to %1\n"
+                                                    " x: 1D (length 1)\n y: 1D (length 1)")
+                                         .arg(dat));
+        write("1 2\n3 q\n");
+        d.findChild<QPushButton*>(QStringLiteral("ReloadAgain"))->click();
+        QCOMPARE(out->toPlainText(), QStringLiteral("Reloaded (2)\n"
+                                                    "1 conversions failed for dataset \"y\"\n\n"
+                                                    "Linked to %1\n"
+                                                    " x: 1D (length 2)\n y: 1D (length 2)")
+                                         .arg(dat));
+        // unchanged: not reloaded; changed: reloaded
+        d.reloadIfChanged();
+        QVERIFY(out->toPlainText().startsWith(QLatin1String("Reloaded (2)")));
+        write("1 2\n3 4\n5 6\n");
+        d.reloadIfChanged();
+        QVERIFY2(out->toPlainText().startsWith(QLatin1String("Reloaded (3)")),
+                 qPrintable(out->toPlainText()));
+        QCOMPARE(doc.dataset(QStringLiteral("x"))->size(), 3);
+    }
+
+    // Veusz TreeEditDock widget actions: copy and paste (Veusz' clipboard
+    // format), cut, move up and down, hide and show, images pasted as
+    // image widgets; actions enabled as in Veusz
+    void widgetEditActions() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        const auto action = [&](const char* name) {
+            auto* a = w.findChild<QAction*>(QLatin1String(name));
+            if (!a)
+                qFatal("no action %s", name);
+            return a;
+        };
+        const QModelIndex root = model->index(0, 0);
+        const auto page = [&] { return model->index(0, 0, root); };
+        const auto child = [&](const QModelIndex& parent, int row) {
+            return model->index(row, 0, parent);
+        };
+        const auto name = [&](const QModelIndex& i) { return i.data().toString(); };
+
+        // the root: nothing to copy, nowhere to paste a graph
+        tree->setCurrentIndex(root);
+        QVERIFY(!action("EditCopy")->isEnabled());
+        QVERIFY(!action("EditCut")->isEnabled());
+        QVERIFY(!action("EditMoveup")->isEnabled());
+
+        // copy graph1, paste: graph2 on the page
+        tree->setCurrentIndex(child(page(), 0));
+        QCOMPARE(name(tree->currentIndex()), QStringLiteral("graph1"));
+        QVERIFY(action("EditHide")->isEnabled());
+        QVERIFY(!action("EditShow")->isEnabled());
+        action("EditCopy")->trigger();
+        const QMimeData* data = QApplication::clipboard()->mimeData();
+        QVERIFY(data->hasFormat(QStringLiteral("text/x-vnd.veusz-widget-3")));
+        QVERIFY(QString::fromUtf8(data->data(QStringLiteral("text/x-vnd.veusz-widget-3")))
+                    .startsWith(QLatin1String("1\ngraph\n'graph1'\n'/page1/graph1'\n")));
+        QVERIFY(action("EditPaste")->isEnabled());
+        tree->setCurrentIndex(root);
+        QVERIFY(!action("EditPaste")->isEnabled()); // (a graph needs a page)
+        tree->setCurrentIndex(child(page(), 0));
+        action("EditPaste")->trigger();
+        QCOMPARE(name(tree->currentIndex()), QStringLiteral("graph2"));
+        QCOMPARE(model->rowCount(page()), 2);
+        QCOMPARE(model->rowCount(child(page(), 1)), 2); // (its axes)
+
+        // move graph2 up, before graph1; then down again
+        action("EditMoveup")->trigger();
+        QCOMPARE(name(child(page(), 0)), QStringLiteral("graph2"));
+        QCOMPARE(name(tree->currentIndex()), QStringLiteral("graph2"));
+        action("EditMovedown")->trigger();
+        QCOMPARE(name(child(page(), 1)), QStringLiteral("graph2"));
+
+        // hide and show
+        action("EditHide")->trigger();
+        QVERIFY(action("EditShow")->isEnabled());
+        QVERIFY(!action("EditHide")->isEnabled());
+        action("EditShow")->trigger();
+        QVERIFY(action("EditHide")->isEnabled());
+
+        // cut: gone, and on the clipboard
+        action("EditCut")->trigger();
+        QCOMPARE(model->rowCount(page()), 1);
+        QVERIFY(QString::fromUtf8(QApplication::clipboard()->mimeData()->data(
+                                      QStringLiteral("text/x-vnd.veusz-widget-3")))
+                    .startsWith(QLatin1String("1\ngraph\n'graph2'\n")));
+
+        // a bitmap on the clipboard: an embedded image widget
+        QImage image(4, 3, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QApplication::clipboard()->setImage(image);
+        tree->setCurrentIndex(page());
+        QVERIFY(action("EditPaste")->isEnabled());
+        action("EditPaste")->trigger();
+        QCOMPARE(name(tree->currentIndex()), QStringLiteral("imagefile1"));
+    }
+
+    // Veusz PreferencesDialog's "New documents": the stylesheet, custom
+    // definitions and color theme new documents start with
+    void preferencesNewDocuments() {
+        auto& prefs = feusz::Preferences::instance();
+        QTemporaryDir tmp;
+        const QString vst = tmp.filePath(QStringLiteral("s.vst"));
+        const QString custom = tmp.filePath(QStringLiteral("c.vsz"));
+        auto write = [](const QString& filename, const QByteArray& text) {
+            QFile f(filename);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        write(vst, "Set('StyleSheet/Font/size', '16pt')\n");
+        write(custom, "AddCustom('constant', 'k', '2')\n");
+        {
+            feusz::app::PreferencesDialog d;
+            d.findChild<QLineEdit*>(QStringLiteral("StylesheetDefault"))->setText(vst);
+            d.findChild<QLineEdit*>(QStringLiteral("CustomDefault"))->setText(custom);
+            auto* theme = d.findChild<QComboBox*>(QStringLiteral("ColorThemeDefault"));
+            QCOMPARE(theme->currentText(), QStringLiteral("default-latest"));
+            QVERIFY(theme->findText(QStringLiteral("black")) >= 0);
+            theme->setCurrentText(QStringLiteral("black"));
+            d.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("colortheme_default")).toString(),
+                 QStringLiteral("black"));
+
+        MainWindow w;
+        auto* doc = w.document();
+        QCOMPARE(doc->findSetting(QStringLiteral("/StyleSheet/Font/size"))->value().toString(),
+                 QStringLiteral("16pt"));
+        QCOMPARE(doc->findSetting(QStringLiteral("/colorTheme"))->value().toString(),
+                 QStringLiteral("black"));
+        QCOMPARE(doc->customs(feusz::CustomKind::Definition).size(), size_t(1));
+        QVERIFY(!doc->isModified());
+        QVERIFY(!doc->canUndo());
+
+        prefs.reset(QStringLiteral("stylesheet_default"));
+        prefs.reset(QStringLiteral("custom_default"));
+        prefs.reset(QStringLiteral("colortheme_default"));
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("EditPrefs")));
+    }
+
+    // Veusz file.filerecent: documents saved and opened listed newest
+    // first; one chosen is opened, one gone is taken off the list
+    void recentFiles() {
+        QVERIFY(QStandardPaths::isTestModeEnabled());
+        auto& prefs = feusz::Preferences::instance();
+        prefs.reset(QStringLiteral("main_recentfiles"));
+        QTemporaryDir tmp;
+        const QString a = QDir::cleanPath(tmp.filePath(QStringLiteral("a.vsz")));
+        const QString b = QDir::cleanPath(tmp.filePath(QStringLiteral("b.vsz")));
+        MainWindow w;
+        QVERIFY(w.saveFile(a));
+        QVERIFY(w.saveFile(b));
+        QCOMPARE(prefs.recentFiles(), (QStringList{b, a}));
+
+        auto* menu = w.findChild<QMenu*>(QStringLiteral("FileRecent"));
+        emit menu->aboutToShow();
+        QCOMPARE(menu->actions().size(), 2);
+        QCOMPARE(menu->actions()[1]->text(), QStringLiteral("a.vsz"));
+        menu->actions()[1]->trigger();
+        QCOMPARE(w.fileName(), a);
+        QCOMPARE(prefs.recentFiles(), (QStringList{a, b}));
+
+        QVERIFY(QFile::remove(b));
+        emit menu->aboutToShow();
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->accept();
+        });
+        menu->actions()[1]->trigger();
+        QCOMPARE(prefs.recentFiles(), QStringList{a});
+        QCOMPARE(w.fileName(), a);
+    }
+
+    // Veusz printPages(): the pages chosen, hidden ones left out
+    void printPages() {
+        MainWindow w;
+        auto* doc = w.document();
+        for (int i = 0; i < 2; ++i)
+            doc->applyOperation(std::make_unique<feusz::OperationWidgetAdd>(
+                QStringLiteral("/"), QStringLiteral("page"), QString(), false, -1));
+        feusz::CommandInterface(*doc).Set(QStringLiteral("/page2/hide"), true);
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("FilePrint")));
+        auto sheets = [&](const std::vector<int>& pages) {
+            QByteArray data;
+            {
+                QBuffer buffer(&data);
+                buffer.open(QIODevice::WriteOnly);
+                QPdfWriter pdf(&buffer);
+                if (!w.printPages(pdf, pages).isEmpty())
+                    return -1;
+            }
+            static const QRegularExpression sheet(QStringLiteral("/Type\\s*/Page[^s]"));
+            return int(QString::fromLatin1(data).count(sheet));
+        };
+        QCOMPARE(sheets({0, 1, 2}), 2);
+        QCOMPARE(sheets({2, 0, 2, 0}), 4);
+    }
+
+    // Veusz help.home and help.bug open the project's pages
+    void helpLinks() {
+        MainWindow w;
+        UrlCatcher catcher;
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), &catcher, "open");
+        w.findChild<QAction*>(QStringLiteral("HelpHome"))->trigger();
+        w.findChild<QAction*>(QStringLiteral("HelpBug"))->trigger();
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+        QCOMPARE(catcher.urls.size(), 2);
+        QVERIFY(catcher.urls[0].toString().startsWith(QLatin1String("https://github.com/")));
+        QCOMPARE(catcher.urls[1].toString(), catcher.urls[0].toString() + QLatin1String("/issues"));
+    }
+
+    // Veusz help.examples: the example documents of the examples folder,
+    // sorted, each opened (here in the window, which has no document)
+    void exampleDocuments() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        for (const char* name : {"zeta.vsz", "alpha.vsz", "data.csv"}) {
+            QFile f(dir.filePath(QString::fromLatin1(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\n");
+        }
+        qputenv("FEUSZ_EXAMPLES_DIR", QFile::encodeName(dir.path()));
+        {
+            MainWindow w;
+            auto* menu = w.findChild<QMenu*>(QStringLiteral("HelpExamples"));
+            QVERIFY(menu);
+            QVERIFY(menu->isEnabled());
+            const QList<QAction*> actions = menu->actions();
+            QCOMPARE(actions.size(), 2);
+            QCOMPARE(actions[0]->text(), QStringLiteral("alpha"));
+            QCOMPARE(actions[1]->text(), QStringLiteral("zeta"));
+            QVERIFY(w.isBlank());
+            actions[0]->trigger();
+            QVERIFY(!w.isBlank());
+            QVERIFY(w.windowTitle().contains(QStringLiteral("alpha")));
+        }
+        // none: the menu is disabled
+        qputenv("FEUSZ_EXAMPLES_DIR", QFile::encodeName(dir.filePath(QStringLiteral("none"))));
+        {
+            MainWindow w;
+            auto* menu = w.findChild<QMenu*>(QStringLiteral("HelpExamples"));
+            QVERIFY(menu && !menu->isEnabled() && menu->actions().isEmpty());
+        }
+        qunsetenv("FEUSZ_EXAMPLES_DIR");
+    }
+
+    // Veusz' tutorial (Help > Tutorial): worked through as the user would,
+    // each step going on once what it asks is done
+    void tutorial() {
+        qputenv("FEUSZ_EXAMPLES_DIR", QByteArray(FEUSZ_GOLDEN_DIR));
+        MainWindow w;
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        TutorialDock* t = w.showTutorial();
+        QVERIFY(t);
+        QCOMPARE(w.showTutorial(), t); // (one at a time)
+        QCOMPARE(t->step(), 0);
+        auto next = [&] {
+            QVERIFY(t->nextButton()->isEnabled());
+            t->nextButton()->click();
+        };
+        auto action = [&](const char* name) { return w.findChild<QAction*>(QLatin1String(name)); };
+        auto insert = [&](const char* type) {
+            for (QAction* a : w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"))->actions())
+                if (a->data().toString() == QLatin1String(type))
+                    a->trigger();
+        };
+        feusz::CommandInterface ci(*w.document());
+        auto waitFor = [&](int step) { QTRY_COMPARE(t->step(), step); };
+
+        next();
+        next();
+        next();
+        QCOMPARE(t->step(), 3);
+        QCOMPARE(t->flashing(), w.findChild<QWidget*>(QStringLiteral("EditingDock")));
+        next();
+        // waits for the x axis to be selected
+        QVERIFY(!t->nextButton()->isEnabled());
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        waitFor(5);
+        ci.Set(QStringLiteral("/page1/graph1/x/label"), QStringLiteral("Time"));
+        waitFor(6);
+        next();
+        next();
+        QCOMPARE(t->step(), 8);
+        QVERIFY(t->flashing());
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        insert("function");
+        waitFor(9);
+        ci.Set(QStringLiteral("/page1/graph1/function1/function"), QStringLiteral("x**2"));
+        waitFor(10);
+        next();
+        // the Line tab of the formatting
+        auto* tabs = w.findChild<feusz::app::FormattingTabs*>();
+        QVERIFY(t->flashing() && t->flashing()->parentWidget() == tabs->tabBar());
+        tabs->setCurrentIndex(int(tabs->groups().indexOf(QStringLiteral("Line"))));
+        waitFor(12);
+        ci.Set(QStringLiteral("/page1/graph1/function1/Line/color"), QStringLiteral("red"));
+        waitFor(13);
+        next();
+        // the import dialog, given the example's data
+        action("DataImport")->trigger();
+        waitFor(15);
+        auto* import = w.findChild<ImportDialog*>();
+        QVERIFY(import);
+        QVERIFY(import->fileName().endsWith(QLatin1String("tutorialdata.csv")));
+        next();
+        import->doImport();
+        waitFor(17);
+        QVERIFY(w.document()->dataset(QStringLiteral("alpha")));
+        import->close();
+        waitFor(18);
+        next();
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        insert("xy");
+        waitFor(20);
+        ci.Set(QStringLiteral("/page1/graph1/xy1/xData"), QStringLiteral("alpha"));
+        waitFor(21);
+        ci.Set(QStringLiteral("/page1/graph1/xy1/yData"), QStringLiteral("beta"));
+        waitFor(22);
+        ci.Set(QStringLiteral("/page1/graph1/xy1/PlotLine/hide"), true);
+        waitFor(23);
+        ci.Set(QStringLiteral("/page1/graph1/xy1/MarkerFill/color"), QStringLiteral("blue"));
+        waitFor(24);
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        insert("xy");
+        waitFor(25);
+        ci.Set(QStringLiteral("/page1/graph1/xy2/xData"), QStringLiteral("alpha"));
+        waitFor(26);
+        ci.Set(QStringLiteral("/page1/graph1/xy2/yData"), QStringLiteral("gamma"));
+        waitFor(27);
+        ci.Set(QStringLiteral("/page1/graph1/xy2/FillBelow/hide"), false);
+        waitFor(28);
+        next();
+        next();
+        // cut, a grid, pasted twice, in one column
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        waitFor(31);
+        action("EditCut")->trigger();
+        waitFor(32);
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        insert("grid");
+        waitFor(33);
+        w.selectWidget(QStringLiteral("/page1/grid1"), QStringLiteral("new"));
+        action("EditPaste")->trigger();
+        waitFor(34);
+        w.selectWidget(QStringLiteral("/page1/grid1"), QStringLiteral("new"));
+        action("EditPaste")->trigger();
+        waitFor(35);
+        ci.Set(QStringLiteral("/page1/grid1/columns"), 1);
+        waitFor(36);
+        next();
+        QCOMPARE(t->step(), TutorialDock::stepCount() - 1);
+        QVERIFY(!t->nextButton()->isEnabled());
+        auto* close = t->findChild<QPushButton*>(QStringLiteral("TutorialClose"));
+        QVERIFY(close && close->isVisible());
+        QPointer<TutorialDock> guard(t);
+        close->click();
+        QTRY_VERIFY(!guard);
+        qunsetenv("FEUSZ_EXAMPLES_DIR");
+
+        // from a window with a document: in a new window
+        MainWindow other;
+        feusz::CommandInterface(*other.document())
+            .Set(QStringLiteral("/page1/graph1/x/label"), QStringLiteral("changed"));
+        QVERIFY(!other.isBlank());
+        TutorialDock* t2 = other.showTutorial();
+        QVERIFY(t2 && t2->window() != &other);
+        t2->window()->close();
+    }
+
+    // Veusz askTutorial(): offered once (on the first start), whatever
+    // the answer
+    void tutorialOffer() {
+        auto& prefs = feusz::Preferences::instance();
+        prefs.setValue(QStringLiteral("ask_tutorial"), false);
+        MainWindow w;
+        answerNextBox(QMessageBox::Yes);
+        QVERIFY(w.offerTutorial());
+        QVERIFY(w.findChild<TutorialDock*>());
+        QVERIFY(prefs.value(QStringLiteral("ask_tutorial")).toBool());
+        QVERIFY(!w.offerTutorial()); // (not asked again)
+
+        prefs.setValue(QStringLiteral("ask_tutorial"), false);
+        MainWindow no;
+        answerNextBox(QMessageBox::No);
+        QVERIFY(no.offerTutorial());
+        QVERIFY(!no.findChild<TutorialDock*>());
+        QVERIFY(prefs.value(QStringLiteral("ask_tutorial")).toBool());
+    }
+
+    // Veusz's graph tools: clicking a graph zooms, recentres or resets the
+    // ranges of its axes; a rectangle drawn zooms into it
+    void graphTools() {
+        MainWindow w;
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        for (const char* a : {"x", "y"}) {
+            ci.Set(QStringLiteral("/page1/graph1/%1/min").arg(QLatin1String(a)), 0.0);
+            ci.Set(QStringLiteral("/page1/graph1/%1/max").arg(QLatin1String(a)), 10.0);
+        }
+        // (the graph's box is where its axes are)
+        auto* view = w.findChild<PageView*>();
+        QVERIFY(view->marginBox());
+        const QRectF inner = *view->marginBox();
+        // Veusz axisvalueslabel: the axes' values under the mouse
+        {
+            const QPointF quarter(inner.left() + inner.width() / 4, inner.center().y());
+            const auto values = view->axisValuesAt(view->viewPos(quarter));
+            QCOMPARE(values.size(), size_t(2));
+            QCOMPARE(values[0].first, QStringLiteral("x"));
+            QVERIFY(std::abs(values[0].second - 2.5) < 0.01);
+            QCOMPARE(values[1].first, QStringLiteral("y"));
+            QVERIFY(std::abs(values[1].second - 5) < 0.01);
+            QCOMPARE(PageView::axisValuesText(
+                         {{QStringLiteral("x"), 1.0}, {QStringLiteral("y"), 12.345}}),
+                     QStringLiteral("x=1.000, y=12.35"));
+            auto* axisLabel = w.findChild<QLabel*>(QStringLiteral("AxisValuesLabel"));
+            QTest::mouseMove(view, view->viewPos(quarter).toPoint());
+            QVERIFY2(axisLabel->text().startsWith(QLatin1String("x=2.")),
+                     qPrintable(axisLabel->text()));
+            QTest::mouseMove(view, view->viewPos(QPointF(1, 1)).toPoint());
+            QCOMPARE(axisLabel->text(), QStringLiteral("No position"));
+            // Veusz pagelabel
+            QCOMPARE(w.findChild<QLabel*>(QStringLiteral("PageLabel"))->text(),
+                     QStringLiteral("Page 1/1"));
+            ci.Add(QStringLiteral("page"));
+            QTRY_COMPARE(w.findChild<QLabel*>(QStringLiteral("PageLabel"))->text(),
+                         QStringLiteral("Page 1/2"));
+            w.document()->undo();
+        }
+        auto range = [&](const char* a) {
+            const QVariant lo =
+                ci.Get(QStringLiteral("/page1/graph1/%1/min").arg(QLatin1String(a)));
+            const QVariant hi =
+                ci.Get(QStringLiteral("/page1/graph1/%1/max").arg(QLatin1String(a)));
+            return std::pair<QVariant, QVariant>(lo, hi);
+        };
+        auto click = [&](QPointF pagePoint) {
+            const QPoint p = view->viewPos(pagePoint).toPoint();
+            QTest::mousePress(view, Qt::LeftButton, {}, p);
+            QTest::mouseRelease(view, Qt::LeftButton, {}, p);
+        };
+
+        // a quarter of the way in: the range moves there, its width kept
+        w.findChild<QAction*>(QStringLiteral("ViewGraphRecenter"))->trigger();
+        QCOMPARE(view->clickMode(), PageView::ClickMode::GraphRecenter);
+        click(QPointF(inner.left() + inner.width() / 4, inner.center().y()));
+        auto [lo, hi] = range("x");
+        QVERIFY2(std::abs(lo.toDouble() + 2.5) < 0.2, qPrintable(lo.toString()));
+        QVERIFY(std::abs(hi.toDouble() - lo.toDouble() - 10) < 1e-6);
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("recenter graph"));
+
+        // zoomed out about the middle: 1/0.8 as wide
+        w.document()->undo();
+        w.findChild<QAction*>(QStringLiteral("ViewGraphZoomOut"))->trigger();
+        click(inner.center());
+        std::tie(lo, hi) = range("y");
+        QVERIFY(std::abs(hi.toDouble() - lo.toDouble() - 12.5) < 0.2);
+
+        // a rectangle over the middle half of x: 2.5 to 7.5
+        w.document()->undo();
+        w.findChild<QAction*>(QStringLiteral("ViewGraphZoom"))->trigger();
+        const QPoint from =
+            view->viewPos(QPointF(inner.left() + inner.width() / 4, inner.top() + 5)).toPoint();
+        const QPoint to =
+            view->viewPos(QPointF(inner.right() - inner.width() / 4, inner.bottom() - 5)).toPoint();
+        QTest::mousePress(view, Qt::LeftButton, {}, from);
+        QTest::mouseMove(view, to);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, to);
+        std::tie(lo, hi) = range("x");
+        QVERIFY2(std::abs(lo.toDouble() - 2.5) < 0.2, qPrintable(lo.toString()));
+        QVERIFY2(std::abs(hi.toDouble() - 7.5) < 0.2, qPrintable(hi.toString()));
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("zoom axes"));
+
+        // reset: both axes Auto
+        w.findChild<QAction*>(QStringLiteral("ViewGraphReset"))->trigger();
+        click(inner.center());
+        QCOMPARE(range("x").first.toString(), QStringLiteral("Auto"));
+        QCOMPARE(range("y").second.toString(), QStringLiteral("Auto"));
+
+        // the mode stays for a new document; outside a graph nothing changes
+        w.document()->setModified(false); // (no question about saving)
+        w.findChild<QAction*>(QStringLiteral("FileNew.graph"))->trigger();
+        view = w.findChild<PageView*>(); // (a new view for the new document)
+        QCOMPARE(view->clickMode(), PageView::ClickMode::GraphReset);
+        QVERIFY(!w.document()->canUndo());
+        click(QPointF(1, 1));
+        QVERIFY(!w.document()->canUndo());
+        w.findChild<QAction*>(QStringLiteral("ViewSelect"))->trigger();
+        QCOMPARE(w.findChild<PageView*>()->clickMode(), PageView::ClickMode::Select);
+    }
+
+    // Veusz dirname and dirname_usecwd: the open and save dialogs start in
+    // the folder last used (kept), or the working directory; and
+    // plot_antialias for the page shown
+    void dialogDirectoryAndView() {
+        auto& prefs = feusz::Preferences::instance();
+        QTemporaryDir first, second;
+        prefs.setValue(QStringLiteral("dirname"), first.path());
+        const QString file = QDir(second.path()).filePath(QStringLiteral("d.vsz"));
+        {
+            MainWindow w;
+            QCOMPARE(w.dialogDirectory(), first.path());
+            QVERIFY(w.saveFile(file));
+            QCOMPARE(w.dialogDirectory(), first.path()); // (as Veusz)
+            QVERIFY(w.openFile(file));
+            QCOMPARE(w.dialogDirectory(), QFileInfo(file).absolutePath());
+            QCOMPARE(prefs.value(QStringLiteral("dirname")).toString(),
+                     QFileInfo(file).absolutePath());
+        }
+        {
+            feusz::app::PreferencesDialog d;
+            QVERIFY(d.findChild<QRadioButton*>(QStringLiteral("DocDirPrev"))->isChecked());
+            d.findChild<QRadioButton*>(QStringLiteral("DocDirCwd"))->setChecked(true);
+            auto* aa = d.findChild<QCheckBox*>(QStringLiteral("ViewAntialias"));
+            QVERIFY(aa->isChecked());
+            aa->setChecked(false);
+            d.accept();
+        }
+        MainWindow w;
+        QCOMPARE(w.dialogDirectory(), QDir::currentPath());
+        QVERIFY(w.openFile(file));
+        QCOMPARE(w.dialogDirectory(), QDir::currentPath());
+
+        // the page drawn without antialiasing, then with it
+        w.resize(800, 600);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* view = w.findChild<PageView*>();
+        const QImage aliased = view->grab().toImage();
+        prefs.setValue(QStringLiteral("plot_antialias"), true);
+        QVERIFY(view->grab().toImage() != aliased);
+
+        for (const char* k : {"dirname", "dirname_usecwd", "plot_antialias"})
+            prefs.reset(QLatin1String(k));
+    }
+
+    // Veusz DatasetBrowser.datasetContextMenu(): Edit (made again) or
+    // Edit data, Delete, Unlink, Tags, Copy, Use as and Paste
+    void dataNavigatorMenu() {
+        QApplication::clipboard()->clear();
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0});
+        ci.SetDataRange(QStringLiteral("r"), 2, QVariantList{0.0, 1.0}, {}, {}, {}, true);
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        auto* browser = w.findChild<DataBrowser*>();
+        auto texts = [](QMenu* m) {
+            QStringList out;
+            for (QAction* a : m->actions())
+                if (!a->isSeparator())
+                    out << a->text();
+            return out;
+        };
+        auto find = [](QMenu* m, const QString& text) -> QAction* {
+            for (QAction* a : m->actions())
+                if (a->text() == text)
+                    return a;
+            return nullptr;
+        };
+        QVERIFY(!browser->createContextMenu()); // (none selected)
+
+        // a plain dataset: its values edited; used as the xy's data
+        browser->select({QStringLiteral("a")});
+        std::unique_ptr<QMenu> menu(browser->createContextMenu());
+        QCOMPARE(texts(menu.get()),
+                 QStringList({QStringLiteral("Edit data"), QStringLiteral("Rename"),
+                              QStringLiteral("Delete"), QStringLiteral("Tags"),
+                              QStringLiteral("Copy"), QStringLiteral("Use as")}));
+        QSignalSpy editData(browser, &DataBrowser::editDataRequested);
+        find(menu.get(), QStringLiteral("Edit data"))->trigger();
+        QCOMPARE(editData.size(), 1);
+        QCOMPARE(editData[0][0].toString(), QStringLiteral("a"));
+        QVERIFY(w.dataMode()); // (its values shown)
+        w.setDataMode(false);
+        QMenu* useAs = find(menu.get(), QStringLiteral("Use as"))->menu();
+        QVERIFY(texts(useAs).contains(QStringLiteral("/page1/graph1/xy1/xData")));
+        QVERIFY(texts(useAs).contains(QStringLiteral("/page1/graph1/xy1/yData")));
+        find(useAs, QStringLiteral("/page1/graph1/xy1/yData"))->trigger();
+        QCOMPARE(w.document()
+                     ->resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy1/yData"))
+                     ->value()
+                     .toString(),
+                 QStringLiteral("a"));
+
+        // a range: made again in its dialog, or unlinked
+        browser->select({QStringLiteral("r")});
+        menu.reset(browser->createContextMenu());
+        QCOMPARE(texts(menu.get()).mid(0, 4),
+                 QStringList({QStringLiteral("Edit"), QStringLiteral("Rename"),
+                              QStringLiteral("Delete"), QStringLiteral("Unlink relation")}));
+        QSignalSpy edit(browser, &DataBrowser::editRequested);
+        find(menu.get(), QStringLiteral("Edit"))->trigger();
+        QCOMPARE(edit.size(), 1);
+        find(menu.get(), QStringLiteral("Unlink relation"))->trigger();
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("unlink datasets"));
+        QVERIFY(!feusz::app::DataEditor::canRecreate(*w.document(), QStringLiteral("r")));
+
+        // tags: added to both, then taken off by choosing it again
+        w.document()->applyOperation(std::make_unique<feusz::OperationDataTag>(
+            QStringLiteral("t"), QStringList{QStringLiteral("a")}));
+        browser->select({QStringLiteral("a"), QStringLiteral("r")});
+        menu.reset(browser->createContextMenu());
+        QVERIFY(!find(menu.get(), QStringLiteral("Use as"))); // (one dataset only)
+        QAction* t = find(find(menu.get(), QStringLiteral("Tags"))->menu(), QStringLiteral("t"));
+        QVERIFY(t && !t->isChecked());
+        t->trigger();
+        QCOMPARE(w.document()->datasets().at(QStringLiteral("r")).tags,
+                 QStringList{QStringLiteral("t")});
+        menu.reset(browser->createContextMenu());
+        t = find(find(menu.get(), QStringLiteral("Tags"))->menu(), QStringLiteral("t"));
+        QVERIFY(t->isChecked());
+        t->trigger();
+        QVERIFY(w.document()->datasets().at(QStringLiteral("a")).tags.isEmpty());
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("remove dataset tags"));
+
+        // copied: their values as text, and pasted back after deleting
+        find(menu.get(), QStringLiteral("Copy"))->trigger();
+        const QMimeData* clip = QApplication::clipboard()->mimeData();
+        QVERIFY(clip->hasFormat(QStringLiteral("text/x-vnd.veusz-data-1")));
+        QCOMPARE(clip->text(), QStringLiteral("1\n2\n\n0\n1\n"));
+        answerNextBox(QMessageBox::Yes); // (a is used by the xy)
+        find(menu.get(), QStringLiteral("Delete"))->trigger();
+        QVERIFY(w.document()->datasets().empty());
+        menu.reset(browser->createContextMenu()); // (none selected: Paste)
+        QVERIFY(menu);
+        QCOMPARE(texts(menu.get()), QStringList{QStringLiteral("Paste")});
+        menu->actions().front()->trigger();
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("paste data"));
+        QCOMPARE(w.document()->datasets().size(), size_t(2));
+        QApplication::clipboard()->clear();
+    }
+
+    // Veusz controls WidgetChoice (the widgets a setting may name) and
+    // Filename (a browse button beside the name)
+    void choiceAndFilenameEditors() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("label"));
+        ci.Add(QStringLiteral("colorbar"));
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("/page1/graph2"));
+        ci.Add(QStringLiteral("xy")); // (not under the colour bar's graph: not listed)
+        ci.Add(QStringLiteral("xy"));
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("imagefile"));
+        const auto* bar =
+            w.document()->resolveWidget(nullptr, QStringLiteral("/page1/graph1/colorbar1"));
+        const auto choices = feusz::widgetChoices(
+            *bar, bar->settings().setting(QStringLiteral("widgetName"))->spec().widgetTypes);
+        QStringList names;
+        for (const auto& [name, widget] : choices)
+            names << name + QLatin1Char('=') + widget->path();
+        QCOMPARE(names, QStringList({QStringLiteral("xy1=/page1/graph1/xy1")}));
+
+        auto cellFor = [&](const QString& settingPath) -> QWidget* {
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == settingPath)
+                        return p->itemWidget(*it, 1);
+            return nullptr;
+        };
+        w.selectWidget(QStringLiteral("/page1/graph1/colorbar1"), QStringLiteral("new"));
+        auto* combo = qobject_cast<QComboBox*>(PropertyEditor::valueEditor(
+            cellFor(QStringLiteral("/page1/graph1/colorbar1/widgetName"))));
+        QVERIFY(combo);
+        QVERIFY(combo->findText(QStringLiteral("xy1")) >= 0);
+
+        w.selectWidget(QStringLiteral("/page1/imagefile1"), QStringLiteral("new"));
+        QWidget* cell = cellFor(QStringLiteral("/page1/imagefile1/filename"));
+        QVERIFY(cell);
+        QVERIFY(cell->findChild<QToolButton*>(QStringLiteral("BrowseButton")));
+        auto* edit = qobject_cast<QLineEdit*>(PropertyEditor::valueEditor(cell));
+        QVERIFY(edit && edit->completer());
+        edit->setText(QStringLiteral("picture.png"));
+        edit->setModified(true);
+        emit edit->editingFinished();
+        QTRY_COMPARE(w.document()
+                         ->resolveSetting(nullptr, QStringLiteral("/page1/imagefile1/filename"))
+                         ->toUIText(),
+                     QStringLiteral("picture.png"));
+
+        // Veusz controls String: a larger editor; Return keeps its text (on
+        // one line), Escape the old
+        w.selectWidget(QStringLiteral("/page1/graph1/label1"), QStringLiteral("new"));
+        cell = cellFor(QStringLiteral("/page1/graph1/label1/label"));
+        // (a dataset or text: Veusz DatasetOrString)
+        QVERIFY(qobject_cast<QComboBox*>(PropertyEditor::valueEditor(cell)));
+        auto* more = cell->findChild<QToolButton*>(QStringLiteral("EditTextButton"));
+        QVERIFY(more);
+        more->click();
+        auto* popup = more->findChild<QTextEdit*>(QStringLiteral("TextPopup"));
+        QVERIFY(popup);
+        popup->setPlainText(QStringLiteral("long\ntext"));
+        QTest::keyClick(popup, Qt::Key_Return);
+        auto labelText = [&] {
+            return w.document()
+                ->resolveSetting(nullptr, QStringLiteral("/page1/graph1/label1/label"))
+                ->toUIText();
+        };
+        QTRY_COMPARE(labelText(), QStringLiteral("longtext"));
+        cell = cellFor(QStringLiteral("/page1/graph1/label1/label"));
+        more = cell->findChild<QToolButton*>(QStringLiteral("EditTextButton"));
+        more->click();
+        popup = more->findChild<QTextEdit*>(QStringLiteral("TextPopup"));
+        popup->setPlainText(QStringLiteral("other"));
+        QTest::keyClick(popup, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QCOMPARE(labelText(), QStringLiteral("longtext"));
+        // plain text (Veusz String): an axis' label
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        cell = cellFor(QStringLiteral("/page1/graph1/x/label"));
+        QVERIFY(qobject_cast<QLineEdit*>(PropertyEditor::valueEditor(cell)));
+        QVERIFY(cell->findChild<QToolButton*>(QStringLiteral("EditTextButton")));
+    }
+
+    // Veusz controls Datasets and Strings: a row for each item, with + and -
+    void listEditors() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("y"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("z"), QVariantList{3.0, 4.0});
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("bar"));
+        w.selectWidget(QStringLiteral("/page1/graph1/bar1"), QStringLiteral("new"));
+        auto cellFor = [&](const QString& name) -> QWidget* {
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() ==
+                        QStringLiteral("/page1/graph1/bar1/") + name)
+                        return p->itemWidget(*it, 1);
+            return nullptr;
+        };
+        auto value = [&](const QString& name) {
+            return w.document()
+                ->resolveSetting(nullptr, QStringLiteral("/page1/graph1/bar1/") + name)
+                ->toUIText();
+        };
+        QWidget* cell = cellFor(QStringLiteral("lengths"));
+        QVERIFY(cell);
+        auto rows = [&] { return cell->findChildren<QComboBox*>(QStringLiteral("ListItem")); };
+        QCOMPARE(rows().size(), 1);
+        QVERIFY(rows()[0]->findText(QStringLiteral("z")) >= 0);
+        QVERIFY(!cell->findChild<QToolButton*>(QStringLiteral("ListRemove"))->isEnabled());
+        // + : an empty item after it
+        cell->findChild<QToolButton*>(QStringLiteral("ListAdd"))->click();
+        QTRY_COMPARE(value(QStringLiteral("lengths")), QStringLiteral("y, "));
+        cell = cellFor(QStringLiteral("lengths"));
+        QCOMPARE(rows().size(), 2);
+        rows()[1]->setEditText(QStringLiteral("z"));
+        emit rows()[1] -> lineEdit()->editingFinished();
+        QTRY_COMPARE(value(QStringLiteral("lengths")), QStringLiteral("y, z"));
+        // - : the first gone
+        cell = cellFor(QStringLiteral("lengths"));
+        cell->findChildren<QToolButton*>(QStringLiteral("ListRemove"))[0]->click();
+        QTRY_COMPARE(value(QStringLiteral("lengths")), QStringLiteral("z"));
+        // text items
+        cell = cellFor(QStringLiteral("keys"));
+        auto* key = cell->findChild<QLineEdit*>(QStringLiteral("ListItem"));
+        QVERIFY(key);
+        key->setText(QStringLiteral("first"));
+        key->setModified(true);
+        emit key->editingFinished();
+        QTRY_COMPARE(value(QStringLiteral("keys")), QStringLiteral("first"));
+
+        // Veusz LineSet and FillSet: a row for each line or fill
+        auto lines = [&] {
+            QVariantList rows;
+            feusz::pySequence(
+                w.document()
+                    ->resolveSetting(nullptr, QStringLiteral("/page1/graph1/bar1/BarLine/lines"))
+                    ->value(),
+                &rows);
+            QStringList out;
+            for (const QVariant& r : rows) {
+                QVariantList f;
+                feusz::pySequence(r, &f);
+                out << QStringLiteral("%1 %2 %3 %4")
+                           .arg(f[0].toString(), f[1].toString(), f[2].toString())
+                           .arg(f[3].toBool() ? QStringLiteral("true") : QStringLiteral("false"));
+            }
+            return out.join(u';');
+        };
+        QCOMPARE(lines(), QStringLiteral("solid 0.5pt black false"));
+        cell = cellFor(QStringLiteral("BarLine/lines"));
+        cell->findChild<QPushButton*>(QStringLiteral("SetAdd"))->click();
+        QTRY_COMPARE(lines(), QStringLiteral("solid 0.5pt black false;solid 0.5pt black false"));
+        cell = cellFor(QStringLiteral("BarLine/lines"));
+        auto* style = cell->findChildren<QComboBox*>(QStringLiteral("SetStyle"))[1];
+        const int dashed = style->findData(QStringLiteral("dashed"));
+        QVERIFY(dashed >= 0);
+        style->setCurrentIndex(dashed);
+        emit style->activated(dashed);
+        QTRY_COMPARE(lines(), QStringLiteral("solid 0.5pt black false;dashed 0.5pt black false"));
+        cell = cellFor(QStringLiteral("BarLine/lines"));
+        auto* width = cell->findChildren<QLineEdit*>(QStringLiteral("SetWidth"))[0];
+        width->setText(QStringLiteral("2pt"));
+        width->setModified(true);
+        emit width->editingFinished();
+        QTRY_COMPARE(lines(), QStringLiteral("solid 2pt black false;dashed 0.5pt black false"));
+        cell = cellFor(QStringLiteral("BarLine/lines"));
+        cell->findChildren<QCheckBox*>(QStringLiteral("SetHide"))[1]->setChecked(true);
+        QTRY_COMPARE(lines(), QStringLiteral("solid 2pt black false;dashed 0.5pt black true"));
+        cell = cellFor(QStringLiteral("BarLine/lines"));
+        cell->findChild<QPushButton*>(QStringLiteral("SetDelete"))->click();
+        QTRY_COMPARE(lines(), QStringLiteral("solid 2pt black false"));
+        // fills: their styles named
+        cell = cellFor(QStringLiteral("BarFill/fills"));
+        style = cell->findChild<QComboBox*>(QStringLiteral("SetStyle"));
+        QVERIFY(style->findText(QStringLiteral("forward diagonals")) >= 0);
+
+        // Veusz _FillBox: the other options of a fill, kept when closed
+        const auto fill = [&] {
+            QVariantList rows, f;
+            feusz::pySequence(
+                w.document()
+                    ->resolveSetting(nullptr, QStringLiteral("/page1/graph1/bar1/BarFill/fills"))
+                    ->value(),
+                &rows);
+            feusz::pySequence(rows.value(0), &f);
+            return f;
+        };
+        QCOMPARE(fill().size(), 3);
+        cell->findChild<QToolButton*>(QStringLiteral("SetMore"))->click();
+        auto* popup = cell->findChild<QFrame*>(QStringLiteral("FillPopup"));
+        QVERIFY(popup);
+        QVERIFY(popup->isVisible());
+        auto* fstyle = popup->findChild<QComboBox*>(QStringLiteral("style"));
+        const int diag = fstyle->findData(QStringLiteral("forward diagonals"));
+        fstyle->setCurrentIndex(diag);
+        emit fstyle->activated(diag);
+        popup->findChild<QLineEdit*>(QStringLiteral("patternspacing"))
+            ->setText(QStringLiteral("3pt"));
+        popup->findChild<QSpinBox*>(QStringLiteral("transparency"))->setValue(20);
+        popup->close();
+        QTRY_COMPARE(fill().size(), 10);
+        QCOMPARE(fill()[0].toString(), QStringLiteral("forward diagonals"));
+        QCOMPARE(fill()[3].toInt(), 20);
+        QCOMPARE(fill()[6].toString(), QStringLiteral("3pt"));
+        QCOMPARE(fill()[7].toString(), QStringLiteral("background"));
+        // back to solid and opaque: the three options again
+        cell = cellFor(QStringLiteral("BarFill/fills"));
+        cell->findChild<QToolButton*>(QStringLiteral("SetMore"))->click();
+        popup = cell->findChild<QFrame*>(QStringLiteral("FillPopup"));
+        fstyle = popup->findChild<QComboBox*>(QStringLiteral("style"));
+        fstyle->setCurrentIndex(0);
+        emit fstyle->activated(0);
+        popup->findChild<QSpinBox*>(QStringLiteral("transparency"))->setValue(0);
+        QTest::keyClick(popup, Qt::Key_Escape);
+        QTRY_COMPARE(fill().size(), 3);
+        QCOMPARE(fill()[0].toString(), QStringLiteral("solid"));
+    }
+
+    // Veusz PlotWindow scrolltimer: a click selects when let go; held
+    // down, dragging scrolls the page instead
+    void pageScrollDrag() {
+        MainWindow w;
+        w.resize(700, 500);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* view = w.findChild<PageView*>();
+        auto* area = w.findChild<QScrollArea*>(QStringLiteral("PageScroll"));
+        view->setZoomFactor(4);
+        QTRY_VERIFY(area->verticalScrollBar()->maximum() > 200);
+        area->horizontalScrollBar()->setValue(100);
+        area->verticalScrollBar()->setValue(100);
+        const QPoint p = view->mapFrom(area->viewport(), QPoint(200, 200));
+
+        // a click: on release
+        QSignalSpy clicked(view, &PageView::widgetClicked);
+        QTest::mousePress(view, Qt::LeftButton, {}, p);
+        QCOMPARE(clicked.size(), 0);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, p);
+        QCOMPARE(clicked.size(), 1);
+
+        // held: a drag scrolls, nothing chosen
+        QTest::mousePress(view, Qt::LeftButton, {}, p);
+        QTest::qWait(PageView::kScrollHoldMs + 150);
+        QCOMPARE(QApplication::overrideCursor()->shape(), Qt::SizeAllCursor);
+        QMouseEvent move(QEvent::MouseMove, QPointF(p - QPoint(30, 40)),
+                         QPointF(view->mapToGlobal(p - QPoint(30, 40))), Qt::NoButton,
+                         Qt::LeftButton, {});
+        QApplication::sendEvent(view, &move);
+        QCOMPARE(area->horizontalScrollBar()->value(), 130);
+        QCOMPARE(area->verticalScrollBar()->value(), 140);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, p - QPoint(30, 40));
+        QCOMPARE(clicked.size(), 1);
+        QVERIFY(!QApplication::overrideCursor());
+    }
+
+    // plan §8.2: shapes chosen inside their outlines, Alt+click for the
+    // widgets below, and a rectangle dragged to choose those in it
+    void pageSelection() {
+        MainWindow w;
+        w.resize(800, 700);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("rect"));
+        ci.Set(QStringLiteral("rect1/xPos"), QVariantList{0.5});
+        ci.Set(QStringLiteral("rect1/yPos"), QVariantList{0.5});
+        ci.Set(QStringLiteral("rect1/width"), QVariantList{0.2});
+        ci.Set(QStringLiteral("rect1/height"), QVariantList{0.2});
+        ci.Set(QStringLiteral("rect1/Fill/hide"), true);
+        // (first among the page's children: drawn last, on top, as in Veusz)
+        ci.MoveWidget(QStringLiteral("rect1"), QStringLiteral("/page1"), 0);
+        auto* view = w.findChild<PageView*>();
+        QTRY_VERIFY(!view->widgetsAtPos(view->viewPos({0, 0}) + QPointF(1, 1)).isEmpty() ||
+                    view->pagePath() == QStringLiteral("/page1"));
+        // the middle of the page: inside the (unfilled) rectangle, over
+        // the graph
+        const QRectF page = view->pageRect();
+        const QPointF mid = page.center();
+        QTRY_COMPARE(view->widgetAtPos(mid), QStringLiteral("/page1/rect1"));
+        const QStringList all = view->widgetsAtPos(mid);
+        QCOMPARE(all.front(), QStringLiteral("/page1/rect1"));
+        QVERIFY(all.contains(QStringLiteral("/page1/graph1")));
+        // Alt+click: each one below in turn, then the page, then round
+        w.selectWidget(QStringLiteral("/page1/rect1"), QStringLiteral("new"));
+        QStringList seen{view->selectedPath()};
+        for (int i = 0; i < all.size() + 1; ++i) {
+            QTest::mouseClick(view, Qt::LeftButton, Qt::AltModifier, mid.toPoint());
+            QTRY_VERIFY(view->selectedPath() != seen.back());
+            seen << view->selectedPath();
+        }
+        QCOMPARE(seen[1], all.value(1));
+        QVERIFY(seen.contains(QStringLiteral("/page1")));
+        QCOMPARE(seen.back(), QStringLiteral("/page1/rect1"));
+
+        // a rectangle dragged round the shape chooses it alone
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        QSignalSpy banded(view, &PageView::widgetsBanded);
+        const QPointF from = page.topLeft() + QPointF(page.width() * 0.35, page.height() * 0.35);
+        const QPointF to = page.topLeft() + QPointF(page.width() * 0.65, page.height() * 0.65);
+        QTest::mousePress(view, Qt::LeftButton, {}, from.toPoint());
+        QMouseEvent move(QEvent::MouseMove, to, view->mapToGlobal(to), Qt::NoButton, Qt::LeftButton,
+                         {});
+        QApplication::sendEvent(view, &move);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, to.toPoint());
+        QCOMPARE(banded.size(), 1);
+        QCOMPARE(banded[0][0].toStringList(), QStringList{QStringLiteral("/page1/rect1")});
+        QTRY_COMPARE(view->selectedPath(), QStringLiteral("/page1/rect1"));
+        // round the whole graph: the graph, not its parts
+        const QPointF corner = page.bottomRight() + QPointF(5, 5);
+        QTest::mousePress(view, Qt::LeftButton, {}, (page.topLeft() - QPointF(5, 5)).toPoint());
+        QMouseEvent move2(QEvent::MouseMove, corner, view->mapToGlobal(corner), Qt::NoButton,
+                          Qt::LeftButton, {});
+        QApplication::sendEvent(view, &move2);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, corner.toPoint());
+        QCOMPARE(banded.size(), 2);
+        const QStringList inPage = banded[1][0].toStringList();
+        // (the page's widgets, not their parts)
+        QCOMPARE(inPage,
+                 (QStringList{QStringLiteral("/page1/graph1"), QStringLiteral("/page1/rect1")}));
+
+        // arrow keys move what is selected: a pixel, or ten with Shift; one
+        // step each
+        w.selectWidget(QStringLiteral("/page1/rect1"), QStringLiteral("new"));
+        view->setFocus();
+        const auto pos = [&](const char* name) {
+            return ci.Get(QStringLiteral("/page1/rect1/") + QLatin1String(name))
+                .toList()[0]
+                .toDouble();
+        };
+        const double x0 = pos("xPos"), y0 = pos("yPos");
+        QTest::keyClick(view, Qt::Key_Right);
+        QTRY_VERIFY(pos("xPos") > x0);
+        const double x1 = pos("xPos");
+        QCOMPARE(pos("yPos"), y0);
+        QTest::keyClick(view, Qt::Key_Down, Qt::ShiftModifier);
+        QTRY_VERIFY(pos("yPos") < y0);
+        // (ten pixels: about ten times as far)
+        QVERIFY(std::abs((y0 - pos("yPos")) / (x1 - x0) - 10) < 2);
+        w.document()->undo();
+        QCOMPARE(pos("yPos"), y0);
+        QCOMPARE(pos("xPos"), x1);
+        // the page cannot be moved: the key is left to others
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        const quint64 before = w.document()->changeset();
+        QTest::keyClick(view, Qt::Key_Left);
+        QCOMPARE(w.document()->changeset(), before);
+    }
+
+    // Veusz WidgetTreeModel / WidgetTreeView: widgets dragged in the tree
+    // are moved (copied with Ctrl, or from another document) into a widget
+    // that holds them directly
+    void treeDragAndDrop() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("function"));
+        auto* model = w.findChild<feusz::app::WidgetTreeModel*>();
+        QVERIFY(model);
+        auto children = [&](const QString& path) {
+            QStringList out;
+            for (const auto& c : w.document()->resolveWidget(nullptr, path)->children())
+                out << c->name();
+            return out;
+        };
+        const QModelIndex xy = model->indexForPath(QStringLiteral("/page1/graph1/xy1"));
+        const QModelIndex fn = model->indexForPath(QStringLiteral("/page1/graph1/function1"));
+        QVERIFY(model->flags(xy) & Qt::ItemIsDragEnabled);
+        QVERIFY(!(model->flags(model->indexForPath(QStringLiteral("/"))) & Qt::ItemIsDragEnabled));
+        // (both columns of a row: the widget once; in the tree's order)
+        std::unique_ptr<QMimeData> mime(model->mimeData({fn, xy, xy.siblingAtColumn(1)}));
+        QVERIFY(mime->hasFormat(QStringLiteral("text/x-vnd.veusz-widget-3")));
+        QVERIFY(QString::fromUtf8(mime->data(QStringLiteral("text/x-vnd.veusz-widget-3")))
+                    .startsWith(QLatin1String("2\nxy\n'xy1'\n")));
+
+        // moved into graph2, between its axes
+        const QModelIndex graph2 = model->indexForPath(QStringLiteral("/page1/graph2"));
+        const QModelIndex page = model->indexForPath(QStringLiteral("/page1"));
+        QVERIFY(model->canDropMimeData(mime.get(), Qt::MoveAction, 1, 0, graph2));
+        QVERIFY(!model->canDropMimeData(mime.get(), Qt::MoveAction, -1, 0, page));
+        QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, 1, 0, graph2));
+        QTRY_COMPARE(children(QStringLiteral("/page1/graph2")),
+                     QStringList({QStringLiteral("x"), QStringLiteral("xy1"),
+                                  QStringLiteral("function1"), QStringLiteral("y")}));
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).size(), 2);
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("move"));
+        w.document()->undo();
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).size(), 4);
+
+        // copied
+        QVERIFY(model->dropMimeData(mime.get(), Qt::CopyAction, -1, 0,
+                                    model->indexForPath(QStringLiteral("/page1/graph2"))));
+        QTRY_COMPARE(children(QStringLiteral("/page1/graph2")).size(), 4);
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).size(), 4);
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("paste widget"));
+
+        // from another window: pasted, even when moved
+        MainWindow other;
+        QVERIFY(other.findChild<feusz::app::WidgetTreeModel*>()->dropMimeData(
+            mime.get(), Qt::MoveAction, -1, 0,
+            other.findChild<feusz::app::WidgetTreeModel*>()->indexForPath(
+                QStringLiteral("/page1/graph1"))));
+        QTRY_COMPARE(other.document()
+                         ->resolveWidget(nullptr, QStringLiteral("/page1/graph1"))
+                         ->children()
+                         .size(),
+                     size_t(4));
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).size(), 4); // (still here)
+    }
+
+    // Feusz (dataset_editor.md E9, E11, §7.4): renaming a dataset in the
+    // Data pane changes what refers to it, if wanted; deleting one that
+    // is used asks first
+    void renameDatasetInDataPane() {
+        MainWindow w;
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
+        ci.SetData(QStringLiteral("lonely"), QVariantList{3});
+        ci.To(QStringLiteral("/page1"));
+        ci.To(ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}}));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("a")}}); // (x, y)
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("b")},
+                                      {QStringLiteral("xData"), QStringLiteral("zz")}});
+        auto* browser = w.findChild<DataBrowser*>();
+        QVERIFY(browser);
+        const auto xData = [&] { return ci.Get(QStringLiteral("/page1/g/a/xData")).toString(); };
+
+        // answered by a button of the next box shown
+        QString shown, details;
+        const auto answer = [&](const char* button) {
+            auto* timer = new QTimer(&w);
+            connect(timer, &QTimer::timeout, timer, [&, timer, button] {
+                auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (!box)
+                    return;
+                timer->deleteLater();
+                timer->stop();
+                shown = box->text();
+                details = box->detailedText();
+                if (auto* named = box->findChild<QAbstractButton*>(QLatin1String(button)))
+                    named->click();
+                else if (QAbstractButton* yes = box->button(QMessageBox::Yes);
+                         yes && !qstrcmp(button, "yes"))
+                    yes->click();
+                else
+                    box->button(QMessageBox::Cancel)->click();
+            });
+            timer->start(10);
+        };
+        answer("cancel");
+        QVERIFY(!browser->renameDataset(QStringLiteral("x"), QStringLiteral("u")));
+        QVERIFY(shown.contains(QLatin1String("used in 1 place")));
+        QVERIFY(details.contains(QLatin1String("/page1/g/a/xData")));
+        QVERIFY(doc.dataset(QStringLiteral("x")));
+        answer("RenameUpdate");
+        QVERIFY(browser->renameDataset(QStringLiteral("x"), QStringLiteral("u")));
+        QCOMPARE(xData(), QStringLiteral("u"));
+        QCOMPARE(browser->selectedNames(), QStringList{QStringLiteral("u")});
+        doc.undo();
+        QCOMPARE(xData(), QStringLiteral("x"));
+        QVERIFY(doc.dataset(QStringLiteral("x")));
+        answer("RenameOnly");
+        QVERIFY(browser->renameDataset(QStringLiteral("x"), QStringLiteral("u")));
+        QCOMPARE(xData(), QStringLiteral("x"));
+        doc.undo();
+
+        // nothing refers to it: no question; references to the new name
+        // that find it now are told of
+        QSignalSpy told(browser, &DataBrowser::message);
+        QVERIFY(browser->renameDataset(QStringLiteral("lonely"), QStringLiteral("zz")));
+        QCOMPARE(told.size(), 1);
+        QVERIFY(told.front().front().toString().contains(QLatin1String("1 place")));
+        // a name taken: an error, nothing changed
+        QSignalSpy error(browser, &DataBrowser::errorMessage);
+        QVERIFY(!browser->renameDataset(QStringLiteral("zz"), QStringLiteral("x")));
+        QCOMPARE(error.size(), 1);
+
+        // edited in its row (F2)
+        QTreeWidgetItem* item = nullptr;
+        for (QTreeWidgetItem* i : browser->datasetItems())
+            if (i->text(0) == QLatin1String("zz"))
+                item = i;
+        QVERIFY(item);
+        QVERIFY(item->flags() & Qt::ItemIsEditable);
+        answer("RenameOnly"); // (b uses zz)
+        item->setText(0, QStringLiteral("w"));
+        QTRY_VERIFY(doc.dataset(QStringLiteral("w")));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/b/xData")).toString(), QStringLiteral("zz"));
+
+        // deleting a dataset that is used
+        browser->select({QStringLiteral("x")});
+        QAction* del = nullptr;
+        for (QAction* a : browser->view()->actions())
+            if (a->shortcut() == QKeySequence(QKeySequence::Delete))
+                del = a;
+        QVERIFY(del);
+        answer("cancel");
+        del->trigger();
+        QVERIFY(shown.contains(QLatin1String("used in 1 place")));
+        QVERIFY(doc.dataset(QStringLiteral("x")));
+        answer("yes");
+        del->trigger();
+        QVERIFY(!doc.dataset(QStringLiteral("x")));
+    }
+
+    // Feusz (dataset_editor.md E1-E3, E10): the Plot and Data modes, from
+    // the bar at the left or Ctrl+E; the Data pane in both, choosing what
+    // the editor shows; the Plot mode's panes back as they were
+    // a dataset edited in the table stays shown when the Data pane is
+    // grouped (its rebuild after each change kept no selection there)
+    // the header follows its text when the table's model changes with as
+    // many columns (Feusz: one dataset or several, its name and type over
+    // what the columns are, with room for descenders)
+    void dataHeaderHeight() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("y"), QVariantList{3.0, 4.0}, {}, QVariantList{0.1, 0.2},
+                   QVariantList{0.3, 0.4});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        QHeaderView* h = d.table()->horizontalHeader();
+        d.selectDatasets({QStringLiteral("y")});
+        const int columns = d.table()->model()->columnCount();
+        QCoreApplication::processEvents();
+        const int one = h->height();
+        d.selectDatasets({QStringLiteral("x"), QStringLiteral("y")});
+        QCOMPARE(d.table()->model()->columnCount(), columns); // (as many)
+        QCoreApplication::processEvents();
+        QCOMPARE(h->height(), h->sizeHint().height());
+        QCOMPARE(h->height(), one);
+        QVERIFY(h->height() >= 3 * QFontMetrics(h->font()).height());
+        d.selectDatasets({QStringLiteral("y")});
+        QCoreApplication::processEvents();
+        QCOMPARE(h->height(), one);
+    }
+
+    void dataEditKeepsTable() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        DataBrowser* browser = w.dataEditor()->browser();
+        const QString grouping = browser->grouping();
+        for (const char* g : {"filename", "type", "none"}) {
+            browser->setGrouping(QLatin1String(g));
+            w.showDataEditor();
+            // (the Dataset pane's New: a numerical dataset)
+            w.findChild<QPushButton*>(QStringLiteral("NewButton"))
+                ->menu()
+                ->actions()
+                .first()
+                ->trigger();
+            const QString name = browser->selectedNames().value(0);
+            QVERIFY2(name.startsWith(QStringLiteral("new dataset")), g);
+            QTableView* t = w.dataEditor()->table();
+            t->setFocus();
+            t->setCurrentIndex(t->model()->index(0, 0));
+            QTest::keyClicks(QApplication::focusWidget(), QStringLiteral("5"));
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+            QTRY_COMPARE(dynamic_cast<const feusz::Dataset1D&>(*w.document()->dataset(name)).data(),
+                         (feusz::Column{5.0}));
+            QCOMPARE(browser->selectedNames(), QStringList{name});
+            QVERIFY2(t->model() && t->model()->rowCount() == 2, g);
+            t->setCurrentIndex(t->model()->index(0, 0));
+            QTest::keyClick(t, Qt::Key_Delete);
+            QCoreApplication::processEvents();
+            QVERIFY(std::isnan(
+                dynamic_cast<const feusz::Dataset1D&>(*w.document()->dataset(name)).data()[0]));
+            QCOMPARE(browser->selectedNames(), QStringList{name});
+            QVERIFY2(t->model() && t->model()->rowCount() == 2, g);
+        }
+        browser->setGrouping(grouping);
+    }
+
+    void dataMode() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.document()->applyOperation(feusz::OperationDatasetsSet::one(
+            QStringLiteral("a"), std::make_shared<feusz::Dataset1D>(feusz::Column{1.0, 2.0})));
+        auto dock = [&](const char* n) {
+            return w.findChild<QDockWidget*>(QLatin1String(n), Qt::FindDirectChildrenOnly);
+        };
+        auto* modes = w.findChild<QStackedWidget*>(QStringLiteral("Modes"));
+        QVERIFY(!w.dataMode());
+        QVERIFY(dock("EditingDock")->isVisible());
+        // (no Dataset pane: under the Data pane in both modes, where the
+        // selected datasets are used and the buttons to add them)
+        QVERIFY(!dock("DatasetDock"));
+        auto* panel = dock("DataDock")->findChild<QWidget*>(QStringLiteral("DatasetPanel"));
+        QVERIFY(panel && panel->isVisible());
+        QVERIFY(panel->findChild<QListWidget*>(QStringLiteral("UsageList")));
+        for (const char* b : {"DuplicateButton", "NewButton", "CreateButton", "ImportButton"})
+            QVERIFY2(panel->findChild<QPushButton*>(QLatin1String(b)), b);
+        for (const char* b : {"DeleteButton", "UnlinkButton", "EditButton"})
+            QVERIFY2(!w.findChild<QPushButton*>(QLatin1String(b)), b);
+        dock("FormattingDock")->hide(); // (hidden by the user)
+        auto* data = w.findChild<QAction*>(QStringLiteral("DataEdit"));
+        QCOMPARE(data->shortcut(), QKeySequence(QStringLiteral("Ctrl+E")));
+        data->trigger();
+        QVERIFY(w.dataMode());
+        QCOMPARE(modes->currentWidget(), static_cast<QWidget*>(w.dataEditor()));
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("ModeData"))->isChecked());
+        for (const char* n : {"EditingDock", "PropertiesDock", "FormattingDock"})
+            QVERIFY2(!dock(n)->isVisible(), n);
+        QVERIFY(!w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"))->isVisible());
+        QVERIFY(dock("DataDock")->isVisible());
+        QVERIFY(panel->isVisible());
+        // the Data pane chooses
+        auto* browser = dock("DataDock")->findChild<DataBrowser*>();
+        browser->select({QStringLiteral("a")});
+        QVERIFY(w.dataEditor()->table()->model());
+        QCOMPARE(w.dataEditor()->table()->model()->rowCount(), 3);
+        // the table's keys, not the widgets' (off in this mode)
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        QVERIFY(!w.findChild<QAction*>(QStringLiteral("EditDuplicate"))->isEnabled());
+        QAbstractItemView* table = w.dataEditor()->table();
+        table->setFocus();
+        table->setCurrentIndex(table->model()->index(1, 0));
+        table->selectionModel()->select(table->currentIndex(), QItemSelectionModel::ClearAndSelect);
+        QApplication::clipboard()->clear();
+        QTest::keyClick(table, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("2.0\n"));
+        // (E10) Ctrl+D fills down here, where it duplicates widgets
+        // in the Plot mode
+        const auto widgets = w.document()->root()->children().size();
+        QTest::keyClick(table, Qt::Key_D, Qt::ControlModifier);
+        // (QTest leaves Ctrl down after a shortcut that changes the document)
+        QTest::keyRelease(table, Qt::Key_Control);
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*w.document()->dataset(QStringLiteral("a")))
+                     .data(),
+                 (feusz::Column{1.0, 1.0}));
+        QCOMPARE(w.document()->root()->children().size(), widgets);
+        w.document()->undo();
+        // (§8.3) a table pasted in the Data pane: a draft of new datasets
+        QApplication::clipboard()->setText(QStringLiteral("5\n6\n"));
+        browser->view()->setFocus();
+        QTest::keyClick(browser->view(), Qt::Key_V, Qt::ControlModifier);
+        QTest::keyRelease(browser->view(), Qt::Key_Control);
+        QVERIFY(w.dataEditor()->pasteDraft()->isVisible());
+        w.dataEditor()
+            ->pasteDraft()
+            ->findChild<QPushButton*>(QStringLiteral("PasteCancel"))
+            ->click();
+        table->setFocus();
+        // (§6.3) the selection's statistics in the status bar
+        auto* summaryLabel = w.findChild<QLabel*>(QStringLiteral("SelectionSummary"));
+        table->selectionModel()->select(
+            QItemSelection(table->model()->index(0, 0), table->model()->index(1, 0)),
+            QItemSelectionModel::ClearAndSelect);
+        QVERIFY(summaryLabel->isVisible());
+        QVERIFY(summaryLabel->text().startsWith(QStringLiteral("Sum: 3")));
+        // back with the bar's Plot button
+        w.findChild<QAction*>(QStringLiteral("ModePlot"))->trigger();
+        QVERIFY(!w.dataMode());
+        QCOMPARE(modes->currentWidget()->objectName(), QStringLiteral("PageScroll"));
+        QVERIFY(dock("EditingDock")->isVisible());
+        QVERIFY(!dock("FormattingDock")->isVisible()); // (as the user left it)
+        QVERIFY(!summaryLabel->isVisible());
+        QVERIFY(w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"))->isVisible());
+        QVERIFY(panel->isVisible());
+        // a double click in the Data pane shows the values
+        auto* tree = browser->findChild<QTreeWidget*>();
+        QTreeWidgetItem* item = tree->findItems(QStringLiteral("a"), Qt::MatchRecursive)[0];
+        emit tree->itemDoubleClicked(item, 0);
+        QVERIFY(w.dataMode());
+        // a new document keeps the mode
+        answerNextBox(QMessageBox::Discard);
+        w.findChild<QAction*>(QStringLiteral("FileNew.graph"))->trigger();
+        QVERIFY(w.dataMode());
+        QVERIFY(!w.findChild<QDockWidget*>(QStringLiteral("EditingDock"))->isVisible());
+        QVERIFY(w.findChild<QWidget*>(QStringLiteral("DatasetPanel"))->isVisible());
+        w.setDataMode(false);
+        QVERIFY(w.findChild<QDockWidget*>(QStringLiteral("EditingDock"))->isVisible());
+    }
+
+    // Feusz (dataset_editor.md E5): tables of cells on the clipboard
+    void tableText() {
+        using feusz::app::TableCells;
+        using feusz::app::tableFromText;
+        QCOMPARE(tableFromText(QStringLiteral("1\t2\r\n3\t\r\n")),
+                 (TableCells{{QStringLiteral("1"), QStringLiteral("2")},
+                             {QStringLiteral("3"), QString()}}));
+        // without tabs: CSV if each line has as many commas
+        QCOMPARE(tableFromText(QStringLiteral("a, b\n1,2\n")),
+                 (TableCells{{QStringLiteral("a"), QStringLiteral("b")},
+                             {QStringLiteral("1"), QStringLiteral("2")}}));
+        QCOMPARE(tableFromText(QStringLiteral("1,5\n2,5\n"), QLatin1Char(',')),
+                 (TableCells{{QStringLiteral("1,5")}, {QStringLiteral("2,5")}}));
+        QCOMPARE(tableFromText(QStringLiteral("a,b\nc\n")),
+                 (TableCells{{QStringLiteral("a,b")}, {QStringLiteral("c")}}));
+        QVERIFY(tableFromText(QString()).isEmpty());
+        QCOMPARE(feusz::app::tableToHtml({{QStringLiteral("<a&b>")}}),
+                 QStringLiteral("<table><tr><td>&lt;a&amp;b&gt;</td></tr></table>"));
+
+        // (dataset_editor.md §8.1) copy as CSV, Markdown, LaTeX
+        const TableCells t{{QStringLiteral("x"), QStringLiteral("a_b")},
+                           {QStringLiteral("1.5"), QStringLiteral("p,\"q\"")},
+                           {QStringLiteral("2.0")}};
+        QCOMPARE(feusz::app::tableToCsv(t),
+                 QStringLiteral("x,a_b\r\n1.5,\"p,\"\"q\"\"\"\r\n2.0\r\n"));
+        QCOMPARE(feusz::app::tableToMarkdown(t, true),
+                 QStringLiteral("| x | a_b |\n| --- | --- |\n| 1.5 | p,\"q\" |\n| 2.0 |  |\n"));
+        QCOMPARE(feusz::app::tableToMarkdown({{QStringLiteral("a|b")}}, false),
+                 QStringLiteral("|  |\n| --- |\n| a\\|b |\n"));
+        QCOMPARE(feusz::app::tableToLatex(t, true),
+                 QStringLiteral("\\begin{tabular}{rr}\n\\hline\nx & a\\_b \\\\\n\\hline\n"
+                                "1.5 & p,\"q\" \\\\\n2.0 &  \\\\\n\\hline\n\\end{tabular}\n"));
+        QVERIFY(feusz::app::tableToLatex({}, true).isEmpty());
+    }
+
+    // Veusz' import from the clipboard ("{clipboard}" as the file):
+    // never linked; read only while the dialog imports (Feusz)
+    void importFromClipboard() {
+        MainWindow w;
+        w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
+        auto* d = w.findChild<ImportDialog*>();
+        QVERIFY(d);
+        QApplication::clipboard()->setText(QStringLiteral("1 2\n3 4\n"));
+        d->findChild<QToolButton*>(QStringLiteral("ClipboardButton"))->click();
+        QCOMPARE(d->fileName(), QStringLiteral("{clipboard}"));
+        QVERIFY(!d->findChild<QCheckBox*>(QStringLiteral("Linked"))->isEnabled());
+        auto* preview = d->findChild<QWidget*>(QStringLiteral("StandardTab"))
+                            ->findChild<QPlainTextEdit*>(QStringLiteral("Preview"));
+        QVERIFY(preview->toPlainText().startsWith(QLatin1String("1 2\n3 4")));
+        // (a new clipboard: previewed again)
+        QApplication::clipboard()->setText(QStringLiteral("5 6\n7 8\n"));
+        QTRY_VERIFY(preview->toPlainText().startsWith(QLatin1String("5 6")));
+        d->findChild<QComboBox*>(QStringLiteral("Descriptor"))->setEditText(QStringLiteral("p q"));
+        d->doImport();
+        feusz::Document& doc = *w.document();
+        const auto& p = dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("p")));
+        QCOMPARE(p.data(), (feusz::Column{5.0, 7.0}));
+        QVERIFY(!doc.datasets().at(QStringLiteral("p")).link);
+        // a document's command cannot read the clipboard
+        feusz::CommandInterface ci(doc);
+        QVERIFY_THROWS_EXCEPTION(feusz::Error,
+                                 ci.ImportFile(QStringLiteral("{clipboard}"), QStringLiteral("z")));
+        QVERIFY(!doc.dataset(QStringLiteral("z")));
+    }
+
+    // Owner decision (D13 withdrawn): no Δ button beside the numbers;
+    // shapes are moved on the page instead
+    void noDeltaButton() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QStringLiteral("r1")}});
+        w.selectWidget(QStringLiteral("/page1/r1"), QStringLiteral("new"));
+        QWidget* cell = nullptr;
+        for (PropertyEditor* p : allEditors(w))
+            for (QTreeWidgetItemIterator it(p); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole + 1).toString() == QLatin1String("/page1/r1/xPos"))
+                    cell = p->itemWidget(*it, 1);
+        QVERIFY(cell);
+        QVERIFY(!cell->findChild<QToolButton*>(QStringLiteral("DeltaButton")));
+        QVERIFY(qobject_cast<QComboBox*>(PropertyEditor::valueEditor(cell)));
+    }
+
+    // Veusz' trust: new documents trusted, opened ones not unless in a
+    // trusted folder (Preferences > Security); File > Trust… and the
+    // "Untrusted mode" label while not
+    void trustDocument() {
+        auto& prefs = feusz::Preferences::instance();
+        QTemporaryDir tmp;
+        QDir(tmp.path()).mkdir(QStringLiteral("sub"));
+        const QString file = tmp.filePath(QStringLiteral("sub/a.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1')\n");
+        }
+        MainWindow w;
+        auto* trust = w.findChild<QAction*>(QStringLiteral("FileTrust"));
+        auto* label = w.findChild<QToolButton*>(QStringLiteral("SecurityLabel"));
+        QVERIFY(trust && label);
+        QVERIFY(w.document()->isTrusted());
+        QVERIFY(!trust->isVisible());
+        QVERIFY(label->isHidden());
+
+        QVERIFY(w.openFile(file, false));
+        QVERIFY(!w.document()->isTrusted());
+#ifdef FEUSZ_WITH_PYTHON
+        QVERIFY(trust->isVisible());
+        QVERIFY(!label->isHidden());
+#else
+        QVERIFY(!trust->isVisible()); // (nothing is run in this build)
+#endif
+        w.trustDocument();
+        QVERIFY(w.document()->isTrusted());
+        QVERIFY(!trust->isVisible());
+        QVERIFY(label->isHidden());
+
+        // trusted folders: the folder and those in it, not a neighbour
+        // whose name starts the same
+        QVERIFY(!MainWindow::isTrustedLocation(file));
+        prefs.setValue(QStringLiteral("secure_dirs"), QStringList{tmp.path()});
+        QVERIFY(MainWindow::isTrustedLocation(file));
+        QVERIFY(!MainWindow::isTrustedLocation(tmp.path() + QStringLiteral("x/a.vsz")));
+        QVERIFY(w.openFile(file, false));
+        QVERIFY(w.document()->isTrusted());
+#ifdef FEUSZ_WITH_PYTHON
+        // a Python program in a trusted folder runs without asking
+        const QString program = tmp.filePath(QStringLiteral("p.vsz"));
+        {
+            QFile f(program);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("for i in range(2):\n    Add('page')\n");
+        }
+        QVERIFY(w.openFile(program, false));
+        QCOMPARE(w.document()->root()->children().size(), size_t(2));
+        // (plan §6) ... but not from an image, even there
+        const auto pngWith = [&](const char* name, const QString& document) {
+            QByteArray png;
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            QImage(4, 4, QImage::Format_RGB32).save(&buffer, "PNG");
+            const QString path = tmp.filePath(QLatin1String(name));
+            QFile f(path);
+            f.open(QIODevice::WriteOnly);
+            f.write(feusz::embedDocumentInPng(png, document));
+            return path;
+        };
+        QVERIFY(!w.openFile(
+            pngWith("p.png", QStringLiteral("for i in range(2):\n    Add('page')\n")), false));
+        QVERIFY(w.openFile(pngWith("c.png", QStringLiteral("Add('page')\n")), false));
+        QVERIFY(!w.document()->isTrusted());
+        prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+        QVERIFY(!w.openFile(program, false));
+#endif
+        prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+
+        // folders that may not be trusted
+        QVERIFY(MainWindow::isUnsuitableTrustLocation(QString()));
+        QVERIFY(MainWindow::isUnsuitableTrustLocation(QDir::homePath()));
+        QVERIFY(MainWindow::isUnsuitableTrustLocation(QDir::rootPath()));
+        QVERIFY(MainWindow::isUnsuitableTrustLocation(tmp.path())); // (temporary)
+        QVERIFY(MainWindow::isUnsuitableTrustLocation(QDir::tempPath()));
+        QVERIFY(!MainWindow::isUnsuitableTrustLocation(QDir::homePath() +
+                                                       QStringLiteral("/feusz-documents")));
+
+        // the preferences' list
+        prefs.setValue(QStringLiteral("secure_dirs"),
+                       QStringList{QStringLiteral("/a"), QStringLiteral("/b")});
+        {
+            feusz::app::PreferencesDialog d;
+            auto* list = d.findChild<QListWidget*>(QStringLiteral("SecurityDirList"));
+            auto* remove = d.findChild<QPushButton*>(QStringLiteral("SecurityDirRemove"));
+            QCOMPARE(list->count(), 2);
+            QVERIFY(!remove->isEnabled());
+            list->item(0)->setSelected(true);
+            QVERIFY(remove->isEnabled());
+            remove->click();
+            d.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("secure_dirs")).toStringList(),
+                 QStringList{QStringLiteral("/b")});
+        prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+    }
+
+    // Veusz DatasetBrowser: datasets grouped by file (the default), type,
+    // size or tags, and filtered by text; a file's menu reloads, unlinks
+    // or deletes its datasets
+    void dataNavigatorGroups() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("d.dat"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2\n3 4\n");
+        }
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.ImportFile(file, QStringLiteral("p q"), false, true);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        // (a range: computed without Python too)
+        ci.SetDataRange(QStringLiteral("e"), 3, QVariantList{0.0, 1.0}, {}, {}, {}, true);
+        w.document()->applyOperation(std::make_unique<feusz::OperationDataTag>(
+            QStringLiteral("special"), QStringList{QStringLiteral("a"), QStringLiteral("p")}));
+        auto* browser = w.findChild<DataBrowser*>();
+        auto* view = browser->view();
+        auto tree = [&] {
+            QStringList out;
+            for (int i = 0; i < view->topLevelItemCount(); ++i) {
+                QTreeWidgetItem* g = view->topLevelItem(i);
+                QStringList kids;
+                for (int j = 0; j < g->childCount(); ++j)
+                    kids << g->child(j)->text(0);
+                out << (kids.isEmpty() ? g->text(0)
+                                       : g->text(0) + QLatin1Char(':') + kids.join(u','));
+            }
+            return out.join(u' ');
+        };
+        QCOMPARE(tree(), QStringLiteral("a e p q"));
+        // (dataset_editor.md §5) icons; nothing uses these, so all dimmed
+        // until a plot does
+        const QColor dim = view->palette().color(QPalette::Disabled, QPalette::Text);
+        for (QTreeWidgetItem* item : browser->datasetItems()) {
+            QVERIFY(!item->icon(0).isNull());
+            QCOMPARE(item->foreground(0).color(), dim);
+        }
+        QVERIFY(view->topLevelItem(2)->toolTip(0).contains(QStringLiteral("Linked file")));
+        QVERIFY(view->topLevelItem(1)->toolTip(0).contains(QStringLiteral("Derived")));
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("xData"), QStringLiteral("a")},
+                                      {QStringLiteral("yData"), QStringLiteral("p")}});
+        QVERIFY(view->topLevelItem(0)->foreground(0).color() != dim);
+        QCOMPARE(view->topLevelItem(1)->foreground(0).color(), dim);
+        QVERIFY(view->topLevelItem(2)->foreground(0).color() != dim);
+        QVERIFY(!view->topLevelItem(2)->toolTip(0).contains(QStringLiteral("Not used")));
+        w.document()->undo();
+        w.document()->undo();
+        w.document()->undo();
+        QCOMPARE(view->topLevelItem(0)->foreground(0).color(), dim);
+        browser->setGrouping(QStringLiteral("filename"));
+        QCOMPARE(tree(), QStringLiteral("/:a,e d.dat:p,q"));
+        browser->setGrouping(QStringLiteral("type"));
+        QCOMPARE(tree(), QStringLiteral("1D:a,p,q Range:e"));
+        browser->setGrouping(QStringLiteral("size"));
+        QCOMPARE(tree(), QStringLiteral("2:p,q 3:a,e"));
+        browser->setGrouping(QStringLiteral("tags"));
+        QCOMPARE(tree(), QStringLiteral("None:e,q special:a,p"));
+        QCOMPARE(browser->datasetItems().size(), 4);
+        // the filter: names, types, files and tags
+        browser->setFilterText(QStringLiteral("Rang"));
+        QCOMPARE(tree(), QStringLiteral("None:e"));
+        browser->setFilterText(QStringLiteral("spec"));
+        QCOMPARE(tree(), QStringLiteral("special:a,p"));
+        browser->setFilterText(QString());
+
+        // a file's menu (with nothing to paste)
+        QApplication::clipboard()->clear();
+        browser->setGrouping(QStringLiteral("filename"));
+        view->clearSelection();
+        view->topLevelItem(1)->setSelected(true);
+        std::unique_ptr<QMenu> menu(browser->createContextMenu());
+        QStringList texts;
+        for (QAction* a : menu->actions())
+            texts << a->text();
+        QCOMPARE(texts, QStringList({QStringLiteral("Reload"), QStringLiteral("Unlink all"),
+                                     QStringLiteral("Delete all")}));
+        // (dataset_editor.md §8.3) a table on the clipboard: pasted as new
+        QApplication::clipboard()->setText(QStringLiteral("1"));
+        {
+            std::unique_ptr<QMenu> withText(browser->createContextMenu());
+            QCOMPARE(withText->actions().last()->text(), QStringLiteral("Paste as new datasets…"));
+            QSignalSpy pasteText(browser, &DataBrowser::pasteTextRequested);
+            withText->actions().last()->trigger();
+            QCOMPARE(pasteText.count(), 1);
+        }
+        QApplication::clipboard()->clear();
+        QSignalSpy reload(browser, &DataBrowser::reloadRequested);
+        menu->actions()[0]->trigger();
+        QCOMPARE(reload.size(), 1);
+        QCOMPARE(reload[0][0].toStringList().size(), 1);
+        QVERIFY(w.findChild<feusz::app::ReloadDialog*>());
+        menu->actions()[1]->trigger();
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("unlink by file"));
+        QVERIFY(!w.document()->datasets().at(QStringLiteral("p")).link);
+        w.document()->undo();
+        menu->actions()[2]->trigger();
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("delete by file"));
+        QVERIFY(!w.document()->datasets().count(QStringLiteral("q")));
+        QCOMPARE(w.document()->datasets().size(), size_t(2));
+        // (the "/" group, of datasets in no file, has no menu)
+        view->clearSelection();
+        view->topLevelItem(0)->setSelected(true);
+        QVERIFY(!browser->createContextMenu());
+
+        // the choice kept
+        auto* group = browser->findChild<QPushButton*>(QStringLiteral("GroupButton"));
+        group->menu()->actions()[2]->trigger(); // Type
+        QCOMPARE(feusz::Preferences::instance().value(QStringLiteral("navtree_grouping")),
+                 QVariant(QStringLiteral("type")));
+        feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
+                                                QStringLiteral("none"));
+    }
+
+    // Veusz AboutDialog: the version and authors, the licence and the
+    // software versions
+    void aboutDialog() {
+        QCoreApplication::setApplicationVersion(QStringLiteral("0.0.1"));
+        feusz::app::AboutDialog d;
+        const QString text = d.findChild<QLabel*>(QStringLiteral("AboutText"))->text();
+        QVERIFY(text.contains(QLatin1String("Feusz 0.0.1")));
+        QVERIFY(text.contains(QLatin1String("Jeremy Sanders")));
+        // Feusz' (provisional) icon, drawn
+        const QPixmap logo = d.findChild<QLabel*>(QStringLiteral("AboutLogo"))->pixmap();
+        QCOMPARE(logo.size(), QSize(64, 64));
+        const QImage image = logo.toImage();
+        int painted = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                painted += qAlpha(image.pixel(x, y)) > 0;
+        QVERIFY(painted > 64 * 64 / 2);
+        QVERIFY(!feusz::app::appIcon().isNull());
+        QVERIFY(feusz::app::AboutDialog::licenseText().contains(
+            QLatin1String("GNU GENERAL PUBLIC LICENSE")));
+        const QString versions = feusz::app::AboutDialog::softwareVersions();
+        QVERIFY(versions.startsWith(QLatin1String("Feusz version: 0.0.1\nQt version: ")));
+        QVERIFY(versions.contains(QLatin1String("Python")));
+        // the licence in its own window
+        QTimer::singleShot(0, [] {
+            for (QWidget* top : QApplication::topLevelWidgets())
+                if (auto* e = top->findChild<QPlainTextEdit*>(QStringLiteral("LicenseText"))) {
+                    QVERIFY(e->toPlainText().contains(QLatin1String("Version 3")));
+                    top->close();
+                }
+        });
+        d.findChild<QPushButton*>(QStringLiteral("ShowLicense"))->click();
+        QCoreApplication::setApplicationVersion(QString());
+    }
+
+    // Veusz dropEvent(): a document dropped on the window is opened
+    void dropDocument() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("dropped.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='dropped', autoadd=False)\n");
+        }
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(tmp.filePath(QStringLiteral("data.csv"))),
+                      QUrl::fromLocalFile(file)});
+        QCOMPARE(MainWindow::droppedDocuments(&mime), QStringList{file});
+        QMimeData text;
+        text.setText(QStringLiteral("hello"));
+        QVERIFY(MainWindow::droppedDocuments(&text).isEmpty());
+
+        MainWindow w;
+        QVERIFY(w.acceptDrops());
+        QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, {});
+        QApplication::sendEvent(&w, &enter);
+        QVERIFY(enter.isAccepted());
+        QDragEnterEvent refused(QPoint(10, 10), Qt::CopyAction, &text, Qt::LeftButton, {});
+        refused.ignore();
+        QApplication::sendEvent(&w, &refused);
+        QVERIFY(!refused.isAccepted());
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, {});
+        QApplication::sendEvent(&w, &drop);
+        QCOMPARE(QFileInfo(w.fileName()).fileName(), QStringLiteral("dropped.vsz"));
+        QVERIFY(w.document()->resolveWidget(nullptr, QStringLiteral("/dropped")));
+    }
+
+    // Veusz' multiple selection: Edit > Select and Ctrl-click; the
+    // settings all have edited together (one undo step); copy, hide, show
+    // and delete act on all
+    // Veusz TabbedFormatting, PropertyList and SettingLabel: formatting
+    // in tabs by icon (made when shown, greyed while hidden) under a title
+    // with an eye; names bold when changed, bold italic when the widgets
+    // differ, with the setting's menu; a grouped setting among properties
+    void formattingTabs() {
+        using feusz::app::FormattingTabs;
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        const QString xy = QStringLiteral("/page1/graph1/xy1/");
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        auto* tabs = w.findChild<FormattingTabs*>();
+        QVERIFY(tabs);
+        const QStringList groups = tabs->groups();
+        QCOMPARE(groups.value(0), QString()); // (Main)
+        QVERIFY(groups.contains(QStringLiteral("PlotLine")));
+        QVERIFY(!groups.contains(QStringLiteral("Color"))); // (a property)
+        const int line = int(groups.indexOf(QStringLiteral("PlotLine")));
+        QVERIFY(!tabs->tabIcon(line).isNull());
+        QVERIFY(tabs->tabText(line).isEmpty());
+        QCOMPARE(tabs->tabToolTip(line), QStringLiteral("Plot line"));
+        // (only the tab shown has its editor)
+        QCOMPARE(tabs->findChildren<PropertyEditor*>().size(), 1);
+        PropertyEditor* main = tabs->currentEditor();
+        QVERIFY(main->findChild<QToolButton*>(QStringLiteral("VisibilityButton")));
+        const auto paths = [](PropertyEditor* e) {
+            QStringList out;
+            for (QTreeWidgetItemIterator it(e); *it; ++it)
+                if (const QString p = (*it)->data(0, Qt::UserRole + 1).toString(); !p.isEmpty())
+                    out << p;
+            return out;
+        };
+        QCOMPARE(paths(main).constLast(), xy + QStringLiteral("hide")); // (last)
+        QVERIFY(!paths(main).contains(xy + QStringLiteral("PlotLine/color")));
+        QVERIFY(tabs->showGroup(QStringLiteral("PlotLine")));
+        PropertyEditor* plotLine = tabs->currentEditor();
+        QVERIFY(paths(plotLine).contains(xy + QStringLiteral("PlotLine/color")));
+        QCOMPARE(paths(plotLine).constLast(), xy + QStringLiteral("PlotLine/hide"));
+        // the eye hides the group; its tab says so
+        plotLine->findChild<QToolButton*>(QStringLiteral("VisibilityButton"))->click();
+        QTRY_VERIFY(w.document()
+                        ->resolveSetting(nullptr, xy + QStringLiteral("PlotLine/hide"))
+                        ->value()
+                        .toBool());
+        QVERIFY(tabs->tabToolTip(line).contains(QStringLiteral("hidden")));
+        // another widget: the same tab
+        w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("new"));
+        QCOMPARE(tabs->currentIndex(), line);
+
+        // labels: bold when changed, bold italic when the widgets differ;
+        // what a setting is linked to in its tip
+        ci.Set(xy + QStringLiteral("markerSize"), QStringLiteral("5pt"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("add"));
+        QVERIFY(tabs->showGroup(QString()));
+        const auto item = [&](PropertyEditor* e, const QString& path) -> QTreeWidgetItem* {
+            for (QTreeWidgetItemIterator it(e); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole + 1).toString() == path)
+                    return *it;
+            return nullptr;
+        };
+        QTreeWidgetItem* size = item(tabs->currentEditor(), xy + QStringLiteral("markerSize"));
+        QVERIFY(size && size->font(0).bold() && size->font(0).italic());
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        size = item(tabs->currentEditor(), xy + QStringLiteral("markerSize"));
+        QVERIFY(size->font(0).bold() && !size->font(0).italic());
+        QVERIFY(!item(tabs->currentEditor(), xy + QStringLiteral("color"))->font(0).bold());
+        QVERIFY(tabs->showGroup(QStringLiteral("PlotLine")));
+        QVERIFY(item(tabs->currentEditor(), xy + QStringLiteral("PlotLine/width"))
+                    ->toolTip(0)
+                    .contains(QStringLiteral("Linked to: /StyleSheet/Line/width")));
+
+        // the menu: copied to the other xy, made the default style,
+        // unlinked
+        std::unique_ptr<QMenu> menu(
+            tabs->currentEditor()->settingMenu(xy + QStringLiteral("PlotLine/width")));
+        QVERIFY(menu->findChild<QAction*>(QStringLiteral("UnlinkSetting")));
+        menu->findChild<QAction*>(QStringLiteral("UnlinkSetting"))->trigger();
+        QVERIFY(w.document()
+                    ->resolveSetting(nullptr, xy + QStringLiteral("PlotLine/width"))
+                    ->state()
+                    .value.has_value());
+        QVERIFY(tabs->showGroup(QString()));
+        menu.reset(tabs->currentEditor()->settingMenu(xy + QStringLiteral("markerSize")));
+        QVERIFY(menu->findChild<QAction*>(QStringLiteral("ResetDefault")));
+        QVERIFY(!menu->findChild<QAction*>(QStringLiteral("UnlinkSetting")));
+        menu->findChild<QAction*>(QStringLiteral("CopyTypedWidgets"))->trigger();
+        const auto text = [&](const QString& path) {
+            return w.document()->resolveSetting(nullptr, path)->toUIText();
+        };
+        QCOMPARE(text(QStringLiteral("/page1/graph1/xy2/markerSize")), QStringLiteral("5pt"));
+        w.document()->undo();
+        QCOMPARE(text(QStringLiteral("/page1/graph1/xy2/markerSize")), QStringLiteral("3pt"));
+        menu.reset(tabs->currentEditor()->settingMenu(xy + QStringLiteral("markerSize")));
+        menu->findChild<QAction*>(QStringLiteral("UseAsDefaultStyle"))->trigger();
+        QCOMPARE(text(QStringLiteral("/StyleSheet/xy/markerSize")), QStringLiteral("5pt"));
+        QVERIFY(!w.document()
+                     ->resolveSetting(nullptr, xy + QStringLiteral("markerSize"))
+                     ->hasExplicitState());
+        QCOMPARE(text(QStringLiteral("/page1/graph1/xy2/markerSize")), QStringLiteral("5pt"));
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("make default style"));
+
+        // Veusz DataColor: among the properties, its first setting with the
+        // others under it
+        PropertyEditor* props = nullptr;
+        for (PropertyEditor* e : w.findChildren<PropertyEditor*>())
+            if (!tabs->isAncestorOf(e))
+                props = e;
+        QVERIFY(props);
+        QTreeWidgetItem* color = item(props, xy + QStringLiteral("Color/points"));
+        QVERIFY(color);
+        QCOMPARE(color->childCount(), 3);
+        QVERIFY(!color->isExpanded());
+        QVERIFY(props->rootIsDecorated());
+        // (no column titles, as Veusz)
+        QVERIFY(props->isHeaderHidden());
+        QVERIFY(tabs->currentEditor()->isHeaderHidden());
+    }
+
+    void multipleSelection() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("function"));
+        auto paths = [&] {
+            QStringList out;
+            for (const feusz::Widget* s : w.selectedWidgets())
+                out << s->path();
+            return out;
+        };
+        auto propertyNames = [&](const char* dock) {
+            QStringList out;
+            auto* p = w.findChild<QDockWidget*>(QLatin1String(dock))->findChild<PropertyEditor*>();
+            for (QTreeWidgetItemIterator it(p); *it; ++it)
+                out << (*it)->data(0, Qt::UserRole + 1).toString().section(u'/', -2);
+            return out;
+        };
+        auto editor = [&](const QString& settingPath) -> QWidget* {
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == settingPath)
+                        return feusz::app::PropertyEditor::valueEditor(p->itemWidget(*it, 1));
+            return nullptr;
+        };
+        auto hidden = [&](const char* path) {
+            return w.document()
+                ->resolveSetting(nullptr, QLatin1String(path) + QStringLiteral("/hide"))
+                ->value()
+                .toBool();
+        };
+
+        // Edit > Select > All 'xy' widgets
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        auto* select = w.findChild<QMenu*>(QStringLiteral("EditSelect"));
+        w.updateSelectMenu(select);
+        QCOMPARE(select->actions().size(), 5);
+        QCOMPARE(select->actions()[0]->text(), QStringLiteral("All 'xy' widgets"));
+        QCOMPARE(select->actions()[4]->text(),
+                 QStringLiteral("All widgets called 'xy1' on page 'page1'"));
+        select->actions()[0]->trigger();
+        QCOMPARE(paths(), QStringList({QStringLiteral("/page1/graph1/xy1"),
+                                       QStringLiteral("/page1/graph1/xy2")}));
+
+        // the settings of both, edited together
+        QVERIFY(propertyNames("PropertiesDock").contains(QStringLiteral("xy1/xData")));
+        auto* hide = qobject_cast<QCheckBox*>(editor(QStringLiteral("/page1/graph1/xy1/hide")));
+        QVERIFY(hide);
+        hide->setChecked(true);
+        QTRY_VERIFY(hidden("/page1/graph1/xy1") && hidden("/page1/graph1/xy2"));
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("change settings"));
+        QCOMPARE(paths().size(), 2); // (kept as the tree is rebuilt)
+        w.findChild<QAction*>(QStringLiteral("EditShow"))->trigger();
+        QVERIFY(!hidden("/page1/graph1/xy1") && !hidden("/page1/graph1/xy2"));
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("show widgets"));
+
+        // with a function: only what both have
+        auto* view = w.findChild<PageView*>();
+        emit view->widgetClicked(QStringLiteral("/page1/graph1/function1"), Qt::ControlModifier);
+        QCOMPARE(paths().size(), 3);
+        QVERIFY(!propertyNames("PropertiesDock").contains(QStringLiteral("xy1/xData")));
+        QVERIFY(propertyNames("PropertiesDock").contains(QStringLiteral("xy1/key")));
+        // (a formatting tab for each group they all have)
+        const QStringList tabs = w.findChild<feusz::app::FormattingTabs*>()->groups();
+        QVERIFY(tabs.contains(QStringLiteral("FillBelow")));
+        QVERIFY(!tabs.contains(QStringLiteral("MarkerFill")));
+        // Ctrl-click again: left out
+        emit view->widgetClicked(QStringLiteral("/page1/graph1/function1"), Qt::ControlModifier);
+        QCOMPARE(paths().size(), 2);
+
+        // copied together; deleted together, in one step
+        w.findChild<QAction*>(QStringLiteral("EditCopy"))->trigger();
+        const QByteArray copied = QApplication::clipboard()->mimeData()->data(
+            QStringLiteral("text/x-vnd.veusz-widget-3"));
+        QVERIFY2(copied.startsWith("2\n") && copied.contains("'/page1/graph1/xy2'"),
+                 copied.constData());
+        w.findChild<QAction*>(QStringLiteral("EditDelete"))->trigger();
+        QCOMPARE(w.document()->root()->children().front()->children().front()->children().size(),
+                 size_t(3)); // (x, y and the function left)
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("delete widgets"));
+        w.document()->undo();
+        QVERIFY(w.document()->resolveWidget(nullptr, QStringLiteral("/page1/graph1/xy2")));
+
+        // a click alone selects just that one
+        emit view->widgetClicked(QStringLiteral("/page1/graph1/xy2"), {});
+        QCOMPARE(paths(), QStringList{QStringLiteral("/page1/graph1/xy2")});
+    }
+
+    // Veusz VersionCheckThread: the latest release read from GitHub's
+    // reply (a local server here), at most once a day, kept, and offered in
+    // the Help menu when newer; off if the preference says so
+    void updateCheck() {
+        using feusz::app::UpdateCheck;
+        QCOMPARE(UpdateCheck::parseLatest(R"({"tag_name": "v1.2.3"})"), QStringLiteral("1.2.3"));
+        QCOMPARE(UpdateCheck::parseLatest(R"({"tag_name": "2.0"})"), QStringLiteral("2.0"));
+        QCOMPARE(UpdateCheck::parseLatest(R"({"tag_name": "v2.0", "prerelease": true})"),
+                 QString());
+        QCOMPARE(UpdateCheck::parseLatest(R"({"tag_name": "v2.0-rc1"})"), QString());
+        QCOMPARE(UpdateCheck::parseLatest(R"({"message": "Not Found"})"), QString());
+        QCOMPARE(UpdateCheck::parseLatest("<html>"), QString());
+        QVERIFY(UpdateCheck::isNewer(QStringLiteral("1.10"), QStringLiteral("1.9")));
+        QVERIFY(!UpdateCheck::isNewer(QStringLiteral("0.0.1"), QStringLiteral("0.0.1")));
+        QVERIFY(!UpdateCheck::isNewer(QString(), QStringLiteral("0.0.1")));
+        QVERIFY(UpdateCheck::defaultUrl().toString().endsWith(QLatin1String("/releases/latest")));
+
+        auto& prefs = feusz::Preferences::instance();
+        const QDate today = QDate::currentDate();
+        QVERIFY(UpdateCheck::shouldFetch(today));
+
+        // a server answering as GitHub does, counting the requests
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0;
+        QByteArray body = R"({"tag_name": "v99.0", "draft": false})";
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket* socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (!socket->peek(4096).contains("\r\n\r\n"))
+                    return;
+                socket->readAll();
+                ++requests;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                              "Connection: close\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        const QUrl url(QStringLiteral("http://127.0.0.1:%1/latest").arg(server.serverPort()));
+        QCoreApplication::setApplicationVersion(QStringLiteral("0.0.1"));
+
+        {
+            MainWindow w;
+            auto* update = w.findChild<QAction*>(QStringLiteral("HelpUpdate"));
+            QVERIFY(!update->isVisible());
+            w.startUpdateCheck(url);
+            QTRY_VERIFY(update->isVisible());
+            QCOMPARE(update->text(), QStringLiteral("Download new Feusz 99.0"));
+            QCOMPARE(requests, 1);
+            QCOMPARE(prefs.value(QStringLiteral("vercheck_latest")).toString(),
+                     QStringLiteral("99.0"));
+            QCOMPARE(prefs.value(QStringLiteral("vercheck_last_done")).toString(),
+                     today.toString(Qt::ISODate));
+            QVERIFY(!UpdateCheck::shouldFetch(today));
+            QVERIFY(UpdateCheck::shouldFetch(today.addDays(1)));
+        }
+        {
+            // the same day: offered from what was kept, without asking
+            MainWindow w;
+            auto* update = w.findChild<QAction*>(QStringLiteral("HelpUpdate"));
+            w.startUpdateCheck(url);
+            QTRY_VERIFY(update->isVisible());
+            QCOMPARE(requests, 1);
+        }
+        {
+            // a failed reply changes nothing; an older release offers none
+            prefs.reset(QStringLiteral("vercheck_last_done"));
+            prefs.reset(QStringLiteral("vercheck_latest"));
+            body = R"({"tag_name": "v0.0.1"})";
+            MainWindow w;
+            auto* update = w.findChild<QAction*>(QStringLiteral("HelpUpdate"));
+            w.startUpdateCheck(url);
+            QTRY_COMPARE(requests, 2);
+            QTest::qWait(100);
+            QVERIFY(!update->isVisible());
+            prefs.reset(QStringLiteral("vercheck_last_done"));
+            w.startUpdateCheck(QUrl(QStringLiteral("http://127.0.0.1:1/none")));
+            QTest::qWait(300);
+            QVERIFY(!update->isVisible());
+        }
+        {
+            // turned off in the preferences: not asked
+            feusz::app::PreferencesDialog d;
+            auto* off = d.findChild<QCheckBox*>(QStringLiteral("NoVersionCheck"));
+            QVERIFY(!off->isChecked());
+            off->setChecked(true);
+            d.accept();
+        }
+        QVERIFY(!UpdateCheck::shouldFetch(today.addDays(5)));
+        prefs.setValue(QStringLiteral("vercheck_latest"), QStringLiteral("99.0"));
+        prefs.reset(QStringLiteral("vercheck_last_done"));
+        MainWindow w;
+        w.startUpdateCheck(url);
+        QTest::qWait(300);
+        QCOMPARE(requests, 2);
+        QVERIFY(!w.findChild<QAction*>(QStringLiteral("HelpUpdate"))->isVisible());
+
+        QCoreApplication::setApplicationVersion(QString());
+        for (const char* k : {"vercheck_disabled", "vercheck_last_done", "vercheck_latest"})
+            prefs.reset(QLatin1String(k));
+    }
+
+    // Veusz' toolbars and icons: the main, data, view, insert and edit
+    // toolbars; the New and Zoom buttons run what was last chosen from
+    // their menus; the icon size and the window's state kept
+    void toolbars() {
+        auto& prefs = feusz::Preferences::instance();
+        QVERIFY(!feusz::app::icon(QStringLiteral("kde-document-open")).isNull());
+        QVERIFY(feusz::app::icon(QStringLiteral("no-such-icon")).isNull());
+        // (drawn from the SVG)
+        const QImage drawn =
+            feusz::app::icon(QStringLiteral("button_graph")).pixmap(32, 32).toImage();
+        QCOMPARE(drawn.size(), QSize(32, 32));
+        int painted = 0;
+        for (int y = 0; y < drawn.height(); ++y)
+            for (int x = 0; x < drawn.width(); ++x)
+                painted += drawn.pixelColor(x, y).alpha() > 0;
+        QVERIFY2(painted > 50, qPrintable(QString::number(painted)));
+
+        QStringList saved;
+        {
+            MainWindow w;
+            QStringList names;
+            for (QToolBar* t : w.findChildren<QToolBar*>(Qt::FindDirectChildrenOnly)) {
+                names << t->objectName();
+                QCOMPARE(t->iconSize(), QSize(24, 24));
+            }
+            for (const char* n :
+                 {"MainToolbar", "DataToolbar", "ViewToolbar", "InsertToolbar", "EditToolbar"})
+                QVERIFY2(names.contains(QLatin1String(n)), n);
+            auto* insert = w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"));
+            QCOMPARE(insert->actions().size(), 29);
+            for (QAction* a : insert->actions())
+                QVERIFY2(!a->icon().isNull(), qPrintable(a->text()));
+            QVERIFY(!w.findChild<QAction*>(QStringLiteral("FileOpen"))->icon().isNull());
+
+            // the Zoom button: zoom to page at first, then 1:1 once chosen
+            auto* zoom = w.findChild<QAction*>(QStringLiteral("ViewZoomMenu"));
+            QCOMPARE(zoom->menu()->actions().size(), 6);
+            auto* view = w.findChild<PageView*>();
+            w.findChild<QAction*>(QStringLiteral("ViewZoom2"))->trigger(); // 1:1
+            QCOMPARE(prefs.value(QStringLiteral("menugrp_ViewZoomMenu")).toString(),
+                     QStringLiteral("ViewZoom2"));
+            view->setZoomFactor(2);
+            zoom->trigger();
+            QCOMPARE(view->zoomFactor(), 1.0);
+
+            // the axis button adds an axis when clicked
+            w.findChild<QAction*>(QStringLiteral("InsertAxisMenu"))->trigger();
+            QVERIFY2(w.selectedWidgetPath().endsWith(QLatin1String("/axis1")),
+                     qPrintable(w.selectedWidgetPath()));
+
+            // smaller icons, and a toolbar hidden, kept for the next window
+            {
+                feusz::app::PreferencesDialog d;
+                auto* size = d.findChild<QComboBox*>(QStringLiteral("ToolbarIconSize"));
+                QCOMPARE(size->currentText(), QStringLiteral("24"));
+                size->setCurrentIndex(size->findText(QStringLiteral("16")));
+                d.accept();
+            }
+            w.setToolbarIconSize(prefs.value(QStringLiteral("toolbar_size")).toInt());
+            QCOMPARE(insert->iconSize(), QSize(16, 16));
+            w.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&w));
+            w.findChild<QToolBar*>(QStringLiteral("DataToolbar"))->hide();
+            // (what closing does, once the changes are saved or not)
+            w.saveWindowState();
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.findChild<QToolBar*>(QStringLiteral("DataToolbar"))->isHidden());
+        QVERIFY(!w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))->isHidden());
+        QCOMPARE(w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))->iconSize(), QSize(16, 16));
+        for (const char* k : {"toolbar_size", "geometry_mainwindow", "geometry_mainwindowstate",
+                              "menugrp_ViewZoomMenu"})
+            prefs.reset(QLatin1String(k));
+    }
+
+    // Plan §7.5 stage 3: copied, the part copied also goes as a plot for
+    // OLE containers (Word): one page of it, drawn as its picture; none
+    // for widgets of several pages
+    void copyOlePlot() {
+#ifndef Q_OS_WIN
+        QSKIP("OLE containers are on Windows");
+#else
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("copied.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("SetData('x', [1.0, 2.0, 3.0])\nSetData('y', [3.0, 1.0, 2.0])\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1')\nTo('graph1')\n"
+                    "Add('xy', name='xy1', autoadd=False)\nTo('..')\nTo('..')\n"
+                    "Add('page', name='page2', autoadd=False)\nTo('page2')\n"
+                    "Add('graph', name='graph1')\nTo('graph1')\n"
+                    "Set('leftMargin', '3cm')\n"
+                    "Add('xy', name='xy1', autoadd=False)\nTo('..')\n"
+                    "Add('label', name='label1', autoadd=False)\n"
+                    "Set('label1/label', 'not copied')\nTo('..')\n");
+        }
+        MainWindow w;
+        QVERIFY(w.openFile(file, false));
+        auto* copy = w.findChild<QAction*>(QStringLiteral("EditCopy"));
+        const auto copied = [&](QString& document, QByteArray& presentation) {
+            const QMimeData* mime = QApplication::clipboard()->mimeData();
+            if (!mime || !mime->hasFormat(QStringLiteral("text/x-vnd.veusz-widget-3")))
+                return false;
+            const QByteArray bytes = mime->data(QLatin1String(feusz::app::kOlePlotMimeType));
+            if (bytes.isEmpty())
+                return false;
+            QDataStream input(bytes);
+            input.setVersion(QDataStream::Qt_6_8);
+            input >> document >> presentation;
+            return mime->data(QStringLiteral("image/x-emf")) == presentation;
+        };
+
+        // the graph of the second page: a page as large as what it draws
+        w.selectWidget(QStringLiteral("/page2/graph1"), QStringLiteral("new"));
+        copy->trigger();
+        QString document;
+        QByteArray presentation;
+        QVERIFY(copied(document, presentation));
+        feusz::Document plot;
+        QVERIFY(feusz::loadCommandScript(plot, document).ok);
+        const auto pages = feusz::render::pages(plot);
+        QCOMPARE(pages.size(), size_t(1));
+        QCOMPARE(pages.front()->name(), QStringLiteral("page2"));
+        const QSizeF size = feusz::render::pageSize(plot, *pages.front());
+        const QSizeF whole = feusz::render::pageSize(
+            *w.document(), *w.document()->resolveWidget(nullptr, QStringLiteral("/page2")));
+        QVERIFY(size.width() < whole.width() && size.height() < whole.height());
+        // (what was not copied hidden)
+        QVERIFY(plot.resolveWidget(nullptr, QStringLiteral("/page2/label1"))
+                    ->settings()
+                    .setting(QStringLiteral("hide"))
+                    ->value()
+                    .toBool());
+        // (titled as by Copy as Image: the file's name)
+        QCOMPARE(presentation,
+                 feusz::render::writeEmf(feusz::render::renderPage(plot, *pages.front()).list,
+                                         feusz::render::EmfOptions{QStringLiteral("copied")}));
+
+        // and pictures for other programs, made when pasted: PNG, a bitmap
+        // (not SVG, nor PNG by Office's name: Word pastes those, not the plot)
+        {
+            const QMimeData* mime = QApplication::clipboard()->mimeData();
+            // (the plot offered first, or Word pastes a picture)
+            QCOMPARE(mime->formats().value(0), QLatin1String(feusz::app::kOlePlotMimeType));
+            QVERIFY(!mime->hasFormat(QStringLiteral("image/svg+xml")));
+            QVERIFY(!mime->hasFormat(QStringLiteral("PNG")));
+            QVERIFY(mime->data(QStringLiteral("image/svg+xml")).isEmpty());
+            QImage png;
+            QVERIFY(png.loadFromData(mime->data(QStringLiteral("image/png")), "PNG"));
+            QCOMPARE(qvariant_cast<QImage>(mime->imageData()).size(), png.size());
+            // (as large as the part copied, at the export resolution)
+            const double dpi =
+                feusz::Preferences::instance().value(QStringLiteral("export_DPI")).toDouble();
+            QVERIFY(std::abs(png.width() - size.width() / 72 * dpi) <= 1);
+        }
+
+        // a page: as it is
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        copy->trigger();
+        QVERIFY(copied(document, presentation));
+        feusz::Document page;
+        QVERIFY(feusz::loadCommandScript(page, document).ok);
+        QCOMPARE(page.root()->childNames(), QStringList{QStringLiteral("page1")});
+
+        // widgets of two pages: copied, but not as a plot
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page2/graph1"), QStringLiteral("add"));
+        QCOMPARE(w.selectedWidgets().size(), size_t(2));
+        copy->trigger();
+        QVERIFY(!copied(document, presentation));
+        QVERIFY(QApplication::clipboard()
+                    ->mimeData()
+                    ->data(QStringLiteral("text/x-vnd.veusz-widget-3"))
+                    .startsWith("2\n"));
+        // (said so: nothing for other programs)
+        QVERIFY(!QApplication::clipboard()->mimeData()->hasFormat(QStringLiteral("image/png")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QLatin1String("more than one page")));
+#endif
+    }
+
+    // Veusz edit.copy_as_image (with PR #842): the page as SVG, PNG, a
+    // bitmap and EMF on the clipboard, the bitmaps at the export DPI
+    void copyAsImage() {
+        auto& prefs = feusz::Preferences::instance();
+        prefs.setValue(QStringLiteral("export_DPI"), 50);
+        MainWindow w;
+        w.findChild<QAction*>(QStringLiteral("EditCopyAsImage"))->trigger();
+        const QMimeData* mime = QApplication::clipboard()->mimeData();
+        QVERIFY(mime);
+        QVERIFY(mime->data(QStringLiteral("image/svg+xml")).contains("<svg"));
+        QImage png;
+        QVERIFY(png.loadFromData(mime->data(QStringLiteral("image/png")), "PNG"));
+        QCOMPARE(png.width(), 295); // (15 cm at 50 dpi)
+        // (PR #842) a bitmap, CF_DIB on Windows, and EMF
+        QCOMPARE(qvariant_cast<QImage>(mime->imageData()).size(), png.size());
+        const QByteArray emf = mime->data(QStringLiteral("image/x-emf"));
+        QVERIFY(emf.size() > 108);
+        QCOMPARE(emf.mid(40, 4), QByteArray(" EMF"));
+        QCOMPARE(w.findChild<QAction*>(QStringLiteral("EditCopyAsImage"))->shortcut(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+C")));
+        // (plan §7.5 stage 2) pasted into Feusz: the page, as widgets
+        QVERIFY(mime->data(QStringLiteral("text/x-vnd.veusz-widget-3")).startsWith("1\npage\n"));
+        const size_t pages = w.document()->root()->children().size();
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        tree->setCurrentIndex(tree->model()->index(0, 0));
+        w.findChild<QAction*>(QStringLiteral("EditPaste"))->trigger();
+        QCOMPARE(w.document()->root()->children().size(), pages + 1);
+        // a huge resolution: bitmaps limited to 64 million pixels
+        prefs.setValue(QStringLiteral("export_DPI"), 10000);
+        w.findChild<QAction*>(QStringLiteral("EditCopyAsImage"))->trigger();
+        const auto* page =
+            qobject_cast<const feusz::app::PageImageMime*>(QApplication::clipboard()->mimeData());
+        QVERIFY(page);
+        const double dpi = page->bitmapDpi();
+        QVERIFY(dpi < 10000);
+        const QSizeF inches = w.findChild<PageView*>()->displayList().pageSize() / 72.0;
+        QVERIFY(qAbs(inches.width() * inches.height() * dpi * dpi - 64e6) < 1e3);
+        prefs.reset(QStringLiteral("export_DPI"));
+    }
+
+    // plan §8.2 (as PowerPoint): a label double-clicked is edited where it
+    // is drawn; Enter sets the text as one step, Esc leaves it
+    void editLabelInPlace() {
+        MainWindow w;
+        w.resize(1000, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("label"), {{QStringLiteral("name"), QStringLiteral("l")}});
+        ci.Set(QStringLiteral("l/label"), QStringLiteral("Hello"));
+        ci.Set(QStringLiteral("l/xPos"), QVariantList{0.2});
+        ci.Set(QStringLiteral("l/yPos"), QVariantList{0.9});
+        auto* view = w.findChild<PageView*>();
+        w.selectWidget(QStringLiteral("/page1/l"), QStringLiteral("new"));
+        QTRY_COMPARE(view->labelBoxes().size(), size_t(1));
+        const QRectF r = view->labelBoxes()[0];
+        const QPoint at = view->viewPos(r.center()).toPoint();
+        const auto label = [&] { return ci.Get(QStringLiteral("/page1/l/label")).toString(); };
+
+        QTest::mouseDClick(view, Qt::LeftButton, {}, at);
+        QLineEdit* editor = view->labelEditor();
+        QVERIFY(editor);
+        QCOMPARE(editor->text(), QStringLiteral("Hello"));
+        QCOMPARE(editor->selectedText(), QStringLiteral("Hello"));
+        editor->setText(QStringLiteral("Hello world"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QCOMPARE(label(), QStringLiteral("Hello world"));
+        QVERIFY(!view->labelEditor());
+        QCOMPARE(ci.Get(QStringLiteral("/page1/l/xPos")).toList()[0].toDouble(), 0.2);
+        w.document()->undo();
+        QCOMPARE(label(), QStringLiteral("Hello"));
+
+        // Esc: left as it was
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1/l"));
+        QVERIFY(view->editLabelAt(at));
+        view->labelEditor()->setText(QStringLiteral("Bye"));
+        QTest::keyClick(view->labelEditor(), Qt::Key_Escape);
+        QVERIFY(!view->labelEditor());
+        QCOMPARE(label(), QStringLiteral("Hello"));
+        // (nothing else there)
+        QVERIFY(!view->editLabelAt(view->viewPos(QPointF(1, 1))));
+    }
+
+    // plan §8.2 (as PowerPoint): Bring to Front and Send to Back, and the
+    // page's menu for the widgets selected
+    void pageOrder() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QStringLiteral("r1")}});
+        ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QStringLiteral("r2")}});
+        const auto order = [&] {
+            QStringList names;
+            for (const auto& c :
+                 w.document()->resolveWidget(nullptr, QStringLiteral("/page1"))->children())
+                names << c->name();
+            return names.join(u',');
+        };
+        QCOMPARE(order(), QStringLiteral("graph1,r1,r2"));
+        // (the first drawn last, on top: the two keep their order)
+        w.selectWidget(QStringLiteral("/page1/r1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/r2"), QStringLiteral("add"));
+        auto* front = w.findChild<QAction*>(QStringLiteral("EditToFront"));
+        auto* back = w.findChild<QAction*>(QStringLiteral("EditToBack"));
+        QVERIFY(front && back && front->isEnabled());
+        front->trigger();
+        QCOMPARE(order(), QStringLiteral("r1,r2,graph1"));
+        QCOMPARE(w.document()->undoDescription(), QStringLiteral("bring to front"));
+        back->trigger();
+        QCOMPARE(order(), QStringLiteral("graph1,r1,r2"));
+        w.document()->undo();
+        QCOMPARE(order(), QStringLiteral("r1,r2,graph1"));
+
+        // the page's menu: the commands for them first, then the page's
+        std::unique_ptr<QMenu> menu(w.createPageMenu(true));
+        QStringList texts;
+        for (QAction* a : menu->actions())
+            texts << a->text();
+        QCOMPARE(menu->actions().first(), w.findChild<QAction*>(QStringLiteral("EditCut")));
+        QVERIFY(texts.contains(QStringLiteral("D&uplicate")));
+        QVERIFY(texts.contains(QStringLiteral("Zoom")));
+        auto* orderMenu = menu->findChild<QMenu*>(QStringLiteral("PageOrder"));
+        QVERIFY(orderMenu);
+        QCOMPARE(orderMenu->actions().first(), front);
+        QCOMPARE(orderMenu->actions().last(), back);
+        // ... none with only the page chosen
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        menu.reset(w.createPageMenu(true));
+        QVERIFY(!menu->findChild<QMenu*>(QStringLiteral("PageOrder")));
+    }
+
+    // Veusz PlotWindow.contextMenuEvent(): zoom, pages, drawing again,
+    // full screen and antialiasing
+    void pageMenu() {
+        MainWindow w;
+        std::unique_ptr<QMenu> menu(w.createPageMenu());
+        QStringList texts;
+        QAction* antialias = nullptr;
+        for (QAction* a : menu->actions()) {
+            texts << a->text();
+            if (a->text() == QLatin1String("Antialias"))
+                antialias = a;
+            if (a->text() == QLatin1String("Zoom"))
+                QCOMPARE(a->menu()->actions().size(), 6);
+        }
+        QVERIFY2(texts.contains(QStringLiteral("Zoom")), qPrintable(texts.join(u',')));
+        QVERIFY(texts.contains(QStringLiteral("&Next page")));
+        QVERIFY(texts.contains(QStringLiteral("Force update")));
+        QVERIFY(texts.contains(QStringLiteral("Full screen")));
+        QVERIFY(antialias && antialias->isChecked());
+        antialias->trigger();
+        auto& prefs = feusz::Preferences::instance();
+        QCOMPARE(prefs.value(QStringLiteral("plot_antialias")), QVariant(false));
+        for (QAction* a : menu->actions())
+            if (a->text() == QLatin1String("Force update"))
+                a->trigger();
+        QVERIFY(!w.findChild<PageView*>()->displayList().items().empty());
+        prefs.reset(QStringLiteral("plot_antialias"));
+    }
+
+    // Veusz PlotWindow updateintervals ("Updates" in the page menu, and
+    // Preferences): the page drawn at once, every so often, or only when
+    // forced
+    void pageUpdates() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* view = w.findChild<PageView*>();
+        QCOMPARE(view->updateInterval(), -1);
+        auto& prefs = feusz::Preferences::instance();
+        std::unique_ptr<QMenu> menu(w.createPageMenu());
+        auto* updates = menu->findChild<QMenu*>(QStringLiteral("ViewUpdates"));
+        QVERIFY(updates);
+        QCOMPARE(updates->actions().size(), 9);
+        QAction* disable = updates->actions().at(0);
+        QCOMPARE(disable->text(), QStringLiteral("Disable"));
+        QVERIFY(updates->actions().at(1)->isChecked()); // On document change
+
+        feusz::CommandInterface ci(*w.document());
+        auto items = [&] { return view->displayList().items().size(); };
+        const size_t before = items();
+        // disabled: not drawn again until forced
+        disable->trigger();
+        QCOMPARE(view->updateInterval(), 0);
+        QCOMPARE(prefs.value(QStringLiteral("plot_updatepolicy")), QVariant(0));
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QStringLiteral("r")}});
+        QTest::qWait(150);
+        QCOMPARE(items(), before);
+        view->refresh();
+        QVERIFY(items() > before);
+        const size_t withRect = items();
+        // every 0.1s: drawn again by the timer
+        updates->actions().at(2)->trigger();
+        QCOMPARE(view->updateInterval(), 100);
+        ci.Remove(QStringLiteral("/page1/r"));
+        QCOMPARE(items(), withRect);
+        QTRY_COMPARE(items(), before);
+        // on document change: at once
+        updates->actions().at(1)->trigger();
+        ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QStringLiteral("r")}});
+        QCOMPARE(items(), withRect);
+        prefs.reset(QStringLiteral("plot_updatepolicy"));
+
+        // the preference, in the Preferences dialog
+        feusz::app::PreferencesDialog d;
+        auto* combo = d.findChild<QComboBox*>(QStringLiteral("UpdateInterval"));
+        QVERIFY(combo);
+        QCOMPARE(combo->count(), 9);
+        QCOMPARE(combo->currentData(), QVariant(-1));
+        combo->setCurrentIndex(combo->findData(500));
+        d.accept();
+        QCOMPARE(prefs.value(QStringLiteral("plot_updatepolicy")), QVariant(500));
+        prefs.reset(QStringLiteral("plot_updatepolicy"));
+    }
+
+    // Veusz file.export: the page shown, all pages in one PDF or a file
+    // each, a list of pages, bitmaps at a DPI; hidden pages left out; the
+    // choices kept for next time
+    void exportDialog() {
+        auto& prefs = feusz::Preferences::instance();
+        QTemporaryDir tmp;
+        prefs.setValue(QStringLiteral("dirname_export"), tmp.path());
+        {
+            // (Veusz' File tab of the preferences)
+            feusz::app::PreferencesDialog p;
+            auto* single = p.findChild<QLineEdit*>(QStringLiteral("ExportTemplateSingle"));
+            QCOMPARE(single->text(), QStringLiteral("%DOCNAME%"));
+            QCOMPARE(p.findChild<QLineEdit*>(QStringLiteral("ExportTemplateMulti"))->text(),
+                     QStringLiteral("%DOCNAME%_%PAGE00%"));
+            QVERIFY(p.findChild<QRadioButton*>(QStringLiteral("ExportDirDoc"))->isChecked());
+            single->setText(QStringLiteral(" %DOCNAME%-out "));
+            p.findChild<QRadioButton*>(QStringLiteral("ExportDirPrev"))->setChecked(true);
+            p.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("dirname_export_location")).toString(),
+                 QStringLiteral("prev"));
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/"));
+        ci.Add(QStringLiteral("page"), {{QStringLiteral("name"), QStringLiteral("second")}});
+        w.findChild<QAction*>(QStringLiteral("FileExport"))->trigger();
+        auto* d = w.findChild<feusz::app::ExportDialog*>();
+        QVERIFY(d);
+        auto* name = d->findChild<QLineEdit*>(QStringLiteral("FileName"));
+        auto click = [&](const char* button) {
+            d->findChild<QAbstractButton*>(QLatin1String(button))->click();
+        };
+        auto exists = [&](const char* file) {
+            return QFileInfo::exists(tmp.filePath(QLatin1String(file)));
+        };
+        QCOMPARE(name->text(), tmp.filePath(QStringLiteral("export-out.pdf")));
+        QCOMPARE(d->findChild<QLineEdit*>(QStringLiteral("PageList"))->text(),
+                 QStringLiteral("1-2"));
+        d->findChild<QCheckBox*>(QStringLiteral("Overwrite"))->setChecked(true);
+        QVERIFY(d->exportPages());
+        QCOMPARE(d->status(), QStringLiteral("Exported 1 page(s)"));
+        QVERIFY(exists("export-out.pdf"));
+
+        // all pages: one PDF, or one file a page
+        click("PageAll");
+        QVERIFY(d->exportPages());
+        QFile pdf(tmp.filePath(QStringLiteral("export-out.pdf")));
+        QVERIFY(pdf.open(QIODevice::ReadOnly));
+        QVERIFY(pdf.readAll().contains("/Count 2"));
+        pdf.close();
+        click("MultiPage");
+        QCOMPARE(name->text(), tmp.filePath(QStringLiteral("export_%PAGE00%.pdf")));
+        QVERIFY(d->exportPages());
+        QVERIFY(exists("export_01.pdf") && exists("export_02.pdf"));
+
+        // bitmaps at a DPI (the page is 15 cm square by default)
+        click("FormatPNG");
+        QCOMPARE(name->text(), tmp.filePath(QStringLiteral("export_%PAGE00%.png")));
+        auto* dpi = d->findChild<QComboBox*>(QStringLiteral("DPI"));
+        QVERIFY(!dpi->isHidden());
+        QVERIFY(d->findChild<QSpinBox*>(QStringLiteral("Quality"))->isHidden());
+        dpi->setEditText(QStringLiteral("72"));
+        click("PagePages");
+        d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("2"));
+        QVERIFY(d->exportPages());
+        QVERIFY(exists("export_02.png") && !exists("export_01.png"));
+        QCOMPARE(QImage(tmp.filePath(QStringLiteral("export_02.png"))).width(), 425);
+
+        // one file a page needs the page in its name; hidden pages are
+        // left out
+        name->setText(tmp.filePath(QStringLiteral("x.png")));
+        QVERIFY(!d->exportPages());
+        QCOMPARE(d->status(), QStringLiteral("Error: page name or number must be in filename"));
+        ci.Set(QStringLiteral("/page1/hide"), true);
+        name->setText(tmp.filePath(QStringLiteral("p_%PAGENAME%.png")));
+        click("PageAll");
+        QVERIFY(d->exportPages());
+        QCOMPARE(d->status(), QStringLiteral("Exported 1 page(s)"));
+        QVERIFY(exists("p_second.png") && !exists("p_page1.png"));
+
+        // (plan §7.4) the document embedded in PNG files, opened from them
+        // as a new document (saved elsewhere, not into the image)
+        auto* embed = d->findChild<QCheckBox*>(QStringLiteral("EmbedDocument"));
+        QVERIFY(embed && !embed->isHidden() && !embed->isChecked());
+        embed->setChecked(true);
+        QVERIFY(d->exportPages());
+        {
+            MainWindow w2;
+            QVERIFY(w2.openFile(tmp.filePath(QStringLiteral("p_second.png")), false));
+            QVERIFY(w2.fileName().isEmpty());
+            // (as it was: page1 hidden)
+            QCOMPARE(feusz::CommandInterface(*w2.document()).Get(QStringLiteral("/page1/hide")),
+                     QVariant(true));
+            QVERIFY(w2.document()->root()->children().size() == 2);
+        }
+        // EMF: a vector format, without the bitmap options
+        click("FormatEMF");
+        QVERIFY(embed->isHidden() && dpi->isHidden());
+        QVERIFY(name->text().endsWith(QLatin1String(".emf")));
+        QVERIFY(d->exportPages());
+        QVERIFY(exists("p_second.emf"));
+        click("FormatPNG");
+
+        // kept for next time
+        QCOMPARE(prefs.value(QStringLiteral("export_format")).toString(), QStringLiteral("png"));
+        QCOMPARE(prefs.value(QStringLiteral("export_page")).toString(), QStringLiteral("all"));
+        QCOMPARE(prefs.value(QStringLiteral("export_DPI")).toInt(), 72);
+        QCOMPARE(prefs.value(QStringLiteral("dirname_export")).toString(), tmp.path());
+        for (const char* k :
+             {"export_format", "export_page", "export_multipage", "export_overwrite", "export_DPI",
+              "dirname_export", "dirname_export_location", "export_template_single",
+              "export_embed_document"})
+            prefs.reset(QLatin1String(k));
+    }
+
+    // Veusz data.capture: from a file (stopping after a number of lines),
+    // with the document updated while capturing (and cancelled), and from
+    // a command's output
+    void dataCapture() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("data.txt"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2\n3 4\n5 6\n");
+        }
+        MainWindow w;
+        auto* doc = w.document();
+        w.findChild<QAction*>(QStringLiteral("DataCapture"))->trigger();
+        auto* d = w.findChild<feusz::app::CaptureDialog*>();
+        QVERIFY(d);
+        auto field = [&](const char* name) {
+            return d->findChild<QLineEdit*>(QLatin1String(name));
+        };
+        auto button = [&](const char* name) {
+            return d->findChild<QAbstractButton*>(QLatin1String(name));
+        };
+        QVERIFY(field("Filename")->isEnabled() && !field("Host")->isEnabled());
+        field("Descriptor")->setText(QStringLiteral("x y"));
+        field("Filename")->setText(file);
+        button("StopLines")->click();
+        QVERIFY(field("Lines")->isEnabled());
+        field("Lines")->setText(QStringLiteral("2"));
+        feusz::app::CapturingDialog* c = d->startCapture();
+        QVERIFY(c);
+        QTRY_VERIFY(!c->isReading());
+        QCOMPARE(c->findChild<QLabel*>(QStringLiteral("StatusLabel"))->text(),
+                 QStringLiteral("Maximum number of lines read"));
+        auto* tree = c->findChild<QTreeWidget*>(QStringLiteral("DatasetTree"));
+        QCOMPARE(tree->topLevelItemCount(), 2);
+        QCOMPARE(tree->topLevelItem(0)->text(1), QStringLiteral("2"));
+        c->finish();
+        auto values = [&](const QString& name) {
+            return std::dynamic_pointer_cast<const feusz::Dataset1D>(doc->dataset(name))->data();
+        };
+        QCOMPARE(values(QStringLiteral("x")), (feusz::Column{1, 3}));
+        QCOMPARE(doc->undoDescription(), QStringLiteral("data capture"));
+
+        // updated as it goes; cancelling takes the update back
+        field("Descriptor")->setText(QStringLiteral("u"));
+        button("StopClicking")->click();
+        d->findChild<QCheckBox*>(QStringLiteral("UpdateCheck"))->setChecked(true);
+        field("UpdateInterval")->setText(QStringLiteral("0.05"));
+        c = d->startCapture();
+        QVERIFY(c);
+        QTRY_VERIFY(doc->dataset(QStringLiteral("u")));
+        QCOMPARE(values(QStringLiteral("u")), (feusz::Column{1, 3, 5}));
+        QVERIFY(c->isReading()); // (a file is read on as it grows)
+        c->cancel();
+        QVERIFY(!doc->dataset(QStringLiteral("u")));
+        QCOMPARE(doc->undoDescription(), QStringLiteral("data capture"));
+        QVERIFY(doc->dataset(QStringLiteral("x")));
+        d->findChild<QCheckBox*>(QStringLiteral("UpdateCheck"))->setChecked(false);
+
+        // a command run by the shell, until it ends
+        button("CaptureProgram")->click();
+        QVERIFY(field("CommandLine")->isEnabled() && !field("Filename")->isEnabled());
+        field("CommandLine")->setText(QStringLiteral("echo 7 8"));
+        field("Descriptor")->setText(QStringLiteral("a b"));
+        c = d->startCapture();
+        QVERIFY(c);
+        QTRY_VERIFY_WITH_TIMEOUT(!c->isReading(), 10000);
+        QCOMPARE(c->findChild<QLabel*>(QStringLiteral("StatusLabel"))->text(),
+                 QStringLiteral("Process ended (status code 0)"));
+        c->finish();
+        QCOMPARE(values(QStringLiteral("a")), (feusz::Column{7}));
+        QCOMPARE(values(QStringLiteral("b")), (feusz::Column{8}));
+
+        // a socket (on this computer), until the other end closes it
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&server] {
+            QTcpSocket* s = server.nextPendingConnection();
+            s->write("9\n10\n");
+            s->disconnectFromHost();
+        });
+        button("CaptureSocket")->click();
+        field("Host")->setText(QStringLiteral("127.0.0.1"));
+        field("Port")->setText(QString::number(server.serverPort()));
+        field("Descriptor")->setText(QStringLiteral("s"));
+        c = d->startCapture();
+        QVERIFY(c);
+        QTRY_VERIFY(!c->isReading());
+        QCOMPARE(c->findChild<QLabel*>(QStringLiteral("StatusLabel"))->text(),
+                 QStringLiteral("Remote socket closed"));
+        c->finish();
+        QCOMPARE(values(QStringLiteral("s")), (feusz::Column{9, 10}));
+    }
+
+    // plan §8.2: the menus' shortcuts changed in a dialog, clashes shown,
+    // kept in the preferences for later windows, and reset
+    void keyboardShortcuts() {
+        auto& prefs = feusz::Preferences::instance();
+        MainWindow w;
+        QAction* rename = w.findChild<QAction*>(QStringLiteral("EditRename"));
+        QAction* hide = w.findChild<QAction*>(QStringLiteral("EditHide"));
+        QVERIFY(rename && hide);
+        QCOMPARE(rename->shortcut(), QKeySequence(Qt::Key_F2));
+        const auto itemFor = [](feusz::app::ShortcutsDialog& d, const QString& name) {
+            auto* tree = d.findChild<QTreeWidget*>(QStringLiteral("ShortcutTree"));
+            for (QTreeWidgetItemIterator it(tree); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole).toString() == name)
+                    return *it;
+            return static_cast<QTreeWidgetItem*>(nullptr);
+        };
+        const QKeySequence keys(QStringLiteral("Ctrl+Shift+K"));
+        {
+            feusz::app::ShortcutsDialog d(w.menuBar(), &w);
+            auto* tree = d.findChild<QTreeWidget*>(QStringLiteral("ShortcutTree"));
+            auto* edit = d.findChild<QKeySequenceEdit*>(QStringLiteral("ShortcutEdit"));
+            QTreeWidgetItem* item = itemFor(d, QStringLiteral("EditRename"));
+            QVERIFY(item);
+            tree->setCurrentItem(item);
+            QCOMPARE(edit->keySequence(), QKeySequence(Qt::Key_F2));
+            edit->setKeySequence(keys);
+            emit edit->keySequenceChanged(keys);
+            QCOMPARE(item->text(1), keys.toString(QKeySequence::NativeText));
+            // the same for Hide: a clash shown
+            tree->setCurrentItem(itemFor(d, QStringLiteral("EditHide")));
+            emit edit->keySequenceChanged(keys);
+            auto* conflict = d.findChild<QLabel*>(QStringLiteral("ShortcutConflict"));
+            QVERIFY(conflict->text().contains(QStringLiteral("Rename")));
+            // Hide back to its default: no clash
+            d.findChild<QPushButton*>(QStringLiteral("ShortcutDefault"))->click();
+            QVERIFY(conflict->text().isEmpty());
+            d.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("shortcuts")).toStringList(),
+                 QStringList{QStringLiteral("EditRename=Ctrl+Shift+K")});
+        feusz::app::ShortcutsDialog::applyShortcuts(&w);
+        QCOMPARE(rename->shortcut(), keys);
+        QCOMPARE(hide->shortcut(), QKeySequence(QStringLiteral("Ctrl+[")));
+        {
+            MainWindow w2; // (a later window)
+            QCOMPARE(w2.findChild<QAction*>(QStringLiteral("EditRename"))->shortcut(), keys);
+        }
+        {
+            feusz::app::ShortcutsDialog d(w.menuBar(), &w);
+            d.findChild<QPushButton*>(QStringLiteral("ShortcutDefaultAll"))->click();
+            d.accept();
+        }
+        QVERIFY(prefs.value(QStringLiteral("shortcuts")).toStringList().isEmpty());
+        feusz::app::ShortcutsDialog::applyShortcuts(&w);
+        QCOMPARE(rename->shortcut(), QKeySequence(Qt::Key_F2));
+    }
+
+    // Veusz' Colors preferences: the interface's colour scheme (applied
+    // at once) and its colours, each the default unless chosen
+    void colorPreferences() {
+        auto& prefs = feusz::Preferences::instance();
+        const QColor startWindow = QApplication::palette().color(QPalette::Window);
+        prefs.setValue(QStringLiteral("color_page"), QStringLiteral("#123456"));
+        QCOMPARE(feusz::app::uiColor(QStringLiteral("page")), QColor(0x12, 0x34, 0x56));
+        QCOMPARE(feusz::app::uiColor(QStringLiteral("error")), QColor(Qt::red));
+        {
+            feusz::app::PreferencesDialog d;
+            auto* scheme = d.findChild<QComboBox*>(QStringLiteral("ColorScheme"));
+            QCOMPARE(scheme->count(), 5);
+            QCOMPARE(scheme->currentData().toString(), QStringLiteral("default"));
+            auto* pageDefault = d.findChild<QCheckBox*>(QStringLiteral("ColorDefault.page"));
+            QVERIFY(!pageDefault->isChecked());
+            QCOMPARE(d.findChild<QPushButton*>(QStringLiteral("Color.page"))->text(),
+                     QStringLiteral("#123456"));
+            QVERIFY(d.findChild<QCheckBox*>(QStringLiteral("ColorDefault.error"))->isChecked());
+            pageDefault->setChecked(true);
+            scheme->setCurrentIndex(scheme->findData(QStringLiteral("breeze-dark")));
+            d.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("color_page")).toString(), QString());
+        QCOMPARE(prefs.value(QStringLiteral("color_scheme")).toString(),
+                 QStringLiteral("breeze-dark"));
+        feusz::app::applyColorScheme();
+        QCOMPARE(QApplication::palette().color(QPalette::Window), QColor(0x2a, 0x2e, 0x32));
+        QCOMPARE(QApplication::style()->name().toLower(), QStringLiteral("fusion"));
+        // (the page white on a dark base: Veusz LightBase)
+        QCOMPARE(feusz::app::uiColor(QStringLiteral("page")), QColor(Qt::white));
+        prefs.setValue(QStringLiteral("color_scheme"), QStringLiteral("default"));
+        feusz::app::applyColorScheme();
+        QCOMPARE(QApplication::palette().color(QPalette::Window), startWindow);
+    }
+
+    // the undo history's limits are preferences, applied to the document
+    // shown and to those opened later
+    void undoPreferences() {
+        auto& prefs = feusz::Preferences::instance();
+        MainWindow w;
+        QCOMPARE(w.document()->undoLimit(), 1000);
+        QCOMPARE(w.document()->undoMemoryLimit(), qint64(256) << 20);
+        {
+            feusz::app::PreferencesDialog d;
+            auto* steps = d.findChild<QSpinBox*>(QStringLiteral("UndoSteps"));
+            auto* memory = d.findChild<QSpinBox*>(QStringLiteral("UndoMemory"));
+            QCOMPARE(steps->value(), 1000);
+            QCOMPARE(memory->value(), 256);
+            steps->setValue(50);
+            memory->setValue(64);
+            d.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("undo_steps")), QVariant(50));
+        w.applyUndoLimits();
+        QCOMPARE(w.document()->undoLimit(), 50);
+        QCOMPARE(w.document()->undoMemoryLimit(), qint64(64) << 20);
+        MainWindow w2; // (a new window's document)
+        QCOMPARE(w2.document()->undoLimit(), 50);
+        prefs.setValue(QStringLiteral("undo_steps"), 1000);
+        prefs.setValue(QStringLiteral("undo_memory_mb"), 256);
+    }
+
+    // Veusz view.pick: the point nearest a click read, then the arrow keys
+    // move along the plotter and to the one above or below; shown in the
+    // status bar and (by the preferences) copied to the clipboard
+    void dataPicker() {
+        auto& prefs = feusz::Preferences::instance();
+        {
+            feusz::app::PreferencesDialog d;
+            auto* figs = d.findChild<QSpinBox*>(QStringLiteral("PickerSigFigs"));
+            QCOMPARE(figs->value(), 5);
+            QCOMPARE(figs->maximum(), 20);
+            QVERIFY(d.findChild<QCheckBox*>(QStringLiteral("PickerToConsole"))->isChecked());
+            auto* clip = d.findChild<QCheckBox*>(QStringLiteral("PickerToClipboard"));
+            QVERIFY(!clip->isChecked());
+            clip->setChecked(true);
+            figs->setValue(3);
+            d.accept();
+        }
+        QCOMPARE(prefs.value(QStringLiteral("picker_sig_figs")), QVariant(3));
+        QApplication::clipboard()->clear();
+
+        MainWindow w;
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{2.0, 4.0, 8.0});
+        ci.SetData(QStringLiteral("c"), QVariantList{1.0, 2.0, 3.0});
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("one")},
+                                      {QStringLiteral("xData"), QStringLiteral("a")},
+                                      {QStringLiteral("yData"), QStringLiteral("b")}});
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("two")},
+                                      {QStringLiteral("xData"), QStringLiteral("a")},
+                                      {QStringLiteral("yData"), QStringLiteral("c")}});
+        ci.Set(QStringLiteral("/page1/graph1/x/min"), 0.0);
+        ci.Set(QStringLiteral("/page1/graph1/x/max"), 4.0);
+        ci.Set(QStringLiteral("/page1/graph1/y/min"), 0.0);
+        ci.Set(QStringLiteral("/page1/graph1/y/max"), 10.0);
+        auto* view = w.findChild<PageView*>();
+        QCOMPARE(view->pickSets().size(), size_t(2));
+        auto* label = w.findChild<QLabel*>(QStringLiteral("PickerLabel"));
+        QVERIFY(label->isHidden());
+
+        w.findChild<QAction*>(QStringLiteral("ViewPick"))->trigger();
+        QCOMPARE(view->clickMode(), PageView::ClickMode::Pick);
+        QVERIFY(!label->isHidden());
+        QCOMPARE(label->text(), QStringLiteral("No point selected"));
+        const feusz::render::PickSet& one = view->pickSets()[0];
+        const QPoint p = view->viewPos(QPointF(one.px[1] + 2, one.py[1] - 2)).toPoint();
+        QTest::mousePress(view, Qt::LeftButton, {}, p);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, p);
+        QCOMPARE(view->pickedPoint().set, 0);
+        QCOMPARE(label->text(), QStringLiteral("one: a[2] = 2, b[2] = 4"));
+        QCOMPARE(QApplication::clipboard()->text(), label->text());
+
+        QTest::keyClick(view, Qt::Key_Right);
+        QCOMPARE(label->text(), QStringLiteral("one: a[3] = 3, b[3] = 8"));
+        QCOMPARE(QApplication::clipboard()->text(),
+                 QStringLiteral("one: a[2] = 2, b[2] = 4\none: a[3] = 3, b[3] = 8"));
+        QTest::keyClick(view, Qt::Key_Right); // (the last point: stays)
+        QCOMPARE(label->text(), QStringLiteral("one: a[3] = 3, b[3] = 8"));
+        QTest::keyClick(view, Qt::Key_Down);
+        QCOMPARE(label->text(), QStringLiteral("two: a[3] = 3, c[3] = 3"));
+        QTest::keyClick(view, Qt::Key_Down); // (nothing below)
+        QCOMPARE(view->pickedPoint().set, 1);
+        QTest::keyClick(view, Qt::Key_Up);
+        QCOMPARE(label->text(), QStringLiteral("one: a[3] = 3, b[3] = 8"));
+
+        // a change to the document keeps the point; another mode hides it
+        ci.Set(QStringLiteral("/page1/graph1/y/max"), 20.0);
+        QCOMPARE(view->pickedPoint().set, 0);
+        QCOMPARE(view->pickedPoint().index, qsizetype(2));
+        QCOMPARE(view->pickedPoint().pos,
+                 QPointF(view->pickSets()[0].px[2], view->pickSets()[0].py[2]));
+        w.findChild<QAction*>(QStringLiteral("ViewSelect"))->trigger();
+        QVERIFY(!view->pickedPoint());
+        QVERIFY(label->isHidden());
+
+        prefs.reset(QStringLiteral("picker_to_clipboard"));
+        prefs.reset(QStringLiteral("picker_sig_figs"));
+    }
+
+    // Veusz view.fullscreen: the page shown in its own window, which page
+    // keys turn and Escape (or the action again) closes
+    void fullScreen() {
+        MainWindow w;
+        w.document()->applyOperation(std::make_unique<feusz::OperationWidgetAdd>(
+            QStringLiteral("/"), QStringLiteral("page"), QString(), false, -1));
+        auto* action = w.findChild<QAction*>(QStringLiteral("ViewFullScreen"));
+        action->trigger();
+        QPointer<feusz::app::FullScreenView> f = w.findChild<feusz::app::FullScreenView*>();
+        QVERIFY(f);
+        QVERIFY(f->isWindow());
+        QCOMPARE(f->pageView()->pagePath(), QStringLiteral("/page1"));
+        f->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(f));
+        // (keys go to the page view, which has the focus)
+        QTest::keyClick(f->pageView(), Qt::Key_PageDown);
+        QCOMPARE(f->pageView()->pagePath(), QStringLiteral("/page2"));
+        QTest::keyClick(f->pageView(), Qt::Key_PageDown);
+        QCOMPARE(f->pageView()->pagePath(), QStringLiteral("/page2"));
+        QTest::keyClick(f->pageView(), Qt::Key_Escape);
+        QTRY_VERIFY(!f);
+
+        action->trigger();
+        f = w.findChild<feusz::app::FullScreenView*>();
+        QVERIFY(f);
+        action->trigger();
+        QTRY_VERIFY(!f);
+    }
+
+    // Veusz file.new.*: a page holding the kind of graph chosen, the
+    // first two levels selected; file.reload enabled for a saved file
+    void newDocumentKinds() {
+        MainWindow w;
+        QVERIFY(!w.findChild<QAction*>(QStringLiteral("FileReload"))->isEnabled());
+        const std::pair<const char*, const char*> kinds[] = {{"graph", "/page1/graph1"},
+                                                             {"polar", "/page1/polar1"},
+                                                             {"ternary", "/page1/ternary1"},
+                                                             {"graph3d", "/page1/scene3d1"}};
+        for (const auto& [mode, selected] : kinds) {
+            w.findChild<QAction*>(QStringLiteral("FileNew.") + QLatin1String(mode))->trigger();
+            QVERIFY(!w.document()->isModified());
+            QVERIFY(!w.document()->canUndo());
+            QCOMPARE(w.selectedWidgetPath(), QString::fromLatin1(selected));
+        }
+        QVERIFY(w.document()->resolveWidget(nullptr, QStringLiteral("/page1/scene3d1/graph3d1")));
+
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("a.vsz"));
+        QVERIFY(w.saveFile(file));
+        // (Veusz: only with changes to lose)
+        QVERIFY(!w.findChild<QAction*>(QStringLiteral("FileReload"))->isEnabled());
+        action(&w, QStringLiteral("Add page"))->trigger();
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("FileReload"))->isEnabled());
+    }
+
+    // Veusz StylesheetDialog: the groups listed, the settings of the one
+    // chosen shown for editing; saved and loaded again (.vst)
+    void stylesheetDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("EditStylesheet"))->trigger();
+            QVERIFY(w.findChild<feusz::app::StylesheetDialog*>());
+        }
+        feusz::Document doc;
+        feusz::app::StylesheetDialog d(&doc);
+        auto* list = d.findChild<QListWidget*>(QStringLiteral("StylesList"));
+        QVERIFY(list->count() > 10);
+        QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), QStringLiteral("Line"));
+        auto paths = [&](const QString& editor) {
+            QStringList out;
+            auto* p = d.findChild<PropertyEditor*>(editor);
+            for (QTreeWidgetItemIterator it(p); *it; ++it)
+                if (const QString path = (*it)->data(0, Qt::UserRole + 1).toString();
+                    !path.isEmpty())
+                    out << path;
+            return out;
+        };
+        QVERIFY(paths(QStringLiteral("StyleFormatting"))
+                    .contains(QStringLiteral("/StyleSheet/Line/width")));
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->data(Qt::UserRole).toString() == QLatin1String("xy"))
+                list->setCurrentRow(i);
+        const QStringList formatting = paths(QStringLiteral("StyleFormatting"));
+        QVERIFY(formatting.contains(QStringLiteral("/StyleSheet/xy/marker")));
+        QVERIFY(formatting.contains(QStringLiteral("/StyleSheet/xy/PlotLine/color")));
+        const QStringList properties = paths(QStringLiteral("StyleProperties"));
+        QVERIFY(properties.contains(QStringLiteral("/StyleSheet/xy/xData")));
+        for (const QString& path : formatting + properties)
+            QVERIFY2(path.startsWith(QLatin1String("/StyleSheet/xy/")), qPrintable(path));
+
+        feusz::CommandInterface(doc).Set(QStringLiteral("/StyleSheet/xy/marker"),
+                                         QStringLiteral("square"));
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("s.vst"));
+        QCOMPARE(d.saveTo(file), QString());
+        feusz::Document other;
+        feusz::app::StylesheetDialog d2(&other);
+        QCOMPARE(d2.loadFrom(file), QString());
+        QCOMPARE(other.undoDescription(), QStringLiteral("load stylesheet"));
+        QCOMPARE(other.findSetting(QStringLiteral("/StyleSheet/xy/marker"))->value(),
+                 QVariant(QStringLiteral("square")));
+    }
+
+    // Veusz CustomDialog: entries added on the empty last row and checked,
+    // moved and removed; saved and loaded again; a file that is not
+    // literal commands refused
+    void customDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("EditCustom"))->trigger();
+            QVERIFY(w.findChild<feusz::app::CustomDialog*>());
+        }
+        using Kind = feusz::CustomKind;
+        feusz::Document doc;
+        feusz::app::CustomDialog d(&doc);
+        auto* defs = d.findChild<QTableView*>(QStringLiteral("DefinitionView"))->model();
+        QCOMPARE(defs->rowCount(), 1);
+        QVERIFY(!defs->setData(defs->index(0, 0), QStringLiteral("1bad")));
+        QVERIFY(defs->setData(defs->index(0, 0), QStringLiteral("f(x, y)")));
+        QVERIFY(defs->setData(defs->index(0, 1), QStringLiteral("x+y")));
+        QVERIFY(defs->setData(defs->index(1, 0), QStringLiteral("k")));
+        QVERIFY(!defs->setData(defs->index(1, 1), QStringLiteral("  ")));
+        QVERIFY(defs->setData(defs->index(1, 1), QStringLiteral("2")));
+        QCOMPARE(defs->rowCount(), 3);
+        QCOMPARE(doc.customs(Kind::Definition).size(), size_t(2));
+        QCOMPARE(defs->index(0, 1).data().toString(), QStringLiteral("x+y"));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("set a custom definition"));
+
+        auto* maps = d.findChild<QTableView*>(QStringLiteral("ColormapView"))->model();
+        QVERIFY(maps->setData(maps->index(0, 0), QStringLiteral("grey")));
+        QCOMPARE(maps->index(0, 1).data().toString(),
+                 QStringLiteral("((0, 0, 0), (255, 255, 255))"));
+        QVERIFY(!maps->setData(maps->index(0, 1), QStringLiteral("((0,0")));
+        QVERIFY(maps->setData(maps->index(0, 1), QStringLiteral("((1,2,3),(4,5,6))")));
+        auto* imports = d.findChild<QTableView*>(QStringLiteral("ImportView"))->model();
+        QVERIFY(!imports->setData(imports->index(0, 0), QStringLiteral("a b")));
+        QVERIFY(imports->setData(imports->index(0, 0), QStringLiteral("scipy.special")));
+
+        // move "k" up, then remove "f"
+        auto* tabs = d.findChild<QTabWidget*>();
+        tabs->setCurrentIndex(0);
+        auto* view = d.findChild<QTableView*>(QStringLiteral("DefinitionView"));
+        view->setCurrentIndex(defs->index(1, 0));
+        d.findChild<QPushButton*>(QStringLiteral("UpButton"))->click();
+        QCOMPARE(doc.customs(Kind::Definition)[0].first, QStringLiteral("k"));
+        QCOMPARE(view->currentIndex().row(), 0);
+        view->setCurrentIndex(defs->index(1, 0));
+        d.findChild<QPushButton*>(QStringLiteral("RemoveButton"))->click();
+        QCOMPARE(doc.customs(Kind::Definition).size(), size_t(1));
+
+        // saved, then loaded into another document as one undo step
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("c.vsz"));
+        QCOMPARE(d.saveTo(file), QString());
+        feusz::Document other;
+        feusz::app::CustomDialog d2(&other);
+        QCOMPARE(d2.loadFrom(file), QString());
+        QCOMPARE(other.customs(Kind::Definition), doc.customs(Kind::Definition));
+        QCOMPARE(other.customs(Kind::Colormap).size(), size_t(1));
+        QCOMPARE(other.customs(Kind::Import)[0].first, QStringLiteral("scipy.special"));
+        QCOMPARE(other.undoDescription(), QStringLiteral("load custom definitions"));
+        other.undo();
+        QVERIFY(other.customs(Kind::Definition).empty());
+
+        // not literal commands: refused, nothing changed
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write("AddCustom('constant', 'a', '1')\nimport os\n");
+        }
+        QVERIFY(!d2.loadFrom(file).isEmpty());
+        QVERIFY(other.customs(Kind::Definition).empty());
+    }
+
+    // Veusz DataCreateDialog: ranges (linked or as values), parametric
+    // and expression datasets made and replaced; errors in the status;
+    // datasets re-edited, also from the dataset editor's Edit button
+    void dataCreateDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("DataCreate"))->trigger();
+            QVERIFY(w.findChild<DataCreateDialog*>());
+        }
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        DataCreateDialog d(&doc);
+        d.show();
+        const auto combo = [&](const char* name) {
+            return d.findChild<QComboBox*>(QLatin1String(name));
+        };
+        const auto button = [&](const char* name) {
+            return d.findChild<QPushButton*>(QLatin1String(name));
+        };
+        const auto status = [&] { return d.findChild<QLabel*>(QStringLiteral("Status"))->text(); };
+        QVERIFY(!button("CreateButton")->isEnabled());
+        combo("NameEdit")->setEditText(QStringLiteral("r"));
+        combo("Value")->setEditText(QStringLiteral("0:1"));
+        QVERIFY(!button("CreateButton")->isEnabled()); // (no number of steps)
+        combo("NumSteps")->setEditText(QStringLiteral("3"));
+        combo("SymError")->setEditText(QStringLiteral("0.5"));
+        QVERIFY(button("CreateButton")->isEnabled());
+        button("CreateButton")->click();
+        QCOMPARE(status(), QStringLiteral("Created dataset 'r'"));
+        QCOMPARE(doc.dataset(QStringLiteral("r"))->veuszClass(), QStringLiteral("DatasetRange"));
+        const auto r =
+            std::dynamic_pointer_cast<const feusz::Dataset1D>(doc.evaluated(QStringLiteral("r")));
+        QCOMPARE(r->data(), (feusz::Column{0, 0.5, 1}));
+        QCOMPARE(*r->serr(), (feusz::Column{0.5, 0.5, 0.5}));
+        QVERIFY(button("ReplaceButton")->isVisibleTo(&d));
+        QVERIFY(!button("CreateButton")->isVisibleTo(&d));
+
+        // values only; a bad range
+        d.findChild<QCheckBox*>(QStringLiteral("LinkCheck"))->setChecked(false);
+        combo("Value")->setEditText(QStringLiteral("5"));
+        button("ReplaceButton")->click();
+        QCOMPARE(status(), QStringLiteral("Replaced dataset 'r'"));
+        QCOMPARE(doc.dataset(QStringLiteral("r"))->veuszClass(), QStringLiteral("Dataset"));
+        combo("Value")->setEditText(QStringLiteral("1:2:3"));
+        button("ReplaceButton")->click();
+        QCOMPARE(status(),
+                 QStringLiteral("Replacement failed: Incorrect range format, use form 1:10"));
+
+        // an expression of a dataset, and a parametric one
+        d.findChild<QCheckBox*>(QStringLiteral("LinkCheck"))->setChecked(true);
+        d.findChild<QRadioButton*>(QStringLiteral("ExpressionRadio"))->click();
+        QVERIFY(!combo("NumSteps")->isEnabled());
+        combo("NameEdit")->setEditText(QStringLiteral("e"));
+        combo("Value")->setEditText(QStringLiteral("a"));
+        combo("SymError")->setEditText(QString());
+        combo("NegError")->setEditText(QStringLiteral("a")); // (a has no such errors)
+        button("CreateButton")->click();
+        QVERIFY2(status().startsWith(QLatin1String("Creation failed: ")), qPrintable(status()));
+        QVERIFY(!doc.datasets().count(QStringLiteral("e")));
+        combo("NegError")->setEditText(QString());
+        button("CreateButton")->click();
+        if (!feusz::expressionEvaluator()) {
+            // (Feusz without Python evaluates no expressions)
+            QVERIFY2(status().endsWith(QLatin1String("this build of Feusz has no Python")),
+                     qPrintable(status()));
+            d.findChild<QCheckBox*>(QStringLiteral("LinkCheck"))->setChecked(false);
+            ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("a"), {}, {}, {}, true);
+            d.findChild<QCheckBox*>(QStringLiteral("LinkCheck"))->setChecked(true);
+        } else {
+            QCOMPARE(status(), QStringLiteral("Created dataset 'e'"));
+        }
+        const auto& e =
+            dynamic_cast<const feusz::DatasetExpression&>(*doc.dataset(QStringLiteral("e")));
+        QCOMPARE(e.parts().data, QStringLiteral("a"));
+        QVERIFY(e.parts().nerr.isEmpty());
+
+        d.findChild<QRadioButton*>(QStringLiteral("ParametricRadio"))->click();
+        QVERIFY(!button("CreateButton")->isEnabled()); // (no t range)
+        combo("TStart")->setEditText(QLocale().toString(0));
+        combo("TEnd")->setEditText(QLocale().toString(2));
+        combo("TSteps")->setEditText(QStringLiteral("5"));
+        combo("NameEdit")->setEditText(QStringLiteral("p"));
+        combo("Value")->setEditText(QStringLiteral("t"));
+        button("CreateButton")->click();
+        QCOMPARE(doc.dataset(QStringLiteral("p"))->saveText(QStringLiteral("p")),
+                 QStringLiteral("SetDataExpression('p', 't', parametric=(0.0, 2.0, 5), "
+                                "linked=True)\n"));
+
+        // re-editing
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Reset)->click();
+        QVERIFY(d.findChild<QRadioButton*>(QStringLiteral("ValueRadio"))->isChecked());
+        QVERIFY(combo("Value")->currentText().isEmpty());
+        QVERIFY(d.reEdit(QStringLiteral("p")));
+        QVERIFY(d.findChild<QRadioButton*>(QStringLiteral("ParametricRadio"))->isChecked());
+        QCOMPARE(combo("TEnd")->currentText(), QStringLiteral("2"));
+        QCOMPARE(combo("TSteps")->currentText(), QStringLiteral("5"));
+        QCOMPARE(combo("Value")->currentText(), QStringLiteral("t"));
+        QCOMPARE(combo("NameEdit")->currentText(), QStringLiteral("p"));
+        QVERIFY(!d.reEdit(QStringLiteral("a")));
+        // (names entered before are offered again)
+        QVERIFY(combo("NameEdit")->findText(QStringLiteral("r")) >= 0);
+
+        // (re-edited from the Data pane's menu)
+        DataBrowser browser(&doc);
+        const auto entries = [&] {
+            QStringList texts;
+            std::unique_ptr<QMenu> menu(browser.createContextMenu());
+            for (QAction* a : menu->actions())
+                texts << a->text();
+            return texts;
+        };
+        browser.select({QStringLiteral("a")});
+        QVERIFY(!entries().contains(QStringLiteral("Edit")));
+        browser.select({QStringLiteral("e")});
+        QVERIFY(entries().contains(QStringLiteral("Edit")));
+        QSignalSpy spy(&browser, &DataBrowser::editRequested);
+        std::unique_ptr<QMenu> menu(browser.createContextMenu());
+        for (QAction* a : menu->actions())
+            if (a->text() == QLatin1String("Edit"))
+                a->trigger();
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy[0][0].toString(), QStringLiteral("e"));
+    }
+
+    // Feusz (dataset_editor.md §6.1, §6.2): moving with Enter, filling,
+    // clearing, rows of the selection, the formula bar, how read-only
+    // columns and cells past a dataset's end look
+    void dataGridEditing() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{5.0});
+        // (a range: computed without Python)
+        ci.SetDataRange(QStringLiteral("r"), 2, QVariantList{0.0, 1.0}, {}, {}, {}, true);
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a")});
+        QTableView* t = d.table();
+        QAbstractItemModel* m = t->model();
+        auto a = [&] {
+            return dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data();
+        };
+        auto action = [&](const QString& text) {
+            for (QAction* x : t->actions())
+                if (x->text() == text)
+                    return x;
+            return static_cast<QAction*>(nullptr);
+        };
+        auto select = [&](int r0, int r1) {
+            t->setCurrentIndex(m->index(r0, 0));
+            t->selectionModel()->select(QItemSelection(m->index(r0, 0), m->index(r1, 0)),
+                                        QItemSelectionModel::ClearAndSelect);
+        };
+        t->setFocus();
+
+        // Enter goes down, also after typing
+        t->setCurrentIndex(m->index(0, 0));
+        QTest::keyClick(t, Qt::Key_Return);
+        QCOMPARE(t->currentIndex().row(), 1);
+        t->edit(m->index(1, 0));
+        auto* ed = t->viewport()->findChild<QLineEdit*>();
+        QVERIFY(ed);
+        ed->setText(QStringLiteral("7"));
+        QTest::keyClick(ed, Qt::Key_Return);
+        // (Qt commits the editor queued)
+        QTRY_COMPARE(a(), (feusz::Column{1, 7, 3}));
+        QCOMPARE(t->currentIndex().row(), 2);
+
+        // Del, then the blank filled from above
+        select(1, 1);
+        QCOMPARE(action(QStringLiteral("Clear"))->shortcut(), QKeySequence(QKeySequence::Delete));
+        action(QStringLiteral("Clear"))->trigger();
+        QVERIFY(std::isnan(a()[1]));
+        QCOMPARE(a().size(), size_t(3));
+        select(0, 2);
+        action(QStringLiteral("Fill blanks from above"))->trigger();
+        QCOMPARE(a(), (feusz::Column{1, 1, 3}));
+        // a series, into the "+" row; fill down (Ctrl+D)
+        select(0, 3);
+        action(QStringLiteral("Fill series"))->trigger();
+        QCOMPARE(a(), (feusz::Column{1, 2, 3, 4}));
+        select(0, 2);
+        QCOMPARE(action(QStringLiteral("Fill down"))->shortcut(),
+                 QKeySequence(Qt::CTRL | Qt::Key_D));
+        action(QStringLiteral("Fill down"))->trigger();
+        QCOMPARE(a(), (feusz::Column{1, 1, 1, 4}));
+        doc.undo(); // (one step)
+        QCOMPARE(a(), (feusz::Column{1, 2, 3, 4}));
+
+        // Ctrl+Enter: what is typed in all the selected cells
+        select(0, 1);
+        t->edit(m->index(0, 0));
+        ed = t->viewport()->findChild<QLineEdit*>();
+        QVERIFY(ed);
+        ed->setText(QStringLiteral("9"));
+        QTest::keyClick(ed, Qt::Key_Return, Qt::ControlModifier);
+        QTest::keyRelease(t, Qt::Key_Control); // (the editor gone, QTest leaves Ctrl down)
+        QCOMPARE(a(), (feusz::Column{9, 9, 3, 4}));
+        QCOMPARE(t->currentIndex().row(), 0);
+        doc.undo();
+        QCOMPARE(a(), (feusz::Column{1, 2, 3, 4}));
+
+        // rows: as many as selected
+        select(1, 2);
+        action(QStringLiteral("Insert row"))->trigger();
+        QCOMPARE(a(), (feusz::Column{1, 0, 0, 2, 3, 4}));
+        select(1, 2);
+        action(QStringLiteral("Delete row"))->trigger();
+        QCOMPARE(a(), (feusz::Column{1, 2, 3, 4}));
+
+        // the formula bar: all the digits, typed values
+        QLineEdit* bar = d.formulaBar();
+        t->setCurrentIndex(m->index(0, 0));
+        QCOMPARE(bar->text(), QStringLiteral("1.0"));
+        QVERIFY(!bar->isReadOnly());
+        bar->setText(QStringLiteral("0.30000000000000004"));
+        emit bar->returnPressed();
+        QCOMPARE(a()[0], 0.30000000000000004);
+        QCOMPARE(bar->text(), QStringLiteral("0.30000000000000004"));
+
+        // read only on grey with ƒ; past the end hatched
+        d.selectDatasets({QStringLiteral("r")});
+        m = t->model();
+        QVERIFY(m->headerData(0, Qt::Horizontal).toString().startsWith(QStringLiteral("ƒ ")));
+        QVERIFY(m->index(0, 0).data(Qt::BackgroundRole).isValid());
+        t->setCurrentIndex(m->index(0, 0));
+        QVERIFY(bar->isReadOnly());
+        d.selectDatasets({QStringLiteral("a"), QStringLiteral("b")});
+        m = t->model();
+        QCOMPARE(m->columnCount(), 2);
+        QVERIFY(!m->index(0, 1).data(Qt::BackgroundRole).isValid());
+        QCOMPARE(m->index(1, 1).data(Qt::BackgroundRole).value<QBrush>().style(), Qt::BDiagPattern);
+        QVERIFY(!m->index(4, 1).data(Qt::BackgroundRole).isValid()); // (the "+" row)
+
+        // an expression dataset's expression, in the formula bar
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("a*2"), {}, {}, {}, true);
+        d.selectDatasets({QStringLiteral("e")});
+        t->setCurrentIndex(t->model()->index(0, 0));
+        QCOMPARE(bar->text(), QStringLiteral("=a*2"));
+        bar->setText(QStringLiteral("=a*3"));
+        emit bar->returnPressed();
+        QCOMPARE(dynamic_cast<const feusz::DatasetExpression&>(*doc.dataset(QStringLiteral("e")))
+                     .parts()
+                     .data,
+                 QStringLiteral("a*3"));
+        QCOMPARE(m->headerData(1, Qt::Horizontal, Qt::ToolTipRole).toString(), QStringLiteral("b"));
+    }
+
+    // Feusz (dataset_editor.md §6.3, §6.1): the selection's statistics,
+    // find and replace, rows filtered, 2D grids either way up
+    void dataGridViewing() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        ci.SetDataText(QStringLiteral("t"),
+                       QStringList{QStringLiteral("apple"), QStringLiteral("Banana"),
+                                   QStringLiteral("cherry")});
+        ci.ImportString2D(QStringLiteral("z"), QStringLiteral("1 2\n3 4\n"));
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a"), QStringLiteral("t")});
+        QTableView* t = d.table();
+        QAbstractItemModel* m = t->model();
+        QCOMPARE(m->columnCount(), 2);
+        const auto text = [&] {
+            return dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("t")))
+                .data();
+        };
+
+        QSignalSpy summary(&d, &DataEditor::summaryChanged);
+        t->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(2, 0)),
+                                    QItemSelectionModel::ClearAndSelect);
+        QCOMPARE(d.selectionSummary(),
+                 QStringLiteral("Sum: 6  Average: 2  Min: 1  Max: 3  Count: 3"));
+        QVERIFY(!summary.isEmpty());
+        t->selectionModel()->select(QItemSelection(m->index(0, 1), m->index(1, 1)),
+                                    QItemSelectionModel::ClearAndSelect);
+        QCOMPARE(d.selectionSummary(), QStringLiteral("Count: 2"));
+        t->selectionModel()->select(m->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QCOMPARE(d.selectionSummary(), QString());
+
+        // find (ignoring case), replace
+        t->setCurrentIndex(m->index(0, 0));
+        QVERIFY(d.findNext(QStringLiteral("AN")));
+        QCOMPARE(t->currentIndex(), m->index(1, 1));
+        QVERIFY(!d.findNext(QStringLiteral("zzz")));
+        QCOMPARE(d.replaceAll(QStringLiteral("an"), QStringLiteral("AN")), 1);
+        QCOMPARE(text()[1], QStringLiteral("BANANa"));
+        QCOMPARE(d.replaceAll(QStringLiteral("2"), QStringLiteral("5")), 1);
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data(),
+                 (feusz::Column{1, 5, 3}));
+        doc.undo();
+        doc.undo();
+        QCOMPARE(text()[1], QStringLiteral("Banana"));
+        auto* bar = d.findChild<QWidget*>(QStringLiteral("FindBar"));
+        QVERIFY(!bar->isVisible());
+        d.showFind(true);
+        QVERIFY(bar->isVisible());
+        QVERIFY(d.findChild<QLineEdit*>(QStringLiteral("ReplaceText"))->isVisible());
+
+        // rows filtered: shown, not changed; the "+" row stays
+        d.setRowFilter(QStringLiteral("CHERRY"));
+        QVERIFY(t->isRowHidden(0));
+        QVERIFY(t->isRowHidden(1));
+        QVERIFY(!t->isRowHidden(2));
+        QVERIFY(!t->isRowHidden(3));
+        QCOMPARE(text().size(), 3);
+        d.setRowFilter({});
+        QVERIFY(!t->isRowHidden(0));
+
+        // 2D: the highest y at the top, or the lowest
+        auto* low = t->findChild<QAction*>(QStringLiteral("LowestFirst"));
+        QVERIFY(!low->isVisible());
+        d.selectDatasets({QStringLiteral("z")});
+        m = t->model();
+        QVERIFY(low->isVisible());
+        const double top = m->index(0, 0).data().toDouble();
+        const double bottom = m->index(1, 0).data().toDouble();
+        low->setChecked(true);
+        QCOMPARE(t->model()->index(0, 0).data().toDouble(), bottom);
+        QCOMPARE(t->model()->index(1, 0).data().toDouble(), top);
+        // (kept for the next grid)
+        d.selectDatasets({QStringLiteral("a")});
+        d.selectDatasets({QStringLiteral("z")});
+        QCOMPARE(t->model()->index(0, 0).data().toDouble(), bottom);
+    }
+
+    // Feusz (dataset_editor.md §8.3): a table pasted as new datasets, from
+    // a draft shown in place of the table
+    void dataPasteAsNew() {
+        feusz::Document doc;
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        QWidget* draft = d.pasteDraft();
+        QVERIFY(!draft->isVisible());
+        QApplication::clipboard()->setText(QStringLiteral("x\t+-\tname\n1\t0.1\ta\n2\t0.2\tb\n"));
+        // Paste with nothing shown
+        QAction* paste = d.table()->findChild<QAction*>(QStringLiteral("TablePaste"));
+        QVERIFY(paste->isEnabled());
+        paste->trigger();
+        QVERIFY(draft->isVisible());
+        QVERIFY(!d.table()->isVisible());
+        auto* header = draft->findChild<QCheckBox*>(QStringLiteral("PasteHeader"));
+        auto* columns = draft->findChild<QTableWidget*>(QStringLiteral("PasteColumns"));
+        QVERIFY(header->isChecked());
+        QCOMPARE(columns->columnCount(), 3);
+        QCOMPARE(columns->rowCount(), 3 + 2);
+        QCOMPARE(columns->item(0, 0)->text(), QStringLiteral("x"));
+        QCOMPARE(static_cast<QComboBox*>(columns->cellWidget(1, 2))->currentIndex(), 1); // text
+        QCOMPARE(static_cast<QComboBox*>(columns->cellWidget(2, 1))->currentIndex(), 1); // +-
+
+        // a bad name: told in the draft, nothing made
+        columns->item(0, 0)->setText(QString());
+        draft->findChild<QPushButton*>(QStringLiteral("PasteCreate"))->click();
+        QVERIFY(!draft->findChild<QLabel*>(QStringLiteral("PasteError"))->text().isEmpty());
+        QVERIFY(doc.datasets().empty());
+        // changed, then made: one undo step, shown
+        columns->item(0, 0)->setText(QStringLiteral("x"));
+        columns->item(0, 2)->setText(QStringLiteral("label"));
+        draft->findChild<QPushButton*>(QStringLiteral("PasteCreate"))->click();
+        QVERIFY(!draft->isVisible());
+        QVERIFY(d.table()->isVisible());
+        QCOMPARE(doc.datasets().size(), size_t(2));
+        const auto& x = dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("x")));
+        QCOMPARE(x.data(), (feusz::Column{1, 2}));
+        QCOMPARE(*x.serr(), (feusz::Column{0.1, 0.2}));
+        QCOMPARE(
+            dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("label"))).data(),
+            (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        QCOMPARE(browser.selectedNames(),
+                 (QStringList{QStringLiteral("label"), QStringLiteral("x")}));
+        QVERIFY(d.table()->model());
+        doc.undo();
+        QVERIFY(doc.datasets().empty());
+
+        // no names: the first row is values; Ctrl+Shift+V; cancelled
+        d.table()->findChild<QAction*>(QStringLiteral("PasteNew"))->trigger();
+        header->setChecked(false);
+        QCOMPARE(columns->rowCount(), 3 + 3);
+        QCOMPARE(columns->item(0, 0)->text(), QStringLiteral("pasted"));
+        draft->findChild<QPushButton*>(QStringLiteral("PasteCancel"))->click();
+        QVERIFY(!draft->isVisible());
+        QVERIFY(doc.datasets().empty());
+        // nothing to paste
+        QApplication::clipboard()->clear();
+        QVERIFY(!d.pasteAsNew());
+    }
+
+    // Feusz (dataset_editor.md §4): "Show data" on a widget: its datasets
+    // side by side in the Data mode
+    void showDataMenu() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("u"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("v"), QVariantList{3.0, 4.0});
+        ci.SetData(QStringLiteral("other"), QVariantList{5.0});
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("xData"), QStringLiteral("u")},
+                                      {QStringLiteral("yData"), QStringLiteral("v*2")}});
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        QMenu menu;
+        w.addShowData(&menu); // (a graph: the datasets of what is in it)
+        auto* show = menu.findChild<QAction*>(QStringLiteral("ShowData"));
+        QVERIFY(show);
+        show->trigger();
+        QVERIFY(w.dataMode());
+        QCOMPARE(w.dataEditor()->browser()->selectedNames(),
+                 (QStringList{QStringLiteral("u"), QStringLiteral("v")}));
+        // the Dataset pane lists where they are used; a widget clicked
+        // there is shown in the Plot mode
+        QListWidget* usages = w.dataEditor()->usages();
+        QStringList texts;
+        for (int i = 0; i < usages->count(); ++i)
+            texts << usages->item(i)->text();
+        QVERIFY2(texts.contains(QStringLiteral("u: xy1 — xData")), qPrintable(texts.join('|')));
+        QVERIFY2(texts.contains(QStringLiteral("v: xy1 — yData")), qPrintable(texts.join('|')));
+        w.dataEditor()->selectDatasets({QStringLiteral("other")});
+        QCOMPARE(usages->count(), 1);
+        QVERIFY(!(usages->item(0)->flags() & Qt::ItemIsEnabled)); // "(not used)"
+        w.dataEditor()->selectDatasets({QStringLiteral("u")});
+        QCOMPARE(usages->count(), 1);
+        emit usages->itemClicked(usages->item(0));
+        QVERIFY(!w.dataMode());
+        QCOMPARE(w.selectedWidgets().size(), size_t(1));
+        QCOMPARE(w.selectedWidgets().front()->name(), QStringLiteral("xy1"));
+        // "→" beside a dataset setting: what it names, or its expression
+        const auto toData = [&](const QString& settingPath) -> QToolButton* {
+            for (PropertyEditor* p : allEditors(w))
+                for (QTreeWidgetItemIterator it(p); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == settingPath)
+                        if (QWidget* cell = p->itemWidget(*it, 1))
+                            return cell->findChild<QToolButton*>(QStringLiteral("ShowDataButton"));
+            return nullptr;
+        };
+        QToolButton* button = nullptr;
+        QTRY_VERIFY((button = toData(QStringLiteral("/page1/graph1/xy1/yData"))));
+        QVERIFY(qobject_cast<QComboBox*>(PropertyEditor::valueEditor(button->parentWidget())));
+        button->click();
+        QVERIFY(w.dataMode());
+        QCOMPARE(w.dataEditor()->browser()->selectedNames(), QStringList{QStringLiteral("v")});
+        w.setDataMode(false);
+        // nothing used: no entry
+        w.setDataMode(false);
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        QMenu none;
+        w.addShowData(&none);
+        QVERIFY(!none.findChild<QAction*>(QStringLiteral("ShowData")));
+    }
+
+    // Feusz (dataset_editor.md E6): a dataset linked to a file is edited
+    // only once unlinked, which the editor offers above the table
+    void dataLinkedEdit() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("d.dat"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1\n2\n");
+        }
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.ImportFile(file, QStringLiteral("x"), false, true);
+        ci.SetData(QStringLiteral("y"), QVariantList{5.0});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* banner = d.findChild<QWidget*>(QStringLiteral("LinkBanner"));
+        d.selectDatasets({QStringLiteral("y")});
+        QVERIFY(!banner->isVisible());
+        d.selectDatasets({QStringLiteral("x")});
+        QVERIFY(banner->isVisible());
+        QTableView* t = d.table();
+        QVERIFY(!(t->model()->flags(t->model()->index(0, 0)) & Qt::ItemIsEditable));
+        // not changed by pasting or filling either
+        QApplication::clipboard()->setText(QStringLiteral("9"));
+        t->setCurrentIndex(t->model()->index(0, 0));
+        t->findChild<QAction*>(QStringLiteral("TablePaste"))->trigger();
+        const auto x = [&] {
+            return dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("x"))).data();
+        };
+        QCOMPARE(x(), (feusz::Column{1, 2}));
+        QVERIFY(!d.sortRows(true));
+        // unlinked: edited
+        d.findChild<QPushButton*>(QStringLiteral("UnlinkEditButton"))->click();
+        QVERIFY(!doc.datasets().at(QStringLiteral("x")).link);
+        QVERIFY(!banner->isVisible());
+        QVERIFY(t->model()->flags(t->model()->index(0, 0)) & Qt::ItemIsEditable);
+        QVERIFY(d.sortRows(true));
+        QCOMPARE(x(), (feusz::Column{2, 1}));
+        doc.undo();
+        doc.undo();
+        QVERIFY(doc.datasets().at(QStringLiteral("x")).link);
+        QVERIFY(banner->isVisible());
+    }
+
+    // Feusz (dataset_editor.md §6.2): the selection's corner dragged down
+    // continues the numbers in equal steps, repeats other values
+    void dataDragSeries() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 3.0});
+        ci.SetDataText(QStringLiteral("t"), QStringList{QStringLiteral("p"), QStringLiteral("q")});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.resize(600, 400);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a"), QStringLiteral("t")});
+        QTableView* t = d.table();
+        QAbstractItemModel* m = t->model();
+        t->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(1, 1)),
+                                    QItemSelectionModel::ClearAndSelect);
+        QWidget* vp = t->viewport();
+        const QPoint corner = t->visualRect(m->index(1, 1)).bottomRight();
+        QTest::mousePress(vp, Qt::LeftButton, {}, corner);
+        QTest::mouseMove(vp, t->visualRect(m->index(2, 1)).center());
+        QTest::mouseRelease(vp, Qt::LeftButton, {}, t->visualRect(m->index(2, 1)).center());
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data(),
+                 (feusz::Column{1, 3, 5}));
+        QCOMPARE(dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("t"))).data(),
+                 (QStringList{QStringLiteral("p"), QStringLiteral("q"), QStringLiteral("p")}));
+        QCOMPARE(t->selectionModel()->selectedIndexes().size(), 6);
+        doc.undo(); // (one step)
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data(),
+                 (feusz::Column{1, 3}));
+    }
+
+    // Feusz (dataset_editor.md §6.2): the "+": a new dataset from a name
+    // and a value or an expression, shown beside the others
+    void dataNewColumn() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a")});
+        auto* bar = d.findChild<QWidget*>(QStringLiteral("NewColumnBar"));
+        QVERIFY(!bar->isVisible());
+        d.findChild<QToolButton*>(QStringLiteral("NewColumnButton"))->click();
+        QVERIFY(bar->isVisible());
+        // a number, down the longest dataset shown
+        d.findChild<QLineEdit*>(QStringLiteral("NewColumnName"))->setText(QStringLiteral("w"));
+        d.findChild<QLineEdit*>(QStringLiteral("NewColumnValue"))->setText(QStringLiteral("0.5"));
+        d.findChild<QPushButton*>(QStringLiteral("NewColumnAdd"))->click();
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("w"))).data(),
+                 (feusz::Column{0.5, 0.5, 0.5}));
+        QCOMPARE(browser.selectedNames(), (QStringList{QStringLiteral("a"), QStringLiteral("w")}));
+        QCOMPARE(d.table()->model()->columnCount(), 2);
+        // text; an expression (a linked expression dataset)
+        QVERIFY(d.newColumn(QStringLiteral("t"), QStringLiteral("n/a")));
+        QCOMPARE(dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("t")))
+                     .data()
+                     .size(),
+                 3);
+        QVERIFY(d.newColumn(QStringLiteral("e"), QStringLiteral("= a*2")));
+        QCOMPARE(dynamic_cast<const feusz::DatasetExpression&>(*doc.dataset(QStringLiteral("e")))
+                     .parts()
+                     .data,
+                 QStringLiteral("a*2"));
+        QCOMPARE(d.table()->model()->columnCount(), 4);
+        // refused: a name taken or not valid
+        QSignalSpy told(&d, &DataEditor::message);
+        QVERIFY(!d.newColumn(QStringLiteral("a"), QStringLiteral("1")));
+        QVERIFY(!d.newColumn(QStringLiteral("x`y"), QStringLiteral("1")));
+        QCOMPARE(told.count(), 2);
+        QCOMPARE(doc.datasets().size(), size_t(4));
+    }
+
+    // Feusz: the header's band, each dataset's name with its type under it,
+    // tall enough for descenders; the name and the type changed there
+    void dataHeaderNameAndType() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("y"), QVariantList{3.0, 4.0});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.resize(600, 400);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a")});
+        QAbstractItemModel* m = d.table()->model();
+        // (a table of one dataset has the band too)
+        QCOMPARE(m->headerData(0, Qt::Horizontal, feusz::app::DatasetHeaderRole).toString(),
+                 QStringLiteral("a"));
+        QCOMPARE(m->headerData(0, Qt::Horizontal, feusz::app::DatasetTypeRole).toString(),
+                 QStringLiteral("1D"));
+        QCOMPARE(m->headerData(0, Qt::Horizontal, feusz::app::ColumnHeaderRole).toString(),
+                 QStringLiteral("Data"));
+        QHeaderView* h = d.table()->horizontalHeader();
+        const QFontMetrics fm(h->font());
+        QVERIFY(h->height() >= 3 * fm.height());
+        // the "+" just after the last column
+        auto* plus = h->findChild<QToolButton*>(QStringLiteral("HeaderNewColumn"));
+        QVERIFY(plus && plus->isVisible());
+        QCOMPARE(plus->menu(), d.newMenu());
+        QVERIFY(plus->x() >= h->sectionViewportPosition(0) + h->sectionSize(0) - 1);
+
+        // the type: numbers as text, and back; one undo step each
+        QVERIFY(d.setDatasetType(QStringLiteral("a"), 1));
+        QCOMPARE(dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("a"))).data(),
+                 (QStringList{QStringLiteral("1"), QStringLiteral("2")}));
+        QCOMPARE(m->headerData(0, Qt::Horizontal, feusz::app::DatasetTypeRole).toString(),
+                 QStringLiteral("Text"));
+        doc.undo();
+        QVERIFY(dynamic_cast<const feusz::Dataset1D*>(doc.dataset(QStringLiteral("a")).get()));
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("y*2"), {}, {}, {}, true);
+        QSignalSpy told(&d, &DataEditor::message);
+        QVERIFY(!d.setDatasetType(QStringLiteral("e"), 1)); // (made by an expression)
+        QCOMPARE(told.count(), 1);
+
+        // the name, edited over its column (Enter renames)
+        d.selectDatasets({QStringLiteral("a"), QStringLiteral("y")});
+        d.editDatasetName(QStringLiteral("a"));
+        auto* edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        QVERIFY(edit && edit->isVisible());
+        QCOMPARE(edit->text(), QStringLiteral("a"));
+        edit->setText(QStringLiteral("b"));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QVERIFY(doc.dataset(QStringLiteral("b")) && !doc.dataset(QStringLiteral("a")));
+        QCOMPARE(d.shownDatasets(), (QStringList{QStringLiteral("b"), QStringLiteral("y")}));
+        // (Escape does not)
+        d.editDatasetName(QStringLiteral("y"));
+        edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        edit->setText(QStringLiteral("z"));
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QVERIFY(doc.dataset(QStringLiteral("y")));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        // (a double click on the name edits it, centred as the name is)
+        const QPoint onName(h->sectionViewportPosition(0) + h->sectionSize(0) / 2,
+                            fm.height() / 2 + 2);
+        QTest::mouseDClick(h->viewport(), Qt::LeftButton, {}, onName);
+        edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        QVERIFY(edit && edit->isVisible());
+        QCOMPARE(edit->text(), QStringLiteral("b"));
+        QCOMPARE(edit->alignment() & Qt::AlignHorizontal_Mask, Qt::AlignHCenter);
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QVERIFY(doc.dataset(QStringLiteral("b")));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // (another band's name double-clicked while one is typed: the one
+        // typed renamed first, not lost)
+        d.selectDatasets({QStringLiteral("b"), QStringLiteral("y")});
+        d.editDatasetName(QStringLiteral("b"));
+        edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        edit->setText(QStringLiteral("b2"));
+        d.editDatasetName(QStringLiteral("y"));
+        QVERIFY(doc.dataset(QStringLiteral("b2")) && !doc.dataset(QStringLiteral("b")));
+        edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        QVERIFY(edit && edit->isVisible());
+        QCOMPARE(edit->text(), QStringLiteral("y"));
+        // (and so does a new dataset from the "+"; y is used by e, so not
+        // renamed here: that asks first)
+        d.editDatasetName(QStringLiteral("b2"));
+        edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        QCOMPARE(edit->text(), QStringLiteral("b2"));
+        edit->setText(QStringLiteral("b3"));
+        const QString made = d.addDataset(0);
+        QVERIFY(doc.dataset(QStringLiteral("b3")) && !doc.dataset(QStringLiteral("b2")));
+        QVERIFY(doc.dataset(made));
+        QTest::keyClick(h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor")),
+                        Qt::Key_Escape);
+        doc.undo(); // (the new dataset)
+        doc.undo(); // (b3)
+        doc.undo(); // (b2)
+        QVERIFY(doc.dataset(QStringLiteral("b")) && doc.dataset(QStringLiteral("y")));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // (other datasets shown while a name is edited: the editor goes,
+        // nothing renamed, the selection kept)
+        d.selectDatasets({QStringLiteral("b"), QStringLiteral("y")});
+        d.editDatasetName(QStringLiteral("b"));
+        edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        QVERIFY(edit && edit->isVisible());
+        edit->setText(QStringLiteral("c"));
+        d.selectDatasets({QStringLiteral("y")});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor")));
+        QVERIFY(doc.dataset(QStringLiteral("b")) && !doc.dataset(QStringLiteral("c")));
+        QCOMPARE(d.shownDatasets(), QStringList{QStringLiteral("y")});
+        // (and so does a cell's editor)
+        d.selectDatasets({QStringLiteral("b"), QStringLiteral("y")});
+        d.table()->setFocus();
+        d.table()->edit(d.table()->model()->index(0, 0));
+        QVERIFY(d.table()->findChild<QLineEdit*>() &&
+                d.table()->findChild<QLineEdit*>()->isVisible());
+        d.selectDatasets({QStringLiteral("y")});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        for (const QLineEdit* e : d.table()->findChildren<QLineEdit*>())
+            QVERIFY2(!e->isVisible(), qPrintable(e->objectName()));
+    }
+
+    // Feusz: the "+" after the last column: new datasets of a type, of a
+    // value, or by an operation, on the sheet shown (with its tag)
+    // Feusz: the name edited over its own band, also when the table is
+    // wider than the window, and kept there as the columns scroll and
+    // change width
+    void dataHeaderEditorPlaced() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        QStringList names;
+        for (int i = 0; i < 12; ++i) {
+            names << QStringLiteral("set%1").arg(i);
+            ci.SetData(names.back(), QVariantList{1.0, 2.0});
+        }
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.resize(400, 300);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets(names);
+        auto* h = d.table()->horizontalHeader();
+        auto band = [&](const QString& name) {
+            for (int c = 0; c < h->count(); ++c)
+                if (h->model()->headerData(c, Qt::Horizontal, feusz::app::DatasetHeaderRole) ==
+                    name)
+                    return QRect(h->sectionViewportPosition(c), 0, h->sectionSize(c), 1);
+            return QRect();
+        };
+        // (the last dataset, past the right edge: scrolled to, edited there)
+        const QString n = QStringLiteral("set9"); // (set10, set11 sort first)
+        QVERIFY(band(n).left() > h->viewport()->width());
+        d.editDatasetName(n);
+        auto* edit = h->findChild<QLineEdit*>(QStringLiteral("HeaderNameEditor"));
+        QVERIFY(edit && edit->isVisible());
+        QCOMPARE(edit->text(), n);
+        QVERIFY(d.table()->horizontalScrollBar()->value() > 0);
+        QVERIFY(h->viewport()->rect().contains(edit->geometry().center()));
+        QCOMPARE(edit->geometry().center().x(), band(n).center().x());
+        // (scrolled back, and a column wider: it follows its band)
+        d.table()->horizontalScrollBar()->setValue(0);
+        QTRY_COMPARE(edit->geometry().center().x(), band(n).center().x());
+        h->resizeSection(0, h->sectionSize(0) + 40);
+        QTRY_COMPARE(edit->geometry().center().x(), band(n).center().x());
+        QTest::keyClick(edit, Qt::Key_Escape);
+    }
+
+    // Feusz (dataset_editor.md §6.2): the corner dragged below the table
+    // scrolls it, and fills as far as the rows shown (not to the end of
+    // the data at once)
+    void dataFillHandleDrag() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        QVariantList values{0.0, 0.0};
+        for (int i = 2; i < 300; ++i)
+            values << 5.0;
+        ci.SetData(QStringLiteral("a"), values);
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.resize(400, 300);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a")});
+        QTableView* t = d.table();
+        QAbstractItemModel* m = t->model();
+        t->setCurrentIndex(m->index(0, 0));
+        t->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(1, 0)),
+                                    QItemSelectionModel::ClearAndSelect);
+        const QRect cell = t->visualRect(m->index(1, 0));
+        const QPoint handle(cell.right() - 1, cell.bottom() - 1);
+        QWidget* vp = t->viewport();
+        QTest::mousePress(vp, Qt::LeftButton, {}, handle);
+        // (just below the table: some steps of scrolling, not the end)
+        QTest::mouseMove(vp, QPoint(handle.x(), vp->height() + 10));
+        QTRY_VERIFY(t->verticalScrollBar()->value() >= 3);
+        // (let go there: as far as the last row shown)
+        const int shown = t->rowAt(vp->height() - 1);
+        QTest::mouseRelease(vp, Qt::LeftButton, {}, QPoint(handle.x(), vp->height() + 10));
+        const auto& a = dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a")));
+        QCOMPARE(a.data().size(), size_t(300));
+        QVERIFY(shown > 2 && shown < 290);
+        QCOMPARE(a.data()[size_t(shown)], 0.0);
+        QCOMPARE(a.data()[size_t(shown) + 1], 5.0);
+        doc.undo();
+
+        // (the button let go where the table did not hear it: the drag
+        // given up, the next click no fill)
+        t->verticalScrollBar()->setValue(0);
+        t->setCurrentIndex(m->index(0, 0));
+        t->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(1, 0)),
+                                    QItemSelectionModel::ClearAndSelect);
+        QTest::mousePress(vp, Qt::LeftButton, {}, handle);
+        QTest::mouseMove(vp, QPoint(handle.x(), vp->height() + 10));
+        QTRY_VERIFY(t->verticalScrollBar()->value() > 0);
+        QTest::mouseRelease(d.formulaBar(), Qt::LeftButton, {}, QPoint(2, 2));
+        QTest::qWait(100);
+        const int scrolled = t->verticalScrollBar()->value();
+        QTest::qWait(200);
+        QCOMPARE(t->verticalScrollBar()->value(), scrolled);
+        t->verticalScrollBar()->setValue(0);
+        const QRect other = t->visualRect(m->index(5, 0));
+        QTest::mouseClick(vp, Qt::LeftButton, {}, other.center());
+        const auto& b = dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a")));
+        QCOMPARE(b.data()[2], 5.0);
+        // (nor after the table lost the focus mid-drag)
+        t->setFocus();
+        t->setCurrentIndex(m->index(0, 0));
+        t->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(1, 0)),
+                                    QItemSelectionModel::ClearAndSelect);
+        QTest::mousePress(vp, Qt::LeftButton, {}, handle);
+        QTest::mouseMove(vp, QPoint(handle.x(), t->visualRect(m->index(4, 0)).center().y()));
+        d.formulaBar()->setFocus();
+        QTest::mouseRelease(vp, Qt::LeftButton, {}, handle);
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data()[2],
+                 5.0);
+    }
+
+    void dataNewColumnMenu() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a")});
+        // a type: as long as those shown, shown with them, its name edited
+        QVERIFY(d.newMenu()->findChild<QAction*>(QStringLiteral("NewText")));
+        QCOMPARE(d.addDataset(1), QStringLiteral("new dataset"));
+        QCOMPARE(
+            dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("new dataset")))
+                .data()
+                .size(),
+            3);
+        QCOMPARE(d.shownDatasets(),
+                 (QStringList{QStringLiteral("a"), QStringLiteral("new dataset")}));
+        QVERIFY(d.table()->horizontalHeader()->findChild<QLineEdit*>(
+            QStringLiteral("HeaderNameEditor")));
+        QVERIFY(doc.datasets().at(QStringLiteral("new dataset")).tags.isEmpty());
+
+        // on a tag's sheet: tagged, so shown there; one undo step
+        doc.applyOperation(
+            std::make_unique<feusz::OperationDataTag>(QStringLiteral("t"),
+                                                     QStringList{QStringLiteral("a")}));
+        d.sheets()->setCurrentIndex(1);
+        QCOMPARE(d.sheetTag(), QStringLiteral("t"));
+        const QString n = d.addDataset(0);
+        QCOMPARE(doc.datasets().at(n).tags, QStringList{QStringLiteral("t")});
+        QVERIFY(d.shownDatasets().contains(n));
+        QVERIFY(d.newColumn(QStringLiteral("e"), QStringLiteral("=a+1")));
+        QCOMPARE(doc.datasets().at(QStringLiteral("e")).tags, QStringList{QStringLiteral("t")});
+        QVERIFY(d.shownDatasets().contains(QStringLiteral("e")));
+        QCOMPARE(d.sheets()->currentIndex(), 1);
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("e")));
+
+        // an operation: what it makes while its dialog is open, tagged
+        QDialog* dialog = nullptr;
+        d.setOperations([&](QMenu* menu) {
+            menu->addAction(QStringLiteral("op"), [&] {
+                dialog = new QDialog(&d);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                dialog->show();
+            });
+        });
+        emit d.newMenu()->aboutToShow();
+        auto* ops = d.newMenu()->findChild<QMenu*>(QStringLiteral("NewFromOperation"));
+        emit ops->aboutToShow();
+        QCOMPARE(ops->actions().size(), 1);
+        ops->actions().front()->trigger();
+        QVERIFY(dialog);
+        QTest::qWait(20);
+        dialog->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(dialog));
+        const auto steps = doc.undoDescriptions().size();
+        ci.SetData(QStringLiteral("made"), QVariantList{1.0});
+        QTRY_COMPARE(doc.datasets().at(QStringLiteral("made")).tags,
+                     QStringList{QStringLiteral("t")});
+        // (tagged in the step that made it: one undo takes it away)
+        QCOMPARE(doc.undoDescriptions().size(), steps + 1);
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("made")));
+        doc.redo();
+        // (made elsewhere meanwhile, the dialog open: not taken)
+        QWidget elsewhere;
+        elsewhere.show();
+        elsewhere.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&elsewhere));
+        ci.SetData(QStringLiteral("elsewhere"), QVariantList{1.0});
+        QTest::qWait(20);
+        QVERIFY(doc.datasets().at(QStringLiteral("elsewhere")).tags.isEmpty());
+        dialog->close();
+        QTest::qWait(20);
+        ci.SetData(QStringLiteral("later"), QVariantList{1.0});
+        QTest::qWait(20);
+        QVERIFY(doc.datasets().at(QStringLiteral("later")).tags.isEmpty());
+
+        // (a dialog open already, named by the operation: followed too)
+        auto* open = new QDialog(&d);
+        open->setAttribute(Qt::WA_DeleteOnClose);
+        open->show();
+        QVERIFY(QTest::qWaitForWindowExposed(open));
+        d.setOperations([&](QMenu* menu) {
+            menu->addAction(QStringLiteral("again"), [&] {
+                open->show();
+                d.watchOperation(open);
+            });
+        });
+        ops->clear();
+        emit d.newMenu()->aboutToShow();
+        emit ops->aboutToShow();
+        ops->actions().front()->trigger();
+        QTest::qWait(20);
+        open->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(open));
+        ci.SetData(QStringLiteral("reused"), QVariantList{1.0});
+        QTRY_COMPARE(doc.datasets().at(QStringLiteral("reused")).tags,
+                     QStringList{QStringLiteral("t")});
+        open->close();
+        QTest::qWait(20);
+        dialog = nullptr;
+        d.setOperations([&](QMenu* menu) {
+            menu->addAction(QStringLiteral("op"), [&] {
+                dialog = new QDialog(&d);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                dialog->show();
+            });
+        });
+        ops->clear();
+        emit ops->aboutToShow();
+
+        // on the Selection sheet: shown with those selected, untagged
+        d.selectDatasets({QStringLiteral("a")});
+        QCOMPARE(d.sheets()->currentIndex(), 0);
+        emit d.newMenu()->aboutToShow();
+        ops->actions().front()->trigger();
+        QTest::qWait(20);
+        QVERIFY(dialog);
+        dialog->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(dialog));
+        ci.SetData(QStringLiteral("more"), QVariantList{1.0});
+        QTRY_VERIFY(d.shownDatasets().contains(QStringLiteral("more")));
+        QVERIFY(doc.datasets().at(QStringLiteral("more")).tags.isEmpty());
+        dialog->close();
+    }
+
+    // Feusz: the widget specs' rich text labels shown as plain text, and
+    // the Formatting tabs without a line across them
+    void specTextPlain() {
+        QCOMPARE(feusz::app::specText(QStringLiteral("Fit &chi;<sup>2</sup>")),
+                 QStringLiteral("Fit χ²"));
+        QCOMPARE(feusz::app::specText(QStringLiteral("Fit reduced &chi;<sup>2</sup>")),
+                 QStringLiteral("Fit reduced χ²"));
+        QCOMPARE(feusz::app::specText(QStringLiteral("Line")), QStringLiteral("Line"));
+        feusz::Document doc;
+        feusz::app::FormattingTabs tabs(&doc);
+        QVERIFY(!tabs.tabBar()->drawBase());
+    }
+
+    // Feusz (dataset_editor.md E7, E8): a sheet for each tag; the rows of
+    // the datasets shown sorted together
+    // Feusz (dataset_editor.md §6.1): a header dragged moves its dataset,
+    // all its columns, among those shown; the cell stays current
+    void dataColumnOrder() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0}, QVariantList{0.1, 0.2});
+        ci.SetData(QStringLiteral("b"), QVariantList{3.0, 4.0});
+        ci.SetData(QStringLiteral("c"), QVariantList{5.0, 6.0});
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        d.selectDatasets({QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")});
+        QTableView* t = d.table();
+        QCOMPARE(t->model()->columnCount(), 4); // a, a ±, b, c
+        QHeaderView* h = t->horizontalHeader();
+        QVERIFY(h->sectionsMovable());
+        t->setCurrentIndex(t->model()->index(1, 1)); // (a's ±)
+        // c to the front
+        h->moveSection(3, 0);
+        QCOMPARE(d.shownDatasets(),
+                 (QStringList{QStringLiteral("c"), QStringLiteral("a"), QStringLiteral("b")}));
+        for (int i = 0; i < h->count(); ++i)
+            QCOMPARE(h->visualIndex(i), i); // (the order is the model's)
+        QCOMPARE(t->model()->headerData(0, Qt::Horizontal, Qt::ToolTipRole).toString(),
+                 QStringLiteral("c"));
+        QCOMPARE(t->currentIndex(), t->model()->index(1, 2));
+        // (the header in two levels: the dataset above its columns)
+        QCOMPARE(
+            t->model()->headerData(2, Qt::Horizontal, feusz::app::DatasetHeaderRole).toString(),
+            QStringLiteral("a"));
+        QCOMPARE(t->model()->headerData(2, Qt::Horizontal, feusz::app::ColumnHeaderRole).toString(),
+                 QStringLiteral("Sym. errors"));
+        // a's error column dragged after b: all of a goes there
+        h->moveSection(2, 3);
+        QCOMPARE(d.shownDatasets(),
+                 (QStringList{QStringLiteral("c"), QStringLiteral("b"), QStringLiteral("a")}));
+        QCOMPARE(t->model()->index(0, 3).data().toString(), QStringLiteral("0.1"));
+        // a dataset alone: nothing to move
+        d.selectDatasets({QStringLiteral("a")});
+        h->moveSection(1, 0);
+        QCOMPARE(h->visualIndex(0), 0);
+        QCOMPARE(t->model()->index(0, 0).data().toString(), QStringLiteral("1"));
+    }
+
+    void dataSheetsAndSort() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{3.0, 1.0, 2.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{30.0, 10.0, 20.0});
+        ci.SetData(QStringLiteral("c"), QVariantList{1.0});
+        ci.SetDataRange(QStringLiteral("r"), 3, QVariantList{0.0, 1.0}, {}, {}, {}, true);
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        QTabBar* sheets = d.sheets();
+        QVERIFY(!sheets->isVisible()); // (no tags)
+        doc.applyOperation(std::make_unique<feusz::OperationDataTag>(
+            QStringLiteral("t1"), QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        doc.applyOperation(std::make_unique<feusz::OperationDataTag>(
+            QStringLiteral("t2"), QStringList{QStringLiteral("c")}));
+        QVERIFY(sheets->isVisible());
+        QCOMPARE(sheets->count(), 3);
+        QCOMPARE(sheets->tabText(1), QStringLiteral("t1"));
+        sheets->setCurrentIndex(1);
+        QTableView* t = d.table();
+        QCOMPARE(t->model()->columnCount(), 2);
+        QCOMPARE(t->model()->headerData(1, Qt::Horizontal, Qt::ToolTipRole).toString(),
+                 QStringLiteral("b"));
+        const auto values = [&](const char* n) {
+            return dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QLatin1String(n))).data();
+        };
+
+        // sorted by the current column, the other with it; one undo step
+        t->setCurrentIndex(t->model()->index(0, 0));
+        QVERIFY(d.sortRows(false));
+        QCOMPARE(values("a"), (feusz::Column{1, 2, 3}));
+        QCOMPARE(values("b"), (feusz::Column{10, 20, 30}));
+        t->setCurrentIndex(t->model()->index(0, 1));
+        QVERIFY(d.sortRows(true));
+        QCOMPARE(values("a"), (feusz::Column{3, 2, 1}));
+        doc.undo();
+        QCOMPARE(values("b"), (feusz::Column{10, 20, 30}));
+        doc.undo();
+        QCOMPARE(values("a"), (feusz::Column{3, 1, 2}));
+        QCOMPARE(sheets->currentIndex(), 1); // (still on the sheet)
+
+        // choosing in the Data pane goes back to its sheet
+        browser.select({QStringLiteral("a"), QStringLiteral("c")});
+        QCOMPARE(sheets->currentIndex(), 0);
+        QCOMPARE(t->model()->columnCount(), 2);
+        // not sorted: lengths differ, or read only
+        QSignalSpy told(&d, &DataEditor::message);
+        t->setCurrentIndex(t->model()->index(0, 0));
+        QVERIFY(!d.sortRows(false));
+        QCOMPARE(told.count(), 1);
+        browser.select({QStringLiteral("a"), QStringLiteral("r")});
+        t->setCurrentIndex(t->model()->index(0, 0));
+        QVERIFY(!d.sortRows(false));
+        QCOMPARE(values("a"), (feusz::Column{3, 1, 2}));
+        // a tag gone, its sheet too
+        doc.undo(); // (the tag t2)
+        QCOMPARE(sheets->count(), 2);
+    }
+
+    // Veusz DataEditDialog: values edited, rows added at the "+" row,
+    // inserted and deleted; several datasets side by side; 2D headers;
+    // new, duplicated, unlinked and deleted datasets. (Feusz: the
+    // datasets chosen in a Data pane, dataset_editor.md E3)
+    void dataEditDialog() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0}, QVariantList{0.1, 0.2});
+        ci.SetDataText(QStringLiteral("b"), QStringList{QStringLiteral("p")});
+        ci.ImportString2D(QStringLiteral("c"),
+                          QStringLiteral("xrange 0 2\nyrange 0 1\n1 2\n3 4\n"));
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        QVERIFY(!d.table()->model()); // (nothing chosen yet)
+        browser.select({QStringLiteral("a")});
+        QCOMPARE(d.browser()->selectedNames(), QStringList{QStringLiteral("a")});
+        QAbstractItemModel* m = d.table()->model();
+        QCOMPARE(m->rowCount(), 3);
+        QCOMPARE(m->columnCount(), 4);
+        QCOMPARE(m->headerData(1, Qt::Horizontal).toString(), QStringLiteral("Sym. errors"));
+        QCOMPARE(m->headerData(2, Qt::Vertical).toString(), QStringLiteral("+"));
+        QCOMPARE(m->index(1, 1).data().toDouble(), 0.2);
+        QVERIFY(!m->index(0, 2).data().isValid());
+
+        // typing into the "+" row adds one; bad numbers are refused
+        d.table()->setCurrentIndex(m->index(1, 0));
+        QVERIFY(m->setData(m->index(2, 0), QLocale().toString(7.5), Qt::EditRole));
+        QVERIFY(!m->setData(m->index(0, 0), QStringLiteral("x"), Qt::EditRole));
+        QCOMPARE(m->rowCount(), 4);
+        QCOMPARE(m->index(2, 0).data().toDouble(), 7.5);
+        QCOMPARE(m->index(2, 1).data().toDouble(), 0.0);
+        QCOMPARE(d.table()->currentIndex().row(), 1); // (kept)
+        QCOMPARE(d.table()->model(), m);
+        // insert and delete rows at the current one
+        auto action = [&](const QString& text) {
+            for (QAction* a : d.table()->actions())
+                if (a->text() == text)
+                    return a;
+            return static_cast<QAction*>(nullptr);
+        };
+        action(QStringLiteral("Insert row"))->trigger();
+        QCOMPARE(m->rowCount(), 5);
+        QCOMPARE(m->index(1, 0).data().toDouble(), 0.0);
+        QCOMPARE(m->index(2, 0).data().toDouble(), 2.0);
+        action(QStringLiteral("Delete row"))->trigger();
+        action(QStringLiteral("Delete row"))->trigger();
+        QCOMPARE(m->rowCount(), 3);
+        QCOMPARE(m->index(1, 0).data().toDouble(), 7.5);
+        // copying cells: as Python str() gives them, empty ones blank
+        // (Veusz: None), and as an HTML table (E12)
+        d.table()->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(1, 2)),
+                                            QItemSelectionModel::ClearAndSelect);
+        action(QStringLiteral("Copy"))->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("1.0\t0.1\t\n7.5\t0.0\t\n"));
+        QCOMPARE(QApplication::clipboard()->mimeData()->html(),
+                 QStringLiteral("<table><tr><td>1.0</td><td>0.1</td><td></td></tr>"
+                                "<tr><td>7.5</td><td>0.0</td><td></td></tr></table>"));
+        QCOMPARE(action(QStringLiteral("Copy"))->shortcut(), QKeySequence(QKeySequence::Copy));
+        action(QStringLiteral("Copy with names"))->trigger();
+        QVERIFY(QApplication::clipboard()->text().startsWith(
+            QStringLiteral("Data\tSym. errors\tNeg. errors\n1.0\t")));
+
+        // pasting (E5): at the current cell, rows added; one undo step
+        QApplication::clipboard()->setText(QStringLiteral("10\t0.5\n20\t\n30\t0.25\n"));
+        d.table()->setCurrentIndex(m->index(1, 0));
+        QCOMPARE(action(QStringLiteral("Paste"))->shortcut(), QKeySequence(QKeySequence::Paste));
+        action(QStringLiteral("Paste"))->trigger();
+        QCOMPARE(doc.undoDescription(), QStringLiteral("paste values"));
+        {
+            const auto& a =
+                dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a")));
+            QCOMPARE(a.data(), (feusz::Column{1.0, 10.0, 20.0, 30.0}));
+            QCOMPARE(*a.serr(), (feusz::Column{0.1, 0.5, 0.0, 0.25})); // (empty: kept)
+        }
+        doc.undo();
+        QCOMPARE(m->rowCount(), 3);
+        // one value fills the selected cells
+        QApplication::clipboard()->setText(QStringLiteral("4\n"));
+        d.table()->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(1, 0)),
+                                            QItemSelectionModel::ClearAndSelect);
+        action(QStringLiteral("Paste"))->trigger();
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data(),
+                 (feusz::Column{4.0, 4.0}));
+        doc.undo();
+
+        // several datasets: their columns side by side
+        d.selectDatasets({QStringLiteral("a"), QStringLiteral("b")});
+        m = d.table()->model();
+        QCOMPARE(m->columnCount(), 3);
+        QCOMPARE(m->headerData(2, Qt::Horizontal).toString(), QStringLiteral("b\nData"));
+        QCOMPARE(m->rowCount(), 3);
+        QVERIFY(m->setData(m->index(2, 2), QStringLiteral("q"), Qt::EditRole));
+        QCOMPARE(dynamic_cast<const feusz::DatasetText&>(*doc.dataset(QStringLiteral("b"))).data(),
+                 (QStringList{QStringLiteral("p"), QString(), QStringLiteral("q")}));
+
+        // 2D: the highest y at the top
+        d.selectDatasets({QStringLiteral("c")});
+        m = d.table()->model();
+        QCOMPARE(m->index(0, 0).data().toDouble(), 1.0);
+        QCOMPARE(m->headerData(0, Qt::Vertical).toString(), QStringLiteral("2 (0.75)"));
+        QCOMPARE(m->headerData(1, Qt::Horizontal).toString(), QStringLiteral("2 (1.5)"));
+        QCOMPARE(m->headerData(0, Qt::Vertical, Qt::ToolTipRole).toString(),
+                 QStringLiteral("0.5–1"));
+        QVERIFY(m->setData(m->index(1, 1), QLocale().toString(9.0), Qt::EditRole));
+        QCOMPARE(
+            dynamic_cast<const feusz::Dataset2D&>(*doc.dataset(QStringLiteral("c"))).rows()[0][1],
+            9.0);
+
+        // new and duplicated datasets
+        d.findChild<QPushButton*>(QStringLiteral("NewButton"))->menu()->actions()[0]->trigger();
+        QCOMPARE(d.browser()->selectedNames(), QStringList{QStringLiteral("new dataset")});
+        QCOMPARE(d.table()->model()->rowCount(), 2);
+        d.findChild<QPushButton*>(QStringLiteral("DuplicateButton"))->click();
+        QVERIFY(doc.datasets().count(QStringLiteral("new dataset_2")));
+        // (Duplicate: for the Data pane's selection)
+        d.selectDatasets({});
+        QVERIFY(!d.findChild<QPushButton*>(QStringLiteral("DuplicateButton"))->isEnabled());
+    }
+
+    // Veusz ImportTabFITS with Veusz' FITS self-test file: a table and an
+    // image imported, the image with its WCS mode; the link saved
+    void importFits() {
+        using Model = feusz::app::ImportTreeModel;
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
+        auto* d = w.findChild<ImportDialog*>();
+        d->setFileName(QStringLiteral(FEUSZ_SELFTEST_DIR) + QStringLiteral("/fits_test.fits"));
+        d->guessTab();
+        auto* tab = d->tabs()->currentWidget();
+        QCOMPARE(tab->objectName(), QStringLiteral("FitsTab"));
+        QVERIFY(d->importButton()->isEnabled());
+        auto* tree = tab->findChild<QTreeView*>(QStringLiteral("ImportTree"));
+        auto* model = qobject_cast<Model*>(tree->model());
+        const auto at = [&](const QString& name, int column) {
+            for (const auto& top : model->root()->children) {
+                if (top->info.fullName == name)
+                    return model->indexOf(top.get(), column);
+                for (const auto& c : top->children)
+                    if (c->info.fullName == name)
+                        return model->indexOf(c.get(), column);
+            }
+            return QModelIndex();
+        };
+        QCOMPARE(at(QStringLiteral("/hdu1"), Model::DataType).data().toString(),
+                 QStringLiteral("Table"));
+        QCOMPARE(at(QStringLiteral("/hdu1/target"), Model::DataType).data().toString(),
+                 QStringLiteral("Text"));
+        QVERIFY(model->setData(at(QStringLiteral("/hdu2"), Model::ToImport), Qt::Checked,
+                               Qt::CheckStateRole));
+        QVERIFY(model->setData(at(QStringLiteral("/wcstest42"), Model::ToImport), Qt::Checked,
+                               Qt::CheckStateRole));
+        // an image's options: its WCS mode
+        auto* wcs = tab->findChild<QComboBox*>(QStringLiteral("WcsMode"));
+        tree->setCurrentIndex(at(QStringLiteral("/wcstest42"), Model::Name));
+        QVERIFY(wcs->isVisibleTo(tab));
+        QCOMPARE(wcs->currentIndex(), 0);
+        wcs->setCurrentIndex(1); // (pixels)
+        tree->setCurrentIndex(at(QStringLiteral("/hdu1/v_mag"), Model::Name));
+        QVERIFY(!wcs->isVisibleTo(tab)); // (1D)
+
+        d->importButton()->click();
+        const QString status = tab->findChild<QLabel*>(QStringLiteral("ImportStatus"))->text();
+        QVERIFY2(status.startsWith(QLatin1String("Import complete (")), qPrintable(status));
+        QTemporaryDir tmp;
+        const QString saved = tmp.filePath(QStringLiteral("f.vsz"));
+        QVERIFY(w.saveFile(saved));
+        QFile f(saved);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(f.readAll());
+        QVERIFY2(text.contains(QStringLiteral("['/hdu2', '/wcstest42'], linked=True, "
+                                              "wcsmodes={'/wcstest42': 'pixel'})")),
+                 qPrintable(text));
+    }
+
+    // Veusz convertTextToSlice() and convertSliceToText()
+    void importSlices() {
+        using feusz::app::sliceToText;
+        using feusz::app::textToSlice;
+        QCOMPARE(sliceToText(*textToSlice(QStringLiteral("1, :4 , ::-1"), 3)),
+                 QStringLiteral("1, :4, ::-1"));
+        QCOMPARE(sliceToText(*textToSlice(QStringLiteral("2:20:2"), 1)), QStringLiteral("2:20:2"));
+        QVERIFY(!textToSlice(QStringLiteral(":"), 1)->isValid()); // (all of it: none)
+        QVERIFY(!textToSlice(QString(), 2)->isValid());
+        QVERIFY(!textToSlice(QStringLiteral(":, :"), 1));    // (dimensions)
+        QVERIFY(!textToSlice(QStringLiteral("a:2"), 1));     // (not numbers)
+        QVERIFY(!textToSlice(QStringLiteral("1:2:3:4"), 1)); // (too many parts)
+    }
+
+    // Veusz ImportTabHDF5 with Veusz' HDF5 self-test file: datasets and
+    // groups checked, a name, a slice and 2D options given
+    void importHdf5() {
+        if (!feusz::hdf5Supported())
+            QSKIP("Feusz was built without HDF5");
+        using Model = feusz::app::ImportTreeModel;
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
+        auto* d = w.findChild<ImportDialog*>();
+        d->setFileName(QStringLiteral(FEUSZ_SELFTEST_DIR) + QStringLiteral("/hdftest.hdf5"));
+        d->guessTab();
+        auto* tab = d->tabs()->currentWidget();
+        QCOMPARE(tab->objectName(), QStringLiteral("Hdf5Tab"));
+        QVERIFY(d->importButton()->isEnabled());
+        auto* tree = tab->findChild<QTreeView*>(QStringLiteral("ImportTree"));
+        auto* model = qobject_cast<Model*>(tree->model());
+        QVERIFY(model);
+        const auto find = [&](const QString& name) -> Model::Node* {
+            Model::Node* found = nullptr;
+            const std::function<void(Model::Node*)> walk = [&](Model::Node* n) {
+                if (n->info.fullName == name)
+                    found = n;
+                for (const auto& c : n->children)
+                    walk(c.get());
+            };
+            walk(model->root());
+            return found;
+        };
+        const auto at = [&](const QString& name, int column) {
+            return model->indexOf(find(name), column);
+        };
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(at(QStringLiteral("/nd"), Model::Shape).data().toString(),
+                 QString::fromUtf8("4×4×4"));
+        // a dataset, imported as another name (from its vsz_name if given)
+        QCOMPARE(at(QStringLiteral("/group/c"), Model::ImportName).data().toString(),
+                 QStringLiteral("b (+-)"));
+        QVERIFY(model->setData(at(QStringLiteral("/group/a"), Model::ToImport), Qt::Checked,
+                               Qt::CheckStateRole));
+        QVERIFY(model->setData(at(QStringLiteral("/group/a"), Model::ImportName),
+                               QStringLiteral("x"), Qt::EditRole));
+        // a group: all of it, its datasets then not checked themselves
+        QVERIFY(model->setData(at(QStringLiteral("/dategrp/idxdate"), Model::ToImport), Qt::Checked,
+                               Qt::CheckStateRole));
+        QVERIFY(model->setData(at(QStringLiteral("/dategrp"), Model::ToImport), Qt::Checked,
+                               Qt::CheckStateRole));
+        QVERIFY(!find(QStringLiteral("/dategrp/idxdate"))->toImport);
+        QCOMPARE(at(QStringLiteral("/dategrp/idxdate"), Model::ToImport)
+                     .data(Qt::CheckStateRole)
+                     .toInt(),
+                 int(Qt::Checked));
+        QVERIFY(!(model->flags(at(QStringLiteral("/dategrp/idxdate"), Model::ToImport)) &
+                  Qt::ItemIsUserCheckable));
+        // a 3D dataset sliced to 2D, with a range: 2D options shown
+        QVERIFY(!model->setData(at(QStringLiteral("/nd"), Model::Slice), QStringLiteral("1"),
+                                Qt::EditRole)); // (dimensions)
+        QVERIFY(model->setData(at(QStringLiteral("/nd"), Model::Slice), QStringLiteral("1, :, :"),
+                               Qt::EditRole));
+        QCOMPARE(find(QStringLiteral("/nd"))->dims(), 2);
+        QVERIFY(model->setData(at(QStringLiteral("/nd"), Model::ToImport), Qt::Checked,
+                               Qt::CheckStateRole));
+        tree->setCurrentIndex(at(QStringLiteral("/nd"), Model::Name));
+        QVERIFY(tab->findChild<QCheckBox*>(QStringLiteral("TwoDAsOneD"))->isVisibleTo(tab));
+        const QStringList ends = {QStringLiteral("MinX"), QStringLiteral("MinY"),
+                                  QStringLiteral("MaxX"), QStringLiteral("MaxY")};
+        const QStringList values = {QStringLiteral("0"), QStringLiteral("0"), QStringLiteral("2"),
+                                    QStringLiteral("3")};
+        for (int i = 0; i < 4; ++i)
+            tab->findChild<QLineEdit*>(ends[i])->setText(values[i]);
+        if (const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT"); !shot.isEmpty())
+            QVERIFY(d->grab().save(QFileInfo(shot).path() + QLatin1Char('/') +
+                                   QFileInfo(shot).completeBaseName() +
+                                   QStringLiteral("-hdf5.png")));
+        // (options of 1D numbers instead)
+        tree->setCurrentIndex(at(QStringLiteral("/group/a"), Model::Name));
+        QVERIFY(!tab->findChild<QCheckBox*>(QStringLiteral("TwoDAsOneD"))->isVisibleTo(tab));
+        QVERIFY(tab->findChild<QComboBox*>(QStringLiteral("OneDDate"))->isVisibleTo(tab));
+        QVERIFY(find(QStringLiteral("/nd"))->options.contains(QStringLiteral("twodranges")));
+        QCOMPARE(model->items(), (QStringList{QStringLiteral("/dategrp"),
+                                              QStringLiteral("/group/a"), QStringLiteral("/nd")}));
+
+        d->findChild<QCheckBox*>(QStringLiteral("Linked"))->setChecked(false);
+        d->importButton()->click();
+        QCOMPARE(tab->findChild<QLabel*>(QStringLiteral("ImportStatus"))->text(),
+                 QStringLiteral("Import complete (5 datasets)"));
+        QCOMPARE(d->lastResult(), QStringList{QStringLiteral("Import complete (5 datasets)")});
+        auto* data = w.findChild<DataBrowser*>()->view();
+        QStringList names;
+        for (int i = 0; i < data->topLevelItemCount(); ++i)
+            names << data->topLevelItem(i)->text(0);
+        QCOMPARE(names, (QStringList{QStringLiteral("idxdate"), QStringLiteral("nd"),
+                                     QStringLiteral("numdate"), QStringLiteral("txtdate"),
+                                     QStringLiteral("x")}));
+        // (sliced to 2D)
+        QCOMPARE(data->topLevelItem(1)->text(1), QStringLiteral("2"));
+    }
+
+    // Veusz Dataset.description()
+    void datasetDescriptions() {
+        using namespace feusz;
+        QCOMPARE(datasetDescription(Dataset1D({1, 2, 3})), QStringLiteral("1D (length 3)"));
+        QCOMPARE(datasetDescription(Dataset1D({1, 2}, Column{0.1, 0.1})),
+                 QStringLiteral("1D (length 2, symmetric errors)"));
+        QCOMPARE(datasetDescription(Dataset1D({1, 2}, {}, Column{0.1, 0.1}, {})),
+                 QStringLiteral("1D (length 2, asymmetric errors)"));
+        QCOMPARE(datasetDescription(DatasetText({QStringLiteral("a")})),
+                 QStringLiteral("Text (length 1)"));
+        const Dataset2D twod({{1, 2, 3}, {4, 5, 6}}, Dataset2D::Range{0, 3}, Dataset2D::Range{0, 1},
+                             {}, {}, {}, {});
+        QCOMPARE(datasetDescription(twod), QString::fromUtf8("2D (2×3), numeric, x=0->3, y=0->1"));
+    }
+
+    // Veusz controls FloatSlider and Notes
+    void sliderAndNotes() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("scene.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Set('notes', 'first line\\nsecond line')\n"
+                    "Add('scene3d', name='s', autoadd=False)\nTo('s')\n"
+                    "Set('xRotation', 30.0)\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        const QModelIndex page = model->index(0, 0, model->index(0, 0));
+
+        // a slider of positions of 1 (xRotation: -180 to 180, steps of 15)
+        tree->setCurrentIndex(model->index(0, 0, page));
+        QWidget* rotation = editorOf(w, QStringLiteral("/page1/s/xRotation"));
+        QVERIFY(rotation);
+        auto* slider = rotation->findChild<QSlider*>();
+        QVERIFY(slider);
+        QCOMPARE(slider->minimum(), -180);
+        QCOMPARE(slider->maximum(), 180);
+        QCOMPARE(slider->pageStep(), 15);
+        QCOMPARE(slider->tickInterval(), 45);
+        QCOMPARE(slider->value(), 30);
+        QCOMPARE(rotation->findChild<QLineEdit*>()->text(), QStringLiteral("30"));
+        slider->setValue(45);
+        QTRY_COMPARE(
+            editorOf(w, QStringLiteral("/page1/s/xRotation"))->findChild<QLineEdit*>()->text(),
+            QStringLiteral("45"));
+
+        // notes: several lines, as high as they are, set on leaving
+        tree->setCurrentIndex(page);
+        auto* notes =
+            qobject_cast<feusz::app::MultiLineEdit*>(editorOf(w, QStringLiteral("/page1/notes")));
+        QVERIFY(notes);
+        QCOMPARE(notes->toPlainText(), QStringLiteral("first line\nsecond line"));
+        QVERIFY(notes->height() >= 2 * notes->fontMetrics().height());
+        notes->setPlainText(QStringLiteral("changed"));
+        emit notes->focusLost();
+        QTRY_COMPARE(
+            qobject_cast<feusz::app::MultiLineEdit*>(editorOf(w, QStringLiteral("/page1/notes")))
+                ->toPlainText(),
+            QStringLiteral("changed"));
+    }
+
+    // a fit's Parameters (Veusz FloatDict: "name = value" lines) and its
+    // fixed parameters (a list): each row as high as its editor, also as
+    // the text grows (rows were all as high as the first)
+    void multiLineRows() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("fit.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                    "Set('values', {'a': 0.0, 'b': 1.0, 'c': 2.5})\n"
+                    "Set('fixed', ('a', 'b', 'c'))\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        const QModelIndex page = model->index(0, 0, model->index(0, 0));
+        tree->setCurrentIndex(model->index(0, 0, model->index(0, 0, page)));
+        const QString values = QStringLiteral("/page1/graph1/fit1/values");
+        const QString fixed = QStringLiteral("/page1/graph1/fit1/fixed");
+        auto rowOf = [&](const QString& path) {
+            for (PropertyEditor* e : allEditors(w))
+                for (QTreeWidgetItemIterator it(e); *it; ++it)
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == path)
+                        return std::make_pair(e->visualItemRect(*it).height(),
+                                              e->itemWidget(*it, 1)->height());
+            return std::make_pair(-1, -1);
+        };
+        auto* edit = qobject_cast<feusz::app::MultiLineEdit*>(editorOf(w, values));
+        QVERIFY(edit);
+        QCOMPARE(edit->toPlainText(), QStringLiteral("a = 0\nb = 1\nc = 2.5"));
+        const int line = edit->fontMetrics().height();
+        QTRY_VERIFY(rowOf(values).first >= 3 * line);
+        QCOMPARE(rowOf(values).first, rowOf(values).second);
+        QTRY_VERIFY(rowOf(fixed).first >= 3 * line);
+        QCOMPARE(rowOf(fixed).first, rowOf(fixed).second);
+
+        // typing a line: the editor and its row grow; leaving sets it
+        edit->setPlainText(QStringLiteral("a = 0\nb = 1\nc = 2.5\nd = 4"));
+        QTRY_VERIFY(rowOf(values).first >= 4 * line);
+        QCOMPARE(rowOf(values).first, rowOf(values).second);
+        emit edit->focusLost();
+        QTRY_COMPARE(w.document()
+                         ->resolveSetting(nullptr, values)
+                         ->value()
+                         .toMap()
+                         .value(QStringLiteral("d")),
+                     QVariant(4.0));
+        QTRY_VERIFY(rowOf(values).first >= 4 * line);
+    }
+
+    // Veusz' icons of style choices: drawn, not blank
+    void settingIcons() {
+        feusz::Document doc;
+        auto drawn = [&](const QString& cls, const QString& value) {
+            const QIcon icon = feusz::app::settingIcon(doc, cls, value);
+            if (icon.isNull())
+                return -1;
+            const QImage image = icon.pixmap(feusz::app::settingIconSize(cls))
+                                     .toImage()
+                                     .convertToFormat(QImage::Format_RGB32);
+            int dark = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    dark += qGray(image.pixel(x, y)) < 200;
+            return dark;
+        };
+        QVERIFY(drawn(QStringLiteral("LineStyle"), QStringLiteral("solid")) > 0);
+        // dashes leave gaps
+        QVERIFY(drawn(QStringLiteral("LineStyle"), QStringLiteral("dashed")) <
+                drawn(QStringLiteral("LineStyle"), QStringLiteral("solid")));
+        QVERIFY(drawn(QStringLiteral("Marker"), QStringLiteral("circle")) > 0);
+        QCOMPARE(drawn(QStringLiteral("Marker"), QStringLiteral("none")), 0);
+        QVERIFY(drawn(QStringLiteral("Arrow"), QStringLiteral("arrow")) >
+                drawn(QStringLiteral("Arrow"), QStringLiteral("none")));
+        QVERIFY(drawn(QStringLiteral("FillStyle"), QStringLiteral("cross")) > 0);
+        QVERIFY(drawn(QStringLiteral("FillStyleExtended"), QStringLiteral("forward 2")) > 0);
+        QCOMPARE(drawn(QStringLiteral("Marker"), QStringLiteral("no such marker")), -1);
+        QCOMPARE(drawn(QStringLiteral("Bool"), QStringLiteral("True")), -1);
+        QCOMPARE(feusz::app::settingIconSize(QStringLiteral("LineStyle")), QSize(24, 8));
+    }
+
+    // Veusz PlotWindow's zoom and page actions
+    void zoomAndPages() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("pages.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page', name='first', autoadd=False)\n"
+                    "Add('page', name='second', autoadd=False)\n");
+        }
+        MainWindow w;
+        w.resize(1000, 700);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        auto* scroll = w.findChild<QScrollArea*>(QStringLiteral("PageScroll"));
+        QVERIFY(view && scroll);
+        QCOMPARE(scroll->widget(), view);
+        QTRY_VERIFY(view->width() > 300);
+
+        // pages, as Veusz' previous and next page actions
+        QAction* prev = action(&w, QStringLiteral("&Previous page"));
+        QAction* next = action(&w, QStringLiteral("&Next page"));
+        QVERIFY(prev && next);
+        QCOMPARE(view->pagePath(), QStringLiteral("/first"));
+        QVERIFY(!prev->isEnabled());
+        QVERIFY(next->isEnabled());
+        next->trigger();
+        QCOMPARE(view->pagePath(), QStringLiteral("/second"));
+        QVERIFY(prev->isEnabled());
+        QVERIFY(!next->isEnabled());
+        prev->trigger();
+        QCOMPARE(view->pagePath(), QStringLiteral("/first"));
+
+        // fitted to the page at first: no scroll bars
+        QCOMPARE(view->fit(), PageView::Fit::Page);
+        QCOMPARE(view->minimumSize(), QSize(0, 0));
+        const double fitted = view->zoomFactor();
+        QVERIFY(fitted > 0);
+
+        // zooming in: by √2, then larger than the view, which scrolls
+        action(&w, QStringLiteral("Zoom &In"))->trigger();
+        QCOMPARE(view->fit(), PageView::Fit::None);
+        QVERIFY(qAbs(view->zoomFactor() - fitted * std::sqrt(2.0)) < 1e-9);
+        view->setZoomFactor(4);
+        QCOMPARE(view->zoomFactor(), 4.0);
+        QTRY_VERIFY(scroll->verticalScrollBar()->isVisible());
+        QVERIFY(view->minimumWidth() > scroll->viewport()->width());
+        view->setZoomFactor(1000); // (at most 20)
+        QCOMPARE(view->zoomFactor(), 20.0);
+        action(&w, QStringLiteral("Zoom 1:1"))->trigger();
+        QCOMPARE(view->zoomFactor(), 1.0);
+
+        // Ctrl and the wheel: a step each 120
+        const QPointF centre(view->width() / 2.0, view->height() / 2.0);
+        QWheelEvent wheel(centre, view->mapToGlobal(centre), QPoint(), QPoint(0, 120), Qt::NoButton,
+                          Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(view, &wheel);
+        QVERIFY(qAbs(view->zoomFactor() - std::sqrt(2.0)) < 1e-9);
+
+        // fitted to the width: only the height may scroll
+        action(&w, QStringLiteral("Zoom to width"))->trigger();
+        QCOMPARE(view->fit(), PageView::Fit::Width);
+        QCOMPARE(view->minimumWidth(), 0);
+        action(&w, QStringLiteral("Zoom to page"))->trigger();
+        QCOMPARE(view->minimumSize(), QSize(0, 0));
+        QTRY_VERIFY(!scroll->verticalScrollBar()->isVisible());
+        QVERIFY(qAbs(view->zoomFactor() - fitted) < 1e-9);
+    }
+
+    // clicking the page selects the widget drawn there (Veusz
+    // PlotWindow.mousePressEvent()), and the selection is outlined
+    void clickSelects() {
+        MainWindow w;
+        w.resize(1000, 700);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        // a plot every build draws (no Python)
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("plot.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("SetData('x', [0.0, 1.0, 2.0, 3.0, 4.0])\n"
+                    "SetData('y', [0.0, 1.0, 4.0, 9.0, 16.0])\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Add('axis', name='x', autoadd=False)\n"
+                    "Add('axis', name='y', autoadd=False)\nTo('y')\nSet('direction', 'vertical')\n"
+                    "To('..')\nAdd('xy', name='xy1', autoadd=False)\n");
+        }
+        QVERIFY(w.openFile(file, false));
+        auto* view = w.findChild<PageView*>();
+        QVERIFY(view);
+        // (the view is new with the document: wait until it is laid out)
+        QTRY_VERIFY(view->width() > 300 && view->height() > 300);
+        const auto& list = view->displayList();
+
+        // a point on the line of each widget, away from others: a vertex in
+        // the middle of the first stroked path it owns (not the plot line's
+        // start, on the axes), or a quarter along a single segment
+        auto pointOf = [&](const QString& path) -> std::optional<QPointF> {
+            for (size_t i = 0; i < list.items().size(); ++i)
+                if (const auto* p = std::get_if<feusz::render::PathItem>(&list.items()[i]);
+                    p && p->stroke && list.ownerOf(i) == path && p->path.elementCount() > 1) {
+                    const int n = p->path.elementCount();
+                    if (n > 2)
+                        return QPointF(p->path.elementAt(n / 2));
+                    return (3 * QPointF(p->path.elementAt(0)) + QPointF(p->path.elementAt(1))) / 4;
+                }
+            return std::nullopt;
+        };
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        for (const QString path :
+             {QStringLiteral("/page1/graph1/xy1"), QStringLiteral("/page1/graph1/y")}) {
+            const auto point = pointOf(path);
+            QVERIFY2(point, qPrintable(path));
+            QTest::mouseClick(view, Qt::LeftButton, {}, view->viewPos(*point).toPoint());
+            QCOMPARE(view->selectedPath(), path);
+            QCOMPARE(tree->currentIndex().data().toString(), path.section(QLatin1Char('/'), -1));
+        }
+        // nothing drawn there: the page
+        QTest::mouseClick(view, Qt::LeftButton, {}, view->viewPos(QPointF(2, 2)).toPoint());
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1"));
+        // outside the page: the selection stays
+        QTest::mouseClick(view, Qt::LeftButton, {}, QPoint(1, 1));
+        QCOMPARE(view->selectedPath(), QStringLiteral("/page1"));
+
+        const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT");
+        if (!shot.isEmpty()) {
+            QTest::mouseClick(
+                view, Qt::LeftButton, {},
+                view->viewPos(*pointOf(QStringLiteral("/page1/graph1/xy1"))).toPoint());
+            QTest::qWait(50);
+            QVERIFY(w.grab().save(
+                QString(shot).replace(QLatin1String(".png"), QLatin1String("-click.png"))));
+        }
+    }
+
+    void openSaveReopen() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+
+        const QString example = QStringLiteral(FEUSZ_GOLDEN_DIR "/sin.vsz");
+        QVERIFY(w.openFile(example, /*interactive=*/false));
+        tree =
+            w.findChild<QTreeView*>(QStringLiteral("WidgetTree")); // views are rebuilt per document
+        const int rows = countRows(tree->model());
+        QVERIFY(rows > 5);
+        QVERIFY(w.windowTitle().startsWith(QLatin1String("sin.vsz")));
+        // Save does not overwrite the Veusz file; it suggests a .fsz
+        QVERIFY(!MainWindow::savesInPlace(w.fileName()));
+        QCOMPARE(MainWindow::suggestedSaveName(w.fileName()),
+                 QFileInfo(example).absolutePath() + QStringLiteral("/sin.fsz"));
+        QVERIFY(MainWindow::savesInPlace(QStringLiteral("/a/b.FSZ")));
+        QVERIFY(!MainWindow::savesInPlace(QStringLiteral("/a/b.vszh5")));
+        QCOMPARE(MainWindow::suggestedSaveName(QString()), QStringLiteral("untitled.fsz"));
+        const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT");
+        if (!shot.isEmpty()) {
+            QTest::qWait(50);
+            QVERIFY(w.grab().save(
+                QString(shot).replace(QLatin1String(".png"), QLatin1String("-open.png"))));
+        }
+
+        // the page shown exports through its display list
+        for (const char* ext : {"pdf", "svg", "png"}) {
+            const QString file = tmp.filePath(QStringLiteral("page.") + QLatin1String(ext));
+            QCOMPARE(w.exportPage(file), QString());
+            QVERIFY(QFileInfo(file).size() > 100);
+        }
+
+        const QString out = tmp.filePath(QStringLiteral("copy.fsz"));
+        QVERIFY(w.saveFile(out));
+        QCOMPARE(w.fileName(), out);
+
+        MainWindow w2;
+        QVERIFY(w2.openFile(out, false));
+        QCOMPARE(countRows(w2.findChild<QTreeView*>(QStringLiteral("WidgetTree"))->model()), rows);
+
+        // the Data dock lists the datasets; deleting there is undoable
+        auto* data = w2.findChild<QTreeWidget*>(QStringLiteral("DatasetList"));
+        QVERIFY(data);
+        QCOMPARE(data->topLevelItemCount(), 2); // x, y
+        QCOMPARE(data->topLevelItem(0)->text(0), QStringLiteral("x"));
+        QCOMPARE(data->topLevelItem(0)->text(3), QStringLiteral("16"));
+        data->topLevelItem(1)->setSelected(true);
+        data->setFocus();
+        answerNextBox(QMessageBox::Yes); // (y is used by the plot)
+        data->actions().constFirst()->trigger();
+        QCOMPARE(data->topLevelItemCount(), 1);
+        QVERIFY(w2.isWindowModified());
+        for (QAction* a : w2.findChildren<QAction*>())
+            if (a->shortcut() == QKeySequence(QKeySequence::Undo))
+                a->trigger();
+        QCOMPARE(data->topLevelItemCount(), 2);
+
+        // Python programs are refused rather than executed
+        QVERIFY(!w2.openFile(QStringLiteral(FEUSZ_GOLDEN_DIR "/mandelbrot.vsz"), false));
+        QCOMPARE(w2.fileName(), out); // the open document is kept
+    }
+};
+
+QTEST_MAIN(TestGuiSmoke)
+#include "test_gui_smoke.moc"

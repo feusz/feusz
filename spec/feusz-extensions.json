@@ -1,0 +1,1341 @@
+{
+ "format": "feusz-spec-extensions",
+ "format_version": 1,
+ "comment": "Settings Feusz adds to Veusz' widget types (plan 8.2, 8.3). \"after\" names the setting they follow, as \"Group/setting\" inside a group. Saved only when not at their defaults.",
+ "newWidgets": {
+  "implicit": {
+   "class": "ImplicitPlotter",
+   "description": "Plot the curve F(x, y) = 0 (Feusz)",
+   "allowusercreation": true,
+   "allowedparents": [
+    "graph"
+   ],
+   "isplotter": true,
+   "compat_defaults": {},
+   "settings": {
+    "name": "Widget_implicit",
+    "class": "Settings",
+    "usertext": "",
+    "pixmap": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "function",
+      "class": "Str",
+      "typename": "str",
+      "default": "x**2 + y**2 - 1",
+      "usertext": "Function",
+      "descr": "Function of x and y whose zeros are drawn: F(x, y) = 0",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "x**2 + y**2 - 1"
+     },
+     {
+      "kind": "setting",
+      "name": "color",
+      "class": "Color",
+      "typename": "color",
+      "default": "auto",
+      "usertext": "Color",
+      "descr": "Master color",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [],
+      "uitext": "auto"
+     },
+     {
+      "kind": "setting",
+      "name": "steps",
+      "class": "Int",
+      "typename": "int",
+      "default": 100,
+      "usertext": "Steps",
+      "descr": "Number of grid cells across each axis",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "minval": 3,
+      "maxval": 1000000,
+      "uitext": "100"
+     },
+     {
+      "kind": "setting",
+      "name": "precision",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "grid",
+      "usertext": "Precision",
+      "descr": "Trace the zeros on the grid, or refine the grid cells they cross (quadtree)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "grid",
+       "quadtree"
+      ],
+      "uitext": "grid"
+     },
+     {
+      "kind": "setting",
+      "name": "depth",
+      "class": "Int",
+      "typename": "int",
+      "default": 3,
+      "usertext": "Depth",
+      "descr": "Quadtree levels: cells crossed are divided 2^depth times across",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": 1,
+      "maxval": 6,
+      "uitext": "3"
+     },
+     {
+      "kind": "setting",
+      "name": "hide",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Hide",
+      "descr": "Hide object",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     },
+     {
+      "kind": "setting",
+      "name": "key",
+      "class": "Str",
+      "typename": "str",
+      "default": "",
+      "usertext": "Key text",
+      "descr": "Description of the plotted data to appear in key",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "xAxis",
+      "class": "Axis",
+      "typename": "axis",
+      "default": "x",
+      "usertext": "X axis",
+      "descr": "Name of X-axis to use",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "direction": "horizontal",
+      "uitext": "x"
+     },
+     {
+      "kind": "setting",
+      "name": "yAxis",
+      "class": "Axis",
+      "typename": "axis",
+      "default": "y",
+      "usertext": "Y axis",
+      "descr": "Name of Y-axis to use",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "direction": "vertical",
+      "uitext": "y"
+     },
+     {
+      "kind": "settings",
+      "name": "Line",
+      "class": "Line",
+      "usertext": "Plot line",
+      "pixmap": "settings_plotline",
+      "items": [
+       {
+        "kind": "setting",
+        "name": "color",
+        "class": "Color",
+        "typename": "color",
+        "default": {
+         "ref": "../color"
+        },
+        "usertext": "Color",
+        "descr": "Color of line",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "reference": "../color",
+        "vallist": [],
+        "uitext": "auto"
+       },
+       {
+        "kind": "setting",
+        "name": "width",
+        "class": "DistancePt",
+        "typename": "distance",
+        "default": {
+         "ref": "/StyleSheet/Line/width"
+        },
+        "usertext": "Width",
+        "descr": "Width of line",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "reference": "/StyleSheet/Line/width"
+       },
+       {
+        "kind": "setting",
+        "name": "style",
+        "class": "LineStyle",
+        "typename": "line-style",
+        "default": "solid",
+        "usertext": "Style",
+        "descr": "Line style",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "vallist": [
+         "solid",
+         "dashed",
+         "dotted",
+         "dash-dot",
+         "dash-dot-dot",
+         "dotted-fine",
+         "dashed-fine",
+         "dash-dot-fine",
+         "dot1",
+         "dot2",
+         "dot3",
+         "dot4",
+         "dash1",
+         "dash2",
+         "dash3",
+         "dash4",
+         "dash5",
+         "dashdot1",
+         "dashdot2",
+         "dashdot3"
+        ],
+        "uitext": "solid"
+       },
+       {
+        "kind": "setting",
+        "name": "transparency",
+        "class": "Int",
+        "typename": "int",
+        "default": 0,
+        "usertext": "Transparency",
+        "descr": "Transparency percentage",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": 0,
+        "maxval": 100,
+        "uitext": "0"
+       },
+       {
+        "kind": "setting",
+        "name": "hide",
+        "class": "Bool",
+        "typename": "bool",
+        "default": false,
+        "usertext": "Hide",
+        "descr": "Hide the line",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "uitext": "False"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "widgets": {
+  "rect": [
+   {
+    "after": "positioning",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "sizeMode",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "relative",
+      "usertext": "Size mode",
+      "descr": "Use axes or fractional widths and heights (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "axes",
+       "relative"
+      ]
+     }
+    ]
+   }
+  ],
+  "ellipse": [
+   {
+    "after": "positioning",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "sizeMode",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "relative",
+      "usertext": "Size mode",
+      "descr": "Use axes or fractional widths and heights (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "axes",
+       "relative"
+      ]
+     }
+    ]
+   }
+  ],
+  "imagefile": [
+   {
+    "after": "positioning",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "sizeMode",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "relative",
+      "usertext": "Size mode",
+      "descr": "Use axes or fractional widths and heights (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "axes",
+       "relative"
+      ]
+     }
+    ]
+   },
+   {
+    "after": "aspect",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "cropLeft",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop left",
+      "descr": "Fraction of the image cut off at the left, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     },
+     {
+      "kind": "setting",
+      "name": "cropRight",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop right",
+      "descr": "Fraction of the image cut off at the right, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     },
+     {
+      "kind": "setting",
+      "name": "cropTop",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop top",
+      "descr": "Fraction of the image cut off at the top, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     },
+     {
+      "kind": "setting",
+      "name": "cropBottom",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop bottom",
+      "descr": "Fraction of the image cut off at the bottom, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     }
+    ]
+   }
+  ],
+  "svgfile": [
+   {
+    "after": "positioning",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "sizeMode",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "relative",
+      "usertext": "Size mode",
+      "descr": "Use axes or fractional widths and heights (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "axes",
+       "relative"
+      ]
+     }
+    ]
+   },
+   {
+    "after": "aspect",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "cropLeft",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop left",
+      "descr": "Fraction of the image cut off at the left, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     },
+     {
+      "kind": "setting",
+      "name": "cropRight",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop right",
+      "descr": "Fraction of the image cut off at the right, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     },
+     {
+      "kind": "setting",
+      "name": "cropTop",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop top",
+      "descr": "Fraction of the image cut off at the top, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     },
+     {
+      "kind": "setting",
+      "name": "cropBottom",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Crop bottom",
+      "descr": "Fraction of the image cut off at the bottom, not changing the file (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": 0.99
+     }
+    ]
+   }
+  ],
+  "scene3d": [
+   {
+    "after": "size",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "xOffset",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Horizontal offset",
+      "descr": "The scene moved right by this fraction of its width (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": -10.0,
+      "maxval": 10.0
+     },
+     {
+      "kind": "setting",
+      "name": "yOffset",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Vertical offset",
+      "descr": "The scene moved down by this fraction of its height (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": -10.0,
+      "maxval": 10.0
+     }
+    ]
+   }
+  ],
+  "xy": [
+   {
+    "after": "marker",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "markers",
+      "class": "DatasetOrStr",
+      "typename": "dataset-or-str",
+      "default": "",
+      "usertext": "Markers",
+      "descr": "Text dataset of marker names, one for each point (repeated); others use Marker (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "dimensions": 1,
+      "datatype": "text",
+      "uitext": ""
+     }
+    ]
+   },
+   {
+    "after": "PlotLine/bezierJoin",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "colorMap",
+      "class": "Colormap",
+      "typename": "str",
+      "default": "none",
+      "usertext": "Color map",
+      "descr": "If color markers dataset is given, use this colormap for the line color (as for 3D lines; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "colorMapInvert",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Invert map",
+      "descr": "Invert color map",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     }
+    ]
+   },
+   {
+    "after": "FillBelow/fillto",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "toData",
+      "class": "DatasetExtended",
+      "typename": "dataset-extended",
+      "default": "",
+      "usertext": "Fill to data",
+      "descr": "Fill between the line and these Y values (at the X data) where the line is above them, instead of to an edge (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "dimensions": 1,
+      "datatype": "numeric",
+      "uitext": ""
+     }
+    ]
+   },
+   {
+    "after": "FillAbove/fillto",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "toData",
+      "class": "DatasetExtended",
+      "typename": "dataset-extended",
+      "default": "",
+      "usertext": "Fill to data",
+      "descr": "Fill between the line and these Y values (at the X data) where the line is below them, instead of to an edge (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "dimensions": 1,
+      "datatype": "numeric",
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "axis": [
+   {
+    "after": "MajorTicks/number",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "step",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Step",
+      "descr": "Exact interval between major ticks on linear axes; 0 for automatic (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": {
+       "float": "1e+200"
+      },
+      "uitext": "0"
+     },
+     {
+      "kind": "setting",
+      "name": "offset",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "0.0"
+      },
+      "usertext": "Offset",
+      "descr": "Major ticks are at offset plus multiples of step (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "-1e+200"
+      },
+      "maxval": {
+       "float": "1e+200"
+      },
+      "uitext": "0"
+     }
+    ]
+   },
+   {
+    "after": "MinorTicks/number",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "divisions",
+      "class": "Int",
+      "typename": "int",
+      "default": 0,
+      "usertext": "Divisions",
+      "descr": "Number of minor intervals in each major interval on linear axes; 0 for automatic (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": 0,
+      "maxval": 100,
+      "uitext": "0"
+     }
+    ]
+   }
+  ],
+  "fit": [
+   {
+    "after": "defErr",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "fitter",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "auto",
+      "usertext": "Fitter",
+      "descr": "How to fit: iminuit if installed, else Levenberg-Marquardt (auto, as Veusz); Levenberg-Marquardt (lm); or iminuit (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "auto",
+       "lm",
+       "iminuit"
+      ],
+      "uitext": "auto"
+     }
+    ]
+   },
+   {
+    "after": "FillAbove",
+    "items": [
+     {
+      "kind": "settings",
+      "name": "Band",
+      "class": "PlotterFill",
+      "usertext": "Band",
+      "pixmap": "settings_plotfillbelow",
+      "items": [
+       {
+        "kind": "setting",
+        "name": "color",
+        "class": "Color",
+        "typename": "color",
+        "default": "grey",
+        "usertext": "Color",
+        "descr": "Band colour",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "vallist": [],
+        "uitext": "grey"
+       },
+       {
+        "kind": "setting",
+        "name": "style",
+        "class": "FillStyleExtended",
+        "typename": "fill-style-ext",
+        "default": "solid",
+        "usertext": "Style",
+        "descr": "Fill style",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "vallist": {
+         "tuple": [
+          "solid",
+          "horizontal",
+          "vertical",
+          "cross",
+          "forward diagonals",
+          "backward diagonals",
+          "diagonal cross",
+          "forward 2",
+          "backward 2",
+          "forward 3",
+          "backward 3",
+          "forward 4",
+          "backward 4",
+          "forward 5",
+          "backward 5",
+          "diagonal cross 2",
+          "diagonal cross 3",
+          "diagonal cross 4",
+          "diagonal cross 5",
+          "vertical forward",
+          "vertical backward",
+          "horizontal forward",
+          "horizontal backward",
+          "star",
+          "triangles 1",
+          "triangles 2",
+          "triangles 3",
+          "triangles 4",
+          "horizontal double",
+          "vertical double",
+          "forward double",
+          "backward double",
+          "double cross",
+          "double diagonal cross",
+          "94% dense",
+          "88% dense",
+          "63% dense",
+          "50% dense",
+          "37% dense",
+          "12% dense",
+          "6% dense"
+         ]
+        },
+        "uitext": "solid"
+       },
+       {
+        "kind": "setting",
+        "name": "hide",
+        "class": "Bool",
+        "typename": "bool",
+        "default": true,
+        "usertext": "Hide",
+        "descr": "Hide the band",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "uitext": "True"
+       },
+       {
+        "kind": "setting",
+        "name": "kind",
+        "class": "Choice",
+        "typename": "choice",
+        "default": "confidence",
+        "usertext": "Kind",
+        "descr": "Band of the fitted function (confidence) or of new data (prediction), as lmfit's eval_uncertainty (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "vallist": [
+         "confidence",
+         "prediction"
+        ],
+        "uitext": "confidence"
+       },
+       {
+        "kind": "setting",
+        "name": "sigma",
+        "class": "Float",
+        "typename": "float",
+        "default": {
+         "float": "1.0"
+        },
+        "usertext": "Sigma",
+        "descr": "Width of the band in standard deviations (1 for 68%, 2 for 95%) (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "0.0"
+        },
+        "maxval": {
+         "float": "10.0"
+        },
+        "uitext": "1"
+       },
+       {
+        "kind": "setting",
+        "name": "transparency",
+        "class": "Int",
+        "typename": "int",
+        "default": 50,
+        "usertext": "Transparency",
+        "descr": "Transparency percentage",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": 0,
+        "maxval": 100,
+        "uitext": "50"
+       },
+       {
+        "kind": "setting",
+        "name": "linewidth",
+        "class": "DistancePt",
+        "typename": "distance",
+        "default": "0.5pt",
+        "usertext": "Line width",
+        "descr": "Width of hatch or pattern line",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "uitext": "0.5pt"
+       },
+       {
+        "kind": "setting",
+        "name": "linestyle",
+        "class": "LineStyle",
+        "typename": "line-style",
+        "default": "solid",
+        "usertext": "Line style",
+        "descr": "Hatch or pattern line style",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "vallist": [
+         "solid",
+         "dashed",
+         "dotted",
+         "dash-dot",
+         "dash-dot-dot",
+         "dotted-fine",
+         "dashed-fine",
+         "dash-dot-fine",
+         "dot1",
+         "dot2",
+         "dot3",
+         "dot4",
+         "dash1",
+         "dash2",
+         "dash3",
+         "dash4",
+         "dash5",
+         "dashdot1",
+         "dashdot2",
+         "dashdot3"
+        ],
+        "uitext": "solid"
+       },
+       {
+        "kind": "setting",
+        "name": "patternspacing",
+        "class": "DistancePt",
+        "typename": "distance",
+        "default": "5pt",
+        "usertext": "Spacing",
+        "descr": "Hatch or pattern spacing",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "uitext": "5pt"
+       },
+       {
+        "kind": "setting",
+        "name": "backcolor",
+        "class": "Color",
+        "typename": "color",
+        "default": "background",
+        "usertext": "Back color",
+        "descr": "Hatch or pattern background color",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "vallist": [],
+        "uitext": "background"
+       },
+       {
+        "kind": "setting",
+        "name": "backtransparency",
+        "class": "Int",
+        "typename": "int",
+        "default": 0,
+        "usertext": "Back trans.",
+        "descr": "Hatch or pattern background transparency percentage",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": 0,
+        "maxval": 100,
+        "uitext": "0"
+       },
+       {
+        "kind": "setting",
+        "name": "backhide",
+        "class": "Bool",
+        "typename": "bool",
+        "default": true,
+        "usertext": "Back hide",
+        "descr": "Hide hatch or pattern background",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "uitext": "True"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "after": "values",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "fixed",
+      "class": "Strings",
+      "typename": "str-multi",
+      "default": {
+       "tuple": []
+      },
+      "usertext": "Fixed",
+      "descr": "Parameters held at their values while fitting (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "lowerBounds",
+      "class": "FloatDict",
+      "typename": "float-dict",
+      "default": {
+       "dict": {}
+      },
+      "usertext": "Lower bounds",
+      "descr": "Smallest values of parameters while fitting (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "upperBounds",
+      "class": "FloatDict",
+      "typename": "float-dict",
+      "default": {
+       "dict": {}
+      },
+      "usertext": "Upper bounds",
+      "descr": "Largest values of parameters while fitting (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "bar": [
+   {
+    "setting": "mode",
+    "addChoices": [
+     "stacked-relative"
+    ]
+   },
+   {
+    "after": "mode",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "keyOrder",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "datasets",
+      "usertext": "Key order",
+      "descr": "Order of the datasets in the key: as given, or reversed (the top of a stack first) (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "datasets",
+       "reversed"
+      ],
+      "uitext": "datasets"
+     }
+    ]
+   }
+  ]
+ },
+ "groups": {
+  "ShapeFill": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "GraphBrush": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "PointFill": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "PlotterFill": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "FillBrush": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "FillBrush1": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "FillBrush2": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Gradient color",
+      "descr": "Color the gradient goes to (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ]
+ }
+}

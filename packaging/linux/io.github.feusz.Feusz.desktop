@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Feusz
+GenericName=Scientific plotting
+Comment=Scientific plotting, compatible with Veusz
+Exec=feusz %F
+Icon=io.github.feusz.Feusz
+Terminal=false
+Categories=Science;Education;Graphics;
+MimeType=application/x-veusz;
+Keywords=plot;graph;chart;veusz;

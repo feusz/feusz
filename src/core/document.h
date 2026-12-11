@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "core/customs.h"
+#include "core/dataset.h"
+#include "core/operations.h"
+#include "core/spec.h"
+#include "core/widget.h"
+
+#include <QObject>
+#include <QString>
+
+#include <deque>
+#include <map>
+#include <optional>
+#include <memory>
+
+namespace feusz {
+
+// Result of resolving a document path: exactly one member is non-null.
+struct ResolvedNode {
+    Widget* widget = nullptr;
+    SettingsGroup* group = nullptr;
+    Setting* setting = nullptr;
+    QString nodeType() const {
+        return widget ? QStringLiteral("widget")
+             : group  ? QStringLiteral("settinggroup")
+                      : QStringLiteral("setting");
+    }
+};
+
+// A Feusz document: widget tree, stylesheet, datasets and undo history.
+//
+// All modifications must go through applyOperation() so that they are
+// undoable and observers are notified. The document is not thread-safe;
+// background work must use snapshots (see docs/plan §5.2).
+class Document : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Document(std::shared_ptr<const Spec> spec = Spec::veusz(),
+                      QObject* parent = nullptr);
+    ~Document() override;
+
+    const Spec& spec() const { return *m_spec; }
+    Widget* root() const { return m_root.get(); }
+
+    // Veusz Document.resolvePath(): `path` is absolute if it starts with
+    // '/' or `from` is null, otherwise relative to `from`. Supports "."
+    // and "..", and descends into settings groups and settings.
+    // Throws feusz::Error if the path does not exist.
+    ResolvedNode resolve(const Widget* from, const QString& path) const;
+    Widget* resolveWidget(const Widget* from, const QString& path) const;
+    Setting* resolveSetting(const Widget* from, const QString& path) const;
+    // Non-throwing lookup of an absolute setting path; nullptr if absent.
+    Setting* findSetting(const QString& absPath) const noexcept;
+
+    // Construct a (detached) widget of a registered type.
+    std::unique_ptr<Widget> makeWidget(const QString& type, const QString& name);
+
+    // Apply an operation and record it for undo. Clears the redo stack.
+    QVariant applyOperation(std::unique_ptr<Operation> op);
+    // Feusz: `op` applied as part of the last undoable step (keeping its
+    // description), so that one undo reverts both; as applyOperation()
+    // if there is no step, or in a batch
+    QVariant applyOperationJoined(std::unique_ptr<Operation> op);
+
+    // Veusz batchHistory(): the operations applied from beginBatch() until
+    // endBatch() are recorded as one undoable step named `descr` (nothing
+    // if none were applied); abortBatch() reverts them instead. Batches do
+    // not nest. Listeners get aboutToChange() at beginBatch() and one
+    // changed() (or changeAborted() if nothing changed) at its end.
+    void beginBatch(const QString& descr);
+    void endBatch();
+    void abortBatch();
+    bool isBatching() const { return m_batch != nullptr; }
+
+    bool canUndo() const { return !m_undo.empty(); }
+    bool canRedo() const { return !m_redo.empty(); }
+    QString undoDescription() const;
+    QString redoDescription() const;
+    // All the steps: those to undo (the oldest first) and those to redo
+    // (the next first)
+    QStringList undoDescriptions() const;
+    QStringList redoDescriptions() const;
+    void undo();
+    void redo();
+    void clearHistory();
+
+    // Maximum number of operations kept for undo (0 = unlimited).
+    int undoLimit() const { return m_undoLimit; }
+    void setUndoLimit(int limit);
+    // Maximum memory (bytes, roughly) of the datasets only the undo history
+    // keeps; the oldest steps are forgotten beyond it, keeping the newest
+    // (0 = unlimited; plan §8.2)
+    qint64 undoMemoryLimit() const { return m_undoMemoryLimit; }
+    void setUndoMemoryLimit(qint64 bytes);
+    // The memory of the datasets only the history keeps (roughly)
+    qint64 undoMemory() const;
+    // Whether older steps were forgotten (by the limits) since the
+    // history was last cleared
+    bool historyTrimmed() const { return m_historyTrimmed; }
+
+    // Incremented on every change (Veusz changeset).
+    quint64 changeset() const { return m_changeset; }
+
+    bool isModified() const { return m_changeset != m_savedChangeset; }
+
+    // Veusz document compatibility level (Document.compatlevel). Level 0
+    // reproduces old documents; new documents use maxCompatLevel(). It
+    // changes the defaults of some settings (addSettingsCompatLevel).
+    int compatLevel() const { return m_compatLevel; }
+    // Veusz SetCompatLevel(): -1 selects the newest level. Throws
+    // feusz::Error for unsupported levels. Not undoable.
+    void setCompatLevel(int level);
+
+    // Datasets by name, sorted (Veusz Document.data).
+    const std::map<QString, DatasetEntry>& datasets() const { return m_data; }
+    std::shared_ptr<const Dataset> dataset(const QString& name) const;
+    // Low-level replacement used by operations: set or (nullopt) remove.
+    // Use OperationDatasetsSet & co. so that changes are undoable.
+    void replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry);
+
+    // Values of a dataset: the dataset itself, or for a derived dataset
+    // (an expression, ...) its values, computed when first needed after a
+    // change. nullptr if there is no such dataset.
+    std::shared_ptr<const Dataset> evaluated(const QString& name) const;
+    // Problems found when computing evaluated(name).
+    QStringList evaluationLog(const QString& name) const;
+
+    // Custom definitions (Veusz Evaluate.def_imports, def_definitions,
+    // def_colors, def_colormaps), in order: (name, value).
+    using CustomKind = feusz::CustomKind;
+    using CustomList = feusz::CustomList;
+    const CustomList& customs(CustomKind kind) const { return m_customs[int(kind)]; }
+    // Low-level replacement used by OperationCustomsSet.
+    void replaceCustoms(CustomKind kind, CustomList list);
+
+    // Whether the user trusts the document: expressions of untrusted
+    // documents may only use an allow-list of names (plan §6).
+    bool isTrusted() const { return m_trusted; }
+    void setTrusted(bool trusted);
+
+    // The file the document was loaded from or saved to, absolute (Veusz
+    // Document.filename), or empty
+    const QString& fileName() const { return m_fileName; }
+    void setFileName(QString fileName) { m_fileName = std::move(fileName); }
+
+    // Statements of a loaded file that Feusz does not model yet (dataset
+    // expressions, file imports, plugins, definitions), kept verbatim so
+    // that saving does not lose them. Temporary until those are modelled.
+    const QStringList& preservedStatements() const { return m_preserved; }
+    void setPreservedStatements(QStringList statements) { m_preserved = std::move(statements); }
+    void setModified(bool modified);
+
+signals:
+    // Emitted before the document is modified; always followed by
+    // changed() or, if the modification failed, changeAborted().
+    // Item models use this pair to bracket model resets.
+    void aboutToChange();
+    // Emitted after any change to the document.
+    void changed();
+    // Emitted when a modification announced by aboutToChange() failed
+    // and left the document unchanged.
+    void changeAborted();
+    // Emitted when undo/redo availability or descriptions change.
+    void historyChanged();
+    // Emitted when setTrusted() changes whether the document is trusted
+    // (Veusz sigSecuritySet).
+    void trustChanged(bool trusted);
+
+private:
+    void markChanged();
+
+    std::shared_ptr<const Spec> m_spec;
+    std::unique_ptr<Widget> m_root;
+    std::deque<std::unique_ptr<Operation>> m_undo;
+    std::deque<std::unique_ptr<Operation>> m_redo;
+    std::unique_ptr<OperationMultiple> m_batch;
+    // Veusz kept only 10 operations; the default here is provisional
+    // until memory-based limits are measured (docs/plan §5.1).
+    int m_undoLimit = 1000;
+    qint64 m_undoMemoryLimit = qint64(256) << 20;
+    bool m_historyTrimmed = false;
+    void trimHistory();
+    quint64 m_changeset = 0;
+    int m_compatLevel = 0;
+    QStringList m_preserved;
+    std::map<QString, DatasetEntry> m_data;
+    CustomList m_customs[4];
+    bool m_trusted = false;
+    QString m_fileName;
+    // values of derived datasets for m_evalChangeset
+    struct Evaluation {
+        std::shared_ptr<const Dataset> values; // nullptr while computing
+        QStringList log;
+    };
+    mutable std::map<QString, Evaluation> m_evaluations;
+    mutable quint64 m_evalChangeset = ~quint64(0);
+    void clearEvaluations() const { m_evaluations.clear(); }
+    quint64 m_savedChangeset = 0;
+};
+
+} // namespace feusz

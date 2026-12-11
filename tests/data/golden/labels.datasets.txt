@@ -1,0 +1,21 @@
+=== label	DatasetText
+SetDataText('label', [
+    'A test',
+    'test2',
+    'A^{200}',
+    '\\alpha \\beta \\gamma',
+])
+=== x	Dataset
+ImportString('x(numeric)','''
+1.000000e+00
+2.000000e+00
+3.000000e+00
+4.000000e+00
+''')
+=== y	Dataset
+ImportString('y(numeric)','''
+1.000000e+00
+4.000000e+00
+4.000000e+00
+6.000000e+00
+''')

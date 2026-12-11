@@ -1,0 +1,28 @@
+=== starx	Dataset
+ImportString('starx(numeric)','''
+0.000000e+00
+-2.700000e-01
+-1.141200e+00
+-4.356000e-01
+-7.056000e-01
+0.000000e+00
+7.056000e-01
+4.356000e-01
+1.141200e+00
+2.700000e-01
+''')
+=== starx_offset	DatasetExpression
+=== stary	Dataset
+ImportString('stary(numeric)','''
+-1.200000e+00
+-3.708000e-01
+-3.708000e-01
+1.416000e-01
+9.708000e-01
+4.584000e-01
+9.708000e-01
+1.416000e-01
+-3.708000e-01
+-3.708000e-01
+''')
+=== stary_offset	DatasetExpression

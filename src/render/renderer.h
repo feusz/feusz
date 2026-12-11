@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Drawing a document's pages into display lists (Veusz widget draw()
+// methods). Widget types not drawn yet are passed over; their children
+// are still drawn.
+#pragma once
+
+#include "render/controls.h"
+#include "render/displaylist.h"
+#include "render/picker.h"
+
+#include <QStringList>
+
+#include <vector>
+
+namespace feusz {
+class Document;
+class Widget;
+} // namespace feusz
+
+namespace feusz::render {
+
+// The page widgets of a document, in order.
+std::vector<const Widget*> pages(const Document& doc);
+
+// The size of a page in points (its width and height settings; Veusz
+// falls back to the document's size).
+QSizeF pageSize(const Document& doc, const Widget& page);
+
+// Veusz controlgraph.ControlMarginBox: a widget placed by its margins in
+// its parent's space, which the user may move or resize (points)
+struct MarginBox {
+    QString path;   // the widget
+    QRectF bounds;  // where it is (Veusz posn)
+    QRectF maximum; // its parent's space (Veusz maxposn)
+    // a page or the document: resized by its corners (not moved), its
+    // size set (Veusz Page and Root ControlMarginBox, ismovable False)
+    bool page = false;
+};
+
+struct RenderResult {
+    DisplayList list;
+    QStringList skippedTypes; // widget types not drawn yet, sorted
+    std::vector<MarginBox> marginBoxes;
+    std::vector<LabelBox> labelBoxes;
+    std::vector<ShapeBox> shapeBoxes;
+    std::vector<KeyBox> keyBoxes;
+    std::vector<LineBox> lineBoxes;
+    std::vector<AxisBox> axisBoxes;
+    std::vector<SceneBox> sceneBoxes;
+    // the points of xy plotters and functions, in the order of the
+    // widget tree (Veusz widgetBoundsIterator())
+    std::vector<PickSet> pickSets;
+};
+
+class TextMetrics;
+
+struct RenderOptions {
+    // font metrics for text layout; null for the real fonts
+    const TextMetrics* metrics = nullptr;
+};
+
+RenderResult renderPage(const Document& doc, const Widget& page, const RenderOptions& options = {});
+
+} // namespace feusz::render

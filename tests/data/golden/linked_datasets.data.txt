@@ -1,0 +1,6 @@
+SetDataRange('t', 100, (-3.141592, 3.141592), linked=True)
+SetDataExpression('x', 'sin(t)', linked=True)
+SetDataExpression('x2', 'sin(t*8)', linked=True)
+SetDataExpression('x3', 'sin(x*2)', linked=True)
+SetDataExpression('y', 'cos(t)', linked=True)
+SetDataExpression('y2', 'cos(t*16)', linked=True)
