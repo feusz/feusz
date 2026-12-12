@@ -911,6 +911,55 @@ private slots:
         QCOMPARE(load(QStringLiteral("<M8[2h]"), {1}), (V{-1230760800.0}));
     }
 
+    // numeric npy elements of each size, in both byte orders
+    void npyNumbers() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        // raw element bytes as written by numpy (each byte order spelled out)
+        auto load = [&](const QString& descr, int n, const QByteArray& raw) {
+            QByteArray header = QStringLiteral("{'descr': '%1', 'fortran_order': False, "
+                                               "'shape': (%2,), }")
+                                    .arg(descr)
+                                    .arg(n)
+                                    .toLatin1();
+            while ((10 + header.size() + 1) % 64)
+                header += ' ';
+            header += '\n';
+            QByteArray out("\x93NUMPY\x01\x00", 8);
+            char len[2];
+            qToLittleEndian<quint16>(quint16(header.size()), len);
+            out.append(len, 2);
+            out += header;
+            out += raw;
+            QFile f(tmp.filePath(QStringLiteral("n.npy")));
+            if (!f.open(QIODevice::WriteOnly))
+                return std::vector<double>{};
+            f.write(out);
+            f.close();
+            Document doc;
+            loadCommandScript(
+                doc, QStringLiteral("ImportFilePlugin('Numpy NPY import', 'n.npy', name='t')\n"),
+                tmp.path());
+            const auto* d = dynamic_cast<const Dataset1D*>(doc.dataset(QStringLiteral("t")).get());
+            return d ? d->data() : std::vector<double>{};
+        };
+        using V = std::vector<double>;
+        using B = QByteArray;
+        QCOMPARE(load(QStringLiteral(">i4"), 3, B("\0\0\0\x01\xff\xff\xff\xfe\0\0\x01\x2c", 12)),
+                 (V{1, -2, 300}));
+        QCOMPARE(load(QStringLiteral("<i2"), 2, B("\x01\0\xfe\xff", 4)), (V{1, -2}));
+        QCOMPARE(load(QStringLiteral("|i1"), 2, B("\x05\xfb", 2)), (V{5, -5}));
+        QCOMPARE(load(QStringLiteral(">i8"), 1, B("\xff\xff\xff\xff\xff\xff\xff\xfd", 8)),
+                 (V{-3}));
+        QCOMPARE(load(QStringLiteral("<u2"), 2, B("\x07\0\xff\xff", 4)), (V{7, 65535}));
+        QCOMPARE(load(QStringLiteral(">u4"), 1, B("\xff\xff\xff\xff", 4)), (V{4294967295.0}));
+        QCOMPARE(load(QStringLiteral(">f8"), 2, B("\x3f\xf8\0\0\0\0\0\0\xc0\0\0\0\0\0\0\0", 16)),
+                 (V{1.5, -2.0}));
+        QCOMPARE(load(QStringLiteral("<f4"), 1, B("\0\0\x50\x40", 4)), (V{3.25}));
+        QCOMPARE(load(QStringLiteral(">f4"), 1, B("\x40\x50\0\0", 4)), (V{3.25}));
+        QCOMPARE(load(QStringLiteral("|b1"), 3, B("\x01\0\x01", 3)), (V{1, 0, 1}));
+    }
+
     void importPlugins() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());

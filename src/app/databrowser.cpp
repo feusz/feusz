@@ -604,7 +604,7 @@ QMenu* DataBrowser::createContextMenu() {
             continue;
         (it->second.link ? unlinkFile : unlinkRelation) << n;
     }
-    auto unlink = [this, apply](const QStringList& which) {
+    auto unlink = [apply](const QStringList& which) {
         auto op = std::make_unique<OperationMultiple>(tr("unlink datasets"));
         for (const QString& n : which)
             op->add(std::make_unique<OperationDatasetUnlink>(n));

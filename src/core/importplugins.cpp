@@ -469,6 +469,18 @@ QString headerValue(const QString& header, const QString& key) {
     return m.captured(1);
 }
 
+// one npy element of type T, byte-swapped if the file's order differs
+template <typename T>
+T npyLoad(const char* p, bool swap) {
+    std::array<char, sizeof(T)> b;
+    std::memcpy(b.data(), p, sizeof(T));
+    if (swap)
+        std::reverse(b.begin(), b.end());
+    T v;
+    std::memcpy(&v, b.data(), sizeof(T));
+    return v;
+}
+
 NpyArray parseNpy(const QByteArray& bytes) {
     if (bytes.size() < 10 || !bytes.startsWith("\x93NUMPY"))
         throw Error(QStringLiteral("Not the correct format file"));
@@ -538,43 +550,35 @@ NpyArray parseNpy(const QByteArray& bytes) {
         }
         return idx;
     };
+    const bool swap = big != (QSysInfo::ByteOrder == QSysInfo::BigEndian);
+    // fixed-size loads: a runtime-sized buffer made GCC 15 warn (-Wstringop-overflow)
     auto number = [&](const char* p) -> double {
-        // size <= 8 is checked before use; the clamp lets GCC see the bound
-        char buf[8];
-        const size_t n = std::min(size_t(size), sizeof buf);
-        std::memcpy(buf, p, n);
-        if (big != (QSysInfo::ByteOrder == QSysInfo::BigEndian))
-            std::reverse(buf, buf + n);
         switch (kind.unicode()) {
         case 'f':
-            if (size == 4) {
-                float f;
-                std::memcpy(&f, buf, 4);
-                return f;
-            }
-            if (size == 8) {
-                double d;
-                std::memcpy(&d, buf, 8);
-                return d;
-            }
+            if (size == 4)
+                return npyLoad<float>(p, swap);
+            if (size == 8)
+                return npyLoad<double>(p, swap);
             break;
         case 'b':
-            return buf[0] ? 1 : 0;
+            if (size == 1)
+                return p[0] ? 1 : 0;
+            break;
         case 'i':
             switch (size) {
-            case 1: { qint8 v; std::memcpy(&v, buf, 1); return v; }
-            case 2: { qint16 v; std::memcpy(&v, buf, 2); return v; }
-            case 4: { qint32 v; std::memcpy(&v, buf, 4); return v; }
-            case 8: { qint64 v; std::memcpy(&v, buf, 8); return double(v); }
+            case 1: return npyLoad<qint8>(p, swap);
+            case 2: return npyLoad<qint16>(p, swap);
+            case 4: return npyLoad<qint32>(p, swap);
+            case 8: return double(npyLoad<qint64>(p, swap));
             default: break;
             }
             break;
         case 'u':
             switch (size) {
-            case 1: { quint8 v; std::memcpy(&v, buf, 1); return v; }
-            case 2: { quint16 v; std::memcpy(&v, buf, 2); return v; }
-            case 4: { quint32 v; std::memcpy(&v, buf, 4); return v; }
-            case 8: { quint64 v; std::memcpy(&v, buf, 8); return double(v); }
+            case 1: return npyLoad<quint8>(p, swap);
+            case 2: return npyLoad<quint16>(p, swap);
+            case 4: return npyLoad<quint32>(p, swap);
+            case 8: return double(npyLoad<quint64>(p, swap));
             default: break;
             }
             break;
