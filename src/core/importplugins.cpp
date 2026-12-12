@@ -539,10 +539,12 @@ NpyArray parseNpy(const QByteArray& bytes) {
         return idx;
     };
     auto number = [&](const char* p) -> double {
+        // size <= 8 is checked before use; the clamp lets GCC see the bound
         char buf[8];
-        std::memcpy(buf, p, size_t(size));
+        const size_t n = std::min(size_t(size), sizeof buf);
+        std::memcpy(buf, p, n);
         if (big != (QSysInfo::ByteOrder == QSysInfo::BigEndian))
-            std::reverse(buf, buf + size);
+            std::reverse(buf, buf + n);
         switch (kind.unicode()) {
         case 'f':
             if (size == 4) {

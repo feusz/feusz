@@ -353,7 +353,7 @@ QVariant Setting::normalize(const QVariant& v) const {
         QVariantList lines;
         if (!pySequence(v, &lines))
             invalid(sp, v);
-        const QVariantList& styles = choicesOfClass(QStringLiteral("LineStyle"));
+        const QVariantList styles = choicesOfClass(QStringLiteral("LineStyle"));
         for (const QVariant& line : lines) {
             QVariantList f;
             if (!pySequence(line, &f) || f.size() != 4)
@@ -369,7 +369,7 @@ QVariant Setting::normalize(const QVariant& v) const {
         QVariantList fills;
         if (!pySequence(v, &fills))
             invalid(sp, v);
-        const QVariantList& styles = choicesOfClass(QStringLiteral("FillStyleExtended"));
+        const QVariantList styles = choicesOfClass(QStringLiteral("FillStyleExtended"));
         for (const QVariant& fill : fills) {
             QVariantList f;
             if (!pySequence(fill, &f) || f.size() < 3)

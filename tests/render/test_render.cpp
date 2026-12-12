@@ -3750,7 +3750,7 @@ private slots:
         const auto parts = clipPolyline(box, zig);
         QCOMPARE(parts.size(), 2);
         QCOMPARE(parts[0], QPolygonF({{1, 1}, {5, 5}, {5, 10}}));
-        QCOMPARE(parts[1], QPolygonF({{8, 10}, {8, 5}}));
+        QCOMPARE(parts[1], QPolygonF(QList<QPointF>{{8, 10}, {8, 5}}));
 
         // a triangle cut by the box
         const QPolygonF tri = clipPolygon(QPolygonF{{5, 5}, {15, 5}, {5, 15}}, box);
