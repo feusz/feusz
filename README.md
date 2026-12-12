@@ -1,11 +1,11 @@
 # Feusz
 
-Feusz ("Forked Veusz") is a scientific plotting application that succeeds
-[Veusz](https://veusz.github.io/). It keeps Veusz' philosophy and user
-interface — graphs built from widgets, publication-quality vector output,
-GUI, scripting and command line on equal footing — while being rewritten
-from scratch as a **C++20 / Qt 6** application with an **embedded Python**
-runtime.
+Feusz ("a Fork of Veusz") is a scientific plotting application that is 
+forked from [Veusz](https://veusz.github.io/). It keeps Veusz' philosophy 
+and user interface — graphs built from widgets, publication-quality vector 
+output, GUI, scripting and command line on equal footing — while being 
+rewritten from scratch as a **C++20 / Qt 6** application with an 
+embedded Python runtime.
 
 > **Status: early development.** The document model, the Veusz-compatible
 > command interface, loading and saving of `.vsz`/`.fsz` documents (and
@@ -36,8 +36,18 @@ runtime.
 This Feusz project is a fork that branched off independently from Veusz and 
 has no direct connection to Veusz’s development. Please do not contact the 
 author of Veusz regarding this project. If we gain valuable insights through 
-the Feusz project, we plan to feed them back into Veusz and commit the 
+the Feusz project, we will feed them back into Veusz and commit the 
 changes as individual contributors.
+
+## Differences from Veusz
+- **Rewritten from scratch in C++20 / Qt 6.** Veusz is a Python / PyQt
+  application. Feusz has a C++ core, a Qt Widgets GUI and an embedded CPython
+  that it starts and controls itself. It does not use PyQt or sip.
+- **Windows Office integration.** Feusz plots can be embedded in Word and
+  PowerPoint as OLE objects and edited again in Feusz. Edit > Copy puts an
+  editable plot on the clipboard, together with EMF and PNG pictures.
+- **Modified Dataset Editor UI.** Feusz has a spreadsheet-like dataset editor 
+  UI integrated into the main window. 
 
 ## Building
 
@@ -201,9 +211,7 @@ use Insert > Object > "Feusz Plot".
   pasted; SVG and Office's "PNG" only when there is no plot to embed, since
   Word and PowerPoint paste those rather than the plot: Copy as Image gives
   them). The status bar says when the plot is too large to embed, when
-  feusz_ole is not registered or is gone, and when it is another Feusz's.
-  How Word and PowerPoint choose what to paste, and why Ctrl+C offers what
-  it does: `docs/ole-clipboard.md`.
+  feusz_ole is not registered or is gone, and when it is another Feusz's..
 - The plot's storage carries its format's version (`src/olestorage`).
   Plots embedded by the ActiveQt prototype used another format and must
   be inserted again. Linking and in-place editing are not supported.
@@ -225,7 +233,6 @@ use Insert > Object > "Feusz Plot".
 | `tests/` | Unit and GUI smoke tests |
 | `tests/data/golden` | Veusz example documents with Veusz' own save output and setting values |
 | `tests/data/selftests` | Documents of Veusz' self test with Veusz' renderings of them |
-| `docs/plan` | Project plan |
 
 ### The compatibility spec
 
