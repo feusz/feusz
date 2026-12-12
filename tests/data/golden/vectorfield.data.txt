@@ -1,0 +1,3 @@
+SetData2DXYFunc('img', (-1.0, 1.0, 0.02), (-1.0, 1.0, 0.02), 'sin( sqrt(x*x+y*y)*10) / (sqrt(x*x+y*y)*10)', linked=True)
+SetData2DXYFunc('xvec', (-1.0, 1.0, 0.1), (-1.0, 1.0, 0.1), 'x', linked=True)
+SetData2DXYFunc('yvec', (-1.0, 1.0, 0.1), (-1.0, 1.0, 0.1), 'y+x', linked=True)

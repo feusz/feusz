@@ -1,0 +1,4 @@
+=== d1_x	DatasetExpression
+data 0.6 0.6 0.6 0.6 0.6 0.6 0.6 0.6 0.6 0.6
+=== d2_x	DatasetExpression
+data 2.4 2.4 2.4 2.4 2.4 2.4 2.4 2.4 2.4 2.4

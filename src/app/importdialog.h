@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The data import dialog (Veusz dialogs/importdialog.py ImportDialog): a
+// file, its encoding and a preview, a tab for each way of reading it
+// (Veusz dataimport/dialog_*.py), and what all imports share: linking,
+// a prefix and suffix for the dataset names, and tags. Imports are made
+// with the command interface, as undoable operations.
+#pragma once
+
+#include <QDialog>
+#include <QStringList>
+
+#include <memory>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QTabWidget;
+
+namespace feusz {
+class CommandInterface;
+class Dataset;
+class Document;
+} // namespace feusz
+
+namespace feusz::app {
+
+// Veusz Dataset.description(): "1D (length 5)", "Text (length 3)", ...
+QString datasetDescription(const Dataset& ds);
+
+// Veusz ImportTab: one way of importing a file
+class ImportTab : public QWidget {
+    Q_OBJECT
+
+public:
+    using QWidget::QWidget;
+
+    // What all imports share (Veusz doImport() arguments)
+    struct Args {
+        QString filename;
+        bool linked = true;
+        QString encoding;
+        QString prefix, suffix; // ($FILENAME replaced)
+    };
+
+    // the file extensions (lower case, with the dot) it reads
+    virtual QStringList fileTypes() const = 0;
+    // Veusz useFiletype(): chosen for a file of extension `ext`
+    virtual void useFileType(const QString& ext) { Q_UNUSED(ext); }
+    virtual void reset() = 0;
+    // Veusz doPreview(): shows the file; whether it may be imported
+    virtual bool preview(const QString& filename, const QString& encoding) = 0;
+    // Veusz doImport(): imports, returning the lines to show (throws
+    // feusz::Error)
+    virtual QStringList import(CommandInterface& ci, const Args& args) = 0;
+    // shows the result (Veusz: in the tab's preview)
+    virtual void showResult(const QStringList& lines) = 0;
+    // shows an import's error (Veusz: a message box, or in the preview)
+    virtual void showError(const QString& message);
+
+signals:
+    // an option the preview depends on changed
+    void previewChanged();
+
+protected:
+    // "name: description" for each dataset, in the order given
+    static QStringList descriptions(const Document& doc, const QStringList& names);
+    // Veusz retnDatasetInfo(): the datasets read, sorted, and whether
+    // they were linked
+    static QStringList datasetInfo(const Document& doc, QStringList names, const Args& args);
+};
+
+class ImportDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit ImportDialog(Document* doc, QWidget* parent = nullptr);
+    ~ImportDialog() override;
+
+    QString fileName() const;
+    void setFileName(const QString& name);
+    // Veusz guessImportTab(): the tab reading files of this extension
+    void guessTab();
+    QTabWidget* tabs() const { return m_tabs; }
+    QPushButton* importButton() const { return m_import; }
+    // what the last import showed
+    QStringList lastResult() const { return m_result; }
+
+public slots:
+    void doImport();
+    void reset();
+
+private:
+    void updatePreview();
+    void browse();
+    // Veusz slotClipButtonClicked(): the file "{clipboard}"
+    void useClipboard();
+    bool readsClipboard() const;
+    // Veusz getPrefixSuffix()
+    QString substituted(const QString& text) const;
+
+    std::unique_ptr<CommandInterface> m_ci;
+    QComboBox* m_file;
+    QComboBox* m_encoding;
+    QTabWidget* m_tabs;
+    QCheckBox* m_linked;
+    QComboBox* m_prefix;
+    QComboBox* m_suffix;
+    QComboBox* m_tags;
+    QPushButton* m_import;
+    QStringList m_result;
+};
+
+} // namespace feusz::app

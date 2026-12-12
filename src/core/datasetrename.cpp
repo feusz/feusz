@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/datasetrename.h"
+
+#include "core/dataset.h"
+#include "core/derived.h"
+#include "core/document.h"
+#include "core/error.h"
+#include "core/expression.h"
+#include "core/linkedfile.h"
+#include "core/operations.h"
+#include "core/pyrepr.h"
+#include "core/setting.h"
+#include "core/spec.h"
+#include "core/widget.h"
+
+#include <QRegularExpression>
+
+#include <functional>
+#include <map>
+#include <set>
+
+namespace feusz {
+
+namespace {
+
+// Veusz datasets/expression.py dataexpr_split_re: Python operators, or a
+// `quoted` dataset name
+const QRegularExpression& splitRe() {
+    static const QRegularExpression re(
+        QStringLiteral("(`.*?`|[\\.+\\-*/\\(\\)\\[\\],<>=!|%^~& ])"));
+    return re;
+}
+
+bool isString(const QVariant& v) {
+    return v.typeId() == QMetaType::QString;
+}
+
+bool isPart(const QString& s) {
+    return s == QLatin1String("data") || s == QLatin1String("serr") || s == QLatin1String("perr") ||
+           s == QLatin1String("nerr");
+}
+
+// The bits of `expr` as Veusz re.split() gives them: words and, between
+// them, the operators and quoted names (odd indices)
+QStringList splitBits(const QString& expr) {
+    QStringList bits;
+    qsizetype at = 0;
+    for (auto it = splitRe().globalMatch(expr); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        bits << expr.mid(at, m.capturedStart() - at) << m.captured();
+        at = m.capturedEnd();
+    }
+    bits << expr.mid(at);
+    return bits;
+}
+
+bool quoted(const QString& bit) {
+    return bit.size() >= 2 && bit.startsWith(QLatin1Char('`')) && bit.endsWith(QLatin1Char('`'));
+}
+
+// Veusz substituteDatasets(): the dataset a word names, and its part
+// ("" for none)
+QString wordName(const QString& bit, QString* part) {
+    QStringList bitbits = bit.split(QLatin1Char('_'));
+    part->clear();
+    if (bitbits.size() > 1 && isPart(bitbits.last()))
+        *part = bitbits.takeLast();
+    return bitbits.join(QLatin1Char('_'));
+}
+
+// Veusz evalDatasetExpression(): the whole text a dataset name, or else
+// an expression of datasets
+bool namesDataset(const QString& text, const QString& name, bool whole) {
+    return (whole && text == name) || expressionNamesDataset(text, name);
+}
+
+QString renamed(const QString& text, const QString& from, const QString& to, bool whole, bool* ok) {
+    if (whole && text == from)
+        return to;
+    return renameDatasetInExpression(text, from, to, ok);
+}
+
+bool isDatasetSetting(const QString& cls) {
+    return cls == QLatin1String("Dataset") || cls == QLatin1String("DatasetExtended") ||
+           cls == QLatin1String("DatasetOrStr") || cls == QLatin1String("Datasets");
+}
+
+// Each setting that holds dataset names, with the setting whose value it
+// uses (itself, or the style sheet's it follows)
+void forEachDatasetSetting(const Document& doc,
+                           const std::function<void(const Setting&, const Setting&)>& fn) {
+    std::function<void(const SettingsGroup&)> group = [&](const SettingsGroup& g) {
+        for (const auto& node : g.children()) {
+            if (node->isGroup()) {
+                group(*static_cast<const SettingsGroup*>(node.get()));
+                continue;
+            }
+            const auto& s = *static_cast<const Setting*>(node.get());
+            if (!isDatasetSetting(s.spec().cls) || s.spec().isBackwardCompat() ||
+                s.state().reference)
+                continue;
+            const bool styleSheet = s.path().startsWith(QLatin1String("/StyleSheet/"));
+            if (s.state().value) {
+                fn(s, s);
+            } else if (!styleSheet) {
+                // a default: the style sheet's if it is set, else its own
+                const Setting* ss = s.stylesheetSetting();
+                fn(s, ss && ss->state().value ? *ss : s);
+            }
+        }
+    };
+    std::function<void(const Widget&)> widget = [&](const Widget& w) {
+        group(w.settings());
+        for (const auto& c : w.children())
+            widget(*c);
+    };
+    if (doc.root())
+        widget(*doc.root());
+}
+
+// Whether setting value `v` (of class `cls`) refers to dataset `name`
+bool settingNames(const QString& cls, const QVariant& v, const QString& name) {
+    if (cls == QLatin1String("Datasets")) {
+        QVariantList items;
+        if (!pySequence(v, &items))
+            return false;
+        for (const QVariant& i : items)
+            if (i.toString() == name)
+                return true;
+        return false;
+    }
+    if (!isString(v))
+        return false;
+    // Veusz DatasetOrStr and Dataset getData(): the name only
+    if (cls == QLatin1String("DatasetOrStr") || cls == QLatin1String("Dataset"))
+        return v.toString() == name;
+    return namesDataset(v.toString(), name, true);
+}
+
+// `v` with `from` renamed `to`; `ok` false if it cannot be written
+QVariant settingRenamed(const QString& cls, const QVariant& v, const QString& from,
+                        const QString& to, bool* ok) {
+    if (cls == QLatin1String("Datasets")) {
+        QVariantList items;
+        pySequence(v, &items);
+        for (QVariant& i : items)
+            if (i.toString() == from)
+                i = to;
+        if (v.metaType() == QMetaType::fromType<PyTuple>())
+            return QVariant::fromValue(PyTuple{items});
+        return items;
+    }
+    if (cls == QLatin1String("DatasetOrStr") || cls == QLatin1String("Dataset"))
+        return to;
+    return renamed(v.toString(), from, to, true, ok);
+}
+
+QString datasetWhere(const QString& name) {
+    return QStringLiteral("dataset ") + name;
+}
+
+// The places in a derived dataset that refer to `name`: (what, whole
+// name allowed) for each expression; the filter's input list separately
+struct DerivedTexts {
+    std::vector<std::pair<QString, QString>> texts; // (what, expression)
+    std::vector<bool> whole;
+};
+
+DerivedTexts derivedTexts(const Dataset& ds) {
+    DerivedTexts out;
+    auto add = [&](const char* what, const QString& text, bool whole) {
+        if (!text.isEmpty()) {
+            out.texts.emplace_back(QLatin1String(what), text);
+            out.whole.push_back(whole);
+        }
+    };
+    // Veusz DatasetExpression._evaluatePart(): substituteDatasets() only
+    if (const auto* e = dynamic_cast<const DatasetExpression*>(&ds)) {
+        add("expression", e->parts().data, false);
+        add("symmetric error", e->parts().serr, false);
+        add("negative error", e->parts().nerr, false);
+        add("positive error", e->parts().perr, false);
+    } else if (const auto* e2 = dynamic_cast<const Dataset2DExpression*>(&ds)) {
+        // Veusz Dataset2DExpression.evalDataset(): evalDatasetExpression()
+        add("expression", e2->expr(), true);
+    } else if (const auto* xyz = dynamic_cast<const Dataset2DXYZExpression*>(&ds)) {
+        // Veusz Dataset2DXYZExpression.evalDataset(): substituteDatasets()
+        add("x expression", xyz->exprX(), false);
+        add("y expression", xyz->exprY(), false);
+        add("z expression", xyz->exprZ(), false);
+    } else if (const auto* hb = dynamic_cast<const DatasetHistoBins*>(&ds)) {
+        // Veusz DatasetHistoGenerator.getData(): evalDatasetExpression()
+        add("histogram input", hb->params()->expr, true);
+    } else if (const auto* hv = dynamic_cast<const DatasetHistoValues*>(&ds)) {
+        add("histogram input", hv->params()->expr, true);
+    } else if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds)) {
+        // Veusz DatasetFilterGenerator.evaluateFilter()
+        add("filter expression", f->params()->expr, true);
+    }
+    return out;
+}
+
+// The dataset `ds` with its expressions renamed (nullptr if it has
+// none or they cannot be written)
+std::shared_ptr<const Dataset>
+derivedRenamed(const Dataset& ds, const QString& from, const QString& to,
+               std::map<const void*, std::shared_ptr<const void>>& shared) {
+    bool ok = true;
+    if (const auto* e = dynamic_cast<const DatasetExpression*>(&ds)) {
+        DatasetExpression::Parts p = e->parts();
+        for (QString* t : {&p.data, &p.serr, &p.nerr, &p.perr})
+            *t = renamed(*t, from, to, false, &ok);
+        return ok ? std::make_shared<DatasetExpression>(p, e->parametric()) : nullptr;
+    }
+    if (const auto* e2 = dynamic_cast<const Dataset2DExpression*>(&ds)) {
+        const QString x = renamed(e2->expr(), from, to, true, &ok);
+        return ok ? std::make_shared<Dataset2DExpression>(x) : nullptr;
+    }
+    if (const auto* xyz = dynamic_cast<const Dataset2DXYZExpression*>(&ds)) {
+        const QString x = renamed(xyz->exprX(), from, to, false, &ok);
+        const QString y = renamed(xyz->exprY(), from, to, false, &ok);
+        const QString z = renamed(xyz->exprZ(), from, to, false, &ok);
+        return ok ? std::make_shared<Dataset2DXYZExpression>(x, y, z) : nullptr;
+    }
+    // (histograms and filters share their parameters between outputs,
+    // which keep sharing the renamed ones)
+    auto histo = [&](const std::shared_ptr<const HistogramParams>& old)
+        -> std::shared_ptr<const HistogramParams> {
+        auto& p = shared[old.get()];
+        if (!p) {
+            HistogramParams n = *old;
+            n.expr = renamed(n.expr, from, to, true, &ok);
+            p = std::make_shared<const HistogramParams>(n);
+        }
+        return std::static_pointer_cast<const HistogramParams>(p);
+    };
+    if (const auto* hb = dynamic_cast<const DatasetHistoBins*>(&ds)) {
+        auto p = histo(hb->params());
+        return ok ? std::make_shared<DatasetHistoBins>(p) : nullptr;
+    }
+    if (const auto* hv = dynamic_cast<const DatasetHistoValues*>(&ds)) {
+        auto p = histo(hv->params());
+        return ok ? std::make_shared<DatasetHistoValues>(p) : nullptr;
+    }
+    if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds)) {
+        auto& p = shared[f->params().get()];
+        if (!p) {
+            FilterParams n = *f->params();
+            n.expr = renamed(n.expr, from, to, true, &ok);
+            p = std::make_shared<const FilterParams>(n);
+        }
+        return ok ? std::make_shared<DatasetFiltered>(
+                        std::static_pointer_cast<const FilterParams>(p), f->input(), f->dataType())
+                  : nullptr;
+    }
+    return nullptr;
+}
+
+bool variantNames(const QVariant& v, const QString& name) {
+    QVariantList items;
+    if (isString(v))
+        return v.toString() == name;
+    if (pySequence(v, &items)) {
+        for (const QVariant& i : items)
+            if (variantNames(i, name))
+                return true;
+    }
+    return false;
+}
+
+} // namespace
+
+bool expressionNamesDataset(const QString& expr, const QString& name) {
+    const QStringList bits = splitBits(expr);
+    for (const QString& bit : bits) {
+        if (quoted(bit)) {
+            if (bit.mid(1, bit.size() - 2) == name)
+                return true;
+            continue;
+        }
+        QString part;
+        if (!bit.isEmpty() && wordName(bit, &part) == name)
+            return true;
+    }
+    return false;
+}
+
+QString renameDatasetInExpression(const QString& expr, const QString& from, const QString& to,
+                                  bool* ok) {
+    QStringList bits = splitBits(expr);
+    // a plain word if it is read back as this name (not as a part)
+    QString part;
+    const bool plain = isIdentifier(to) && wordName(to, &part) == to;
+    bool good = true;
+    for (QString& bit : bits) {
+        if (quoted(bit)) {
+            if (bit.mid(1, bit.size() - 2) == from)
+                bit = QLatin1Char('`') + to + QLatin1Char('`');
+            continue;
+        }
+        if (bit.isEmpty() || wordName(bit, &part) != from)
+            continue;
+        if (plain)
+            bit = part.isEmpty() ? to : to + QLatin1Char('_') + part;
+        else if (part.isEmpty())
+            bit = QLatin1Char('`') + to + QLatin1Char('`');
+        else
+            good = false; // (`x`_serr is not read as a part)
+    }
+    if (ok && !good)
+        *ok = false;
+    return good ? bits.join(QString()) : expr;
+}
+
+std::vector<DatasetReference> datasetReferences(const Document& doc, const QString& name,
+                                                const QString& newName) {
+    std::vector<DatasetReference> out;
+    const QString to = newName.isEmpty() ? QStringLiteral("x") : newName;
+    forEachDatasetSetting(doc, [&](const Setting& s, const Setting& owner) {
+        const QVariant v = owner.value();
+        if (!settingNames(s.spec().cls, v, name))
+            return;
+        DatasetReference r{s.path(), s.name()};
+        bool ok = true;
+        settingRenamed(s.spec().cls, v, name, to, &ok);
+        if (!ok) {
+            r.changeable = false;
+            r.why = QStringLiteral("the name would need back-quotes, which cannot have a part");
+        }
+        out.push_back(r);
+    });
+    for (const auto& [other, entry] : doc.datasets()) {
+        const Dataset& ds = *entry.dataset;
+        const DerivedTexts t = derivedTexts(ds);
+        for (size_t i = 0; i < t.texts.size(); ++i) {
+            if (!namesDataset(t.texts[i].second, name, t.whole[i]))
+                continue;
+            DatasetReference r{datasetWhere(other), t.texts[i].first};
+            bool ok = true;
+            renamed(t.texts[i].second, name, to, t.whole[i], &ok);
+            if (!ok) {
+                r.changeable = false;
+                r.why = QStringLiteral("the name would need back-quotes, which cannot have a part");
+            }
+            out.push_back(r);
+        }
+        if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds); f && f->input() == name)
+            out.push_back({datasetWhere(other), QStringLiteral("filter input"), false,
+                           QStringLiteral("the filter names its outputs after its inputs")});
+        if (const auto* p = dynamic_cast<const DatasetPluginOutput*>(&ds);
+            p && p->index() == 0 && variantNames(QVariant(p->call().fields), name))
+            out.push_back({datasetWhere(other), QStringLiteral("plugin ") + p->call().plugin, false,
+                           QStringLiteral("plugin fields are not changed")});
+    }
+    for (const QString& st : doc.preservedStatements())
+        if (st.contains(name)) {
+            out.push_back({QStringLiteral("Python statements"), QString(), false,
+                           QStringLiteral("statements kept as written are not changed")});
+            break;
+        }
+    return out;
+}
+
+std::set<QString> referencedDatasets(const Document& doc, const QString& under) {
+    // (datasetReferences() for each dataset, walking the document once)
+    std::set<QString> used;
+    std::vector<QString> names;
+    for (const auto& [name, entry] : doc.datasets())
+        names.push_back(name);
+    auto check = [&](const std::function<bool(const QString&)>& refersTo) {
+        for (const QString& n : names)
+            if (!used.count(n) && refersTo(n))
+                used.insert(n);
+    };
+    const QString prefix = under + QLatin1Char('/');
+    forEachDatasetSetting(doc, [&](const Setting& s, const Setting& owner) {
+        if (!under.isEmpty() && !s.path().startsWith(prefix))
+            return;
+        const QVariant v = owner.value();
+        check([&](const QString& n) { return settingNames(s.spec().cls, v, n); });
+    });
+    if (!under.isEmpty())
+        return used; // (only the widgets' settings)
+    for (const auto& [other, entry] : doc.datasets()) {
+        const Dataset& ds = *entry.dataset;
+        const DerivedTexts t = derivedTexts(ds);
+        for (size_t i = 0; i < t.texts.size(); ++i)
+            check([&](const QString& n) { return namesDataset(t.texts[i].second, n, t.whole[i]); });
+        if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds))
+            used.insert(f->input());
+        if (const auto* p = dynamic_cast<const DatasetPluginOutput*>(&ds); p && p->index() == 0)
+            check([&](const QString& n) { return variantNames(QVariant(p->call().fields), n); });
+    }
+    for (const QString& st : doc.preservedStatements())
+        check([&](const QString& n) { return st.contains(n); });
+    return used;
+}
+
+QString datasetRenameCaveat(const Document& doc, const QString& name) {
+    auto it = doc.datasets().find(name);
+    if (it == doc.datasets().end())
+        return {};
+    // FilterDatasets() names its outputs prefix + input + suffix
+    if (dynamic_cast<const DatasetFiltered*>(it->second.dataset.get()))
+        return QStringLiteral("A filtered dataset gets its name from its input again when the "
+                              "document is opened.");
+    if (it->second.link && !it->second.link->withRename(name, name + QLatin1Char('_')))
+        return QStringLiteral("The file it is linked to gives it its old name again when the "
+                              "document is opened.");
+    return {};
+}
+
+std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& from,
+                                                  const QString& to, bool references) {
+    // Veusz validateDatasetName()
+    if (to.trimmed().isEmpty() || to.contains(QLatin1Char('`')))
+        throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(to));
+    auto it = doc.datasets().find(from);
+    if (it == doc.datasets().end())
+        throw Error(QStringLiteral("No dataset '%1'").arg(from));
+    if (doc.datasets().count(to))
+        throw Error(QStringLiteral("A dataset '%1' already exists").arg(to));
+
+    OperationDatasetEntriesSet::Entries entries;
+    DatasetEntry moved = it->second;
+    // Veusz OperationDatasetRename: the linked file remembers the rename;
+    // the datasets read from the same file share it
+    if (moved.link) {
+        if (auto link = moved.link->withRename(from, to)) {
+            for (const auto& [other, entry] : doc.datasets())
+                if (other != from && entry.link == moved.link) {
+                    DatasetEntry e = entry;
+                    e.link = link;
+                    entries[other] = e;
+                }
+            moved.link = link;
+        }
+    }
+    entries[from] = std::nullopt;
+    entries[to] = moved;
+
+    auto op = std::make_unique<OperationMultiple>(QStringLiteral("rename dataset"));
+    if (references) {
+        std::map<const void*, std::shared_ptr<const void>> shared;
+        for (const auto& [other, entry] : doc.datasets()) {
+            const DerivedTexts t = derivedTexts(*entry.dataset);
+            bool names = false;
+            for (size_t i = 0; i < t.texts.size(); ++i)
+                names = names || namesDataset(t.texts[i].second, from, t.whole[i]);
+            if (!names)
+                continue;
+            if (auto ds = derivedRenamed(*entry.dataset, from, to, shared)) {
+                const QString key = other == from ? to : other;
+                DatasetEntry e = entries.count(key) && entries[key] ? *entries[key] : entry;
+                e.dataset = ds;
+                entries[key] = e;
+            }
+        }
+    }
+    op->add(std::make_unique<OperationDatasetEntriesSet>(std::move(entries),
+                                                         QStringLiteral("rename dataset")));
+    if (references) {
+        std::map<QString, QVariant> values; // by the path of the setting changed
+        forEachDatasetSetting(doc, [&](const Setting& s, const Setting& owner) {
+            const QVariant v = owner.value();
+            if (values.count(owner.path()) || !settingNames(s.spec().cls, v, from))
+                return;
+            bool ok = true;
+            const QVariant n = settingRenamed(s.spec().cls, v, from, to, &ok);
+            if (ok)
+                values[owner.path()] = n;
+        });
+        for (auto& [path, v] : values)
+            op->add(OperationSettingSet::value(path, v));
+    }
+    return op;
+}
+
+} // namespace feusz

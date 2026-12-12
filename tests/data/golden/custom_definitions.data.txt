@@ -1,0 +1,7 @@
+SetDataExpression('infn', 'boxfn(xv)', linked=True)
+SetDataExpression('outfn', 'imag(fft(infn))', linked=True)
+SetDataRange('xv', 200, (-4.0, 4.0), linked=True)
+AddCustom('import', 'numpy.fft', 'fft')
+AddCustom('definition', 'scale', '3')
+AddCustom('definition', 'boxfn(x)', 'cos(scale*x)/sqrt(abs(x))')
+AddCustom('color', 'migraine', '#b256bc')

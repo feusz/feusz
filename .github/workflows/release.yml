@@ -1,0 +1,214 @@
+name: Release
+
+# Feusz as a program for each OS (plan §11, D5): a zip for Windows, a disk
+# image for macOS and an AppImage for Linux, each with the Python Feusz
+# embeds (D17) and numpy. cmake/FeuszPackaging.cmake installs them, and
+# tools/packaging/smoke_test.py runs each as a user would before it is kept.
+# A tag v* also makes a draft GitHub release with them; the owner publishes
+# it. Not yet: signing (Authenticode, Developer ID and notarisation; their
+# secrets go in an environment), a Windows installer, macOS on Intel.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'cmake/FeuszPackaging.cmake'
+      - 'tools/packaging/**'
+      - 'packaging/**'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: macOS arm64
+            os: macos-latest
+          # the oldest supported Ubuntu: an AppImage runs on systems with
+          # the same or a newer C library
+          - name: Linux x86_64
+            os: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"
+          else version="dev-${GITHUB_SHA::8}"; fi
+          echo "FEUSZ_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libfontconfig1-dev libfreetype-dev libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      # D10: the newest Qt 6 release
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.*'
+          cache: true
+
+      # D17: the Python embedded and shipped is the latest stable release
+      - name: Install Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Install numpy
+        run: python -m pip install numpy
+
+      - name: Set up vcpkg
+        shell: bash
+        run: |
+          baseline=$(python -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          temp=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
+          git clone --quiet https://github.com/microsoft/vcpkg.git "$temp/vcpkg"
+          git -C "$temp/vcpkg" checkout --quiet "$baseline"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cmd //c "$(cygpath -w "$temp/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
+          else
+            "$temp/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          mkdir -p "$temp/vcpkg-cache"
+          echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$temp/vcpkg-cache" >> "$GITHUB_ENV"
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure
+        shell: bash
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_INSTALL_PREFIX=${{ runner.os == 'Linux' && '/usr' || 'stage' }}
+          -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
+          -DFEUSZ_WARNINGS_AS_ERRORS=ON
+          -DFEUSZ_BUILD_TESTS=OFF
+          -DFEUSZ_BUILD_PYMODULE=OFF
+          -DFEUSZ_BUNDLE_PYTHON=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      # ---- Windows: a folder Feusz-<version>, zipped
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          dest="Feusz-$FEUSZ_VERSION"
+          cmake --install build --config Release --component app --prefix "$dest"
+          cmake --install build --config Release --component bundled_python --prefix "$dest"
+          python -I tools/packaging/smoke_test.py "$dest/bin/feusz.exe" smoke
+          7z a -tzip "feusz-$FEUSZ_VERSION-windows-x64.zip" "$dest" > /dev/null
+
+      # ---- macOS: feusz.app (macdeployqt), signed ad hoc, in a disk image
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake --install build --config Release --component app --prefix stage
+          cmake --install build --config Release --component bundled_python --prefix stage
+          codesign --force --deep --sign - stage/feusz.app
+          python -I tools/packaging/smoke_test.py stage/feusz.app/Contents/MacOS/feusz smoke
+          mv stage/feusz.app stage/Feusz.app
+          ln -s /Applications stage/Applications
+          hdiutil create -volname "Feusz $FEUSZ_VERSION" -srcfolder stage -format UDZO \
+            "feusz-$FEUSZ_VERSION-macos-arm64.dmg"
+
+      # ---- Linux: linuxdeploy (and its Qt plugin) gathers the libraries,
+      # then the Python is added (linuxdeploy must not rewrite numpy's) and
+      # appimagetool makes the AppImage
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          # (offscreen: for the smoke test on a machine without a display)
+          EXTRA_PLATFORM_PLUGINS: libqoffscreen.so
+        run: |
+          tools="$RUNNER_TEMP/appimage-tools"
+          mkdir -p "$tools"
+          base=https://github.com/linuxdeploy
+          curl -sSfL -o "$tools/linuxdeploy" \
+            "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          curl -sSfL -o "$tools/linuxdeploy-plugin-qt" \
+            "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          curl -sSfL -o "$tools/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$tools"/*
+          export PATH="$tools:$PATH" QMAKE="$QT_ROOT_DIR/bin/qmake"
+          # (where linuxdeploy finds libpython and Qt: the installed
+          # program has no build-time library path)
+          export LD_LIBRARY_PATH="$pythonLocation/lib:$QT_ROOT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          DESTDIR="$PWD/AppDir" cmake --install build --component app
+          linuxdeploy --appdir AppDir --plugin qt --executable AppDir/usr/bin/feusz \
+            --desktop-file AppDir/usr/share/applications/io.github.feusz.Feusz.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/io.github.feusz.Feusz.svg
+          DESTDIR="$PWD/AppDir" cmake --install build --component bundled_python
+          [ -e AppDir/AppRun ] || ln -s usr/bin/feusz AppDir/AppRun
+          out="feusz-$FEUSZ_VERSION-linux-x86_64.AppImage"
+          ARCH=x86_64 appimagetool AppDir "$out"
+          python -I tools/packaging/smoke_test.py "$out" smoke
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: feusz-${{ env.FEUSZ_VERSION }}-${{ runner.os }}
+          path: |
+            feusz-*.zip
+            feusz-*.dmg
+            feusz-*.AppImage
+          if-no-files-found: error
+
+      - name: Keep the smoke test's output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ runner.os }}
+          path: smoke
+          if-no-files-found: ignore
+
+  draft-release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: feusz-*
+          merge-multiple: true
+      - name: Make a draft release (the owner publishes it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          --draft --verify-tag --generate-notes --title "Feusz ${GITHUB_REF_NAME#v}"
+          feusz-*

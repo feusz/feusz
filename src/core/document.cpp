@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/document.h"
+
+#include "core/error.h"
+#include "core/expression.h"
+#include "core/operations.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+namespace feusz {
+
+Document::Document(std::shared_ptr<const Spec> spec, QObject* parent)
+    : QObject(parent), m_spec(std::move(spec)) {
+    const WidgetTypeSpec* rootType = m_spec->widgetType(QStringLiteral("document"));
+    m_root = std::make_unique<Widget>(rootType, QStringLiteral("/"), nullptr, this,
+                                      &m_spec->rootSettings());
+}
+
+Document::~Document() {
+    // Operations may own detached widgets; destroy history before the tree.
+    m_undo.clear();
+    m_redo.clear();
+}
+
+ResolvedNode Document::resolve(const Widget* from, const QString& path) const {
+    ResolvedNode node;
+    node.widget = (path.startsWith(QLatin1Char('/')) || !from)
+                      ? m_root.get()
+                      : const_cast<Widget*>(from);
+
+    const QStringList parts = path.split(QLatin1Char('/'));
+    for (const QString& p : parts) {
+        if (p.isEmpty() || p == QLatin1String("."))
+            continue;
+        if (p == QLatin1String("..")) {
+            if (!node.widget || !node.widget->parent())
+                throw Error(QStringLiteral("Base graph has no parent"));
+            node.widget = node.widget->parent();
+            continue;
+        }
+        if (node.widget) {
+            // Veusz looks up settings before child widgets.
+            if (SettingNode* s = node.widget->settings().child(p)) {
+                node.widget = nullptr;
+                if (s->isGroup())
+                    node.group = static_cast<SettingsGroup*>(s);
+                else
+                    node.setting = static_cast<Setting*>(s);
+            } else if (Widget* w = node.widget->child(p)) {
+                node.widget = w;
+            } else {
+                throw Error(QStringLiteral("Widget has no child %1").arg(p));
+            }
+        } else if (node.group) {
+            SettingNode* s = node.group->child(p);
+            if (!s)
+                throw Error(QStringLiteral("Settings has no child %1").arg(p));
+            if (s->isGroup()) {
+                node.group = static_cast<SettingsGroup*>(s);
+            } else {
+                node.group = nullptr;
+                node.setting = static_cast<Setting*>(s);
+            }
+        } else {
+            throw Error(QStringLiteral("Item has no children"));
+        }
+    }
+    return node;
+}
+
+Widget* Document::resolveWidget(const Widget* from, const QString& path) const {
+    ResolvedNode n = resolve(from, path);
+    if (!n.widget)
+        throw Error(QStringLiteral("Not path to widget"));
+    return n.widget;
+}
+
+Setting* Document::resolveSetting(const Widget* from, const QString& path) const {
+    ResolvedNode n = resolve(from, path);
+    if (!n.setting)
+        throw Error(QStringLiteral("Not path to setting"));
+    return n.setting;
+}
+
+Setting* Document::findSetting(const QString& absPath) const noexcept {
+    const Widget* w = m_root.get();
+    const SettingsGroup* g = nullptr;
+    const QStringList parts = absPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        const QString& p = parts[i];
+        const bool last = (i + 1 == parts.size());
+        SettingNode* n = g ? g->child(p) : w->settings().child(p);
+        if (n) {
+            if (!n->isGroup())
+                return last ? static_cast<Setting*>(n) : nullptr;
+            g = static_cast<SettingsGroup*>(n);
+            continue;
+        }
+        if (g)
+            return nullptr;
+        w = w->child(p);
+        if (!w)
+            return nullptr;
+    }
+    return nullptr;
+}
+
+std::unique_ptr<Widget> Document::makeWidget(const QString& type, const QString& name) {
+    const WidgetTypeSpec* t = m_spec->widgetType(type);
+    if (!t || type == QLatin1String("document"))
+        throw Error(QStringLiteral("Unknown widget type '%1'").arg(type));
+    auto w = std::make_unique<Widget>(t, name, nullptr, this);
+    // Veusz Axis.__init__() and Axis3D.__init__(): an axis named after a
+    // direction points that way
+    static const QStringList axes = {QStringLiteral("axis"), QStringLiteral("axis-broken"),
+                                     QStringLiteral("axis-function")};
+    QString direction;
+    if (axes.contains(type) && name == QLatin1String("x"))
+        direction = QStringLiteral("horizontal");
+    else if (axes.contains(type) && name == QLatin1String("y"))
+        direction = QStringLiteral("vertical");
+    else if (type == QLatin1String("axis3d") &&
+             (name == QLatin1String("x") || name == QLatin1String("y") || name == QLatin1String("z")))
+        direction = name;
+    if (!direction.isEmpty())
+        if (Setting* s = w->settings().findSetting(QStringLiteral("direction"));
+            s && s->value().toString() != direction)
+            s->setValue(direction);
+    return w;
+}
+
+QVariant Document::applyOperation(std::unique_ptr<Operation> op) {
+    // (in a batch, listeners hear of the change once, at its end)
+    if (m_batch) {
+        QVariant result = op->apply(*this); // throws -> nothing recorded
+        m_batch->addApplied(std::move(op));
+        ++m_changeset;
+        return result;
+    }
+    emit aboutToChange();
+    QVariant result;
+    try {
+        result = op->apply(*this); // throws -> nothing recorded
+    } catch (...) {
+        emit changeAborted();
+        throw;
+    }
+    m_undo.push_back(std::move(op));
+    m_redo.clear();
+    trimHistory();
+    markChanged();
+    emit historyChanged();
+    return result;
+}
+
+QVariant Document::applyOperationJoined(std::unique_ptr<Operation> op) {
+    if (m_batch || m_undo.empty())
+        return applyOperation(std::move(op));
+    emit aboutToChange();
+    QVariant result;
+    try {
+        result = op->apply(*this); // throws -> nothing recorded
+    } catch (...) {
+        emit changeAborted();
+        throw;
+    }
+    std::unique_ptr<Operation> last = std::move(m_undo.back());
+    m_undo.pop_back();
+    auto joined = std::make_unique<OperationMultiple>(last->description());
+    joined->addApplied(std::move(last));
+    joined->addApplied(std::move(op));
+    m_undo.push_back(std::move(joined));
+    m_redo.clear();
+    trimHistory();
+    markChanged();
+    emit historyChanged();
+    return result;
+}
+
+void Document::beginBatch(const QString& descr) {
+    if (m_batch)
+        throw Error(QStringLiteral("Operations are already being batched"));
+    emit aboutToChange();
+    m_batch = std::make_unique<OperationMultiple>(descr);
+}
+
+void Document::endBatch() {
+    if (!m_batch)
+        return;
+    std::unique_ptr<OperationMultiple> batch = std::move(m_batch);
+    if (batch->isEmpty()) {
+        emit changeAborted();
+        return;
+    }
+    markChanged();
+    m_undo.push_back(std::move(batch));
+    m_redo.clear();
+    trimHistory();
+    emit historyChanged();
+}
+
+void Document::abortBatch() {
+    if (!m_batch)
+        return;
+    std::unique_ptr<OperationMultiple> batch = std::move(m_batch);
+    if (batch->isEmpty()) {
+        emit changeAborted();
+        return;
+    }
+    batch->revert(*this);
+    markChanged();
+}
+
+QString Document::undoDescription() const {
+    return m_undo.empty() ? QString() : m_undo.back()->description();
+}
+
+QStringList Document::undoDescriptions() const {
+    QStringList out;
+    for (const auto& op : m_undo)
+        out << op->description();
+    return out;
+}
+
+QStringList Document::redoDescriptions() const {
+    QStringList out;
+    for (auto it = m_redo.rbegin(); it != m_redo.rend(); ++it)
+        out << (*it)->description();
+    return out;
+}
+
+QString Document::redoDescription() const {
+    return m_redo.empty() ? QString() : m_redo.back()->description();
+}
+
+void Document::undo() {
+    if (m_undo.empty())
+        return;
+    emit aboutToChange();
+    std::unique_ptr<Operation> op = std::move(m_undo.back());
+    m_undo.pop_back();
+    op->revert(*this);
+    m_redo.push_back(std::move(op));
+    markChanged();
+    emit historyChanged();
+}
+
+void Document::redo() {
+    if (m_redo.empty())
+        return;
+    emit aboutToChange();
+    std::unique_ptr<Operation> op = std::move(m_redo.back());
+    m_redo.pop_back();
+    try {
+        op->apply(*this);
+    } catch (...) {
+        m_redo.push_back(std::move(op));
+        emit changeAborted();
+        throw;
+    }
+    m_undo.push_back(std::move(op));
+    markChanged();
+    emit historyChanged();
+}
+
+void Document::clearHistory() {
+    m_undo.clear();
+    m_redo.clear();
+    m_historyTrimmed = false;
+    emit historyChanged();
+}
+
+void Document::setUndoLimit(int limit) {
+    m_undoLimit = limit < 0 ? 0 : limit;
+    trimHistory();
+    emit historyChanged();
+}
+
+void Document::setUndoMemoryLimit(qint64 bytes) {
+    m_undoMemoryLimit = bytes < 0 ? 0 : bytes;
+    trimHistory();
+    emit historyChanged();
+}
+
+namespace {
+
+// the memory of a dataset's values, roughly (derived datasets keep none)
+qint64 datasetMemory(const Dataset* ds) {
+    if (!ds || dynamic_cast<const DerivedDataset*>(ds))
+        return 0;
+    if (const auto* d = dynamic_cast<const Dataset1D*>(ds)) {
+        qint64 columns = 1;
+        for (const auto* c : {&d->serr(), &d->nerr(), &d->perr()})
+            if (*c)
+                ++columns;
+        return qint64(d->size()) * columns * qint64(sizeof(double));
+    }
+    if (const auto* t = dynamic_cast<const DatasetText*>(ds)) {
+        qint64 bytes = 0;
+        for (const QString& s : t->data())
+            bytes += qint64(sizeof(QString)) + s.size() * qint64(sizeof(QChar));
+        return bytes;
+    }
+    return qint64(ds->size()) * qint64(sizeof(double));
+}
+
+} // namespace
+
+qint64 Document::undoMemory() const {
+    std::set<const Dataset*> current, seen;
+    for (const auto& kv : m_data)
+        current.insert(kv.second.dataset.get());
+    qint64 total = 0;
+    std::vector<const Dataset*> held;
+    for (const auto* stack : {&m_undo, &m_redo})
+        for (const auto& op : *stack)
+            op->heldDatasets(held);
+    for (const Dataset* ds : held)
+        if (!current.count(ds) && seen.insert(ds).second)
+            total += datasetMemory(ds);
+    return total;
+}
+
+void Document::trimHistory() {
+    if (m_undoLimit > 0)
+        while (static_cast<int>(m_undo.size()) > m_undoLimit) {
+            m_undo.pop_front();
+            m_historyTrimmed = true;
+        }
+    if (m_undoMemoryLimit <= 0)
+        return;
+    // the datasets only the history keeps, and how many steps keep each
+    std::set<const Dataset*> current;
+    for (const auto& kv : m_data)
+        current.insert(kv.second.dataset.get());
+    std::map<const Dataset*, int> users;
+    std::vector<std::vector<const Dataset*>> perStep;
+    qint64 total = 0;
+    const auto heldBy = [&](const Operation& op) {
+        std::vector<const Dataset*> held;
+        op.heldDatasets(held);
+        std::sort(held.begin(), held.end());
+        held.erase(std::unique(held.begin(), held.end()), held.end());
+        std::erase_if(held, [&](const Dataset* d) { return !d || current.count(d); });
+        return held;
+    };
+    for (const auto& op : m_redo)
+        for (const Dataset* d : heldBy(*op))
+            if (users[d]++ == 0)
+                total += datasetMemory(d);
+    for (const auto& op : m_undo) {
+        perStep.push_back(heldBy(*op));
+        for (const Dataset* d : perStep.back())
+            if (users[d]++ == 0)
+                total += datasetMemory(d);
+    }
+    // the oldest steps go first; the newest stays
+    size_t drop = 0;
+    while (total > m_undoMemoryLimit && m_undo.size() - drop > 1) {
+        for (const Dataset* d : perStep[drop])
+            if (--users[d] == 0)
+                total -= datasetMemory(d);
+        ++drop;
+    }
+    for (size_t i = 0; i < drop; ++i)
+        m_undo.pop_front();
+    if (drop > 0)
+        m_historyTrimmed = true;
+}
+
+std::shared_ptr<const Dataset> Document::dataset(const QString& name) const {
+    auto it = m_data.find(name);
+    return it == m_data.end() ? nullptr : it->second.dataset;
+}
+
+void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry) {
+    if (entry)
+        m_data[name] = std::move(*entry);
+    else
+        m_data.erase(name);
+    clearEvaluations();
+}
+
+std::shared_ptr<const Dataset> Document::evaluated(const QString& name) const {
+    std::shared_ptr<const Dataset> ds = dataset(name);
+    const auto* derived = dynamic_cast<const DerivedDataset*>(ds.get());
+    if (!derived)
+        return ds;
+    if (m_evalChangeset != m_changeset) {
+        m_evalChangeset = m_changeset;
+        clearEvaluations();
+    }
+    if (auto it = m_evaluations.find(name); it != m_evaluations.end()) {
+        if (it->second.values)
+            return it->second.values;
+        // a dataset that depends on itself (Veusz returns its values so
+        // far, which are empty)
+        if (!it->second.log.contains(QLatin1String("circular")))
+            it->second.log << QStringLiteral("circular");
+        return Dataset1D::raw({}, {}, {}, {});
+    }
+    m_evaluations[name] = {};
+    QStringList log;
+    std::shared_ptr<const Dataset> values = derived->compute(*this, log);
+    Evaluation& e = m_evaluations[name];
+    if (e.log.contains(QLatin1String("circular"))) {
+        log.prepend(QStringLiteral("Dataset '%1' depends on itself").arg(name));
+    }
+    e.values = values;
+    e.log = log;
+    return values;
+}
+
+QStringList Document::evaluationLog(const QString& name) const {
+    evaluated(name);
+    auto it = m_evaluations.find(name);
+    return it == m_evaluations.end() ? QStringList{} : it->second.log;
+}
+
+void Document::replaceCustoms(CustomKind kind, CustomList list) {
+    m_customs[int(kind)] = std::move(list);
+    clearEvaluations();
+}
+
+void Document::setTrusted(bool trusted) {
+    const bool was = m_trusted;
+    m_trusted = trusted;
+    clearEvaluations();
+    if (was != trusted)
+        emit trustChanged(trusted);
+}
+
+void Document::setCompatLevel(int level) {
+    if (level < 0)
+        level = m_spec->maxCompatLevel();
+    if (level > m_spec->maxCompatLevel())
+        throw Error(QStringLiteral("Compatibility level %1 is not supported (maximum %2)")
+                        .arg(level)
+                        .arg(m_spec->maxCompatLevel()));
+    if (level == m_compatLevel)
+        return;
+    emit aboutToChange();
+    m_compatLevel = level;
+    markChanged();
+}
+
+void Document::setModified(bool modified) {
+    // A changeset value no real state can have marks "always modified".
+    m_savedChangeset = modified ? ~quint64(0) : m_changeset;
+}
+
+void Document::markChanged() {
+    ++m_changeset;
+    emit changed();
+}
+
+} // namespace feusz

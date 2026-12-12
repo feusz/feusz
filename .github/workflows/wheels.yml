@@ -1,0 +1,103 @@
+name: Wheels
+
+# The feusz Python wheel (plan D4 ②, §11; a Phase B prototype): Windows
+# only so far. Its Qt has a library infix (owner's decision) and is built
+# from source by tools/wheel/build_qt.py, cached between runs.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/pymodule/**'
+      - 'src/python/**'
+      - 'tools/wheel/**'
+      - 'tests/python/**'
+      - 'pyproject.toml'
+      - '.github/workflows/wheels.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: '6.9.1'
+
+jobs:
+  windows:
+    name: Windows, Python ${{ matrix.python }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install Ninja
+        run: python -m pip install ninja
+
+      - name: Cache Qt
+        id: qt
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/qt/${{ env.QT_VERSION }}
+          key: qt-infix-${{ runner.os }}-${{ env.QT_VERSION }}-${{ hashFiles('tools/wheel/build_qt.py') }}
+
+      - name: Build Qt with a library infix
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: python tools/wheel/build_qt.py "${{ runner.temp }}/qt" --version ${{ env.QT_VERSION }}
+
+      - name: Set up vcpkg
+        shell: bash
+        run: |
+          baseline=$(python -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          temp=$(cd "$RUNNER_TEMP" && pwd -W)
+          git clone --quiet https://github.com/microsoft/vcpkg.git "$temp/vcpkg"
+          git -C "$temp/vcpkg" checkout --quiet "$baseline"
+          cmd //c "$(cygpath -w "$temp/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
+          mkdir -p "$temp/vcpkg-cache"
+          echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$temp/vcpkg-cache" >> "$GITHUB_ENV"
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-wheel-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build the wheel
+        shell: bash
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: |
+          qt=$(cygpath -m "$RUNNER_TEMP/qt/$QT_VERSION")
+          vcpkg=$(cygpath -m "$VCPKG_ROOT")
+          export CMAKE_ARGS="-DCMAKE_PREFIX_PATH=$qt -DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake -DFEUSZ_WHEEL_REQUIRE_QT_INFIX=ON"
+          python -m pip install scikit-build-core nanobind numpy ninja
+          python -m pip wheel . --no-build-isolation --no-deps -w dist
+
+      # in a fresh environment, with PyQt6 beside it (plan §5.4)
+      - name: Test the wheel
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          py="$RUNNER_TEMP/venv/Scripts/python.exe"
+          "$py" -m pip install numpy PyQt6 dist/*.whl
+          cd "$RUNNER_TEMP"
+          QT_QPA_PLATFORM=offscreen "$py" "$GITHUB_WORKSPACE/tests/python/test_pymodule.py"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows-py${{ matrix.python }}
+          path: dist/*.whl

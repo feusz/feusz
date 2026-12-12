@@ -1,0 +1,2 @@
+ImportFile('example_import_2.dat', '', linked=True)
+ImportFile('example_import_1.dat', 'x1 y1,+-', linked=True, useblocks=True)

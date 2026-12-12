@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Turning Veusz settings into drawing: distances, document colours, line
+// and fill styles.
+#pragma once
+
+#include "render/displaylist.h"
+
+#include <QColor>
+#include <QHash>
+#include <QString>
+#include <QStringList>
+
+#include <algorithm>
+#include <optional>
+#include <vector>
+
+namespace feusz {
+class Document;
+class Setting;
+class SettingsGroup;
+} // namespace feusz
+
+namespace feusz::render {
+
+struct Font;
+class TextMetrics;
+
+// Veusz setting.Distance.convertDistance() in points: "1cm", "2pt",
+// "3mm", "1in", "1inch", "1\"", fractions of `maxdim` ("0.1", "10%",
+// "1/10"); a plain number above 1 is points. Displacements may be
+// negative. Returns nullopt for text that is not a distance.
+std::optional<double> distanceToPt(const QString& text, double maxdim);
+
+// Veusz Distance.convertInverse(): `pt` points as a distance in the units
+// of `current` (fractions and plain numbers as percentages; cm if
+// `current` is not a distance), e.g. "1.25cm"
+QString distanceFromPt(double pt, const QString& current, double maxdim);
+
+// Veusz document colours (document/colors.py): named colours, "#rrggbb",
+// "#rrggbbaa", themeN of the document's colour theme, foreground,
+// background, transparent, and the document's AddCustom colours.
+class DocColors {
+public:
+    explicit DocColors(const Document& doc);
+    QColor get(const QString& name) const;
+    // Veusz Colors.getIndex(): the automatic colour number `index` (from 1)
+    QString indexName(int index) const;
+    // Veusz ColorModel.updateColorList(): the names offered to users, the
+    // default ones, then the document's, then the theme's
+    QStringList names() const { return m_names; }
+
+private:
+    QHash<QString, QString> m_colors;
+    QStringList m_names;
+    int m_maxTheme = 1;
+};
+
+// Veusz LineStyle._linecnvt: dash pattern in units of the line width
+// (empty for solid); unknown styles are solid.
+std::vector<double> dashPattern(const QString& style);
+
+// What widgets need while drawing one page.
+// A Veusz BrushExtended: how an area is filled (solid or hatched), with
+// Veusz' defaults. Colours are names ("auto" is the widget's colour).
+struct BrushStyle {
+    QString style = QStringLiteral("solid");
+    QString color = QStringLiteral("foreground");
+    bool hide = false;
+    int transparency = 0;
+    double linewidth = 0.5; // pt
+    QString linestyle = QStringLiteral("solid");
+    double patternspacing = 5; // pt
+    QString backcolor = QStringLiteral("background");
+    int backtransparency = 0;
+    bool backhide = true;
+    // (Feusz, plan §8.4) solid fills: none, horizontal, vertical, radial
+    QString gradient = QStringLiteral("none");
+    QString gradientColor = QStringLiteral("white");
+};
+
+class Context {
+public:
+    Context(const Document& doc, QSizeF pageSize);
+
+    const Document& document() const { return m_doc; }
+    QSizeF pageSize() const { return m_page; }
+    // Veusz PaintHelper.maxdim: the larger page dimension
+    double maxdim() const { return std::max(m_page.width(), m_page.height()); }
+    const DocColors& colors() const { return m_colors; }
+
+    double distance(const QString& text, double fallback = 0) const;
+    // The value of a distance setting of a group, in points.
+    double distance(const SettingsGroup& group, const QString& name) const;
+    // "auto" is the automatic colour of the widget being drawn
+    QColor color(const QString& name) const {
+        return m_colors.get(name.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0 ? m_auto
+                                                                                          : name);
+    }
+    // Veusz Widget.autoColor(): the colour "auto" stands for
+    void setAutoColor(const QString& name) { m_auto = name; }
+
+    // Font metrics for laying out text (real fonts unless changed)
+    const TextMetrics& metrics() const { return *m_metrics; }
+    void setMetrics(const TextMetrics& m) { m_metrics = &m; }
+    // Veusz Text.makeQFont(): the font of a Text settings group
+    Font font(const SettingsGroup& text) const;
+    QColor textColor(const SettingsGroup& text) const;
+
+    // Veusz Line.makeQPenWHide(): no stroke if hidden or transparent.
+    // With `ignoreHide`, Veusz Line.makeQPen() (the caller checks hide).
+    std::optional<Stroke> stroke(const SettingsGroup& line, bool ignoreHide = false) const;
+    // The decimal point of numbers (Veusz document locale)
+    QChar decimalPoint() const;
+    // Veusz brushExtFillPath(): fills `path` with a BrushExtended group
+    // (solid or hatched), optionally stroking its outline.
+    void fillPath(DisplayList& out, const SettingsGroup& brush, const QPainterPath& path,
+                  const std::optional<Stroke>& outline = std::nullopt,
+                  bool ignoreHide = false) const;
+    void fillPath(DisplayList& out, const BrushStyle& brush, const QPainterPath& path,
+                  const std::optional<Stroke>& outline = std::nullopt,
+                  bool ignoreHide = false) const;
+    // A BrushExtended settings group as a BrushStyle
+    BrushStyle brushStyle(const SettingsGroup& brush) const;
+    // A QPen as Veusz makes it: colour, width (pt) and Veusz line style
+    Stroke pen(const QColor& color, double width, const QString& style) const;
+
+private:
+    const Document& m_doc;
+    QSizeF m_page;
+    DocColors m_colors;
+    const TextMetrics* m_metrics;
+    QString m_auto = QStringLiteral("foreground");
+};
+
+// A setting of a group, as a typed value (the defaults of Veusz apply if
+// the setting is missing).
+QString settingString(const SettingsGroup& group, const QString& name, const QString& def = {});
+bool settingBool(const SettingsGroup& group, const QString& name, bool def = false);
+double settingNumber(const SettingsGroup& group, const QString& name, double def = 0);
+// The items of a list or tuple value (empty for anything else)
+QVariantList sequenceItems(const QVariant& v);
+// A FloatList setting of a group (empty if missing)
+std::vector<double> floatList(const SettingsGroup& group, const QString& name);
+// A Veusz FloatOrAuto setting: nullopt for "Auto"
+std::optional<double> floatOrAuto(const SettingsGroup& group, const QString& name);
+
+// Veusz DatasetOrStr.getData(): the values of a 1D dataset of that name
+// as text (dates as ISO text), or the text itself. nullopt for data
+// computed by Python in a build without it.
+std::optional<QStringList> datasetOrStrTexts(const Context& ctx, const Setting* setting);
+
+} // namespace feusz::render

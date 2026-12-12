@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Preferences kept as checked, versioned JSON (plan §6).
+#include "core/error.h"
+#include "core/preferences.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QTest>
+
+using feusz::Preferences;
+
+class TestPreferences : public QObject {
+    Q_OBJECT
+
+private:
+    static void write(const QString& filename, const QByteArray& text) {
+        QFile f(filename);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(text);
+    }
+
+private slots:
+    void saveAndLoad() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("sub/preferences.json"));
+        {
+            Preferences p(file);
+            QVERIFY(p.recentFiles().isEmpty());
+            p.addRecentFile(tmp.filePath(QStringLiteral("a.vsz")));
+            QCOMPARE(p.saveError(), QString());
+        }
+        Preferences p(file);
+        QCOMPARE(p.recentFiles(),
+                 QStringList{QDir::cleanPath(tmp.filePath(QStringLiteral("a.vsz")))});
+
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject top = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(top.value(QLatin1String("format")).toString(),
+                 QStringLiteral("feusz-preferences"));
+        QCOMPARE(top.value(QLatin1String("version")).toInt(), 1);
+    }
+
+    // Veusz addRecentFile(): the newest first, no duplicates, at most 10
+    void recentFiles() {
+        QTemporaryDir tmp;
+        Preferences p(tmp.filePath(QStringLiteral("p.json")));
+        for (int i = 0; i < 12; ++i)
+            p.addRecentFile(tmp.filePath(QStringLiteral("f%1.vsz").arg(i)));
+        p.addRecentFile(tmp.filePath(QStringLiteral("f5.vsz")));
+        const QStringList recent = p.recentFiles();
+        QCOMPARE(recent.size(), 10);
+        QVERIFY(recent[0].endsWith(QLatin1String("/f5.vsz")));
+        QVERIFY(recent[1].endsWith(QLatin1String("/f11.vsz")));
+        QCOMPARE(recent.count(recent[0]), 1);
+        // the same file by another spelling
+        p.addRecentFile(tmp.filePath(QStringLiteral("x/../f11.vsz")));
+        QVERIFY(p.recentFiles()[0].endsWith(QLatin1String("/f11.vsz")));
+        QCOMPARE(p.recentFiles().size(), 10);
+        p.removeRecentFile(tmp.filePath(QStringLiteral("f11.vsz")));
+        QVERIFY(p.recentFiles()[0].endsWith(QLatin1String("/f5.vsz")));
+    }
+
+    // only checked JSON is taken: never evaluated, other formats, other
+    // versions, unknown keys and values of the wrong type are ignored
+    void checkedOnLoad() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("p.json"));
+        write(file, "main_recentfiles = __import__('os').getcwd()");
+        QVERIFY(Preferences(file).recentFiles().isEmpty());
+        write(file, R"({"format": "other", "version": 1,
+                        "values": {"main_recentfiles": ["a"]}})");
+        QVERIFY(Preferences(file).recentFiles().isEmpty());
+        write(file, R"({"format": "feusz-preferences", "version": 2,
+                        "values": {"main_recentfiles": ["a"]}})");
+        QVERIFY(Preferences(file).recentFiles().isEmpty());
+        write(file, R"({"format": "feusz-preferences", "version": 1,
+                        "values": {"main_recentfiles": ["a", 3], "external_ghostscript": "gs"}})");
+        QVERIFY(Preferences(file).recentFiles().isEmpty());
+        write(file, R"({"format": "feusz-preferences", "version": 1,
+                        "values": {"main_recentfiles": ["a", "b", "a"]}})");
+        QCOMPARE(Preferences(file).recentFiles(), (QStringList{"a", "b"}));
+    }
+
+    void unknownKeysAndTypes() {
+        QTemporaryDir tmp;
+        Preferences p(tmp.filePath(QStringLiteral("p.json")));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.value(QStringLiteral("external_ghostscript")));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("nope"), 1));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("main_recentfiles"), 3));
+        p.setValue(QStringLiteral("main_recentfiles"), QStringList{QStringLiteral("a")});
+        p.reset(QStringLiteral("main_recentfiles"));
+        QVERIFY(p.recentFiles().isEmpty());
+    }
+
+    // the data picker's: Veusz' defaults, significant figures 1 to 20
+    void pickerPreferences() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("p.json"));
+        Preferences p(file);
+        QCOMPARE(p.value(QStringLiteral("picker_to_console")), QVariant(true));
+        QCOMPARE(p.value(QStringLiteral("picker_to_clipboard")), QVariant(false));
+        QCOMPARE(p.value(QStringLiteral("picker_sig_figs")), QVariant(5));
+        p.setValue(QStringLiteral("picker_sig_figs"), 20);
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("picker_sig_figs"), 0));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("picker_sig_figs"), 21));
+        QCOMPARE(Preferences(file).value(QStringLiteral("picker_sig_figs")), QVariant(20));
+        write(file, R"({"format": "feusz-preferences", "version": 1,
+                        "values": {"picker_sig_figs": 99, "picker_to_console": 1}})");
+        QCOMPARE(Preferences(file).value(QStringLiteral("picker_sig_figs")), QVariant(5));
+        QCOMPARE(Preferences(file).value(QStringLiteral("picker_to_console")), QVariant(true));
+    }
+
+    // the export dialog's: Veusz' defaults, DPI 10 to 10000, quality to 100
+    void exportPreferences() {
+        QTemporaryDir tmp;
+        Preferences p(tmp.filePath(QStringLiteral("p.json")));
+        QCOMPARE(p.value(QStringLiteral("export_format")).toString(), QStringLiteral("pdf"));
+        QCOMPARE(p.value(QStringLiteral("export_template_multi")).toString(),
+                 QStringLiteral("%DOCNAME%_%PAGE00%"));
+        QCOMPARE(p.value(QStringLiteral("export_background")).toString(),
+                 QStringLiteral("#ffffff00"));
+        QCOMPARE(p.value(QStringLiteral("export_DPI")), QVariant(100));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("export_DPI"), 5));
+        p.setValue(QStringLiteral("export_quality"), 0);
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("export_quality"), 101));
+        QCOMPARE(p.value(QStringLiteral("dirname_export_location")).toString(),
+                 QStringLiteral("doc"));
+    }
+
+    // every key back to its default, saved
+    void resetAll() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("p.json"));
+        Preferences p(file);
+        p.setValue(QStringLiteral("toolbar_size"), 16);
+        p.setValue(QStringLiteral("plot_antialias"), false);
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(QStringLiteral("toolbar_size"), 100));
+        p.resetAll();
+        QCOMPARE(p.value(QStringLiteral("toolbar_size")), QVariant(24));
+        QCOMPARE(Preferences(file).value(QStringLiteral("plot_antialias")), QVariant(true));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestPreferences)
+#include "test_preferences.moc"

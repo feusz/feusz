@@ -1,0 +1,1651 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Datasets: reading (ImportString & co.), saving and undo.
+//
+// The data_cases test replays edge cases recorded from Veusz itself
+// (tests/data/data_cases.txt, made by tools/spec_extract/make_data_cases.py).
+#include "core/capture.h"
+#include "core/commandinterface.h"
+#include "core/datasetedit.h"
+#include "core/datasetrename.h"
+#include "core/dates.h"
+#include "core/derived.h"
+#include "core/document.h"
+#include "core/error.h"
+#include "core/importplugins.h"
+#include "core/inflate.h"
+#include "core/linkedfile.h"
+#include "core/operations.h"
+#include "core/pastedata.h"
+#include "core/pyrepr.h"
+#include "core/readfits.h"
+#include "core/readhdf5.h"
+#include "core/reload.h"
+#include "core/simpleread.h"
+#include "core/vszreader.h"
+#include "core/vszwriter.h"
+
+#include <QFile>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QtEndian>
+
+#include <cmath>
+#include <functional>
+
+using namespace feusz;
+
+namespace {
+
+const Dataset1D* oneD(const Document& doc, const QString& name) {
+    return dynamic_cast<const Dataset1D*>(doc.evaluated(name).get());
+}
+
+// Equal within rounding, NaN equal to NaN.
+bool near(const Column& a, const Column& b) {
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!(std::isnan(a[i]) && std::isnan(b[i])) &&
+            !(std::abs(a[i] - b[i]) <= 1e-12 * std::max(1.0, std::abs(b[i]))))
+            return false;
+    return true;
+}
+
+struct DataCase {
+    QString name, commands, expected;
+    QVariantMap files; // name -> content
+};
+
+// See tools/spec_extract/make_data_cases.py for the format. Case headers
+// are "=== <name>"; dataset headers in the expected text have a tab.
+QList<DataCase> readCases() {
+    QFile f(QStringLiteral(FEUSZ_DATA_CASES));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QString text = QString::fromUtf8(f.readAll());
+    QList<DataCase> cases;
+    enum { Commands, File, Expected } mode = Commands;
+    QStringList commands;
+    QString file, content;
+    auto endFile = [&] {
+        if (!file.isEmpty())
+            cases.last().files.insert(file, content.chopped(1)); // extra newline
+        file.clear();
+        content.clear();
+    };
+    for (const QString& line : text.split(QLatin1Char('\n'))) {
+        if (line.startsWith(QLatin1String("=== ")) && !line.contains(QLatin1Char('\t'))) {
+            cases.append({line.mid(4), {}, {}, {}});
+            commands.clear();
+            mode = Commands;
+        } else if (mode != Expected && line.startsWith(QLatin1String("+++ "))) {
+            if (mode == Commands)
+                cases.last().commands = commands.join(QLatin1Char('\n'));
+            endFile();
+            file = line.mid(4);
+            mode = File;
+        } else if (mode != Expected && line == QLatin1String("---")) {
+            if (mode == Commands)
+                cases.last().commands = commands.join(QLatin1Char('\n'));
+            endFile();
+            mode = Expected;
+        } else if (mode == Commands) {
+            commands << line;
+        } else if (mode == File) {
+            content += line + QLatin1Char('\n');
+        } else {
+            cases.last().expected += line + QLatin1Char('\n');
+        }
+    }
+    if (!cases.isEmpty())
+        cases.last().expected.chop(1); // the file's final newline
+    return cases;
+}
+
+// Saved data followed by the contents of every dataset, as recorded.
+QString dataAndContents(const Document& doc, const QString& dir) {
+    QString text = dataSaveText(doc, dir) + QStringLiteral("### contents\n");
+    for (const auto& [name, entry] : doc.datasets()) {
+        text += QStringLiteral("=== %1\t%2\n").arg(name, entry.dataset->veuszClass());
+        if (!dynamic_cast<const DatasetRange*>(entry.dataset.get()))
+            text += entry.dataset->saveText(name);
+    }
+    return text;
+}
+
+} // namespace
+
+class TestDatasets : public QObject {
+    Q_OBJECT
+
+private slots:
+    void dataCases_data() {
+        QTest::addColumn<QString>("commands");
+        QTest::addColumn<QString>("expected");
+        QTest::addColumn<QVariantMap>("files");
+        const QList<DataCase> cases = readCases();
+        QVERIFY2(cases.size() >= 35, "data cases missing");
+        for (const DataCase& c : cases)
+            QTest::newRow(c.name.toUtf8().constData()) << c.commands << c.expected << c.files;
+    }
+
+    // The same commands produce the same saved data and the same
+    // datasets as in Veusz.
+    void dataCases() {
+        QFETCH(QString, commands);
+        QFETCH(QString, expected);
+        QFETCH(QVariantMap, files);
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
+            QFile f(tmp.filePath(it.key()));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(it.value().toString().toUtf8());
+        }
+        Document doc;
+        const LoadResult r = loadCommandScript(doc, commands, tmp.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QVERIFY2(r.warnings.isEmpty(), qPrintable(r.warnings.join(QLatin1Char('\n'))));
+        QCOMPARE(dataAndContents(doc, tmp.path()), expected);
+
+        // and saving is stable
+        Document again;
+        QVERIFY(loadCommandScript(again, dataSaveText(doc, tmp.path()), tmp.path()).ok);
+        QCOMPARE(dataAndContents(again, tmp.path()), expected);
+    }
+
+    // The import dialog's extras: tags given to datasets imported from
+    // files (not to those from strings), the values a file import could
+    // not convert, and previews of the start of a file
+    void importTags() {
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("a.dat"));
+        const QString csv = tmp.filePath(QStringLiteral("b.csv"));
+        {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2\n3 x\n");
+            QFile g(csv);
+            QVERIFY(g.open(QIODevice::WriteOnly));
+            g.write("c\n5\n");
+        }
+        Document doc;
+        CommandInterface ci(doc);
+        ci.setImportTags({QStringLiteral("t1"), QStringLiteral("t2")});
+        ci.ImportFile(dat, QStringLiteral("x y"));
+        QCOMPARE(ci.lastInvalidConversions().value(QStringLiteral("y")), 1);
+        QCOMPARE(ci.lastInvalidConversions().value(QStringLiteral("x")), 0);
+        ci.ImportFileCSV(csv, {});
+        ci.ImportString(QStringLiteral("s"), QStringLiteral("1 2"));
+        const auto& sets = doc.datasets();
+        const QStringList tags{QStringLiteral("t1"), QStringLiteral("t2")};
+        QCOMPARE(sets.at(QStringLiteral("x")).tags, tags);
+        QCOMPARE(sets.at(QStringLiteral("c")).tags, tags);
+        QVERIFY(sets.at(QStringLiteral("s")).tags.isEmpty());
+        ci.setImportTags({});
+        ci.ImportFile(dat, QStringLiteral("z"));
+        QVERIFY(doc.datasets().at(QStringLiteral("z")).tags.isEmpty());
+
+        QCOMPARE(readTextFile(dat, QStringLiteral("utf_8"), 3), QStringLiteral("1 2"));
+        QCOMPARE(readTextFile(dat), QStringLiteral("1 2\n3 x\n"));
+    }
+
+    // Veusz OperationDataUntag: the tag taken off those that have it;
+    // undone, put back on just those
+    void untag() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{2.0});
+        const QStringList both{QStringLiteral("a"), QStringLiteral("b")};
+        doc.applyOperation(std::make_unique<OperationDataTag>(QStringLiteral("t"),
+                                                              QStringList{QStringLiteral("a")}));
+        doc.applyOperation(std::make_unique<OperationDataTag>(QStringLiteral("u"), both));
+        doc.applyOperation(std::make_unique<OperationDataUntag>(QStringLiteral("t"), both));
+        QCOMPARE(doc.datasets().at(QStringLiteral("a")).tags, QStringList{QStringLiteral("u")});
+        QCOMPARE(doc.undoDescription(), QStringLiteral("remove dataset tags"));
+        doc.undo();
+        QCOMPARE(doc.datasets().at(QStringLiteral("a")).tags,
+                 (QStringList{QStringLiteral("t"), QStringLiteral("u")}));
+        QCOMPARE(doc.datasets().at(QStringLiteral("b")).tags, QStringList{QStringLiteral("u")});
+        QVERIFY_THROWS_EXCEPTION(feusz::Error,
+                                 doc.applyOperation(std::make_unique<OperationDataUntag>(
+                                     QStringLiteral("t"), QStringList{QStringLiteral("none")})));
+    }
+
+    // Veusz Document.reloadLinkedDatasets(): linked datasets read again
+    // with their tags; unlinked datasets with the same names kept;
+    // conversion errors counted; one undo step; a missing file reported
+    void reloadLinked() {
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("a.dat"));
+        const auto write = [&](const char* text) {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(text);
+        };
+        write("1 2\n3 4\n");
+        Document doc;
+        CommandInterface ci(doc);
+        ci.ImportFile(dat, QStringLiteral("x y"), false, true);
+        ci.SetData(QStringLiteral("u"), QVariantList{9.0});
+        doc.applyOperation(std::make_unique<OperationDataTag>(QStringLiteral("t"),
+                                                              QStringList{QStringLiteral("x")}));
+        QCOMPARE(linkedFiles(doc).size(), size_t(1));
+        const QSet<QString> other{QStringLiteral("other.dat")};
+        QVERIFY(linkedFiles(doc, &other).empty());
+
+        // the file changed: a new column, one clashing with "u", and a
+        // bad value
+        write("5 6 7 8\n7 z 9 10\n");
+        {
+            // (the link's descriptor is kept: x and y only)
+            const ReloadResult r = reloadLinkedDatasets(doc);
+            QCOMPARE(r.read, (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+            QCOMPARE(r.errors.value(QStringLiteral("y")), 1);
+            QVERIFY(r.problems.isEmpty());
+        }
+        const auto data = [&](const char* n) {
+            return std::dynamic_pointer_cast<const Dataset1D>(
+                       doc.datasets().at(QLatin1String(n)).dataset)
+                ->data();
+        };
+        QCOMPARE(data("x"), (Column{5.0, 7.0}));
+        QCOMPARE(doc.datasets().at(QStringLiteral("x")).tags, QStringList{QStringLiteral("t")});
+        QVERIFY(doc.datasets().at(QStringLiteral("y")).link);
+        QCOMPARE(doc.datasets().at(QStringLiteral("x")).link,
+                 doc.datasets().at(QStringLiteral("y")).link);
+        QCOMPARE(doc.undoDescription(), QStringLiteral("reload linked datasets"));
+        doc.undo();
+        QCOMPARE(data("x"), (Column{1.0, 3.0}));
+        doc.redo();
+
+        // a descriptor naming an existing unlinked dataset: it is kept
+        ci.ImportFile(dat, QStringLiteral("p q u2"), false, true);
+        ci.SetData(QStringLiteral("q"), QVariantList{0.0}); // (unlinks q)
+        write("1 2 3\n");
+        const ReloadResult r2 = reloadLinkedDatasets(doc);
+        QVERIFY(r2.read.contains(QStringLiteral("p")));
+        QVERIFY(!r2.read.contains(QStringLiteral("q")));
+        QCOMPARE(data("q"), (Column{0.0}));
+        QCOMPARE(data("u"), (Column{9.0}));
+
+        // missing file: datasets left, each one error
+        QFile::remove(dat);
+        const ReloadResult r3 = reloadLinkedDatasets(doc);
+        QVERIFY(r3.read.isEmpty());
+        QCOMPARE(r3.problems.size(), 2); // (two imports)
+        QCOMPARE(r3.errors.value(QStringLiteral("x")), 1);
+        QCOMPARE(data("x"), (Column{1.0}));
+    }
+
+    // Editing datasets as Veusz' dataset editor does: values set (adding
+    // rows and columns), rows inserted and deleted, tags and links kept;
+    // unlinking; what datasets are linked to
+    void datasetEditing() {
+        using namespace datasetedit;
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("a.dat"));
+        {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1\n2\n");
+        }
+        Document doc;
+        CommandInterface ci(doc);
+        ci.setImportTags({QStringLiteral("t")});
+        ci.ImportFile(dat, QStringLiteral("x"), false, true);
+        ci.setImportTags({});
+        const auto entry = [&](const char* n) { return doc.datasets().at(QLatin1String(n)); };
+        const auto one = [&](const char* n) {
+            return std::dynamic_pointer_cast<const Dataset1D>(entry(n).dataset);
+        };
+        QVERIFY(datasetEditable(*entry("x").dataset));
+        QVERIFY(datasetCanUnlink(entry("x")));
+        QCOMPARE(datasetLinkedInformation(doc, QStringLiteral("x")),
+                 QStringLiteral("Linked file: ") + dat);
+
+        // a value, then one in a new row and a new column
+        doc.applyOperation(std::make_unique<OperationDatasetEdit>(
+            QStringLiteral("x"), withValue(*entry("x").dataset, 0, 1, 5.0), QStringLiteral("e")));
+        doc.applyOperation(std::make_unique<OperationDatasetEdit>(
+            QStringLiteral("x"), withValue(*entry("x").dataset, 2, 2, 0.5), QStringLiteral("e")));
+        QCOMPARE(one("x")->data(), (Column{1, 5, 0}));
+        QVERIFY(!one("x")->serr());
+        QCOMPARE(*one("x")->nerr(), (Column{0, 0, -0.5})); // (stored negative)
+        QCOMPARE(entry("x").tags, QStringList{QStringLiteral("t")});
+        QVERIFY(entry("x").link);
+        doc.undo();
+        QCOMPARE(one("x")->data(), (Column{1, 5}));
+        doc.redo();
+        doc.applyOperation(std::make_unique<OperationDatasetEdit>(
+            QStringLiteral("x"), withRowsInserted(*entry("x").dataset, 1, 2), QStringLiteral("e")));
+        QCOMPARE(one("x")->data(), (Column{1, 0, 0, 5, 0}));
+        QCOMPARE(*one("x")->nerr(), (Column{0, 0, 0, 0, -0.5}));
+        doc.applyOperation(std::make_unique<OperationDatasetEdit>(
+            QStringLiteral("x"), withRowsDeleted(*entry("x").dataset, 3, 5), QStringLiteral("e")));
+        QCOMPARE(one("x")->data(), (Column{1, 0, 0}));
+        QVERIFY_THROWS_EXCEPTION(Error, withValue(*entry("x").dataset, 0, 4, 1.0));
+        QVERIFY_THROWS_EXCEPTION(Error, withValue(*entry("x").dataset, 4, 0, 1.0));
+
+        // text and date/time datasets
+        ci.SetDataText(QStringLiteral("t"), QStringList{QStringLiteral("a")});
+        auto t = withRowsInserted(*withValue(*entry("t").dataset, 0, 1, QStringLiteral("b")), 0, 1);
+        QCOMPARE(dynamic_cast<const DatasetText&>(*t).data(),
+                 (QStringList{QString(), QStringLiteral("a"), QStringLiteral("b")}));
+        auto d = withValue(DatasetDateTime({}), 0, 0, 86400.0);
+        QCOMPARE(dynamic_cast<const DatasetDateTime&>(*d).data(), (Column{86400}));
+        QCOMPARE(dynamic_cast<const DatasetDateTime&>(*withRowsDeleted(*d, 0, 1)).data().size(),
+                 size_t(0));
+
+        // 2D: row 0 at the bottom, the axes kept
+        ci.ImportString2D(QStringLiteral("z"),
+                          QStringLiteral("xrange 0 2\nyrange 0 1\n1 2\n3 4\n"));
+        const auto& z = dynamic_cast<const Dataset2D&>(*entry("z").dataset);
+        const auto z2 = std::dynamic_pointer_cast<const Dataset2D>(with2DValue(z, 0, 1, 9));
+        QCOMPARE(z2->rows(), (std::vector<Column>{{3, 9}, {1, 2}}));
+        QCOMPARE(z2->xAxis().range, z.xAxis().range);
+
+        // unlinking: from the file, or a derived dataset's values
+        doc.applyOperation(std::make_unique<OperationDatasetUnlink>(QStringLiteral("x")));
+        QVERIFY(!entry("x").link);
+        QCOMPARE(entry("x").tags, QStringList{QStringLiteral("t")});
+        QCOMPARE(datasetLinkedInformation(doc, QStringLiteral("x")),
+                 QStringLiteral("Linked file: None"));
+        QVERIFY(!datasetCanUnlink(entry("x")));
+        const QString x = QStringLiteral("x");
+        QVERIFY_THROWS_EXCEPTION(Error,
+                                 doc.applyOperation(std::make_unique<OperationDatasetUnlink>(x)));
+        doc.undo();
+        QVERIFY(entry("x").link);
+
+        ci.SetDataRange(QStringLiteral("r"), 3, QVariant::fromValue(PyTuple{{0.0, 1.0}}),
+                        QVariant::fromValue(PyTuple{{1.0, 1.0}}), {}, {}, true);
+        QVERIFY(!datasetEditable(*entry("r").dataset));
+        QCOMPARE(datasetLinkedInformation(doc, QStringLiteral("r")),
+                 QStringLiteral("Linked range dataset\nData: 0:1\nSym. errors: 1:1"));
+        doc.applyOperation(std::make_unique<OperationDatasetUnlink>(QStringLiteral("r")));
+        QCOMPARE(entry("r").dataset->veuszClass(), QStringLiteral("Dataset"));
+        QCOMPARE(one("r")->data(), (Column{0, 0.5, 1}));
+        QVERIFY(datasetEditable(*entry("r").dataset));
+
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("r"), {}, {}, QStringLiteral("r"),
+                             true);
+        QCOMPARE(datasetLinkedInformation(doc, QStringLiteral("e")),
+                 QStringLiteral("Linked expression dataset\nData: r\nPos. errors: r"));
+        QCOMPARE(datasetCopy(doc, QStringLiteral("e"))->veuszClass(), QStringLiteral("Dataset"));
+        ci.SetData2DExpression(QStringLiteral("z3"), QStringLiteral("z*3"), true);
+        QCOMPARE(datasetLinkedInformation(doc, QStringLiteral("z3")),
+                 QStringLiteral("Linked 2D expression: z*3"));
+        ci.CreateHistogram(QStringLiteral("r"), QStringLiteral("hb"), QStringLiteral("hv"),
+                           QVariant::fromValue(PyTuple{{qlonglong(4), 0.0, QStringLiteral("Auto"),
+                                                        false}}));
+        QCOMPARE(datasetLinkedInformation(doc, QStringLiteral("hv")),
+                 QStringLiteral("Histogram of 'r' with 4 bins from 0.0 to Auto (bin values)"));
+        QVERIFY(!datasetCanUnlink(entry("hb")));
+        QVERIFY(!datasetEditable(*entry("hb").dataset));
+    }
+
+    // Feusz (dataset_editor.md §8.3, §8.4): a pasted table guessed, then
+    // made datasets
+    void pasteAsDatasets() {
+        using Type = PastedColumn::Type;
+        using Role = PastedColumn::Role;
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1.0});
+        const QList<QStringList> rows{
+            {QStringLiteral("x"), QStringLiteral("+-"), QStringLiteral("y"),
+             QStringLiteral("y_err"), QStringLiteral("when"), QStringLiteral("label"),
+             QStringLiteral("+")},
+            {QStringLiteral("1"), QStringLiteral("0.1"), QStringLiteral("2"), QStringLiteral("0.2"),
+             QStringLiteral("2024-01-02"), QStringLiteral("a b"), QStringLiteral("5")},
+            {QStringLiteral("3"), QStringLiteral(""), QStringLiteral("nan"), QStringLiteral("0.4"),
+             QStringLiteral("2024-01-03"), QStringLiteral("c")}};
+        const PastePlan plan = guessPaste(rows, doc);
+        QVERIFY(plan.header);
+        QCOMPARE(plan.columns.size(), size_t(7));
+        QCOMPARE(plan.columns[0].name, QStringLiteral("x_2")); // (x exists)
+        QVERIFY(plan.columns[0].role == Role::Data);
+        QVERIFY(plan.columns[1].role == Role::SymErr);
+        QCOMPARE(plan.columns[2].name, QStringLiteral("y"));
+        QVERIFY(plan.columns[3].role == Role::SymErr); // (y_err after y)
+        QVERIFY(plan.columns[4].type == Type::Date);
+        QVERIFY(plan.columns[5].type == Type::Text);
+        // ("+" after a text column: no numeric data column to join)
+        QVERIFY(plan.columns[6].role == Role::Data);
+
+        // no names: numbers in the first row
+        const QList<QStringList> plain{{QStringLiteral("1,5"), QStringLiteral("2,5")},
+                                       {QStringLiteral("3"), QStringLiteral("4")}};
+        PastePlan p2 = guessPaste(plain, doc, QLatin1Char(','));
+        QVERIFY(!p2.header);
+        QCOMPARE(p2.columns[0].name, QStringLiteral("pasted"));
+        QCOMPARE(p2.columns[1].name, QStringLiteral("pasted_2"));
+        auto sets = pastedDatasets(plain, p2, doc, QLatin1Char(','));
+        QCOMPARE(dynamic_cast<const Dataset1D&>(*sets.at(QStringLiteral("pasted"))).data(),
+                 (Column{1.5, 3}));
+        // (a "." is not a decimal point where "," is)
+        QVERIFY(!pastedNumber(QStringLiteral("1.5"), QLatin1Char(',')));
+        QVERIFY(guessPaste(plain, doc, QLatin1Char(','), true).header);
+
+        // the datasets: errors joined, NaN where not a number, dates, text
+        sets = pastedDatasets(rows, plan, doc);
+        QCOMPARE(sets.size(), size_t(5));
+        const auto& x = dynamic_cast<const Dataset1D&>(*sets.at(QStringLiteral("x_2")));
+        QCOMPARE(x.data(), (Column{1, 3}));
+        QCOMPARE(x.serr()->at(0), 0.1);
+        QVERIFY(std::isnan(x.serr()->at(1)));
+        QVERIFY(
+            std::isnan(dynamic_cast<const Dataset1D&>(*sets.at(QStringLiteral("y"))).data().at(1)));
+        QCOMPARE(*dynamic_cast<const Dataset1D&>(*sets.at(QStringLiteral("y"))).serr(),
+                 (Column{0.2, 0.4}));
+        QCOMPARE(dynamic_cast<const DatasetText&>(*sets.at(QStringLiteral("label"))).data(),
+                 (QStringList{QStringLiteral("a b"), QStringLiteral("c")}));
+        QCOMPARE(dynamic_cast<const DatasetDateTime&>(*sets.at(QStringLiteral("when"))).data(),
+                 (Column{dateStringToDate(QStringLiteral("2024-01-02")),
+                         dateStringToDate(QStringLiteral("2024-01-03"))}));
+        // the user's changes: names checked
+        PastePlan bad = plan;
+        bad.columns[2].name = QStringLiteral("x");
+        QVERIFY_THROWS_EXCEPTION(Error, pastedDatasets(rows, bad, doc));
+        bad.columns[2].name = QStringLiteral("x_2");
+        QVERIFY_THROWS_EXCEPTION(Error, pastedDatasets(rows, bad, doc));
+        bad.columns[2].name = QStringLiteral("a`b");
+        QVERIFY_THROWS_EXCEPTION(Error, pastedDatasets(rows, bad, doc));
+        // a role changed: y's errors
+        PastePlan joined = plan;
+        joined.columns[3].role = Role::NegErr;
+        sets = pastedDatasets(rows, joined, doc);
+        QCOMPARE(*dynamic_cast<const Dataset1D&>(*sets.at(QStringLiteral("y"))).nerr(),
+                 (Column{-0.2, -0.4}));
+    }
+
+    // Feusz (dataset_editor.md E8): the order sorting by a column, and the
+    // rows of other datasets put in it
+    void datasetSorting() {
+        using namespace datasetedit;
+        const double nan = std::nan("");
+        const Dataset1D x({3, nan, 1, 2}, Column{0.3, 0, 0.1, 0.2});
+        QCOMPARE(sortOrder(x, 0, false), (std::vector<qsizetype>{2, 3, 0, 1}));
+        QCOMPARE(sortOrder(x, 0, true), (std::vector<qsizetype>{0, 3, 2, 1}));
+        QCOMPARE(sortOrder(x, 1, false), (std::vector<qsizetype>{1, 2, 3, 0}));
+        QVERIFY_THROWS_EXCEPTION(Error, sortOrder(x, 2, false)); // (no such column)
+        // (stable: equal keys keep their order)
+        const DatasetText t(
+            {QStringLiteral("b"), QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("a")});
+        QCOMPARE(sortOrder(t, 0, false), (std::vector<qsizetype>{1, 3, 0, 2}));
+
+        const auto sorted = withRowsOrdered(x, sortOrder(x, 0, false));
+        const auto& s = dynamic_cast<const Dataset1D&>(*sorted);
+        QCOMPARE(s.data()[0], 1.0);
+        QCOMPARE(s.data()[2], 3.0);
+        QVERIFY(std::isnan(s.data()[3]));
+        QCOMPARE(*s.serr(), (Column{0.1, 0.2, 0.3, 0}));
+        const auto st = withRowsOrdered(t, {3, 2, 1, 0});
+        QCOMPARE(dynamic_cast<const DatasetText&>(*st).data(),
+                 (QStringList{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("a"),
+                              QStringLiteral("b")}));
+        const DatasetDateTime dt({20, 10});
+        QCOMPARE(dynamic_cast<const DatasetDateTime&>(*withRowsOrdered(dt, sortOrder(dt, 0, false)))
+                     .data(),
+                 (Column{10, 20}));
+        QVERIFY_THROWS_EXCEPTION(Error, withRowsOrdered(x, {0, 1}));
+    }
+
+    // Feusz: a 1D dataset's type changed in the editor's header
+    void datasetKindChanged() {
+        using namespace datasetedit;
+        const double nan = std::nan("");
+        const Dataset1D x({1.5, nan, 2}, Column{0.1, 0.1, 0.1});
+        QCOMPARE(kindOf(x), Kind1D::Numeric);
+        QVERIFY(!withKind(x, Kind1D::Numeric)); // (nothing to change)
+        const auto t = withKind(x, Kind1D::Text);
+        QCOMPARE(dynamic_cast<const DatasetText&>(*t).data(),
+                 (QStringList{QStringLiteral("1.5"), QString(), QStringLiteral("2")}));
+        QCOMPARE(kindOf(*t), Kind1D::Text);
+        // (all the digits of numbers the editor shows shorter, so that they
+        // come back the same)
+        const Dataset1D precise({1.0 / 3.0, 0.1, 123456.789012345678});
+        const auto pt = withKind(precise, Kind1D::Text);
+        QCOMPARE(dynamic_cast<const DatasetText&>(*pt).data()[1], QStringLiteral("0.1"));
+        const auto back = withKind(*pt, Kind1D::Numeric);
+        QCOMPARE(dynamic_cast<const Dataset1D&>(*back).data(), precise.data());
+        // (back: error columns dropped, texts that are no number NaN)
+        const DatasetText words({QStringLiteral(" 3 "), QStringLiteral("abc")});
+        const auto numbers = withKind(words, Kind1D::Numeric);
+        const auto& n = dynamic_cast<const Dataset1D&>(*numbers);
+        QCOMPARE(n.data()[0], 3.0);
+        QVERIFY(std::isnan(n.data()[1]));
+        QVERIFY(!n.serr());
+        // (dates: ISO text, values kept as numbers)
+        const DatasetText iso({QStringLiteral("2009-01-02"), QStringLiteral("x")});
+        const auto d = withKind(iso, Kind1D::Date);
+        const auto& dd = dynamic_cast<const DatasetDateTime&>(*d);
+        QCOMPARE(dd.data()[0], 86400.0);
+        QVERIFY(std::isnan(dd.data()[1]));
+        QCOMPARE(dynamic_cast<const DatasetText&>(*withKind(*d, Kind1D::Text)).data(),
+                 (QStringList{QStringLiteral("2009-01-02T00:00:00"), QString()}));
+        QCOMPARE(dynamic_cast<const Dataset1D&>(*withKind(*d, Kind1D::Numeric)).data()[0],
+                 86400.0);
+        // (not a plain 1D dataset)
+        const Dataset2D grid({{1, 2}}, {}, {}, {}, {}, {}, {});
+        QVERIFY(!kindOf(grid));
+        QVERIFY_THROWS_EXCEPTION(Error, withKind(grid, Kind1D::Text));
+    }
+
+    // Feusz (dataset_editor.md §5): the kind and marks the Data pane shows
+    void datasetAppearances() {
+        using Kind = DatasetAppearance::Kind;
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("a.dat"));
+        {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 0.1\n2 0.2\n");
+        }
+        Document doc;
+        CommandInterface ci(doc);
+        ci.ImportFile(dat, QStringLiteral("x,+-"), false, true);
+        ci.SetData(QStringLiteral("y"), QVariantList{1.0, 2.0});
+        ci.SetDataText(QStringLiteral("t"), QStringList{QStringLiteral("a")});
+        ci.SetDataRange(QStringLiteral("r"), 3, QVariant::fromValue(PyTuple{{0.0, 1.0}}), {}, {},
+                        {}, true);
+        ci.ImportString2D(QStringLiteral("z"), QStringLiteral("1 2\n3 4\n"));
+        ci.SetDataExpression(QStringLiteral("bad"), QStringLiteral("nosuch+1"), {}, {}, {}, true);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("/page1/graph1/xy1/yData"), QStringLiteral("y*2"));
+
+        const auto look = [&](const char* n) { return datasetAppearance(doc, QLatin1String(n)); };
+        QVERIFY(look("x").linked);
+        QVERIFY(look("x").errors);
+        QVERIFY(!look("x").derived);
+        QVERIFY(look("x").used); // (the xy's default xData)
+        QCOMPARE(look("x").kind, Kind::Numeric);
+        QVERIFY(look("y").used); // (in an expression)
+        QVERIFY(!look("y").errors && !look("y").linked);
+        QCOMPARE(look("t").kind, Kind::Text);
+        QVERIFY(!look("t").used);
+        QVERIFY(look("r").derived);
+        QVERIFY(!look("r").broken);
+        QCOMPARE(look("z").kind, Kind::Grid);
+        QVERIFY(look("bad").derived);
+        QVERIFY(look("bad").broken);
+        QVERIFY(!look("nothere").used);
+        // one walk finds the same as datasetReferences() for each
+        const std::set<QString> used = referencedDatasets(doc);
+        for (const auto& [name, entry] : doc.datasets()) {
+            QCOMPARE(used.count(name) > 0, !datasetReferences(doc, name).empty());
+            QCOMPARE(datasetAppearance(doc, name, &used).used,
+                     look(name.toUtf8().constData()).used);
+        }
+    }
+
+    // ImportFileND as Veusz' import dialog makes it: reshaped, read with
+    // the encoding, both saved in the link; the command ignores them
+    void importNDShape() {
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("n.dat"));
+        {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2 3\n4 5 6\n");
+        }
+        Document doc;
+        CommandInterface ci(doc);
+        CommandInterface::FileNDImport m;
+        m.linked = true;
+        m.shape = QVariant::fromValue(PyTuple{{3, 2}});
+        m.encoding = QStringLiteral("latin_1");
+        ci.ImportFileND(dat, QStringLiteral("plain"), m);
+        m.useShape = true;
+        ci.ImportFileND(dat, QStringLiteral("shaped"), m);
+        const auto shapeOf = [&](const QString& name) {
+            return dynamic_cast<const DatasetND&>(*doc.evaluated(name)).shape();
+        };
+        QCOMPARE(shapeOf(QStringLiteral("plain")), (std::vector<qsizetype>{2, 3}));
+        QCOMPARE(shapeOf(QStringLiteral("shaped")), (std::vector<qsizetype>{3, 2}));
+        const QString saved = dataSaveText(doc, tmp.path());
+        QVERIFY2(saved.contains(QStringLiteral("ImportFileND('n.dat', 'shaped', "
+                                               "encoding='latin_1', linked=True, shape=(3, 2))")),
+                 qPrintable(saved));
+        QVERIFY(saved.contains(QStringLiteral("ImportFileND('n.dat', 'plain', linked=True)")));
+    }
+
+    // What the import dialog shows of plugins: their fields and previews
+    // (Veusz ImportPlugin.getPreview()); fields as the dialog passes
+    // them are saved in links as Veusz saves them (only those not false)
+    void importPluginPreviews() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        auto write = [&](const QString& name, const QByteArray& bytes) -> QString {
+            QFile f(tmp.filePath(name));
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size())
+                return {}; // (the checks below then fail)
+            return tmp.filePath(name);
+        };
+        QStringList names;
+        for (const ImportPluginInfo& p : feusz::importPlugins())
+            names << p.name;
+        QCOMPARE(names, (QStringList{QStringLiteral("Numpy NPY import"),
+                                     QStringLiteral("Numpy NPZ import"), QStringLiteral("QDP import"),
+                                     QStringLiteral("Binary import"),
+                                     QStringLiteral("Gnuplot 2D data import plugin")}));
+        for (const QString& n : names)
+            QVERIFY(hasImportPlugin(n));
+
+        // a Fortran-ordered 2x2 array
+        QByteArray npy("\x93NUMPY\x01\x00", 8);
+        QByteArray header = "{'descr': '<f8', 'fortran_order': True, 'shape': (2, 2), }";
+        header.append(QByteArray(63 - header.size(), ' ')).append('\n');
+        npy.append(char(header.size())).append('\0').append(header);
+        for (double v : {1.0, 2.0, 3.5, 4.0})
+            npy.append(reinterpret_cast<const char*>(&v), sizeof v); // (little-endian hosts)
+        const QString npyFile = write(QStringLiteral("a.npy"), npy);
+        const QString utf8 = QStringLiteral("utf_8");
+        ImportPluginPreview p =
+            importPluginPreview(QStringLiteral("Numpy NPY import"), npyFile, utf8, {});
+        QVERIFY(p.ok);
+        QCOMPARE(p.text, QStringLiteral("Array shape: (2, 2)\nArray datatype: <f8 (float64)\n"
+                                        "[[1. 3.5]\n [2. 4.]]"));
+        p = importPluginPreview(QStringLiteral("Numpy NPZ import"), npyFile, utf8, {});
+        QCOMPARE(p.text, QStringLiteral("Not an NPZ file"));
+        QVERIFY(!p.ok);
+        const QString junk = write(QStringLiteral("junk.npy"), "junk");
+        p = importPluginPreview(QStringLiteral("Numpy NPY import"), junk, utf8, {});
+        QCOMPARE(p.text, QStringLiteral("Cannot read file"));
+        QVERIFY(!p.ok);
+
+        // binary: a hex dump
+        const QString bin = write(QStringLiteral("x.bin"), QByteArray("AB\0", 3));
+        p = importPluginPreview(QStringLiteral("Binary import"), bin, utf8, {});
+        QVERIFY(p.ok);
+        QCOMPARE(p.text, QStringLiteral("File length: 3 bytes\n0000  41 42 00   AB."));
+        // text plugins: the text
+        const QString qdp = write(QStringLiteral("a.qdp"), "1 2\n");
+        p = importPluginPreview(QStringLiteral("QDP import"), qdp, utf8, {});
+        QVERIFY(p.ok);
+        QCOMPARE(p.text, QStringLiteral("1 2\n"));
+
+        Document doc;
+        CommandInterface ci(doc);
+        CommandInterface::FilePluginImport args;
+        args.linked = true;
+        args.fields = {{QStringLiteral("name"), QStringLiteral("b")},
+                       {QStringLiteral("datatype"), QStringLiteral("uint8")},
+                       {QStringLiteral("endian"), QStringLiteral("little")},
+                       {QStringLiteral("offset"), 0},
+                       {QStringLiteral("length"), -1}};
+        QCOMPARE(ci.ImportFilePlugin(QStringLiteral("Binary import"), bin, args),
+                 QStringList{QStringLiteral("b")});
+        QCOMPARE(oneD(doc, QStringLiteral("b"))->data(), (Column{65, 66, 0}));
+        const QString saved = dataSaveText(doc, tmp.path());
+        QVERIFY2(saved.contains(QStringLiteral(
+                     "ImportFilePlugin('Binary import', 'x.bin', datatype='uint8', "
+                     "endian='little', length=-1, linked=True, name='b')\n")),
+                 qPrintable(saved));
+    }
+
+    // Veusz' bundled import plugins, read natively (importplugins.h)
+    // RFC 1951 streams as zlib writes them (qCompress(): a 4-byte size,
+    // the zlib header, the stream, the Adler-32): stored, fixed and
+    // dynamic Huffman blocks, and NPZ files of deflated members
+    // (numpy.savez_compressed())
+    void compressedNpz() {
+        auto raw = [](const QByteArray& data, int level) {
+            const QByteArray z = qCompress(data, level);
+            return z.mid(6, z.size() - 10);
+        };
+        QByteArray text;
+        for (int i = 0; i < 2000; ++i)
+            text += QByteArray::number(i * i % 977) + (i % 7 ? ' ' : '\n');
+        for (int level : {0, 1, 9}) {
+            QCOMPARE(inflateRaw(raw(text, level), text.size()), text);
+            QCOMPARE(inflateRaw(raw("ab", level), 2), QByteArray("ab"));
+        }
+        QCOMPARE(crc32("123456789"), std::uint32_t(0xcbf43926));
+        // too large, cut short, not valid
+        QVERIFY_THROWS_EXCEPTION(Error, inflateRaw(raw(text, 9), text.size() - 1));
+        QVERIFY_THROWS_EXCEPTION(Error, inflateRaw(raw(text, 9).chopped(20), text.size()));
+        QVERIFY_THROWS_EXCEPTION(Error, inflateRaw(QByteArray("\xff\xff\xff", 3), 100));
+
+        // an NPZ file: a ZIP of NPY files, one deflated
+        auto npy = [](const std::vector<double>& v) {
+            QByteArray header = QStringLiteral("{'descr': '<f8', 'fortran_order': False, "
+                                               "'shape': (%1,), }")
+                                    .arg(v.size())
+                                    .toLatin1();
+            while ((10 + header.size() + 1) % 64)
+                header += ' ';
+            header += '\n';
+            QByteArray out("\x93NUMPY\x01\x00", 8);
+            char len[2];
+            qToLittleEndian<quint16>(quint16(header.size()), len);
+            out.append(len, 2);
+            out += header;
+            for (double x : v) {
+                char b[8];
+                qToLittleEndian<double>(x, b);
+                out.append(b, 8);
+            }
+            return out;
+        };
+        struct Member {
+            QByteArray name, data;
+            bool deflate;
+        };
+        auto u16 = [](QByteArray& b, int v) {
+            char c[2];
+            qToLittleEndian<quint16>(quint16(v), c);
+            b.append(c, 2);
+        };
+        auto u32 = [](QByteArray& b, quint32 v) {
+            char c[4];
+            qToLittleEndian<quint32>(v, c);
+            b.append(c, 4);
+        };
+        // (zip64: the sizes, offsets and counts in ZIP64 records, as
+        // Python's zipfile writes them for large files)
+        auto zip = [&](const std::vector<Member>& members, bool zip64 = false) {
+            auto u64 = [](QByteArray& b, quint64 v) {
+                char c[8];
+                qToLittleEndian<quint64>(v, c);
+                b.append(c, 8);
+            };
+            QByteArray out, central;
+            for (const Member& m : members) {
+                const QByteArray stored = m.deflate ? raw(m.data, 6) : m.data;
+                const quint32 offset = quint32(out.size());
+                for (QByteArray* b : {&out, &central}) {
+                    const bool dir = b == &central;
+                    u32(*b, dir ? 0x02014b50 : 0x04034b50);
+                    if (dir)
+                        u16(*b, 20); // made by
+                    u16(*b, 20);
+                    u16(*b, 0);
+                    u16(*b, m.deflate ? 8 : 0);
+                    u32(*b, 0); // time, date
+                    u32(*b, crc32(m.data));
+                    const bool big64 = zip64 && dir;
+                    u32(*b, big64 ? 0xffffffff : quint32(stored.size()));
+                    u32(*b, big64 ? 0xffffffff : quint32(m.data.size()));
+                    u16(*b, int(m.name.size()));
+                    u16(*b, big64 ? 4 + 4 + 24 : 0);
+                    if (dir) {
+                        u16(*b, 0); // comment, disk, attributes
+                        u16(*b, 0);
+                        u16(*b, 0);
+                        u32(*b, 0);
+                        u32(*b, big64 ? 0xffffffff : offset);
+                    }
+                    *b += m.name;
+                    if (big64) {
+                        u16(*b, 0x5455); // another block first
+                        u16(*b, 0);
+                        u16(*b, 0x0001);
+                        u16(*b, 24);
+                        u64(*b, quint64(m.data.size()));
+                        u64(*b, quint64(stored.size()));
+                        u64(*b, offset);
+                    }
+                    if (!dir)
+                        *b += stored;
+                }
+            }
+            const quint32 at = quint32(out.size());
+            out += central;
+            if (zip64) {
+                const quint64 record = quint64(out.size());
+                u32(out, 0x06064b50);
+                u64(out, 44);
+                u16(out, 45);
+                u16(out, 45);
+                u32(out, 0);
+                u32(out, 0);
+                u64(out, members.size());
+                u64(out, members.size());
+                u64(out, quint64(central.size()));
+                u64(out, at);
+                u32(out, 0x07064b50); // the locator
+                u32(out, 0);
+                u64(out, record);
+                u32(out, 1);
+            }
+            u32(out, 0x06054b50);
+            u32(out, 0);
+            u16(out, zip64 ? 0xffff : int(members.size()));
+            u16(out, zip64 ? 0xffff : int(members.size()));
+            u32(out, quint32(central.size()));
+            u32(out, zip64 ? 0xffffffff : at);
+            u16(out, 0);
+            return out;
+        };
+        std::vector<double> big;
+        for (int i = 0; i < 500; ++i)
+            big.push_back(std::sin(i * 0.1));
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        {
+            QFile f(tmp.filePath(QStringLiteral("c.npz")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(zip({{"x.npy", npy(big), true}, {"y.npy", npy({1.5, 2.5}), false}}));
+        }
+        Document doc;
+        QVERIFY(loadCommandScript(doc,
+                                  QStringLiteral("ImportFilePlugin('Numpy NPZ import', 'c.npz')\n"),
+                                  tmp.path())
+                    .ok);
+        QVERIFY(oneD(doc, QStringLiteral("x")));
+        QCOMPARE(oneD(doc, QStringLiteral("x"))->data(), big);
+        QCOMPARE(oneD(doc, QStringLiteral("y"))->data(), (std::vector<double>{1.5, 2.5}));
+
+        // the same as ZIP64
+        {
+            QFile f(tmp.filePath(QStringLiteral("z.npz")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(zip({{"x.npy", npy(big), true}, {"y.npy", npy({1.5, 2.5}), false}}, true));
+        }
+        Document doc64;
+        QVERIFY(loadCommandScript(doc64,
+                                  QStringLiteral("ImportFilePlugin('Numpy NPZ import', 'z.npz')\n"),
+                                  tmp.path())
+                    .ok);
+        QVERIFY(doc64.dataset(QStringLiteral("x")));
+        QCOMPARE(oneD(doc64, QStringLiteral("x"))->data(), big);
+        QCOMPARE(oneD(doc64, QStringLiteral("y"))->data(), (std::vector<double>{1.5, 2.5}));
+    }
+
+    // Veusz cnvtImportNumpyArray(): datetime64 arrays as date datasets,
+    // seconds from 2009-01-01 rounded down (values from numpy 2.5)
+    void npyDates() {
+        auto npy = [](const QString& descr, const std::vector<qint64>& v) {
+            QByteArray header = QStringLiteral("{'descr': '%1', 'fortran_order': False, "
+                                               "'shape': (%2,), }")
+                                    .arg(descr)
+                                    .arg(v.size())
+                                    .toLatin1();
+            while ((10 + header.size() + 1) % 64)
+                header += ' ';
+            header += '\n';
+            QByteArray out("\x93NUMPY\x01\x00", 8);
+            char len[2];
+            qToLittleEndian<quint16>(quint16(header.size()), len);
+            out.append(len, 2);
+            out += header;
+            for (qint64 x : v) {
+                char b[8];
+                qToLittleEndian<qint64>(x, b);
+                out.append(b, 8);
+            }
+            return out;
+        };
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        auto load = [&](const QString& descr, const std::vector<qint64>& v) {
+            QFile f(tmp.filePath(QStringLiteral("d.npy")));
+            if (!f.open(QIODevice::WriteOnly))
+                return std::vector<double>{};
+            f.write(npy(descr, v));
+            f.close();
+            Document doc;
+            loadCommandScript(
+                doc, QStringLiteral("ImportFilePlugin('Numpy NPY import', 'd.npy', name='t')\n"),
+                tmp.path());
+            const auto* d =
+                dynamic_cast<const DatasetDateTime*>(doc.dataset(QStringLiteral("t")).get());
+            return d ? d->data() : std::vector<double>{};
+        };
+        using V = std::vector<double>;
+        const qint64 nat = std::numeric_limits<qint64>::min();
+        QCOMPARE(load(QStringLiteral("<M8[ms]"), {1230768001500, -304948799750, nat}),
+                 (V{1.0, -1535716800.0, -9.223372036854776e+18}));
+        QCOMPARE(load(QStringLiteral("<M8[ms]"), {-1500, 1500}), (V{-1230768002.0, -1230767999.0}));
+        QCOMPARE(load(QStringLiteral("<M8[Y]"), {40, -1}), (V{31536000.0, -1262304000.0}));
+        QCOMPARE(load(QStringLiteral("<M8[M]"), {482, -2}), (V{36633600.0, -1236038400.0}));
+        QCOMPARE(load(QStringLiteral("<M8[D]"), {14246}), (V{86400.0}));
+        QCOMPARE(load(QStringLiteral("<M8[ns]"), {1230768000999999999}), (V{0.0}));
+        QCOMPARE(load(QStringLiteral("<M8[2h]"), {1}), (V{-1230760800.0}));
+    }
+
+    void importPlugins() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        auto write = [&](const QString& name, const QByteArray& bytes) {
+            QFile f(tmp.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(bytes);
+        };
+        // QDP: error columns (serr, then terr with the larger error
+        // positive), comments, continued lines and missing values
+        write(QStringLiteral("a.qdp"), "read serr 1\nread terr 2\n! comment\n"
+                                       "1 0.1 5 1 -2\n2 0.2 6-\n -3 2\nno no no no no\n");
+        // groups split by "no" lines, and 2D data with its axis
+        write(QStringLiteral("b.qdp"), "skip single\n1 2\nno no\n3 4\n");
+        write(QStringLiteral("c.qdp"), "xax lin 10 2\ndg 1 1 1 2 2\n1 2\n3 4\n");
+        // NPY: a Fortran-ordered 2x2 array, as data with errors
+        QByteArray npy("\x93NUMPY\x01\x00", 8);
+        QByteArray header = "{'descr': '<f8', 'fortran_order': True, 'shape': (2, 2), }";
+        header.append(QByteArray(63 - header.size(), ' ')).append('\n');
+        npy.append(char(header.size())).append('\0').append(header);
+        for (double v : {1.0, 2.0, 3.0, 4.0})
+            npy.append(reinterpret_cast<const char*>(&v), sizeof v); // (little-endian hosts)
+        write(QStringLiteral("d.npy"), npy);
+        // Gnuplot 2D: blocks of rows, sorted by y then x
+        write(QStringLiteral("e.dat"), "# z(x, y)\n0 0 1\n0 1 2\n\n1 0 3\n1 1 4\n");
+
+        Document doc;
+        const LoadResult r = loadCommandScript(doc, QStringLiteral(
+            "ImportFilePlugin('QDP import', 'a.qdp', linked=True)\n"
+            "ImportFilePlugin('QDP import', 'b.qdp', names=('a',), linked=True)\n"
+            "ImportFilePlugin('QDP import', 'c.qdp', names=('img',))\n"
+            "ImportFilePlugin('Numpy NPY import', 'd.npy', name='n', linked=True)\n"
+            "ImportFilePlugin('Gnuplot 2D data import plugin', 'e.dat', name='g', "
+            "subtract=1.0, mult=2, linked=True)\n"
+            "ImportFilePlugin('Some other plugin', 'e.dat')\n"), tmp.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.preservedCount, 1); // the plugin Feusz does not have
+
+        const double nan = std::nan("");
+        auto same = [](const Column& a, const Column& b) {
+            if (a.size() != b.size())
+                return false;
+            for (size_t i = 0; i < a.size(); ++i)
+                if (!(a[i] == b[i] || (std::isnan(a[i]) && std::isnan(b[i]))))
+                    return false;
+            return true;
+        };
+        const Dataset1D* v1 = oneD(doc, QStringLiteral("vec1"));
+        const Dataset1D* v2 = oneD(doc, QStringLiteral("vec2"));
+        QVERIFY(v1 && v2);
+        QVERIFY(same(v1->data(), {1, 2, nan}));
+        QVERIFY(same(*v1->serr(), {0.1, 0.2, nan}));
+        QVERIFY(same(v2->data(), {5, 6, nan}));
+        QVERIFY(same(*v2->perr(), {1, 2, nan}));
+        QVERIFY(same(*v2->nerr(), {-2, -3, nan}));
+        QVERIFY(same(oneD(doc, QStringLiteral("a_1"))->data(), {1}));
+        QVERIFY(same(oneD(doc, QStringLiteral("vec2_1"))->data(), {2}));
+        QVERIFY(same(oneD(doc, QStringLiteral("a_2"))->data(), {3}));
+        const auto* img = dynamic_cast<const Dataset2D*>(doc.dataset(QStringLiteral("img")).get());
+        QVERIFY(img);
+        QCOMPARE(img->rows(), (std::vector<Column>{{1, 3}, {2, 4}}));
+        QCOMPARE(img->xAxis().range, std::optional(Dataset2D::Range(9, 13)));
+        QCOMPARE(img->yAxis().range, std::optional(Dataset2D::Range(0, 2))); // (default)
+
+        const Dataset1D* n = oneD(doc, QStringLiteral("n"));
+        QVERIFY(n);
+        QVERIFY(same(n->data(), {1, 2}));
+        QVERIFY(same(*n->serr(), {3, 4}));
+
+        const auto* g = dynamic_cast<const Dataset2D*>(doc.dataset(QStringLiteral("g")).get());
+        QVERIFY(g);
+        QCOMPARE(g->rows(), (std::vector<Column>{{0, 4}, {2, 6}}));
+        QCOMPARE(g->xAxis().range, std::optional(Dataset2D::Range(0, 1)));
+        QCOMPARE(g->yAxis().range, std::optional(Dataset2D::Range(0, 1)));
+
+        // linked imports are saved as Veusz LinkedFilePlugin does: the
+        // plugin's fields as given, sorted with the other parameters
+        const QString saved = dataSaveText(doc, tmp.path());
+        QVERIFY2(saved.contains(QStringLiteral(
+                     "ImportFilePlugin('QDP import', 'b.qdp', linked=True, names=('a',))\n")),
+                 qPrintable(saved));
+        QVERIFY(saved.contains(QStringLiteral(
+            "ImportFilePlugin('Numpy NPY import', 'd.npy', linked=True, name='n')\n")));
+        QVERIFY(saved.contains(QStringLiteral("ImportFilePlugin('Gnuplot 2D data import plugin', "
+                                              "'e.dat', linked=True, mult=2, name='g', "
+                                              "subtract=1.0)\n")));
+        QVERIFY(saved.contains(QStringLiteral("ImportFilePlugin('Some other plugin', 'e.dat')")));
+
+        // NPZ (Veusz' self-test file): every array, named by its member
+        Document npz;
+        QVERIFY(loadCommandScript(npz,
+                                  QStringLiteral("ImportFilePlugin('Numpy NPZ import', "
+                                                 "'testdat.npz', errorsin2d=False)\n"),
+                                  QStringLiteral(FEUSZ_SELFTEST_DIR))
+                    .ok);
+        QCOMPARE(npz.datasets().size(), size_t(4));
+        QCOMPARE(oneD(npz, QStringLiteral("a"))->size(), qsizetype(10));
+        const auto* d =
+            dynamic_cast<const Dataset2D*>(npz.dataset(QStringLiteral("d")).get());
+        QVERIFY(d);
+        QCOMPARE(d->rows()[0], (Column{0.1, 1, -2}));
+
+        // a file that is not valid: the command is kept, with a warning
+        write(QStringLiteral("bad.npy"), "not numpy");
+        Document bad;
+        const LoadResult rb = loadCommandScript(
+            bad, QStringLiteral("ImportFilePlugin('Numpy NPY import', 'bad.npy', name='x')\n"),
+            tmp.path());
+        QVERIFY(rb.ok);
+        QCOMPARE(rb.preservedCount, 1);
+        QVERIFY(!rb.warnings.isEmpty());
+    }
+
+    // What the import dialog shows of Veusz' FITS self-test file: as
+    // Veusz' dialog_fits.constructTree() makes it (recorded with Veusz
+    // 4.2.1 and astropy 7.1.0)
+    void fitsTreeOfSelfTestFile() {
+        const ImportTreeNode root =
+            fitsTree(QStringLiteral(FEUSZ_SELFTEST_DIR) + QStringLiteral("/fits_test.fits"));
+        QStringList lines;
+        const std::function<void(const ImportTreeNode&, int)> walk = [&](const ImportTreeNode& n,
+                                                                         int depth) {
+            static const char* const kinds[] = {"Group", "Table", "Data", "Empty"};
+            QString line = QString(depth * 2, QLatin1Char(' ')) +
+                           QStringLiteral("%1 %2 [%3]")
+                               .arg(QLatin1String(kinds[int(n.type)]), n.name, n.fullName);
+            QStringList shape;
+            for (qsizetype s : n.shape)
+                shape << QString::number(s);
+            if (n.type == ImportTreeNode::Type::Data)
+                line += QStringLiteral(" %1 %2").arg(n.dataType, n.rawType);
+            if (!shape.isEmpty())
+                line += QStringLiteral(" (%1)").arg(shape.join(QLatin1Char(',')));
+            for (auto it = n.attrs.constBegin(); it != n.attrs.constEnd(); ++it)
+                line += QStringLiteral(" %1=%2").arg(it.key(), it.value().toString());
+            lines << line;
+            for (const ImportTreeNode& c : n.children)
+                walk(c, depth + 1);
+        };
+        walk(root, 0);
+        const QStringList expected = {
+            QStringLiteral("Group / [/]"),
+            QStringLiteral("  Data primary [0] [/primary] numeric -64 (5,5)"),
+            QStringLiteral("  Table hdu1 [1] [/hdu1] (3)"),
+            QStringLiteral("    Data target [/hdu1/target] text 20A (3)"),
+            QStringLiteral("    Data v_mag [/hdu1/v_mag] numeric E (3)"),
+            QStringLiteral("  Table hdu2 [2] [/hdu2] (10)"),
+            QStringLiteral("    Data x [/hdu2/x] numeric E (10)"),
+            QStringLiteral("    Data y [/hdu2/y] numeric E (10)"),
+            QStringLiteral("    Data yerr [/hdu2/yerr] numeric E (10) name=y (+-)"),
+            QStringLiteral("    Data ycomb [/hdu2/ycomb] numeric 2E (10,2) twod_as_oned=1"),
+            QStringLiteral("  Data wcstest42 [3] [/wcstest42] numeric -64 (8,8)"),
+        };
+        QCOMPARE(lines, expected);
+    }
+
+    // FITS files (Veusz ImportFileFITS), read by Feusz itself: Veusz'
+    // self-test file has an image, two tables (text, numbers, VEUSZ
+    // keywords, a 2-element column) and an image with WCS keywords
+    void importFits() {
+        const QString dir = QStringLiteral(FEUSZ_SELFTEST_DIR);
+        Document doc;
+        LoadResult r = loadCommandScript(
+            doc, QStringLiteral("ImportFileFITS('fits_test.fits', ['/'], linked=True)\n"), dir);
+        QVERIFY2(r.ok && r.warnings.isEmpty(),
+                 qPrintable(r.error + r.warnings.join(QLatin1Char(' '))));
+        const auto* img =
+            dynamic_cast<const Dataset2D*>(doc.dataset(QStringLiteral("primary")).get());
+        QVERIFY(img);
+        QCOMPARE(img->rows().size(), size_t(5));
+        QCOMPARE(img->rows()[0], (Column{0, 1, 2, 3, 4}));
+        const auto* names =
+            dynamic_cast<const DatasetText*>(doc.dataset(QStringLiteral("target")).get());
+        QVERIFY(names);
+        QCOMPARE(names->data(), (QStringList{QStringLiteral("NGC1001"), QStringLiteral("NGC1002"),
+                                             QStringLiteral("NGC1003")}));
+        QCOMPARE(oneD(doc, QStringLiteral("v_mag"))->data()[1], double(12.3f));
+        // "yerr: NAME=y (+-)" makes yerr the errors of y; "ycomb:
+        // twod_as_oned=1" reads the 2-element column as data and errors
+        QVERIFY(!doc.dataset(QStringLiteral("yerr")));
+        QCOMPARE((*oneD(doc, QStringLiteral("y"))->serr())[1], double(0.1f));
+        QVERIFY(oneD(doc, QStringLiteral("ycomb"))->serr());
+        // linear WCS: the ranges of the pixels' edges
+        const auto* wcs =
+            dynamic_cast<const Dataset2D*>(doc.dataset(QStringLiteral("wcstest42")).get());
+        QVERIFY(wcs);
+        QCOMPARE(wcs->xAxis().range, std::optional(Dataset2D::Range(2.875, 4.875)));
+        QCOMPARE(wcs->yAxis().range, std::optional(Dataset2D::Range(18.25, 22.25)));
+        QVERIFY(dataSaveText(doc, dir).contains(
+            QStringLiteral("ImportFileFITS('fits_test.fits', ['/'], linked=True)\n")));
+
+        // a slice through the image (a column), under another name
+        Document sliced;
+        QVERIFY(loadCommandScript(sliced,
+                                  QStringLiteral("ImportFileFITS('fits_test.fits', ['/primary'], "
+                                                 "namemap={'/primary': 's'}, slices={'/primary': "
+                                                 "((None, None, None), 2)})\n"),
+                                  dir)
+                    .ok);
+        QCOMPARE(oneD(sliced, QStringLiteral("s"))->data(), (Column{2, 4, 6, 8, 10}));
+
+        // Veusz' old command: an HDU by its EXTNAME (in pixels), and table
+        // columns with errors
+        Document old;
+        r = loadCommandScript(old, QStringLiteral(
+            "ImportFITSFile('w', 'fits_test.fits', 'WCSTEST', linked=True)\n"
+            "ImportFITSFile('m', 'fits_test.fits', 2, datacol='y', symerrcol='yerr')\n"), dir);
+        QVERIFY2(r.ok && r.warnings.isEmpty(),
+                 qPrintable(r.error + r.warnings.join(QLatin1Char(' '))));
+        const auto* w = dynamic_cast<const Dataset2D*>(old.dataset(QStringLiteral("w")).get());
+        QVERIFY(w);
+        QCOMPARE(w->xAxis().range, std::optional(Dataset2D::Range(0, 8)));
+        QVERIFY(oneD(old, QStringLiteral("m"))->serr());
+        QVERIFY(dataSaveText(old, dir).contains(QStringLiteral(
+            "ImportFileFITS('fits_test.fits', ['/wcstest42'], linked=True, namemap={'/wcstest42': "
+            "'w'}, wcsmodes={'/wcstest42': 'pixel'})\n")));
+
+        // a scaled integer image and an ASCII table, in a file made here
+        auto header = [](const QStringList& cards) {
+            QByteArray h;
+            for (const QString& c : cards + QStringList{QStringLiteral("END")})
+                h += c.leftJustified(80, QLatin1Char(' ')).toLatin1();
+            return h.leftJustified((h.size() + 2879) / 2880 * 2880, ' ');
+        };
+        auto card = [](const char* key, const QString& value) {
+            return QString::fromLatin1(key).leftJustified(8, QLatin1Char(' ')) +
+                   QStringLiteral("= ") + value;
+        };
+        QByteArray fits = header({card("SIMPLE", QStringLiteral("T")),
+                                  card("BITPIX", QStringLiteral("16")),
+                                  card("NAXIS", QStringLiteral("1")),
+                                  card("NAXIS1", QStringLiteral("3")),
+                                  card("BSCALE", QStringLiteral("0.5")),
+                                  card("BZERO", QStringLiteral("1.0D1")),
+                                  card("VEUSZ", QStringLiteral("'name=scaled'"))});
+        QByteArray image;
+        for (qint16 v : {2, 4, -2}) {
+            char b[2];
+            qToBigEndian(v, b);
+            image.append(b, 2);
+        }
+        fits += image.leftJustified(2880, '\0');
+        fits += header({card("XTENSION", QStringLiteral("'TABLE   '")),
+                        card("BITPIX", QStringLiteral("8")),
+                        card("NAXIS", QStringLiteral("2")),
+                        card("NAXIS1", QStringLiteral("8")),
+                        card("NAXIS2", QStringLiteral("2")),
+                        card("PCOUNT", QStringLiteral("0")),
+                        card("GCOUNT", QStringLiteral("1")),
+                        card("TFIELDS", QStringLiteral("2")),
+                        card("TTYPE1", QStringLiteral("'a'")),
+                        card("TFORM1", QStringLiteral("'I3'")),
+                        card("TBCOL1", QStringLiteral("1")),
+                        card("TTYPE2", QStringLiteral("'b'")),
+                        card("TFORM2", QStringLiteral("'A5'")),
+                        card("TBCOL2", QStringLiteral("4"))});
+        fits += QByteArray("  1hello 22x    ").leftJustified(2880, ' ');
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QFile f(tmp.filePath(QStringLiteral("t.fits")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(fits);
+        f.close();
+        Document made;
+        r = loadCommandScript(made, QStringLiteral("ImportFileFITS('t.fits', ['/'])\n"),
+                              tmp.path());
+        QVERIFY2(r.ok && r.warnings.isEmpty(),
+                 qPrintable(r.error + r.warnings.join(QLatin1Char(' '))));
+        QCOMPARE(oneD(made, QStringLiteral("scaled"))->data(), (Column{11, 12, 9}));
+        QCOMPARE(oneD(made, QStringLiteral("a"))->data(), (Column{1, 22}));
+        const auto* b = dynamic_cast<const DatasetText*>(made.dataset(QStringLiteral("b")).get());
+        QVERIFY(b);
+        QCOMPARE(b->data(), (QStringList{QStringLiteral("hello"), QStringLiteral("x")}));
+
+        // an HDU that is not there: the command is kept, with a warning
+        Document missing;
+        r = loadCommandScript(missing, QStringLiteral("ImportFileFITS('t.fits', ['/nothing'])\n"),
+                              tmp.path());
+        QVERIFY(r.ok);
+        QCOMPARE(r.preservedCount, 1);
+        QVERIFY(!r.warnings.isEmpty());
+    }
+
+    // Built without the HDF5 library (test_hdf5 tests it otherwise): HDF5
+    // imports are kept, with a warning, and saved again
+    void importHdf5Unsupported() {
+        if (hdf5Supported())
+            QSKIP("built with HDF5: see test_hdf5");
+        Document doc;
+        const LoadResult r = loadCommandScript(
+            doc, QStringLiteral("ImportFileHDF5('hdftest.hdf5', ['/nd'], linked=True)\n"),
+            QStringLiteral(FEUSZ_SELFTEST_DIR));
+        QVERIFY(r.ok);
+        QCOMPARE(r.preservedCount, 1);
+        QVERIFY(!r.warnings.isEmpty());
+        QVERIFY(dataSaveText(doc).contains(
+            QStringLiteral("ImportFileHDF5('hdftest.hdf5', ['/nd'], linked=True)")));
+        // a document saved as HDF5 cannot be opened, and says why
+        Document h5;
+        const LoadResult r2 =
+            loadDocumentFile(h5, QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"));
+        QVERIFY(!r2.ok);
+        QVERIFY2(r2.error.contains(QLatin1String("without HDF5")), qPrintable(r2.error));
+    }
+
+    void importUndoRedo() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.TagDatasets(QStringLiteral("t"), QVariantList{QStringLiteral("x")});
+        const QStringList names =
+            ci.ImportString(QStringLiteral("x y(text)"), QStringLiteral("5 a\n6 b\n"));
+        QCOMPARE(names, (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+        QCOMPARE(doc.dataset(QStringLiteral("x"))->size(), 2);
+        QVERIFY(doc.datasets().at(QStringLiteral("x")).tags.isEmpty());
+        QCOMPARE(doc.dataset(QStringLiteral("y"))->dataType(), QStringLiteral("text"));
+
+        doc.undo();
+        QCOMPARE(ci.GetDatasets(), QStringList{QStringLiteral("x")});
+        QCOMPARE(doc.dataset(QStringLiteral("x"))->size(), 3);
+        QCOMPARE(doc.datasets().at(QStringLiteral("x")).tags, QStringList{QStringLiteral("t")});
+        doc.undo(); // tag
+        QVERIFY(doc.datasets().at(QStringLiteral("x")).tags.isEmpty());
+        doc.redo();
+        doc.redo();
+        QCOMPARE(ci.GetDatasets(), (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+
+        doc.applyOperation(OperationDatasetsSet::remove(QStringLiteral("y")));
+        QCOMPARE(ci.GetDatasets(), QStringList{QStringLiteral("x")});
+        doc.undo();
+        QCOMPARE(ci.GetDatasets(), (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+    }
+
+    void errors() {
+        Document doc;
+        CommandInterface ci(doc);
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetData(QStringLiteral("x"), QVariantList{1, 2},
+                                                   QVariantList{1}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetData(QStringLiteral("x"),
+                                                   QVariantList{QStringLiteral("a")}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetDataRange(QStringLiteral("r"), 0,
+                                                        QVariantList{0, 1}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.TagDatasets(QStringLiteral("t"),
+                                                       QVariantList{QStringLiteral("nope")}));
+        QVERIFY(ci.GetDatasets().isEmpty());
+        QVERIFY(!doc.canUndo());
+    }
+
+    // Veusz CaptureStream and SimpleRead as used by data capture: expected
+    // values from Veusz 4.2.1 given the same text in the same pieces
+    void capture() {
+        auto values = [](const std::shared_ptr<const Dataset>& ds) {
+            return std::dynamic_pointer_cast<const Dataset1D>(ds)->data();
+        };
+        // only complete lines are read
+        DataCapture c(QStringLiteral(" x y,+- "));
+        c.addData(QStringLiteral("1 2 0.1\n3 4"));
+        c.addData(QStringLiteral(" 0.2\n5 6 0.3\n7 8"));
+        QCOMPARE(c.linesRead(), qsizetype(3));
+        auto ds = c.datasets();
+        QCOMPARE(ds.size(), size_t(2));
+        QCOMPARE(values(ds.at(QStringLiteral("x"))), (Column{1, 3, 5}));
+        const auto y = std::dynamic_pointer_cast<const Dataset1D>(ds.at(QStringLiteral("y")));
+        QCOMPARE(y->data(), (Column{2, 4, 6}));
+        QCOMPARE(*y->serr(), (Column{0.1, 0.2, 0.3}));
+        QCOMPARE(c.counts().at(QStringLiteral("y")), qsizetype(3));
+        // (Windows line ends, even split)
+        DataCapture w(QStringLiteral("x"));
+        w.addData(QStringLiteral("1\r"));
+        w.addData(QStringLiteral("\n2\r\n"));
+        QCOMPARE(values(w.datasets().at(QStringLiteral("x"))), (Column{1, 2}));
+
+        // stopping after a number of lines
+        DataCapture m(QStringLiteral("x y,+-"));
+        m.setMaxLines(3);
+        m.addData(QStringLiteral("1 2 0.1\n3 4"));
+        QVERIFY(!m.maxLinesRead());
+        m.addData(QStringLiteral(" 0.2\n5 6 0.3\n7 8 0.4\n"));
+        QVERIFY(m.maxLinesRead());
+        QCOMPARE(m.linesRead(), qsizetype(3));
+        QCOMPARE(values(m.datasets().at(QStringLiteral("x"))), (Column{1, 3, 5}));
+
+        // only the latest values kept, of all read; errors and text too
+        DataCapture t(QStringLiteral("x y,+-"));
+        t.setTail(2);
+        t.addData(QStringLiteral("1 2 0.1\n3 4 0.2\n5 6 0.3\n7 8 0.4\n"));
+        ds = t.datasets();
+        QCOMPARE(values(ds.at(QStringLiteral("x"))), (Column{5, 7}));
+        QCOMPARE(*std::dynamic_pointer_cast<const Dataset1D>(ds.at(QStringLiteral("y")))->serr(),
+                 (Column{0.3, 0.4}));
+        QCOMPARE(t.counts().at(QStringLiteral("x")), qsizetype(4));
+        DataCapture text(QStringLiteral("a(text) b"));
+        text.setTail(1);
+        text.addData(QStringLiteral("p 1\nq 2\nr 3\n"));
+        QCOMPARE(
+            std::dynamic_pointer_cast<const DatasetText>(text.datasets().at(QStringLiteral("a")))
+                ->data(),
+            QStringList{QStringLiteral("r")});
+    }
+
+    void invalidConversions() {
+        const SimpleReadResult r =
+            simpleRead(QStringLiteral("x"), QStringLiteral("1\nfoo\nbar\n2\n"));
+        QCOMPARE(r.invalidConversions.value(QStringLiteral("x")), 2);
+        QCOMPARE(r.datasets.at(QStringLiteral("x"))->size(), 4);
+    }
+
+    void pythonFloat() {
+        QCOMPARE(*pyFloatFromString(QStringLiteral(" 1_000.5 ")), 1000.5);
+        QCOMPARE(*pyFloatFromString(QStringLiteral("-Infinity")), -INFINITY);
+        QVERIFY(std::isnan(*pyFloatFromString(QStringLiteral("NaN"))));
+        QCOMPARE(*pyFloatFromString(QStringLiteral("1e999")), INFINITY);
+        QCOMPARE(*pyFloatFromString(QStringLiteral(".5")), 0.5);
+        QCOMPARE(*pyFloatFromString(QStringLiteral("5.")), 5.0);
+        QVERIFY(!pyFloatFromString(QStringLiteral("1__0")));
+        QVERIFY(!pyFloatFromString(QStringLiteral("_1")));
+        QVERIFY(!pyFloatFromString(QStringLiteral("0x10")));
+        QVERIFY(!pyFloatFromString(QStringLiteral("")));
+    }
+
+    void dates() {
+        QCOMPARE(dateStringToDate(QStringLiteral("2009-01-01")), 0.0);
+        QCOMPARE(dateStringToDate(QStringLiteral("2009-01-02T00:00:01.25")), 86401.25);
+        QCOMPARE(dateStringToDate(QStringLiteral("2008-12-31")), -86400.0);
+        QVERIFY(std::isnan(dateStringToDate(QStringLiteral("2009-02-30"))));
+        QCOMPARE(dateFloatToString(-0.5), QStringLiteral("2008-12-31T23:59:59.500000"));
+        QCOMPARE(dateFloatToString(86401.25), QStringLiteral("2009-01-02T00:00:01.250000"));
+        QCOMPARE(dateFloatToString(NAN), QStringLiteral("nan"));
+        QVERIFY(isDateTime(QStringLiteral("12:00:00")));
+        QVERIFY(!isDateTime(QStringLiteral("")));
+    }
+
+    // Veusz date arithmetic for axis ticks (utils/dates.py)
+    void dateArithmetic() {
+        const DateParts d = *floatToDateParts(dateStringToDate(QStringLiteral("2009-03-17T13:45:30")));
+        QCOMPARE(d, (DateParts{2009, 3, 17, 13, 45, 30, 0}));
+        QCOMPARE(datePartsToFloat(d), dateStringToDate(QStringLiteral("2009-03-17T13:45:30")));
+        QVERIFY(!floatToDateParts(NAN));
+        // rounding down keeps whole multiples of the last non-zero part
+        QCOMPARE(roundDownToTimeTuple(d, {0, 0, 7, 0, 0, 0, 0}), (DateParts{2009, 3, 15, 0, 0, 0, 0}));
+        QCOMPARE(roundDownToTimeTuple(d, {0, 4, 0, 0, 0, 0, 0}), (DateParts{2009, 1, 1, 0, 0, 0, 0}));
+        QCOMPARE(roundDownToTimeTuple(d, {0, 0, 0, 0, 15, 0, 0}),
+                 (DateParts{2009, 3, 17, 13, 45, 0, 0}));
+        // months roll over years; a missing day fails as in Python
+        QCOMPARE(*addTimeTuple({2009, 11, 1}, {0, 3, 0, 0, 0, 0, 0}), (DateParts{2010, 2, 1}));
+        QCOMPARE(*addTimeTuple({2009, 1, 1}, {0, -1, 0, 0, 0, 0, 0}), (DateParts{2008, 12, 1}));
+        QCOMPARE(*addTimeTuple({2009, 12, 31, 23}, {0, 0, 0, 2, 0, 0, 0}),
+                 (DateParts{2010, 1, 1, 1}));
+        QVERIFY(!addTimeTuple({2009, 1, 31}, {0, 1, 0, 0, 0, 0, 0}));
+        QCOMPARE(strftime(d, QStringLiteral("%Y-%m-%d %H:%M:%S %a %b %j %%")),
+                 QStringLiteral("2009-03-17 13:45:30 Tue Mar 076 %"));
+    }
+
+    // Veusz DatasetHistoGenerator; the examples check counts and
+    // fractions against Veusz, these the other options
+    void histograms() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{0, 1, 1, 2, 3, qQNaN()});
+        const QVariant bins3 = QVariant::fromValue(PyTuple{{qlonglong(3), qlonglong(0), qlonglong(3), false}});
+        ci.CreateHistogram(QStringLiteral("x"), QStringLiteral("p"), QStringLiteral("h"), bins3);
+        // the last bin holds its right edge; NaN is dropped
+        QVERIFY(near(oneD(doc, QStringLiteral("h"))->data(), {1, 2, 2}));
+        QVERIFY(!oneD(doc, QStringLiteral("h"))->perr());
+        QVERIFY(near(oneD(doc, QStringLiteral("p"))->data(), {0.5, 1.5, 2.5}));
+        QVERIFY(near(*oneD(doc, QStringLiteral("p"))->nerr(), {-0.5, -0.5, -0.5}));
+        QVERIFY(near(*oneD(doc, QStringLiteral("p"))->perr(), {0.5, 0.5, 0.5}));
+        QVERIFY(dataSaveText(doc).contains(
+            QLatin1String("CreateHistogram('x', 'p', 'h', binparams=(3, 0, 3, False), "
+                          "binmanual=None, method='counts', cumulative='none', errors=False)\n")));
+        // the bins dataset is saved by the values dataset only
+        QCOMPARE(dataSaveText(doc).count(QLatin1String("CreateHistogram")), 1);
+
+        ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("e"), bins3, {},
+                           QStringLiteral("counts"), QStringLiteral("none"), true);
+        QVERIFY(!doc.dataset(QString()));
+        QVERIFY(near(*oneD(doc, QStringLiteral("e"))->perr(),
+                     {1 + std::sqrt(1.75), 1 + std::sqrt(2.75), 1 + std::sqrt(2.75)}));
+        QVERIFY(near(*oneD(doc, QStringLiteral("e"))->nerr(),
+                     {-std::sqrt(0.75), -std::sqrt(1.75), -std::sqrt(1.75)}));
+        ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("d"), bins3, {},
+                           QStringLiteral("density"));
+        QVERIFY(near(oneD(doc, QStringLiteral("d"))->data(), {0.2, 0.4, 0.4}));
+        ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("c"), bins3, {},
+                           QStringLiteral("fractions"), QStringLiteral("largetosmall"));
+        QVERIFY(near(oneD(doc, QStringLiteral("c"))->data(), {1.0, 0.8, 0.4}));
+        ci.CreateHistogram(QStringLiteral("x"), QStringLiteral("mp"), QStringLiteral("m"), {},
+                           QVariantList{0, 2, 4});
+        QVERIFY(near(oneD(doc, QStringLiteral("m"))->data(), {3, 2}));
+        QVERIFY(near(oneD(doc, QStringLiteral("mp"))->data(), {1, 3}));
+        ci.SetData(QStringLiteral("y"), QVariantList{2, 50});
+        ci.CreateHistogram(QStringLiteral("y"), QStringLiteral("lp"), QStringLiteral("l"),
+                           QVariant::fromValue(PyTuple{{qlonglong(2), 1.0, 100.0, true}}));
+        QVERIFY(near(oneD(doc, QStringLiteral("lp"))->data(), {std::sqrt(10.0), std::sqrt(1000.0)}));
+        QVERIFY(near(oneD(doc, QStringLiteral("l"))->data(), {1, 1}));
+        // default bins: 10 from the smallest to the largest value
+        ci.CreateHistogram(QStringLiteral("y"), QStringLiteral("ap"), QStringLiteral("a"));
+        QCOMPARE(oneD(doc, QStringLiteral("a"))->data().size(), size_t(10));
+        QVERIFY(dataSaveText(doc).contains(QLatin1String(
+            "CreateHistogram('y', 'ap', 'a', binparams=(10, 'Auto', 'Auto', False), binmanual=None")));
+
+        // the histogram follows its input; undo removes both datasets
+        ci.SetData(QStringLiteral("x"), QVariantList{0.5});
+        QVERIFY(near(oneD(doc, QStringLiteral("h"))->data(), {1, 0, 0}));
+        doc.undo();
+        QVERIFY(near(oneD(doc, QStringLiteral("h"))->data(), {1, 2, 2}));
+        // an input that is not there gives empty datasets
+        ci.CreateHistogram(QStringLiteral("nothing"), QStringLiteral("np"), QStringLiteral("n"));
+        QVERIFY(oneD(doc, QStringLiteral("n"))->data().empty());
+        QVERIFY(oneD(doc, QStringLiteral("np"))->data().empty());
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("n")) && !doc.dataset(QStringLiteral("np")));
+    }
+
+    // Veusz DatasetFilterGenerator
+    void filters() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3}, QVariantList{0.1, 0.2, 0.3});
+        ci.SetDataText(QStringLiteral("t"), QVariantList{QStringLiteral("a"), QStringLiteral("b"),
+                                                       QStringLiteral("c"), QStringLiteral("d")});
+        ci.SetData(QStringLiteral("m"), QVariantList{1, 0, qQNaN()});
+        ci.FilterDatasets(QStringLiteral("m"), {QStringLiteral("x"), QStringLiteral("t")},
+                          QStringLiteral("f_"));
+        QVERIFY(near(oneD(doc, QStringLiteral("f_x"))->data(), {1, 3})); // NaN is true
+        QVERIFY(near(*oneD(doc, QStringLiteral("f_x"))->serr(), {0.1, 0.3}));
+        const auto* t = dynamic_cast<const DatasetText*>(doc.evaluated(QStringLiteral("f_t")).get());
+        QVERIFY(t);
+        QCOMPARE(t->data(), (QStringList{QStringLiteral("a"), QStringLiteral("c")}));
+        QCOMPARE(doc.dataset(QStringLiteral("f_t"))->dataType(), QStringLiteral("text"));
+        // one FilterDatasets() for all its outputs
+        QVERIFY(dataSaveText(doc).contains(QLatin1String("FilterDatasets('m', ['t', 'x'], prefix='f_')\n")));
+        QCOMPARE(dataSaveText(doc).count(QLatin1String("FilterDatasets")), 1);
+
+        ci.FilterDatasets(QStringLiteral("m"), {QStringLiteral("x"), QStringLiteral("t")}, {},
+                          QStringLiteral("_b"), false, true);
+        QVERIFY(near(oneD(doc, QStringLiteral("x_b"))->data(), {1, qQNaN(), 3}));
+        QCOMPARE(dynamic_cast<const DatasetText*>(doc.evaluated(QStringLiteral("t_b")).get())->data(),
+                 (QStringList{QStringLiteral("a"), QString(), QStringLiteral("c")}));
+        ci.FilterDatasets(QStringLiteral("m"), {QStringLiteral("x")}, QStringLiteral("i_"), {}, true);
+        QVERIFY(near(oneD(doc, QStringLiteral("i_x"))->data(), {2}));
+        QVERIFY(dataSaveText(doc).contains(QLatin1String(
+            "FilterDatasets('m', ['t', 'x'], suffix='_b', replaceblanks=True)\n")));
+        QVERIFY(dataSaveText(doc).contains(QLatin1String(
+            "FilterDatasets('m', ['x'], prefix='i_', invert=True)\n")));
+
+        // outputs follow the filter; a deleted output leaves the others
+        ci.SetData(QStringLiteral("m"), QVariantList{0, 1, 1});
+        QVERIFY(near(oneD(doc, QStringLiteral("f_x"))->data(), {2, 3}));
+        doc.applyOperation(OperationDatasetsSet::remove(QStringLiteral("f_t")));
+        QVERIFY(dataSaveText(doc).contains(QLatin1String("FilterDatasets('m', ['x'], prefix='f_')\n")));
+
+        // a missing filter gives empty datasets and a message
+        ci.FilterDatasets(QStringLiteral("nothing"), {QStringLiteral("x")}, QStringLiteral("z_"));
+        QVERIFY(oneD(doc, QStringLiteral("z_x"))->data().empty());
+        QVERIFY(doc.evaluationLog(QStringLiteral("z_x")).contains(
+            QStringLiteral("Invalid filter expression: 'nothing'")));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.FilterDatasets(QStringLiteral("m"), {QStringLiteral("x")}));
+    }
+
+    // Feusz (dataset_editor.md E9): dataset names in expressions, as
+    // Veusz substituteDatasets() finds them
+    void datasetNamesInExpressions() {
+        const QString x = QStringLiteral("x");
+        QVERIFY(expressionNamesDataset(QStringLiteral("x+1"), x));
+        QVERIFY(expressionNamesDataset(QStringLiteral("2*x_serr"), x));
+        QVERIFY(expressionNamesDataset(QStringLiteral("`x`**2"), x));
+        QVERIFY(!expressionNamesDataset(QStringLiteral("xx+1"), x));
+        QVERIFY(!expressionNamesDataset(QStringLiteral("y_x"), x));
+        QVERIFY(expressionNamesDataset(QStringLiteral("`my data`+1"), QStringLiteral("my data")));
+        QVERIFY(!expressionNamesDataset(QStringLiteral("my data"), QStringLiteral("my data")));
+
+        auto rename = [&](const char* expr, const char* to, bool* ok = nullptr) {
+            return renameDatasetInExpression(QLatin1String(expr), x, QLatin1String(to), ok);
+        };
+        QCOMPARE(rename("x+x_serr*2+`x`-xx", "u"), QStringLiteral("u+u_serr*2+`u`-xx"));
+        QCOMPARE(rename("sin(x)", "my data"), QStringLiteral("sin(`my data`)"));
+        QCOMPARE(rename("x+1", "u_data"), QStringLiteral("`u_data`+1")); // (not a part)
+        bool ok = true;
+        QCOMPARE(rename("x_serr", "my data", &ok), QStringLiteral("x_serr"));
+        QVERIFY(!ok);
+    }
+
+    // Feusz (dataset_editor.md E9): renaming a dataset, with what refers
+    // to it, in one undo step
+    void datasetRename() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.SetData(QStringLiteral("y"), QVariantList{4, 5, 6});
+        ci.SetData(QStringLiteral("m"), QVariantList{1, 0, 1});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}}));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("a")}}); // (x, y)
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("b")},
+                                      {QStringLiteral("xData"), QStringLiteral("x*2")}});
+        ci.Add(QStringLiteral("bar"), {{QStringLiteral("name"), QStringLiteral("c")},
+                                       {QStringLiteral("lengths"),
+                                        QVariantList{QStringLiteral("x"), QStringLiteral("y")}}});
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("d")},
+                                      {QStringLiteral("xData"), QStringLiteral("zz")},
+                                      {QStringLiteral("labels"), QStringLiteral("x")}});
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("x*2"), QStringLiteral("x_serr"),
+                             {}, {}, true);
+        ci.CreateHistogram(QStringLiteral("x"), QStringLiteral("hb"), QStringLiteral("hv"));
+        ci.FilterDatasets(QStringLiteral("x>1"), {QStringLiteral("y")}, QStringLiteral("f_"));
+        ci.FilterDatasets(QStringLiteral("m"), {QStringLiteral("x")}, QStringLiteral("g_"));
+
+        const auto refs = datasetReferences(doc, QStringLiteral("x"));
+        QStringList where;
+        for (const DatasetReference& r : refs)
+            where << r.where + QLatin1Char(':') + r.what + (r.changeable ? "" : "!");
+        where.sort();
+        QCOMPARE(where, (QStringList{
+                            QStringLiteral("/page1/g/a/xData:xData"),
+                            QStringLiteral("/page1/g/b/xData:xData"),
+                            QStringLiteral("/page1/g/c/lengths:lengths"),
+                            QStringLiteral("/page1/g/d/labels:labels"),
+                            QStringLiteral("dataset e:expression"),
+                            QStringLiteral("dataset e:symmetric error"),
+                            QStringLiteral("dataset f_y:filter expression"),
+                            QStringLiteral("dataset g_x:filter input!"),
+                            QStringLiteral("dataset hb:histogram input"),
+                            QStringLiteral("dataset hv:histogram input"),
+                        }));
+        // a name that does not exist: what would refer to it
+        QCOMPARE(datasetReferences(doc, QStringLiteral("zz")).size(), size_t(1));
+        // a part cannot follow a name needing quotes
+        for (const DatasetReference& r :
+             datasetReferences(doc, QStringLiteral("x"), QStringLiteral("my x")))
+            QCOMPARE(r.changeable, r.what != QLatin1String("symmetric error") &&
+                                       r.what != QLatin1String("filter input"));
+
+        const auto get = [&](const char* path) { return ci.Get(QLatin1String(path)); };
+        doc.applyOperation(
+            datasetRenameOperation(doc, QStringLiteral("x"), QStringLiteral("u"), true));
+        QVERIFY(!doc.dataset(QStringLiteral("x")));
+        QVERIFY(doc.dataset(QStringLiteral("u")));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("rename dataset"));
+        QCOMPARE(get("/page1/g/a/xData"), QVariant(QStringLiteral("u")));
+        QCOMPARE(get("/page1/g/a/yData"), QVariant(QStringLiteral("y")));
+        QCOMPARE(get("/page1/g/b/xData"), QVariant(QStringLiteral("u*2")));
+        QVariantList lengths;
+        QVERIFY(pySequence(get("/page1/g/c/lengths"), &lengths));
+        QCOMPARE(lengths, (QVariantList{QStringLiteral("u"), QStringLiteral("y")}));
+        QCOMPARE(get("/page1/g/d/labels"), QVariant(QStringLiteral("u")));
+        const auto* e =
+            dynamic_cast<const DatasetExpression*>(doc.dataset(QStringLiteral("e")).get());
+        QVERIFY(e);
+        QCOMPARE(e->parts().data, QStringLiteral("u*2"));
+        QCOMPARE(e->parts().serr, QStringLiteral("u_serr"));
+        const auto* hb =
+            dynamic_cast<const DatasetHistoBins*>(doc.dataset(QStringLiteral("hb")).get());
+        const auto* hv =
+            dynamic_cast<const DatasetHistoValues*>(doc.dataset(QStringLiteral("hv")).get());
+        QVERIFY(hb && hv);
+        QCOMPARE(hb->params()->expr, QStringLiteral("u"));
+        QCOMPARE(hb->params(), hv->params()); // (still one histogram)
+        const auto* f =
+            dynamic_cast<const DatasetFiltered*>(doc.dataset(QStringLiteral("f_y")).get());
+        QVERIFY(f);
+        QCOMPARE(f->params()->expr, QStringLiteral("u>1"));
+        const auto* g =
+            dynamic_cast<const DatasetFiltered*>(doc.dataset(QStringLiteral("g_x")).get());
+        QCOMPARE(g->input(), QStringLiteral("x")); // (not changed)
+        QVERIFY(dataSaveText(doc).contains(QLatin1String("CreateHistogram('u', 'hb', 'hv'")));
+
+        doc.undo();
+        QVERIFY(doc.dataset(QStringLiteral("x")));
+        QVERIFY(!doc.dataset(QStringLiteral("u")));
+        QCOMPARE(get("/page1/g/b/xData"), QVariant(QStringLiteral("x*2")));
+        QVERIFY(doc.resolveSetting(nullptr, QStringLiteral("/page1/g/a/xData"))->isDefault());
+        QCOMPARE(dynamic_cast<const DatasetExpression*>(doc.dataset(QStringLiteral("e")).get())
+                     ->parts()
+                     .data,
+                 QStringLiteral("x*2"));
+
+        // the name only
+        doc.applyOperation(
+            datasetRenameOperation(doc, QStringLiteral("x"), QStringLiteral("u"), false));
+        QCOMPARE(get("/page1/g/b/xData"), QVariant(QStringLiteral("x*2")));
+        QVERIFY(doc.resolveSetting(nullptr, QStringLiteral("/page1/g/a/xData"))->isDefault());
+        doc.undo();
+
+        // a style sheet setting is changed where widgets follow it
+        ci.Set(QStringLiteral("/StyleSheet/xy/yData"), QStringLiteral("y"));
+        doc.applyOperation(
+            datasetRenameOperation(doc, QStringLiteral("y"), QStringLiteral("v"), true));
+        QCOMPARE(get("/StyleSheet/xy/yData"), QVariant(QStringLiteral("v")));
+        QVERIFY(doc.resolveSetting(nullptr, QStringLiteral("/page1/g/a/yData"))->isDefault());
+        QCOMPARE(get("/page1/g/a/yData"), QVariant(QStringLiteral("v")));
+        doc.undo();
+
+        // names that cannot be used
+        for (const char* bad : {"y", "", " ", "a`b"})
+            QVERIFY_THROWS_EXCEPTION(
+                Error, datasetRenameOperation(doc, QStringLiteral("x"), QLatin1String(bad), true));
+        QVERIFY_THROWS_EXCEPTION(
+            Error, datasetRenameOperation(doc, QStringLiteral("nope"), QStringLiteral("n"), true));
+        // a filtered dataset is named after its input again when opened
+        QVERIFY(!datasetRenameCaveat(doc, QStringLiteral("g_x")).isEmpty());
+        QVERIFY(datasetRenameCaveat(doc, QStringLiteral("x")).isEmpty());
+    }
+
+    // Veusz OperationDatasetRename: a linked file remembers the rename
+    void linkedDatasetRename() {
+        QTemporaryDir tmp;
+        const QString dat = tmp.filePath(QStringLiteral("a.dat"));
+        {
+            QFile f(dat);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("1 2\n3 4\n");
+        }
+        Document doc;
+        CommandInterface ci(doc);
+        ci.ImportFile(dat, QStringLiteral("p q"), false, true);
+        auto rename = [&](const char* from, const char* to) {
+            doc.applyOperation(
+                datasetRenameOperation(doc, QLatin1String(from), QLatin1String(to), true));
+        };
+        rename("p", "p2");
+        QCOMPARE(doc.datasets().at(QStringLiteral("p2")).link,
+                 doc.datasets().at(QStringLiteral("q")).link); // (still one file)
+        QVERIFY(dataSaveText(doc).contains(QLatin1String("renames={'p': 'p2'}")));
+        QCOMPARE(dataSaveText(doc).count(QLatin1String("ImportFile(")), 1);
+        rename("p2", "p3");
+        QVERIFY(dataSaveText(doc).contains(QLatin1String("renames={'p': 'p3'}")));
+        // read again under the new name
+        const ReloadResult r = reloadLinkedDatasets(doc);
+        QCOMPARE(r.read, (QStringList{QStringLiteral("p3"), QStringLiteral("q")}));
+        rename("p3", "p");
+        QVERIFY(!dataSaveText(doc).contains(QLatin1String("renames")));
+        QVERIFY(datasetRenameCaveat(doc, QStringLiteral("p")).isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(TestDatasets)
+#include "test_datasets.moc"

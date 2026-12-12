@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "render/export.h"
+
+#include "core/pngembed.h"
+#include "render/emfwriter.h"
+#include "render/painter.h"
+#include "render/svgwriter.h"
+
+#include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageWriter>
+#include <QPageSize>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QSaveFile>
+
+#include <algorithm>
+#include <cmath>
+
+namespace feusz::render {
+
+QImage renderImage(const DisplayList& list, double dpi, const QColor& background, bool antialias) {
+    const double scale = dpi / 72.0;
+    const QSize size(std::max(1, int(std::lround(list.pageSize().width() * scale))),
+                     std::max(1, int(std::lround(list.pageSize().height() * scale))));
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    const int dpm = int(std::lround(dpi / 0.0254));
+    image.setDotsPerMeterX(dpm);
+    image.setDotsPerMeterY(dpm);
+    image.fill(background);
+    QPainter p(&image);
+    p.scale(scale, scale);
+    replay(list, p, antialias);
+    p.end();
+    return image;
+}
+
+QStringList exportFormats() {
+    // (bitmap formats only if this Qt can write them: TIFF needs the Qt
+    // Image Formats module)
+    QStringList out;
+    const QList<QByteArray> writable = QImageWriter::supportedImageFormats();
+    for (const char* f : {"png", "jpg", "jpeg", "bmp", "tif", "tiff"})
+        if (writable.contains(QByteArray(f)))
+            out << QLatin1String(f);
+    out << QStringLiteral("pdf") << QStringLiteral("svg") << QStringLiteral("emf");
+    return out;
+}
+
+namespace {
+
+QString writeFile(const QString& filename, const QByteArray& data) {
+    QSaveFile f(filename);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit())
+        return QStringLiteral("Cannot write '%1': %2").arg(filename, f.errorString());
+    return {};
+}
+
+QString writePdf(const std::vector<const DisplayList*>& lists, const QString& filename,
+                 const ExportOptions& o) {
+    // write to memory first, so a failed export leaves no partial file
+    QByteArray data;
+    {
+        QBuffer buffer(&data);
+        buffer.open(QIODevice::WriteOnly);
+        QPdfWriter pdf(&buffer);
+        pdf.setCreator(QStringLiteral("Feusz"));
+        if (!o.title.isEmpty())
+            pdf.setTitle(o.title);
+        pdf.setPageSize(QPageSize(lists.front()->pageSize(), QPageSize::Point));
+        pdf.setPageMargins(QMarginsF(0, 0, 0, 0));
+        const int resolution = 1200; // device units of the painter
+        pdf.setResolution(resolution);
+        QPainter p;
+        if (!p.begin(&pdf))
+            return QStringLiteral("Cannot write PDF '%1'").arg(filename);
+        for (size_t i = 0; i < lists.size(); ++i) {
+            // (each page at its own size)
+            if (i > 0) {
+                pdf.setPageSize(QPageSize(lists[i]->pageSize(), QPageSize::Point));
+                if (!pdf.newPage())
+                    return QStringLiteral("Cannot write PDF '%1'").arg(filename);
+            }
+            p.save();
+            p.scale(resolution / 72.0, resolution / 72.0);
+            replay(*lists[i], p);
+            p.restore();
+        }
+        p.end();
+    }
+    return writeFile(filename, data);
+}
+
+} // namespace
+
+QString exportList(const DisplayList& list, const QString& filename, const ExportOptions& o) {
+    return exportLists({&list}, filename, o);
+}
+
+QString exportLists(const std::vector<const DisplayList*>& lists, const QString& filename,
+                    const ExportOptions& o) {
+    const QString ext = QFileInfo(filename).suffix().toLower();
+    if (lists.empty())
+        return QStringLiteral("No pages to export");
+    if (ext == QLatin1String("pdf"))
+        return writePdf(lists, filename, o);
+    if (lists.size() > 1)
+        return QStringLiteral("Cannot write several pages to one %1 file").arg(ext);
+    const DisplayList& list = *lists.front();
+    if (ext == QLatin1String("svg"))
+        return writeFile(filename, writeSvg(list, SvgOptions{o.title}));
+    if (ext == QLatin1String("emf"))
+        return writeFile(filename, writeEmf(list, EmfOptions{o.title}));
+    if (!exportFormats().contains(ext))
+        return QStringLiteral("Unknown export format '%1'").arg(ext);
+    // Veusz ExportRunnable.doExport(): PNG files may be transparent, others
+    // are opaque
+    const bool png = ext == QLatin1String("png");
+    QColor background = o.background;
+    background.setAlpha(255);
+    QImage image = renderImage(
+        list, o.dpi, png && o.background.alpha() == 0 ? QColor(Qt::transparent) : background,
+        o.antialias);
+    if (!png)
+        image = image.convertToFormat(QImage::Format_RGB32);
+    QByteArray data;
+    QBuffer buffer(&data);
+    buffer.open(QIODevice::WriteOnly);
+    QImageWriter writer(&buffer, ext.toLatin1());
+    if (png) {
+        // (as compressed as it gets)
+        writer.setCompression(100);
+        writer.setQuality(0);
+    } else {
+        if (ext.startsWith(QLatin1String("tif")))
+            writer.setCompression(1); // LZW
+        else if (ext.startsWith(QLatin1String("jp"))) {
+            writer.setOptimizedWrite(true);
+            writer.setProgressiveScanWrite(true);
+        }
+        writer.setQuality(o.quality);
+    }
+    if (!writer.write(image))
+        return QStringLiteral("Cannot write '%1' as %2").arg(filename, ext);
+    buffer.close();
+    if (png && !o.document.isEmpty())
+        data = embedDocumentInPng(data, o.document);
+    return writeFile(filename, data);
+}
+
+QString exportFileName(const QString& templ, int page, const QString& pageName,
+                       const QString& none) {
+    QString out = templ;
+    if (page <= 0)
+        for (const char* p : {"%PAGE%", "%PAGE00%", "%PAGE000%", "%PAGENAME%"})
+            out.replace(QLatin1String(p), none);
+    out.replace(QLatin1String("%PAGE%"), QString::number(page));
+    out.replace(QLatin1String("%PAGE00%"), QStringLiteral("%1").arg(page, 2, 10, QLatin1Char('0')));
+    out.replace(QLatin1String("%PAGE000%"),
+                QStringLiteral("%1").arg(page, 3, 10, QLatin1Char('0')));
+    out.replace(QLatin1String("%PAGENAME%"), pageName);
+    return out;
+}
+
+bool hasPagePlaceholder(const QString& templ) {
+    for (const char* p : {"%PAGENAME%", "%PAGE%", "%PAGE00%", "%PAGE000%"})
+        if (templ.contains(QLatin1String(p)))
+            return true;
+    return false;
+}
+
+std::optional<std::vector<int>> parsePageList(const QString& text, int pageCount,
+                                              const std::vector<int>& visible, QString& error) {
+    auto shown = [&](int pg) {
+        return pg >= 0 && pg < pageCount &&
+               std::find(visible.begin(), visible.end(), pg) != visible.end();
+    };
+    std::vector<int> pages;
+    for (QString part : text.split(QLatin1Char(','))) {
+        part.remove(QLatin1Char(' '));
+        bool ok1 = false, ok2 = true;
+        if (const qsizetype dash = part.indexOf(QLatin1Char('-')); dash >= 0) {
+            const int from = part.left(dash).toInt(&ok1);
+            const int to = part.mid(dash + 1).toInt(&ok2);
+            if (ok1 && ok2)
+                for (int pg = from - 1; pg < to; ++pg)
+                    if (shown(pg))
+                        pages.push_back(pg);
+        } else {
+            const int pg = part.toInt(&ok1) - 1;
+            if (ok1 && shown(pg))
+                pages.push_back(pg);
+        }
+        if (!ok1 || !ok2) {
+            error = QStringLiteral("Error: invalid list of pages");
+            return std::nullopt;
+        }
+    }
+    return pages;
+}
+
+QString paintPages(const std::vector<const DisplayList*>& lists, QPagedPaintDevice& device) {
+    if (lists.empty())
+        return {};
+    QPainter p;
+    if (!p.begin(&device))
+        return QStringLiteral("Cannot print");
+    for (size_t i = 0; i < lists.size(); ++i) {
+        // start new pages between each page
+        if (i > 0 && !device.newPage()) {
+            p.end();
+            return QStringLiteral("Cannot start a new page");
+        }
+        p.save();
+        p.scale(device.logicalDpiX() / 72.0, device.logicalDpiY() / 72.0);
+        replay(*lists[i], p);
+        p.restore();
+    }
+    p.end();
+    return {};
+}
+
+std::vector<int> printOrder(int from, int to, bool lastFirst, int copies) {
+    std::vector<int> pages;
+    for (int c = 0; c < copies; ++c) {
+        if (lastFirst)
+            for (int i = to; i >= from; --i)
+                pages.push_back(i - 1);
+        else
+            for (int i = from; i <= to; ++i)
+                pages.push_back(i - 1);
+    }
+    return pages;
+}
+
+} // namespace feusz::render

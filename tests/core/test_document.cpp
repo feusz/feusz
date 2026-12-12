@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/clipboard.h"
+#include "core/commandinterface.h"
+#include "core/document.h"
+#include "core/error.h"
+#include "core/operations.h"
+#include "core/pyrepr.h"
+#include "core/widget.h"
+
+#include <QSignalSpy>
+#include <QTest>
+
+using namespace feusz;
+
+class TestDocument : public QObject {
+    Q_OBJECT
+
+private slots:
+    void addPageGraphAutoAddsAxes() {
+        Document doc;
+        CommandInterface ci(doc);
+        QCOMPARE(ci.Add(QStringLiteral("page")), QStringLiteral("page1"));
+        ci.To(QStringLiteral("page1"));
+        QCOMPARE(ci.Add(QStringLiteral("graph")), QStringLiteral("graph1"));
+        QCOMPARE(ci.GetChildren(QStringLiteral("graph1")),
+                 (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+        QCOMPARE(ci.WidgetType(QStringLiteral("graph1/x")), QStringLiteral("axis"));
+        // a second graph gets a unique name
+        QCOMPARE(ci.Add(QStringLiteral("graph")), QStringLiteral("graph2"));
+    }
+
+    void autoaddFalseAndSharedGridAxes() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.Add(QStringLiteral("graph"), {{QStringLiteral("autoadd"), false}});
+        QVERIFY(ci.GetChildren(QStringLiteral("graph1")).isEmpty());
+
+        // graph in a grid that already has an 'x' axis only adds 'y'
+        ci.To(ci.Add(QStringLiteral("grid")));
+        ci.Add(QStringLiteral("axis"), {{QStringLiteral("name"), QStringLiteral("x")}});
+        ci.Add(QStringLiteral("graph"));
+        QCOMPARE(ci.GetChildren(QStringLiteral("graph1")), QStringList{QStringLiteral("y")});
+    }
+
+    void parentTypeIsChecked() {
+        Document doc;
+        CommandInterface ci(doc);
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Add(QStringLiteral("xy")));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Add(QStringLiteral("nonexistent")));
+        QVERIFY(!doc.canUndo()); // failed operations are not recorded
+    }
+
+    void setGetAndValidation() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.To(ci.Add(QStringLiteral("xy")));
+
+        QCOMPARE(ci.Get(QStringLiteral("marker")).toString(), QStringLiteral("circle"));
+        ci.Set(QStringLiteral("marker"), QStringLiteral("square"));
+        QCOMPARE(ci.Get(QStringLiteral("marker")).toString(), QStringLiteral("square"));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Set(QStringLiteral("marker"), QStringLiteral("no-such-marker")));
+
+        ci.Set(QStringLiteral("markerSize"), QStringLiteral("5pt"));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Set(QStringLiteral("markerSize"), QStringLiteral("5 parsecs")));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Set(QStringLiteral("markerSize"), 5));
+
+        // sub-setting paths, both via Set and via Add keyword "__"
+        ci.Set(QStringLiteral("PlotLine/width"), QStringLiteral("2pt"));
+        QCOMPARE(ci.Get(QStringLiteral("PlotLine/width")).toString(), QStringLiteral("2pt"));
+        ci.To(QStringLiteral(".."));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("MarkerFill__color"), QStringLiteral("red")}});
+        QCOMPARE(ci.Get(QStringLiteral("xy2/MarkerFill/color")).toString(), QStringLiteral("red"));
+
+        // bool/int follow Python semantics (bool accepts int)
+        ci.Set(QStringLiteral("xy1/hide"), 1);
+        QCOMPARE(ci.Get(QStringLiteral("xy1/hide")), QVariant(true));
+    }
+
+    void stylesheetAndReferenceResolution() {
+        Document doc;
+        CommandInterface ci(doc);
+        // document width defaults to the stylesheet value
+        const QString w = ci.Get(QStringLiteral("/width")).toString();
+        QVERIFY(!w.isEmpty());
+        QCOMPARE(ci.Get(QStringLiteral("/StyleSheet/document/width")).toString(), w);
+
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.To(ci.Add(QStringLiteral("xy")));
+        // changing the stylesheet changes widgets at their default
+        ci.Set(QStringLiteral("/StyleSheet/xy/marker"), QStringLiteral("cross"));
+        QCOMPARE(ci.Get(QStringLiteral("marker")).toString(), QStringLiteral("cross"));
+
+        // explicit references (SetToReference), absolute and relative
+        ci.SetToReference(QStringLiteral("MarkerFill/color"), QStringLiteral("../PlotLine/color"));
+        ci.Set(QStringLiteral("PlotLine/color"), QStringLiteral("#123456"));
+        QCOMPARE(ci.Get(QStringLiteral("MarkerFill/color")).toString(), QStringLiteral("#123456"));
+    }
+
+    // a batch is one change to listeners, and one undo step
+    void batchSignals() {
+        Document doc;
+        CommandInterface ci(doc);
+        QSignalSpy about(&doc, &Document::aboutToChange);
+        QSignalSpy changed(&doc, &Document::changed);
+        QSignalSpy aborted(&doc, &Document::changeAborted);
+        doc.beginBatch(QStringLiteral("two pages"));
+        ci.Add(QStringLiteral("page"));
+        ci.Add(QStringLiteral("page"));
+        QCOMPARE(changed.count(), 0);
+        doc.endBatch();
+        QCOMPARE(about.count(), 1);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(doc.undoDescription(), QStringLiteral("two pages"));
+
+        doc.beginBatch(QStringLiteral("nothing"));
+        doc.endBatch();
+        QCOMPARE(about.count(), 2);
+        QCOMPARE(aborted.count(), 1);
+
+        doc.beginBatch(QStringLiteral("aborted"));
+        ci.Add(QStringLiteral("page"));
+        doc.abortBatch();
+        QCOMPARE(about.count(), 3);
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(ci.GetChildren(QStringLiteral("/")).size(), 2);
+        QCOMPARE(doc.undoDescription(), QStringLiteral("two pages"));
+    }
+
+    // Feusz: an operation joined to the last step: one undo, one redo, the
+    // step's description
+    void joinedOperation() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        const QString descr = doc.undoDescription();
+        const auto steps = doc.undoDescriptions().size();
+        QSignalSpy changed(&doc, &Document::changed);
+        doc.applyOperationJoined(
+            std::make_unique<OperationDataTag>(QStringLiteral("t"), QStringList{QStringLiteral("a")}));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(doc.undoDescriptions().size(), steps);
+        QCOMPARE(doc.undoDescription(), descr);
+        QCOMPARE(doc.datasets().at(QStringLiteral("a")).tags, QStringList{QStringLiteral("t")});
+        // (one undo: the dataset and its tag gone; the page stays)
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("a")));
+        QCOMPARE(ci.GetChildren(QStringLiteral("/")).size(), 1);
+        doc.redo();
+        QCOMPARE(doc.datasets().at(QStringLiteral("a")).tags, QStringList{QStringLiteral("t")});
+        QVERIFY(!doc.canRedo());
+        // (no step yet: a step of its own)
+        Document fresh;
+        CommandInterface(fresh).SetData(QStringLiteral("b"), QVariantList{1.0});
+        fresh.clearHistory();
+        fresh.applyOperationJoined(
+            std::make_unique<OperationDataTag>(QStringLiteral("t"), QStringList{QStringLiteral("b")}));
+        QCOMPARE(fresh.undoDescriptions().size(), 1);
+    }
+
+    void undoRedo() {
+        Document doc;
+        CommandInterface ci(doc);
+        QSignalSpy changed(&doc, &Document::changed);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.Add(QStringLiteral("graph"));
+        ci.Set(QStringLiteral("graph1/leftMargin"), QStringLiteral("2cm"));
+        QCOMPARE(changed.count(), 3);
+
+        doc.undo();
+        QVERIFY(ci.Get(QStringLiteral("graph1/leftMargin")).toString() != QStringLiteral("2cm"));
+        doc.undo();
+        QVERIFY(ci.GetChildren(QStringLiteral("/page1")).isEmpty());
+        doc.undo();
+        QVERIFY(ci.GetChildren(QStringLiteral("/")).isEmpty());
+        QCOMPARE(ci.CurrentPath(), QStringLiteral("/")); // fell back to root
+        QVERIFY(!doc.canUndo());
+
+        doc.redo();
+        doc.redo();
+        doc.redo();
+        QCOMPARE(ci.Get(QStringLiteral("/page1/graph1/leftMargin")).toString(), QStringLiteral("2cm"));
+        QCOMPARE(ci.GetChildren(QStringLiteral("/page1/graph1")),
+                 (QStringList{QStringLiteral("x"), QStringLiteral("y")}));
+        QVERIFY(!doc.canRedo());
+    }
+
+    void removeRenameMoveAreUndoable() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.Add(QStringLiteral("graph"));
+        ci.Add(QStringLiteral("graph"));
+        ci.Set(QStringLiteral("graph1/x/label"), QStringLiteral("time"));
+
+        ci.Remove(QStringLiteral("graph1"));
+        QCOMPARE(ci.GetChildren(), QStringList{QStringLiteral("graph2")});
+        doc.undo();
+        QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("graph1"), QStringLiteral("graph2")}));
+        QCOMPARE(ci.Get(QStringLiteral("graph1/x/label")).toString(), QStringLiteral("time"));
+
+        ci.Rename(QStringLiteral("graph1"), QStringLiteral("main"));
+        QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("main"), QStringLiteral("graph2")}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Rename(QStringLiteral("main"), QStringLiteral("graph2")));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Rename(QStringLiteral("main"), QStringLiteral("a/b")));
+        doc.undo();
+        QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("graph1"), QStringLiteral("graph2")}));
+        doc.redo();
+        QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("main"), QStringLiteral("graph2")}));
+
+        ci.MoveWidget(QStringLiteral("graph2"), QStringLiteral("."), 0);
+        QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("graph2"), QStringLiteral("main")}));
+        doc.undo();
+        QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("main"), QStringLiteral("graph2")}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.MoveWidget(QStringLiteral("main"), QStringLiteral("main/x")));
+    }
+
+    void undoLimit() {
+        Document doc;
+        CommandInterface ci(doc);
+        doc.setUndoLimit(3);
+        for (int i = 0; i < 5; ++i)
+            ci.Add(QStringLiteral("page"));
+        int n = 0;
+        while (doc.canUndo()) {
+            doc.undo();
+            ++n;
+        }
+        QCOMPARE(n, 3);
+        QCOMPARE(ci.GetChildren(QStringLiteral("/")).size(), 2);
+    }
+
+    void uiTextConversion() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        Widget* x = doc.resolveWidget(ci.currentWidget(), QStringLiteral("x"));
+
+        Setting* log = x->settings().setting(QStringLiteral("log"));
+        QCOMPARE(log->toUIText(), QStringLiteral("False"));
+        QCOMPARE(log->fromUIText(QStringLiteral(" yes ")), QVariant(true));
+        QVERIFY_THROWS_EXCEPTION(Error, log->fromUIText(QStringLiteral("maybe")));
+
+        Setting* mn = x->settings().setting(QStringLiteral("min"));
+        QCOMPARE(mn->toUIText(), QStringLiteral("Auto"));
+        QCOMPARE(mn->fromUIText(QStringLiteral("auto")), QVariant(QStringLiteral("Auto")));
+        QCOMPARE(mn->fromUIText(QStringLiteral("1e-3")).toDouble(), 1e-3);
+        QVERIFY_THROWS_EXCEPTION(Error, mn->fromUIText(QStringLiteral("abc")));
+
+        // Veusz DatasetExtended.fromUIText(): numbers make a list, even one
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("rect"), {{QStringLiteral("name"), QStringLiteral("r")}});
+        Widget* r = doc.resolveWidget(nullptr, QStringLiteral("/page1/r"));
+        Setting* xPos = r->settings().setting(QStringLiteral("xPos"));
+        QCOMPARE(xPos->fromUIText(QStringLiteral(" 0.3 ")), QVariant(QVariantList{0.3}));
+        QCOMPARE(xPos->fromUIText(QStringLiteral("0.1, 0.2 0.3")),
+                 QVariant(QVariantList{0.1, 0.2, 0.3}));
+        QCOMPARE(xPos->fromUIText(QStringLiteral("x+1")), QVariant(QStringLiteral("x+1")));
+        QCOMPARE(xPos->fromUIText(QStringLiteral("0.1, x")), QVariant(QStringLiteral("0.1, x")));
+
+        // Veusz FloatDict: a line "name = value" for each, sorted
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("fit"), {{QStringLiteral("name"), QStringLiteral("f")}});
+        Setting* values = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/f"))
+                              ->settings()
+                              .setting(QStringLiteral("values"));
+        QCOMPARE(values->toUIText(), QStringLiteral("a = 0\nb = 1"));
+        const QVariant dict = values->fromUIText(QStringLiteral(" c = 2.5 \n\na=1e-3\n"));
+        QCOMPARE(dict.toMap(),
+                 (QVariantMap{{QStringLiteral("a"), 1e-3}, {QStringLiteral("c"), 2.5}}));
+        values->setValue(dict);
+        QCOMPARE(values->toUIText(), QStringLiteral("a = 0.001\nc = 2.5"));
+        QVERIFY_THROWS_EXCEPTION(Error, values->fromUIText(QStringLiteral("a 1")));
+        QVERIFY_THROWS_EXCEPTION(Error, values->fromUIText(QStringLiteral("a = x")));
+
+        // uiFloatToString follows Veusz ui_floattostring
+        QCOMPARE(uiFloatToString(0.5), QStringLiteral("0.5"));
+        QCOMPARE(uiFloatToString(12345.0), QStringLiteral("12345"));
+        QCOMPARE(uiFloatToString(1e-6), QStringLiteral("1e-6"));
+        QCOMPARE(uiFloatToString(1.5e20), QStringLiteral("1.5e20"));
+    }
+
+    void pathResolution() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        QCOMPARE(ci.NodeType(QStringLiteral("x")), QStringLiteral("widget"));
+        QCOMPARE(ci.NodeType(QStringLiteral("x/Label")), QStringLiteral("settinggroup"));
+        QCOMPARE(ci.NodeType(QStringLiteral("x/Label/color")), QStringLiteral("setting"));
+        QCOMPARE(ci.NodeType(QStringLiteral("../..")), QStringLiteral("widget"));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.NodeType(QStringLiteral("nope")));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.To(QStringLiteral("x/Label")));
+        QVERIFY(ci.NodeChildren(QStringLiteral("x"), QStringLiteral("settings")).contains(QStringLiteral("Label")));
+        QCOMPARE(doc.findSetting(QStringLiteral("/page1/graph1/x/Label/color")),
+                 doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/x/Label/color")));
+        QCOMPARE(doc.findSetting(QStringLiteral("/page1/nothing")), nullptr);
+    }
+
+    // the history forgets its oldest steps beyond a memory limit (plan
+    // §8.2), keeping the newest
+    void undoMemoryLimit() {
+        Document doc;
+        CommandInterface ci(doc);
+        const auto values = [](double v) { return QVariantList(100, v); };
+        ci.SetData(QStringLiteral("a"), values(1));
+        ci.SetData(QStringLiteral("a"), values(2));
+        ci.SetData(QStringLiteral("a"), values(3));
+        QCOMPARE(doc.undoDescriptions().size(), 3);
+        // the two replaced datasets of 100 numbers
+        QCOMPARE(doc.undoMemory(), qint64(1600));
+        QVERIFY(!doc.historyTrimmed());
+        doc.setUndoMemoryLimit(1000);
+        QCOMPARE(doc.undoDescriptions().size(), 1);
+        QVERIFY(doc.historyTrimmed());
+        QCOMPARE(doc.undoMemory(), qint64(800));
+        doc.undo();
+        QCOMPARE(dynamic_cast<const Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data()[0],
+                 2.0);
+        // the newest step is kept, whatever its size
+        doc.setUndoMemoryLimit(10);
+        ci.SetData(QStringLiteral("a"), values(4));
+        QCOMPARE(doc.undoDescriptions().size(), 1);
+        QVERIFY(!doc.canRedo());
+        doc.setUndoMemoryLimit(0);
+        ci.SetData(QStringLiteral("a"), values(5));
+        QCOMPARE(doc.undoDescriptions().size(), 2);
+    }
+
+    // Veusz SettingType(), ResolveReference() and CloneWidget()
+    void nodeCommands() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        QVERIFY(ci.NodeChildren(QStringLiteral("x"), QStringLiteral("settinggroup"))
+                    .contains(QStringLiteral("Label")));
+        QCOMPARE(ci.SettingType(QStringLiteral("x/Label/color")), QStringLiteral("color"));
+        QCOMPARE(ci.SettingType(QStringLiteral("leftMargin")), QStringLiteral("distance"));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SettingType(QStringLiteral("x")));
+        // linked to the stylesheet; then a value of its own; then a reference
+        QCOMPARE(ci.ResolveReference(QStringLiteral("x/Label/color")).toString(),
+                 QStringLiteral("/StyleSheet/axis/Label/color"));
+        ci.Set(QStringLiteral("x/Label/color"), QStringLiteral("red"));
+        QVERIFY(!ci.ResolveReference(QStringLiteral("x/Label/color")).isValid());
+        ci.SetToReference(QStringLiteral("y/Label/color"),
+                          QStringLiteral("/page1/graph1/x/Label/color"));
+        QCOMPARE(ci.ResolveReference(QStringLiteral("y/Label/color")).toString(),
+                 QStringLiteral("/page1/graph1/x/Label/color"));
+        // clones: named as asked if free, one undoable step each
+        ci.Set(QStringLiteral("leftMargin"), QStringLiteral("2cm"));
+        QCOMPARE(ci.CloneWidget(QStringLiteral("."), QStringLiteral(".."), QStringLiteral("copy")),
+                 QStringLiteral("/page1/copy"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/copy/leftMargin")).toString(),
+                 QStringLiteral("2cm"));
+        const QString again =
+            ci.CloneWidget(QStringLiteral("."), QStringLiteral(".."), QStringLiteral("copy"));
+        QVERIFY(again != QStringLiteral("/page1/copy"));
+        doc.undo();
+        QCOMPARE(ci.GetChildren(QStringLiteral("/page1")),
+                 (QStringList{QStringLiteral("graph1"), QStringLiteral("copy")}));
+        // no colour maps without the drawing code
+        CommandInterface::setColormapProvider({});
+        QVERIFY_THROWS_EXCEPTION(Error, ci.GetColormap(QStringLiteral("grey")));
+    }
+
+    // Veusz generateWidgetsMime() (references from Veusz 4.2.1) and
+    // OperationWidgetPaste: names kept unless taken, the nearest parent
+    // that can hold each widget, one undo step; text that is not literal
+    // calls is refused
+    void widgetClipboard() {
+        Document doc;
+        CommandInterface ci(doc);
+        const auto add = [&](const char* type, const char* name) {
+            ci.Add(QLatin1String(type), KwArgs{{QStringLiteral("name"), QString::fromLatin1(name)},
+                                               {QStringLiteral("autoadd"), false}});
+        };
+        add("page", "page1");
+        ci.To(QStringLiteral("page1"));
+        add("graph", "graph1");
+        ci.To(QStringLiteral("graph1"));
+        add("axis", "x");
+        add("xy", "my xy");
+        ci.Set(QStringLiteral("my xy/marker"), QStringLiteral("square"));
+        ci.Set(QStringLiteral("my xy/xData"), QStringLiteral("a"));
+        Widget* g = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1"));
+        Widget* xy = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/my xy"));
+        const QString graphMime = widgetsMimeText({g});
+        QCOMPARE(graphMime,
+                 QStringLiteral("1\ngraph\n'graph1'\n'/page1/graph1'\n6\n"
+                                "Add('axis', name='x', autoadd=False)\n"
+                                "Add('xy', name='my xy', autoadd=False)\nTo('my xy')\n"
+                                "Set('marker', 'square')\nSet('xData', 'a')\nTo('..')\n"));
+        const QString twoMime = widgetsMimeText({xy, g});
+        QCOMPARE(twoMime, QStringLiteral("2\nxy\n'my xy'\n'/page1/graph1/my xy'\n2\n"
+                                         "graph\n'graph1'\n'/page1/graph1'\n6\n"
+                                         "Set('marker', 'square')\nSet('xData', 'a')\n"
+                                         "Add('axis', name='x', autoadd=False)\n"
+                                         "Add('xy', name='my xy', autoadd=False)\nTo('my xy')\n"
+                                         "Set('marker', 'square')\nSet('xData', 'a')\nTo('..')\n"));
+        const auto parsed = mimeWidgets(twoMime);
+        QVERIFY(parsed);
+        QCOMPARE(parsed->size(), size_t(2));
+        QCOMPARE((*parsed)[0].name, QStringLiteral("my xy"));
+        QCOMPARE((*parsed)[1].path, QStringLiteral("/page1/graph1"));
+        QVERIFY(!mimeWidgets(QStringLiteral("hello")));
+
+        // pastable at the graph's axis (the graph and page hold them), not
+        // at the root
+        Widget* axis = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/x"));
+        QVERIFY(isWidgetMimePastable(doc, axis, twoMime));
+        QVERIFY(!isWidgetMimePastable(doc, doc.root(), graphMime));
+        QCOMPARE(suitableParent(doc, QStringLiteral("xy"), axis), g);
+
+        const QStringList pasted = pasteWidgets(doc, QStringLiteral("/page1/graph1/x"), twoMime);
+        QCOMPARE(pasted, (QStringList{QStringLiteral("/page1/graph1/xy1"),
+                                      QStringLiteral("/page1/graph2")}));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("paste widget"));
+        Widget* pastedXy = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph2/my xy"));
+        QCOMPARE(pastedXy->settings().findSetting(QStringLiteral("marker"))->value().toString(),
+                 QStringLiteral("square"));
+        doc.undo();
+        QCOMPARE(doc.resolveWidget(nullptr, QStringLiteral("/page1"))->children().size(),
+                 size_t(1));
+        QCOMPARE(g->children().size(), size_t(2));
+        doc.redo();
+        QCOMPARE(g->children().size(), size_t(3));
+
+        // only literal calls: nothing is run, nothing changes
+        const QString undoBefore = doc.undoDescription();
+        const QString evil =
+            QStringLiteral("1\nxy\n'e'\n'/e'\n1\nSet('marker', __import__('os').getcwd())\n");
+        QVERIFY_THROWS_EXCEPTION(Error, pasteWidgets(doc, QStringLiteral("/page1/graph1"), evil));
+        QVERIFY(!g->child(QStringLiteral("e")));
+        QCOMPARE(doc.undoDescription(), undoBefore);
+        // a widget that cannot go anywhere here
+        QVERIFY_THROWS_EXCEPTION(Error, pasteWidgets(doc, QStringLiteral("/"), graphMime));
+    }
+
+    // Veusz Widget.moveChild(): up and down through the flattened tree,
+    // into other parents (renamed on a clash), and back with undo
+    void widgetMoveUpDown() {
+        Document doc;
+        CommandInterface ci(doc);
+        const auto add = [&](const char* type, const char* name) {
+            ci.Add(QLatin1String(type), KwArgs{{QStringLiteral("name"), QString::fromLatin1(name)},
+                                               {QStringLiteral("autoadd"), false}});
+        };
+        add("page", "page1");
+        ci.To(QStringLiteral("/page1"));
+        add("graph", "graph1");
+        add("graph", "graph2");
+        ci.To(QStringLiteral("/page1/graph1"));
+        add("axis", "x");
+        add("xy", "xy1");
+        ci.To(QStringLiteral("/page1/graph2"));
+        add("xy", "xy1");
+        Widget* page = doc.resolveWidget(nullptr, QStringLiteral("/page1"));
+        Widget* xy = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/xy1"));
+
+        // down: past the end of graph1, into graph2 (first), renamed
+        auto op = moveUpDownOperation(doc, *xy, 1);
+        QVERIFY(op);
+        QCOMPARE(doc.applyOperation(std::move(op)).toString(), QStringLiteral("/page1/graph2/xy2"));
+        Widget* g2 = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph2"));
+        QCOMPARE(g2->children().front()->name(), QStringLiteral("xy2"));
+        doc.undo();
+        QCOMPARE(doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1"))->childIndex(xy), 1);
+        QCOMPARE(xy->name(), QStringLiteral("xy1"));
+
+        // up within graph1: before the axis
+        QCOMPARE(doc.applyOperation(moveUpDownOperation(doc, *xy, -1)).toString(),
+                 QStringLiteral("/page1/graph1/xy1"));
+        QCOMPARE(doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1"))->childIndex(xy), 0);
+        // graphs move among pages' children; the first page cannot go up
+        QVERIFY(!moveUpDownOperation(doc, *page, -1));
+    }
+
+    // Veusz generateDatasetsMime() and OperationDataPaste: datasets copied
+    // as unlinked values and pasted under free names
+    void copyPasteDatasets() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.5}, QVariantList{0.1, 0.2});
+        ci.SetDataText(QStringLiteral("t"), QStringList{QStringLiteral("x"), QStringLiteral("y")});
+        ci.SetDataRange(QStringLiteral("r"), 3, QVariantList{0.0, 1.0}, {}, {}, {}, true);
+        const QStringList names{QStringLiteral("a"), QStringLiteral("r"), QStringLiteral("t")};
+        QCOMPARE(datasetsPlainText(doc, names),
+                 QStringLiteral("1\t0.1\n2.5\t0.2\n\n0\n0.5\n1\n\nx\ny\n"));
+        const QString mime = datasetsMimeText(doc, names);
+        // (the range as its values)
+        QVERIFY(!mime.contains(QLatin1String("SetDataRange")));
+
+        QCOMPARE(
+            pasteDatasets(doc, mime),
+            QStringList({QStringLiteral("a_2"), QStringLiteral("r_2"), QStringLiteral("t_2")}));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("paste data"));
+        QCOMPARE(doc.evaluated(QStringLiteral("r_2"))->size(), 3);
+        QCOMPARE(doc.evaluated(QStringLiteral("a_2"))->veuszClass(), QStringLiteral("Dataset"));
+        doc.undo();
+        QVERIFY(!doc.datasets().count(QStringLiteral("a_2")));
+
+        // into another document: the names as copied
+        Document other;
+        QCOMPARE(pasteDatasets(other, mime), names);
+
+        // never Python
+        const QString evil =
+            QStringLiteral("SetData('z', [1])\n__import__('os').system('echo hi')\n");
+        QVERIFY_THROWS_EXCEPTION(Error, pasteDatasets(other, evil));
+        QVERIFY(!other.datasets().count(QStringLiteral("z")));
+    }
+
+    // Veusz WidgetTreeView drag and drop: widgets moved into a parent that
+    // holds them directly, at a row, as one step
+    void dropMoveWidgets() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.Add(QStringLiteral("graph"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("function"));
+        ci.To(QStringLiteral("/page1/graph2"));
+        ci.Add(QStringLiteral("xy"));
+        auto children = [&](const QString& path) {
+            QStringList out;
+            for (const auto& c : doc.resolveWidget(nullptr, path)->children())
+                out << c->name();
+            return out;
+        };
+        QCOMPARE(children(QStringLiteral("/page1/graph1")),
+                 QStringList({QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("xy1"),
+                              QStringLiteral("function1")}));
+        // within the parent: to the top, and down past itself
+        doc.applyOperation(dropMoveOperation(doc, {QStringLiteral("/page1/graph1/function1")},
+                                             QStringLiteral("/page1/graph1"), 0));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("move"));
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).front(), QStringLiteral("function1"));
+        doc.applyOperation(dropMoveOperation(doc, {QStringLiteral("/page1/graph1/function1")},
+                                             QStringLiteral("/page1/graph1"), 3));
+        QCOMPARE(children(QStringLiteral("/page1/graph1")),
+                 QStringList({QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("function1"),
+                              QStringLiteral("xy1")}));
+        // two into the other graph, at the end: xy1 is taken there
+        doc.applyOperation(dropMoveOperation(
+            doc, {QStringLiteral("/page1/graph1/xy1"), QStringLiteral("/page1/graph1/function1")},
+            QStringLiteral("/page1/graph2"), -1));
+        QCOMPARE(children(QStringLiteral("/page1/graph2")),
+                 QStringList({QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("xy1"),
+                              QStringLiteral("xy2"), QStringLiteral("function1")}));
+        doc.undo();
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).size(), 4);
+        QCOMPARE(children(QStringLiteral("/page1/graph2")).size(), 3);
+        // a widget with one inside it: they move together
+        doc.applyOperation(dropMoveOperation(
+            doc, {QStringLiteral("/page1/graph1"), QStringLiteral("/page1/graph1/xy1")},
+            QStringLiteral("/page1"), 2));
+        QCOMPARE(children(QStringLiteral("/page1")),
+                 QStringList({QStringLiteral("graph2"), QStringLiteral("graph1")}));
+        QCOMPARE(children(QStringLiteral("/page1/graph1")).size(), 4);
+        // not where they cannot be held directly, nor into themselves
+        QVERIFY(!dropMoveOperation(doc, {QStringLiteral("/page1/graph1/xy1")},
+                                   QStringLiteral("/page1"), -1));
+        QVERIFY(!dropMoveOperation(doc, {QStringLiteral("/page1/graph1")},
+                                   QStringLiteral("/page1/graph1"), -1));
+        QVERIFY(!dropMoveOperation(doc, {QStringLiteral("/page1")}, QStringLiteral("/page1/graph2"),
+                                   -1));
+
+        // drop targets for copied widgets
+        const QString xyMime = widgetsMimeText({doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/xy1"))});
+        QVERIFY(isWidgetMimeDropable(doc, doc.resolveWidget(nullptr, QStringLiteral("/page1/graph2")), xyMime));
+        QVERIFY(!isWidgetMimeDropable(doc, doc.resolveWidget(nullptr, QStringLiteral("/page1")), xyMime));
+        QVERIFY(!isWidgetMimeDropable(doc, doc.root(), QStringLiteral("nonsense")));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestDocument)
+#include "test_document.moc"

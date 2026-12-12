@@ -1,0 +1,18 @@
+=== name	DatasetText
+SetDataText('name', [
+    'Red',
+    'Green',
+    'Blue',
+])
+=== spring	Dataset
+ImportString('spring(numeric),+,-','''
+2.000000e+00 2.000000e-01 -2.000000e-01
+3.000000e+00 1.000000e-01 -1.000000e-01
+5.000000e+00 3.000000e-01 -2.000000e-01
+''')
+=== summer	Dataset
+ImportString('summer(numeric),+-','''
+4.000000e+00 3.000000e-01
+2.500000e+00 1.000000e-01
+3.000000e+00 2.000000e-01
+''')

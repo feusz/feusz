@@ -1,0 +1,1156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Python's headers come first: they use "slots", a Qt keyword, as a name.
+#include <nanobind/nanobind.h>
+
+#include "python/runtime.h"
+
+#include "python/module.h"
+#include "core/vszwriter.h"
+#include <QSaveFile>
+
+#include "core/dataset.h"
+#include "core/document.h"
+#include "core/expression.h"
+#include "core/error.h"
+#include "core/pyrepr.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocale>
+#include <QStringList>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+
+namespace nb = nanobind;
+
+namespace feusz::python {
+
+namespace {
+
+// The runner of the document being loaded; commands called from Python
+// go to it.
+ScriptRunner* g_runner = nullptr;
+
+QString toQString(nb::handle h) {
+    Py_ssize_t size = 0;
+    const char* s = PyUnicode_AsUTF8AndSize(h.ptr(), &size);
+    if (!s)
+        throw nb::python_error();
+    return QString::fromUtf8(s, qsizetype(size));
+}
+
+nb::str toPyStr(const QString& s) {
+    const QByteArray u = s.toUtf8();
+    return nb::str(u.constData(), size_t(u.size()));
+}
+
+// Python values passed to document commands, as the script parser
+// produces them for literals. numpy arrays and scalars become lists and
+// numbers (tolist()).
+QVariant toVariant(nb::handle h, int depth = 0) {
+    if (depth > 100)
+        throw nb::value_error("value is nested too deeply");
+    PyObject* o = h.ptr();
+    if (o == Py_None)
+        return {};
+    if (PyBool_Check(o))
+        return o == Py_True;
+    if (PyLong_Check(o)) {
+        int overflow = 0;
+        const long long v = PyLong_AsLongLongAndOverflow(o, &overflow);
+        if (overflow) {
+            const double d = PyLong_AsDouble(o);
+            if (d == -1.0 && PyErr_Occurred())
+                throw nb::python_error();
+            return d;
+        }
+        return qlonglong(v);
+    }
+    if (PyFloat_Check(o))
+        return PyFloat_AsDouble(o);
+    if (PyUnicode_Check(o))
+        return toQString(h);
+    if (PyTuple_Check(o)) {
+        PyTuple t;
+        for (nb::handle item : nb::borrow<nb::tuple>(h))
+            t.items << toVariant(item, depth + 1);
+        return QVariant::fromValue(t);
+    }
+    if (PyAnySet_Check(o)) {
+        PySet s;
+        for (nb::handle item : nb::borrow<nb::iterable>(h))
+            s.items << toVariant(item, depth + 1);
+        return QVariant::fromValue(s);
+    }
+    if (PyList_Check(o)) {
+        QVariantList l;
+        for (nb::handle item : nb::borrow<nb::list>(h))
+            l << toVariant(item, depth + 1);
+        return l;
+    }
+    if (PyDict_Check(o)) {
+        QVariantMap m;
+        for (auto [k, v] : nb::borrow<nb::dict>(h)) {
+            if (!PyUnicode_Check(k.ptr()))
+                throw nb::type_error("dictionary keys must be strings");
+            m.insert(toQString(k), toVariant(v, depth + 1));
+        }
+        return m;
+    }
+    if (nb::hasattr(h, "tolist"))
+        return toVariant(h.attr("tolist")(), depth + 1);
+    if (PySequence_Check(o)) {
+        nb::object l = nb::steal(PySequence_List(o));
+        if (!l.is_valid())
+            throw nb::python_error();
+        return toVariant(l, depth + 1);
+    }
+    const QString type = toQString(nb::handle(Py_TYPE(o)).attr("__name__"));
+    throw nb::type_error(
+        QStringLiteral("a value of type '%1' cannot be passed to a document command")
+            .arg(type)
+            .toUtf8()
+            .constData());
+}
+
+nb::object fromVariant(const QVariant& v) {
+    if (!v.isValid())
+        return nb::none();
+    switch (v.metaType().id()) {
+    case QMetaType::Bool:
+        return nb::bool_(v.toBool());
+    case QMetaType::Int:
+    case QMetaType::LongLong:
+        return nb::int_(v.toLongLong());
+    case QMetaType::Double:
+        return nb::float_(v.toDouble());
+    case QMetaType::QString:
+        return toPyStr(v.toString());
+    case QMetaType::QStringList: {
+        nb::list l;
+        for (const QString& s : v.toStringList())
+            l.append(toPyStr(s));
+        return std::move(l);
+    }
+    case QMetaType::QVariantList: {
+        nb::list l;
+        for (const QVariant& x : v.toList())
+            l.append(fromVariant(x));
+        return std::move(l);
+    }
+    case QMetaType::QVariantMap: {
+        nb::dict d;
+        const QVariantMap m = v.toMap();
+        for (auto it = m.constBegin(); it != m.constEnd(); ++it)
+            d[toPyStr(it.key())] = fromVariant(it.value());
+        return std::move(d);
+    }
+    default:
+        break;
+    }
+    if (v.metaType() == QMetaType::fromType<PyTuple>()) {
+        nb::list l;
+        for (const QVariant& x : v.value<PyTuple>().items)
+            l.append(fromVariant(x));
+        return nb::steal(PySequence_Tuple(l.ptr()));
+    }
+    if (v.metaType() == QMetaType::fromType<PySet>()) {
+        nb::list l;
+        for (const QVariant& x : v.value<PySet>().items)
+            l.append(fromVariant(x));
+        return nb::steal(PySet_New(l.ptr()));
+    }
+    return toPyStr(v.toString());
+}
+
+// a document command, by `runner`
+nb::object runCommand(ScriptRunner& runner, nb::str name, nb::tuple args, nb::dict kwargs,
+                      int line) {
+    ScriptStatement st;
+    st.isLiteralCall = true;
+    st.function = toQString(name);
+    st.line = line;
+    QStringList source;
+    for (nb::handle h : args) {
+        ScriptArg a;
+        a.value = toVariant(h);
+        source << pyRepr(a.value);
+        st.args.push_back(std::move(a));
+    }
+    for (auto [k, v] : kwargs) {
+        ScriptArg a;
+        a.keyword = toQString(k);
+        a.value = toVariant(v);
+        source << a.keyword + QLatin1Char('=') + pyRepr(a.value);
+        st.args.push_back(std::move(a));
+    }
+    // the source of a command Feusz keeps without applying it
+    st.source = st.function + QLatin1Char('(') + source.join(QStringLiteral(", ")) +
+                QLatin1Char(')');
+    // feusz::Error is a std::runtime_error: Python sees a RuntimeError
+    return fromVariant(runner.run(st));
+}
+
+// _feusz.call(name, args, kwargs, line): a document command
+nb::object callCommand(nb::str name, nb::tuple args, nb::dict kwargs, int line) {
+    if (!g_runner)
+        throw nb::value_error("document commands can only be used while a document is loaded");
+    return runCommand(*g_runner, name, args, kwargs, line);
+}
+
+// The document whose expressions are being evaluated.
+const Document* g_evalDoc = nullptr;
+
+// (bytes, shape): a copy of `values` that the driver turns into a numpy
+// array (plan §5.4: Python never sees the document's own memory, so it
+// cannot change it behind the undo history)
+nb::object numpyArray(const Column& values, const std::vector<size_t>& shape) {
+    nb::bytes data(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(double));
+    nb::list dims;
+    for (size_t d : shape)
+        dims.append(nb::int_(d));
+    nb::list out;
+    out.append(data);
+    out.append(nb::steal(PySequence_Tuple(dims.ptr())));
+    return nb::steal(PySequence_Tuple(out.ptr()));
+}
+
+[[noreturn]] void raiseValueError(const QString& msg) {
+    throw nb::value_error(msg.toUtf8().constData());
+}
+
+// _feusz.dataset(name, part): Veusz _evaluateDataset(), the values of a
+// dataset used in an expression
+nb::object datasetValues(nb::str pyname, nb::str pypart) {
+    if (!g_evalDoc)
+        raiseValueError(QStringLiteral("no expression is being evaluated"));
+    const QString name = toQString(pyname), part = toQString(pypart);
+    const std::shared_ptr<const Dataset> ds = g_evalDoc->evaluated(name);
+    if (!ds)
+        raiseValueError(QStringLiteral("Dataset '%1' is not defined").arg(name));
+    auto missing = [&]() -> nb::object {
+        raiseValueError(QStringLiteral("Dataset '%1' does not have part '%2'").arg(name, part));
+    };
+    if (const auto* d2 = dynamic_cast<const Dataset2D*>(ds.get()); d2 && part != QLatin1String("data")) {
+        // the coordinates of a 2D dataset (for plugins): a range as a
+        // [min, max] list, edges and centres as arrays, or None
+        const bool isX = part.startsWith(QLatin1Char('x'));
+        const Dataset2D::Axis& axis = isX ? d2->xAxis() : d2->yAxis();
+        if (part.mid(1) == QLatin1String("range")) {
+            if (!axis.range)
+                return nb::none();
+            nb::list l;
+            l.append(axis.range->first);
+            l.append(axis.range->second);
+            return std::move(l);
+        }
+        const std::optional<Column>& c = part.mid(1) == QLatin1String("edge")   ? axis.edge
+                                         : part.mid(1) == QLatin1String("cent") ? axis.cent
+                                                                                : std::nullopt;
+        if (!c)
+            return part.mid(1) == QLatin1String("edge") || part.mid(1) == QLatin1String("cent")
+                       ? nb::none()
+                       : missing();
+        return numpyArray(*c, {c->size()});
+    }
+    if (part != QLatin1String("data")) {
+        if (const auto* d1 = dynamic_cast<const Dataset1D*>(ds.get())) {
+            const std::optional<Column>& c = part == QLatin1String("serr")   ? d1->serr()
+                                             : part == QLatin1String("nerr") ? d1->nerr()
+                                             : part == QLatin1String("perr") ? d1->perr()
+                                                                              : std::nullopt;
+            if (!c)
+                return missing();
+            return numpyArray(*c, {c->size()});
+        }
+        return missing();
+    }
+    if (const auto* d1 = dynamic_cast<const Dataset1D*>(ds.get()))
+        return numpyArray(d1->data(), {d1->data().size()});
+    if (const auto* dd = dynamic_cast<const DatasetDateTime*>(ds.get()))
+        return numpyArray(dd->data(), {dd->data().size()});
+    if (const auto* dt = dynamic_cast<const DatasetText*>(ds.get())) {
+        nb::list l;
+        for (const QString& s : dt->data())
+            l.append(toPyStr(s));
+        return std::move(l);
+    }
+    if (const auto* d2 = dynamic_cast<const Dataset2D*>(ds.get())) {
+        Column flat;
+        for (const Column& row : d2->rows())
+            flat.insert(flat.end(), row.begin(), row.end());
+        return numpyArray(flat, {size_t(d2->rowCount()), size_t(d2->columnCount())});
+    }
+    if (const auto* nd = dynamic_cast<const DatasetND*>(ds.get())) {
+        std::vector<size_t> shape(nd->shape().begin(), nd->shape().end());
+        return numpyArray(nd->data(), shape);
+    }
+    return missing();
+}
+
+// _feusz.datasets(): [(name, dimensions, datatype, Veusz class)] of the
+// document being evaluated
+nb::list datasetList() {
+    if (!g_evalDoc)
+        raiseValueError(QStringLiteral("no expression is being evaluated"));
+    nb::list out;
+    for (const auto& [name, entry] : g_evalDoc->datasets())
+        out.append(nb::make_tuple(toPyStr(name), entry.dataset->dimensions(),
+                                  toPyStr(entry.dataset->dataType()),
+                                  toPyStr(entry.dataset->veuszClass())));
+    return out;
+}
+
+// _feusz.setting(path): Veusz Evaluate._evalsetting(), the value of the
+// setting at `path` of the document being evaluated
+nb::object settingValue(nb::str path) {
+    if (!g_evalDoc)
+        raiseValueError(QStringLiteral("no expression is being evaluated"));
+    const Setting* s = nullptr;
+    try {
+        s = g_evalDoc->resolveSetting(nullptr, toQString(path));
+    } catch (const Error& e) {
+        raiseValueError(e.message());
+    }
+    if (!s)
+        raiseValueError(QStringLiteral("'%1' is not a setting").arg(toQString(path)));
+    return fromVariant(s->value());
+}
+
+// _feusz.resource(filename): the text of one of Feusz' Python files
+nb::str resourceText(nb::str filename) {
+    QFile f(QStringLiteral(":/feusz/python/") + toQString(filename));
+    if (!f.open(QIODevice::ReadOnly))
+        raiseValueError(QStringLiteral("no Feusz Python file '%1'").arg(toQString(filename)));
+    return toPyStr(QString::fromUtf8(f.readAll()));
+}
+
+ColorFunctions& colorFunctions() {
+    static ColorFunctions f;
+    return f;
+}
+
+// _feusz.color(text): (r, g, b, a, h, s, v) of Qt's QColor(text), or None
+nb::object colorValues(nb::str text) {
+    const ColorFunctions& f = colorFunctions();
+    if (!f.parse)
+        raiseValueError(QStringLiteral("colours are not available"));
+    const auto c = f.parse(toQString(text));
+    if (!c)
+        return nb::none();
+    nb::list out;
+    for (int v : *c)
+        out.append(nb::int_(v));
+    return nb::steal(PySequence_Tuple(out.ptr()));
+}
+
+// _feusz.color_from_hsv(h, s, v): Qt's QColor::fromHsv(h, s, v).name()
+nb::str colorFromHsv(int h, int s, int v) {
+    const ColorFunctions& f = colorFunctions();
+    if (!f.fromHsv)
+        raiseValueError(QStringLiteral("colours are not available"));
+    return toPyStr(f.fromHsv(h, s, v));
+}
+
+NB_MODULE(_feusz, m) {
+    m.def("call", &callCommand);
+    m.def("color", &colorValues);
+    m.def("color_from_hsv", &colorFromHsv);
+    m.def("dataset", &datasetValues);
+    m.def("datasets", &datasetList);
+    m.def("resource", &resourceText);
+    m.def("setting", &settingValue);
+}
+
+struct State {
+    bool tried = false;
+    bool ok = false;
+    QString error;
+    PyObject* driver = nullptr; // the driver's globals (never released)
+};
+
+State& state() {
+    static State s;
+    return s;
+}
+
+QString statusError(const PyStatus& status) {
+    return QString::fromUtf8(status.err_msg ? status.err_msg : "unknown error");
+}
+
+// the driver (driver.py) run in the interpreter; sets s.ok
+void loadDriver(State& s);
+
+} // namespace
+
+QString bundledPythonHome(const QString& appDir) {
+    // (the standard library's os.py, where Python's own getpath looks)
+#ifdef Q_OS_WIN
+    const QString marker = QStringLiteral("Lib/os.py");
+#else
+    const QString marker =
+        QStringLiteral("lib/python%1.%2/os.py").arg(PY_MAJOR_VERSION).arg(PY_MINOR_VERSION);
+#endif
+    const QDir dir(appDir);
+    for (const char* candidate : {"python", "../Resources/python", "../lib/feusz/python"}) {
+        const QString home = QDir::cleanPath(dir.filePath(QLatin1String(candidate)));
+        if (QFileInfo::exists(QDir(home).filePath(marker)))
+            return home;
+    }
+    return {};
+}
+
+namespace {
+
+void start(State& s) {
+    if (Py_IsInitialized()) {
+        s.error = QStringLiteral("Feusz cannot embed Python inside another Python process");
+        return;
+    }
+    if (PyImport_AppendInittab("_feusz", PyInit__feusz) == -1) {
+        s.error = QStringLiteral("cannot register the _feusz module");
+        return;
+    }
+    PyConfig config;
+    // isolated: PYTHONPATH etc. and the user's site directory do not
+    // affect Feusz' interpreter
+    PyConfig_InitIsolatedConfig(&config);
+    QString home = qEnvironmentVariable("FEUSZ_PYTHONHOME");
+    if (home.isEmpty() && QCoreApplication::instance())
+        home = bundledPythonHome(QCoreApplication::applicationDirPath());
+#ifdef FEUSZ_PYTHON_HOME
+    if (home.isEmpty())
+        home = QStringLiteral(FEUSZ_PYTHON_HOME);
+#endif
+    PyStatus status = PyStatus_Ok();
+    if (!home.isEmpty()) {
+        const std::wstring w = home.toStdWString();
+        status = PyConfig_SetString(&config, &config.home, w.c_str());
+    }
+    if (!PyStatus_Exception(status))
+        status = Py_InitializeFromConfig(&config);
+    PyConfig_Clear(&config);
+    if (PyStatus_Exception(status)) {
+        s.error = statusError(status);
+        return;
+    }
+    loadDriver(s);
+    // other threads (and later calls) take the GIL when they need it
+    PyEval_SaveThread();
+}
+
+void loadDriver(State& s) {
+    {
+        PyObject* globals = PyDict_New();
+        PyDict_SetItemString(globals, "__builtins__", PyEval_GetBuiltins());
+        // the driver is compiled in as a Qt resource (driver.py)
+        QFile f(QStringLiteral(":/feusz/python/driver.py"));
+        const QByteArray code = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        PyObject* r = code.isEmpty()
+                          ? nullptr
+                          : PyRun_String(code.constData(), Py_file_input, globals, globals);
+        if (code.isEmpty())
+            PyErr_SetString(PyExc_RuntimeError, "the Python driver is missing");
+        if (!r) {
+            nb::python_error e;
+            s.error = QString::fromUtf8(e.what());
+            Py_DECREF(globals);
+        } else {
+            Py_DECREF(r);
+            s.driver = globals;
+            s.ok = true;
+        }
+    }
+}
+
+nb::object driverFunction(const char* name) {
+    return nb::borrow(PyDict_GetItemString(state().driver, name));
+}
+
+nb::list customList(const Document& doc, Document::CustomKind kind) {
+    nb::list l;
+    for (const auto& [name, value] : doc.customs(kind)) {
+        nb::list item;
+        item.append(toPyStr(name));
+        item.append(fromVariant(value));
+        l.append(item);
+    }
+    return l;
+}
+
+// Evaluates dataset expressions with the embedded Python.
+// (bytes, shape) from the driver as values and shape
+std::optional<Column> pluginArray(nb::handle h, std::vector<size_t>* shape = nullptr) {
+    if (h.is_none())
+        return std::nullopt;
+    const nb::tuple t = nb::borrow<nb::tuple>(h);
+    const nb::bytes b = nb::borrow<nb::bytes>(t[0]);
+    Column v(b.size() / sizeof(double));
+    if (!v.empty())
+        std::memcpy(v.data(), b.c_str(), v.size() * sizeof(double));
+    if (shape) {
+        shape->clear();
+        for (nb::handle d : nb::borrow<nb::list>(t[1]))
+            shape->push_back(nb::cast<size_t>(d));
+    }
+    return v;
+}
+
+// A plugin's output dataset from the driver's values (driver.py
+// _plugin_output)
+std::shared_ptr<const Dataset> pluginValues(const QString& kind, nb::handle h) {
+    if (kind == QLatin1String("text")) {
+        QStringList l;
+        for (nb::handle s : nb::borrow<nb::list>(h))
+            l << toQString(s);
+        return std::make_shared<DatasetText>(std::move(l));
+    }
+    if (kind == QLatin1String("date"))
+        return std::make_shared<DatasetDateTime>(pluginArray(h).value_or(Column{}));
+    if (kind == QLatin1String("nd")) {
+        std::vector<size_t> shape;
+        Column v = pluginArray(h, &shape).value_or(Column{});
+        return std::make_shared<DatasetND>(std::vector<qsizetype>(shape.begin(), shape.end()),
+                                           std::move(v));
+    }
+    const nb::tuple t = nb::borrow<nb::tuple>(h);
+    if (kind == QLatin1String("2d")) {
+        std::vector<size_t> shape;
+        const Column flat = pluginArray(t[0], &shape).value_or(Column{});
+        std::vector<Column> rows;
+        if (shape.size() == 2)
+            for (size_t i = 0; i < shape[0]; ++i)
+                rows.emplace_back(flat.begin() + qsizetype(i * shape[1]),
+                                  flat.begin() + qsizetype((i + 1) * shape[1]));
+        else if (!flat.empty())
+            throw Error(QStringLiteral("a 2D dataset needs 2D data"));
+        auto range = [](nb::handle r) -> std::optional<Dataset2D::Range> {
+            if (r.is_none())
+                return std::nullopt;
+            const nb::tuple p = nb::borrow<nb::tuple>(r);
+            return Dataset2D::Range{nb::cast<double>(p[0]), nb::cast<double>(p[1])};
+        };
+        return std::make_shared<Dataset2D>(std::move(rows), range(t[1]), range(t[2]),
+                                           pluginArray(t[3]), pluginArray(t[4]),
+                                           pluginArray(t[5]), pluginArray(t[6]));
+    }
+    // 1d: data, serr, perr, nerr as the plugin gave them
+    return Dataset1D::raw(pluginArray(t[0]).value_or(Column{}), pluginArray(t[1]),
+                          pluginArray(t[3]), pluginArray(t[2]));
+}
+
+class PythonEvaluator final : public ExpressionEvaluator {
+public:
+    Result1D evaluate1D(const Document& doc, const QString& expr, const QString& part,
+                        const QVariant& parametric, QStringList& log) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        const Document* previous = g_evalDoc;
+        g_evalDoc = &doc;
+        struct Restore {
+            const Document* d;
+            ~Restore() { g_evalDoc = d; }
+        } restore{previous};
+
+        nb::list names;
+        for (const auto& kv : doc.datasets())
+            names.append(toPyStr(kv.first));
+        nb::tuple r;
+        try {
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate1d")(
+                toPyStr(expr), toPyStr(part), names, customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted(),
+                fromVariant(parametric)));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[3].is_none())
+            throw Error(toQString(r[3]));
+        Result1D out;
+        out.scalar = nb::cast<bool>(r[1]);
+        const nb::bytes b = nb::borrow<nb::bytes>(r[2]);
+        Column all(b.size() / sizeof(double));
+        if (!all.empty())
+            std::memcpy(all.data(), b.c_str(), all.size() * sizeof(double));
+        const size_t rows = std::max<size_t>(1, nb::cast<size_t>(r[4]));
+        const size_t n = all.size() / rows;
+        auto row = [&](size_t i) { return Column(all.begin() + i * n, all.begin() + (i + 1) * n); };
+        out.values = row(0);
+        if (rows == 2) {
+            out.serr = row(1);
+        } else if (rows == 3) {
+            out.perr = row(1);
+            out.nerr = row(2);
+        }
+        return out;
+    }
+
+    Column evaluateFunction(const Document& doc, const QString& expr, const QString& variable,
+                            const Column& values, QStringList& log,
+                            const std::vector<std::pair<QString, double>>& constants) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        nb::tuple r;
+        try {
+            const nb::bytes in(values.data(), values.size() * sizeof(double));
+            nb::list consts;
+            for (const auto& [name, value] : constants)
+                consts.append(nb::make_tuple(toPyStr(name), value));
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate_function")(
+                toPyStr(expr), toPyStr(variable), in,
+                customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted(), consts));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[2].is_none())
+            throw Error(toQString(r[2]));
+        const nb::bytes b = nb::borrow<nb::bytes>(r[1]);
+        Column out(b.size() / sizeof(double));
+        if (!out.empty())
+            std::memcpy(out.data(), b.c_str(), out.size() * sizeof(double));
+        return out;
+    }
+
+    std::optional<MinuitResult>
+    minuitFit(const std::function<double(const std::vector<double>&)>& chi2,
+              const QStringList& names, const std::vector<double>& start,
+              const std::vector<bool>& vary, const std::vector<double>& lower,
+              const std::vector<double>& upper) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        try {
+            // (chi2 as a Python function of a list of floats)
+            nb::object fn = nb::cpp_function([&chi2](nb::list params) {
+                std::vector<double> p;
+                for (nb::handle h : params)
+                    p.push_back(nb::cast<double>(h));
+                return chi2(p);
+            });
+            nb::list pyNames, pyStart, pyFixed, pyLimits;
+            for (const QString& n : names)
+                pyNames.append(toPyStr(n));
+            for (double v : start)
+                pyStart.append(v);
+            for (size_t i = 0; i < start.size(); ++i) {
+                pyFixed.append(i < vary.size() && !vary[i]);
+                const auto bound = [](const std::vector<double>& b, size_t i) -> nb::object {
+                    if (i < b.size() && std::isfinite(b[i]))
+                        return nb::float_(b[i]);
+                    return nb::none();
+                };
+                pyLimits.append(nb::make_tuple(bound(lower, i), bound(upper, i)));
+            }
+            nb::object r =
+                driverFunction("minuit_fit")(fn, pyNames, pyStart, pyFixed, pyLimits);
+            if (r.is_none())
+                return std::nullopt;
+            const nb::tuple t = nb::borrow<nb::tuple>(r);
+            MinuitResult out;
+            for (nb::handle h : nb::borrow<nb::list>(t[0]))
+                out.values.push_back(nb::cast<double>(h));
+            for (nb::handle h : nb::borrow<nb::list>(t[1]))
+                out.errors.push_back(nb::cast<double>(h));
+            if (!t[2].is_none())
+                for (nb::handle h : nb::borrow<nb::list>(t[2]))
+                    out.covariance.push_back(nb::cast<double>(h));
+            out.chi2 = nb::cast<double>(t[3]);
+            out.valid = nb::cast<bool>(t[4]);
+            for (nb::handle h : nb::borrow<nb::list>(t[5]))
+                out.log << toQString(h);
+            return out;
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+    }
+
+    Column evaluateGrid(const Document& doc, const QString& expr,
+                        const std::vector<std::pair<QString, Column>>& variables, int rows,
+                        int cols, QStringList& log) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        nb::tuple r;
+        try {
+            nb::list vars;
+            for (const auto& [name, values] : variables)
+                vars.append(nb::make_tuple(
+                    toPyStr(name), nb::bytes(values.data(), values.size() * sizeof(double))));
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate_grid")(
+                toPyStr(expr), vars, rows, cols, customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[2].is_none())
+            throw Error(toQString(r[2]));
+        const nb::bytes b = nb::borrow<nb::bytes>(r[1]);
+        Column out(b.size() / sizeof(double));
+        if (!out.empty())
+            std::memcpy(out.data(), b.c_str(), out.size() * sizeof(double));
+        return out;
+    }
+
+    QString evaluateText(const Document& doc, const QString& expr) override {
+        QString error;
+        if (!initialize(&error))
+            return QStringLiteral("* Evaluation not supported here *");
+        nb::gil_scoped_acquire gil;
+        const Document* previous = g_evalDoc;
+        g_evalDoc = &doc;
+        struct Restore {
+            const Document* d;
+            ~Restore() { g_evalDoc = d; }
+        } restore{previous};
+        try {
+            return toQString(driverFunction("evaluate_text")(
+                toPyStr(expr), customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted(),
+                toPyStr(doc.fileName()), toPyStr(QLocale().name())));
+        } catch (const nb::python_error& e) {
+            return QStringLiteral("* Evaluation error: %1 *").arg(QString::fromUtf8(e.what()));
+        }
+    }
+
+    bool hasDatasetPlugin(const QString& name) override {
+        QString error;
+        if (!initialize(&error))
+            return false;
+        nb::gil_scoped_acquire gil;
+        try {
+            return nb::cast<bool>(driverFunction("has_dataset_plugin")(toPyStr(name)));
+        } catch (const nb::python_error&) {
+            return false;
+        }
+    }
+
+    std::vector<PluginInfo> datasetPlugins() override {
+        return pluginList("dataset_plugin_list");
+    }
+
+    std::vector<PluginInfo> toolsPlugins() override { return pluginList("tools_plugin_list"); }
+
+    void toolsPlugin(Document& doc, const QString& name, const QVariantMap& fields) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        // the plugin's commands act on the document, as typed in the console
+        ScriptRunner runner(doc, ScriptRunner::Live{});
+        ScriptRunner* const saved = g_runner;
+        g_runner = &runner;
+        struct Reset {
+            ScriptRunner* saved;
+            ~Reset() { g_runner = saved; }
+        } reset{saved};
+        nb::list commands;
+        for (const QString& c : ScriptRunner::knownCommands())
+            commands.append(toPyStr(c));
+        doc.beginBatch(name);
+        nb::object problem;
+        try {
+            problem = driverFunction("tools_plugin")(toPyStr(name), fromVariant(fields), commands);
+        } catch (const nb::python_error& e) {
+            doc.abortBatch();
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        if (!problem.is_none()) {
+            doc.abortBatch();
+            throw Error(toQString(problem));
+        }
+        doc.endBatch();
+    }
+
+private:
+    std::vector<PluginInfo> pluginList(const char* function) {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        QVariantList list;
+        try {
+            list = toVariant(driverFunction(function)()).toList();
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        std::vector<PluginInfo> out;
+        for (const QVariant& entry : list) {
+            QVariantList p;
+            pySequence(entry, &p);
+            PluginInfo info;
+            info.name = p.value(0).toString();
+            QVariantList menu;
+            pySequence(p.value(1), &menu);
+            for (const QVariant& m : menu)
+                info.menu << m.toString();
+            info.descriptionShort = p.value(2).toString();
+            info.descriptionFull = p.value(3).toString();
+            info.author = p.value(4).toString();
+            info.hasParameters = p.value(5).toBool();
+            QVariantList fields;
+            pySequence(p.value(6), &fields);
+            for (const QVariant& fv : fields) {
+                QVariantList f;
+                pySequence(fv, &f);
+                PluginField field;
+                field.type = f.value(0).toString();
+                field.name = f.value(1).toString();
+                field.descr = f.value(2).toString();
+                field.defaultValue = f.value(3);
+                field.options = f.value(4).toMap();
+                field.row = f.value(5).toInt();
+                field.column = f.value(6).toInt();
+                info.fields.push_back(std::move(field));
+            }
+            out.push_back(std::move(info));
+        }
+        return out;
+    }
+
+public:
+    PluginResult datasetPlugin(const Document& doc, const QString& name,
+                               const QVariantMap& fields, bool compute,
+                               QStringList& log) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        const Document* previous = g_evalDoc;
+        g_evalDoc = &doc;
+        struct Restore {
+            const Document* d;
+            ~Restore() { g_evalDoc = d; }
+        } restore{previous};
+
+        nb::list names;
+        for (const auto& kv : doc.datasets())
+            names.append(toPyStr(kv.first));
+        nb::tuple r;
+        try {
+            r = nb::borrow<nb::tuple>(driverFunction("dataset_plugin")(
+                toPyStr(name), fromVariant(fields), compute, names,
+                customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[3].is_none())
+            throw Error(toQString(r[3]));
+        PluginResult out;
+        out.fields = toVariant(r[1]).toMap();
+        for (nb::handle h : nb::borrow<nb::list>(r[2])) {
+            const nb::tuple o = nb::borrow<nb::tuple>(h);
+            PluginOutput po;
+            po.name = toQString(o[0]);
+            po.kind = toQString(o[1]);
+            if (!o[2].is_none()) {
+                try {
+                    po.values = pluginValues(po.kind, o[2]);
+                } catch (const Error& e) {
+                    log << QStringLiteral("Dataset '%1' from plugin '%2': %3")
+                               .arg(po.name, name, e.message());
+                }
+            }
+            out.outputs.push_back(std::move(po));
+        }
+        return out;
+    }
+
+    Grid evaluate2D(const Document& doc, const QString& kind, const QVariantList& args,
+                    QStringList& log) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        const Document* previous = g_evalDoc;
+        g_evalDoc = &doc;
+        struct Restore {
+            const Document* d;
+            ~Restore() { g_evalDoc = d; }
+        } restore{previous};
+
+        nb::list names;
+        for (const auto& kv : doc.datasets())
+            names.append(toPyStr(kv.first));
+        nb::tuple r;
+        try {
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate2d")(
+                toPyStr(kind), fromVariant(args), names,
+                customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[5].is_none())
+            throw Error(toQString(r[5]));
+        Grid g;
+        const nb::tuple data = nb::borrow<nb::tuple>(r[1]);
+        const nb::bytes b = nb::borrow<nb::bytes>(data[0]);
+        const auto rows = nb::cast<size_t>(data[1]);
+        const auto cols = nb::cast<size_t>(data[2]);
+        const auto* v = reinterpret_cast<const double*>(b.c_str());
+        for (size_t i = 0; i < rows; ++i)
+            g.rows.emplace_back(v + i * cols, v + (i + 1) * cols);
+        auto range = [](nb::handle h) -> std::optional<Dataset2D::Range> {
+            if (h.is_none())
+                return std::nullopt;
+            const nb::tuple t = nb::borrow<nb::tuple>(h);
+            return Dataset2D::Range{nb::cast<double>(t[0]), nb::cast<double>(t[1])};
+        };
+        g.xrange = range(r[2]);
+        g.yrange = range(r[3]);
+        for (nb::handle h : nb::borrow<nb::list>(r[4]))
+            g.substituted << toQString(h);
+        return g;
+    }
+};
+
+} // namespace
+
+void installExpressionEvaluator() {
+    static PythonEvaluator evaluator;
+    setExpressionEvaluator(&evaluator);
+}
+
+bool initializeInProcess(QString* error) {
+    State& s = state();
+    if (!s.tried) {
+        s.tried = true;
+        try {
+            // the internal module, which an embedded interpreter has built
+            // in: made here and put in sys.modules (single- or multi-phase
+            // initialisation)
+            PyObject* made = PyInit__feusz();
+            if (!made)
+                throw nb::python_error();
+            nb::object module;
+            if (PyObject_TypeCheck(made, &PyModuleDef_Type)) {
+                auto* def = reinterpret_cast<PyModuleDef*>(made);
+                nb::object spec = nb::module_::import_("importlib.machinery")
+                                      .attr("ModuleSpec")("_feusz", nb::none());
+                module = nb::steal(PyModule_FromDefAndSpec(def, spec.ptr()));
+                if (!module.is_valid() || PyModule_ExecDef(module.ptr(), def) != 0)
+                    throw nb::python_error();
+            } else {
+                module = nb::steal(made);
+            }
+            nb::module_::import_("sys").attr("modules")["_feusz"] = module;
+            loadDriver(s);
+        } catch (const nb::python_error& e) {
+            s.error = QString::fromUtf8(e.what());
+        }
+    }
+    if (!s.ok && error)
+        *error = s.error;
+    return s.ok;
+}
+
+ScriptedDocument::ScriptedDocument()
+    : runner(std::make_unique<ScriptRunner>(doc, ScriptRunner::Live{})) {}
+
+nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
+    // Veusz embed.py's Node classes, as documents have them (nodes.py)
+    m.def("_nodes", [] { return driverFunction("_nodes")(); });
+    return nb::class_<ScriptedDocument>(m, "Document")
+        .def(nb::init<>())
+        .def("call",
+             [](ScriptedDocument& d, nb::str name, nb::tuple args, nb::dict kwargs) {
+                 return runCommand(*d.runner, name, args, kwargs, 0);
+             })
+        .def("save",
+             [](ScriptedDocument& d, nb::str filename) {
+                 // (as the application saves)
+                 const QString name = toQString(filename);
+                 QSaveFile f(name);
+                 if (!f.open(QIODevice::WriteOnly) ||
+                     f.write(documentSaveText(d.doc, QFileInfo(name).absolutePath()).toUtf8()) <
+                         0 ||
+                     !f.commit())
+                     throw Error(QStringLiteral("Cannot save '%1': %2").arg(name, f.errorString()));
+             })
+        .def("load", [](ScriptedDocument& d, nb::str filename) {
+            // (the caller's own Python asks for it: a program in the file
+            // runs, as Veusz' embedding API runs it)
+            d.runner.reset();
+            const LoadResult r = loadDocumentFile(d.doc, toQString(filename), loadOptions());
+            d.runner = std::make_unique<ScriptRunner>(d.doc, ScriptRunner::Live{});
+            if (!r.ok)
+                throw Error(r.error);
+        });
+}
+
+bool initialize(QString* error) {
+    State& s = state();
+    if (!s.tried) {
+        s.tried = true;
+        start(s);
+    }
+    if (!s.ok && error)
+        *error = s.error;
+    return s.ok;
+}
+
+void setColorFunctions(ColorFunctions functions) { colorFunctions() = std::move(functions); }
+
+QString diagnostics() {
+    QString error;
+    if (!initialize(&error))
+        return QStringLiteral("Python is not available: %1").arg(error);
+    nb::gil_scoped_acquire gil;
+    try {
+        return toQString(driverFunction("diagnostics")());
+    } catch (const nb::python_error& e) {
+        return QString::fromUtf8(e.what());
+    }
+}
+
+LoadResult runCommandScript(Document& doc, const QString& text, const QString& filename,
+                            const QString& directory) {
+    LoadResult r;
+    r.needsTrustedPython = true;
+    QString error;
+    if (!initialize(&error)) {
+        r.error = QStringLiteral("Python is not available: %1").arg(error);
+        return r;
+    }
+    nb::gil_scoped_acquire gil;
+    ScriptRunner runner(doc, directory, true);
+    // the user agreed to run the document: its expressions are trusted too
+    doc.setTrusted(true);
+    g_runner = &runner;
+    struct Reset {
+        ~Reset() { g_runner = nullptr; }
+    } reset;
+
+    nb::object failure;
+    try {
+        nb::list commands;
+        for (const QString& c : ScriptRunner::knownCommands())
+            commands.append(toPyStr(c));
+        failure = driverFunction("run")(toPyStr(text), toPyStr(filename), commands);
+    } catch (const nb::python_error& e) {
+        r.error = QString::fromUtf8(e.what());
+        runner.abort();
+        doc.setTrusted(false);
+        return r;
+    }
+    if (!failure.is_none()) {
+        const nb::tuple t = nb::borrow<nb::tuple>(failure);
+        r.errorLine = nb::cast<int>(t[1]);
+        r.error = QStringLiteral("Line %1: %2").arg(r.errorLine).arg(toQString(t[0]));
+        r.details = toQString(t[2]);
+        runner.abort();
+        doc.setTrusted(false);
+        return r;
+    }
+    runner.finish(r);
+    return r;
+}
+
+// --------------------------------------------------------------------------
+// Console
+
+struct Console::Impl {
+    Document* doc;
+    std::unique_ptr<ScriptRunner> runner;
+    // (Python objects: made and released with the GIL held)
+    nb::object env, commands;
+    QString error;
+};
+
+Console::Console(Document& doc) : d(std::make_unique<Impl>()) {
+    d->doc = &doc;
+    d->runner = std::make_unique<ScriptRunner>(doc, ScriptRunner::Live{});
+    if (!initialize(&d->error)) {
+        d->error = QStringLiteral("Python is not available: %1").arg(d->error);
+        return;
+    }
+    nb::gil_scoped_acquire gil;
+    nb::list commands;
+    for (const QString& c : ScriptRunner::knownCommands())
+        commands.append(toPyStr(c));
+    d->commands = commands;
+    try {
+        d->env = driverFunction("console_new")(d->commands);
+    } catch (const nb::python_error& e) {
+        d->error = QString::fromUtf8(e.what());
+    }
+}
+
+Console::~Console() {
+    if (!d->env.is_valid() && !d->commands.is_valid())
+        return;
+    nb::gil_scoped_acquire gil;
+    d->env = nb::object();
+    d->commands = nb::object();
+}
+
+void Console::setDocument(Document& doc) {
+    d->doc = &doc;
+    d->runner = std::make_unique<ScriptRunner>(doc, ScriptRunner::Live{});
+}
+
+QString Console::startError() const {
+    return d->env.is_valid() ? QString() : d->error;
+}
+
+bool Console::isComplete(const QString& text) const {
+    if (!d->env.is_valid())
+        return true;
+    nb::gil_scoped_acquire gil;
+    try {
+        return nb::cast<bool>(driverFunction("console_complete")(toPyStr(text)));
+    } catch (const nb::python_error&) {
+        return true;
+    }
+}
+
+void Console::run(const QString& text, const Output& output) {
+    if (!d->env.is_valid()) {
+        output(startError() + QLatin1Char('\n'), true);
+        return;
+    }
+    nb::gil_scoped_acquire gil;
+    ScriptRunner* const saved = g_runner;
+    g_runner = d->runner.get();
+    struct Reset {
+        ScriptRunner* saved;
+        ~Reset() { g_runner = saved; }
+    } reset{saved};
+    nb::object write = nb::cpp_function(
+        [&output](nb::str s, bool error) { output(toQString(s), error); });
+    try {
+        driverFunction("console_run")(d->env, toPyStr(text), d->commands, write);
+    } catch (const nb::python_error& e) {
+        output(QString::fromUtf8(e.what()) + QLatin1Char('\n'), true);
+    }
+}
+
+} // namespace feusz::python

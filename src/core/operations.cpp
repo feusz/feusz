@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/operations.h"
+
+#include "core/document.h"
+#include "core/error.h"
+#include "core/widget.h"
+
+namespace feusz {
+
+namespace {
+
+QString joinPath(const QString& parent, const QString& name) {
+    return parent == QLatin1String("/") ? parent + name : parent + QLatin1Char('/') + name;
+}
+
+} // namespace
+
+// --------------------------------------------------------------------------
+// OperationWidgetAdd
+
+OperationWidgetAdd::OperationWidgetAdd(QString parentPath, QString type, QString name,
+                                       bool autoadd, int index, KwArgs settings)
+    : m_parentPath(std::move(parentPath)), m_type(std::move(type)), m_name(std::move(name)),
+      m_autoadd(autoadd), m_index(index), m_settings(std::move(settings)) {}
+
+QString OperationWidgetAdd::description() const { return QStringLiteral("add"); }
+
+QVariant OperationWidgetAdd::apply(Document& doc) {
+    Widget* parent = doc.resolveWidget(nullptr, m_parentPath);
+    const Spec& spec = doc.spec();
+    const WidgetTypeSpec* type = spec.widgetType(m_type);
+    if (!type || m_type == QLatin1String("document"))
+        throw Error(QStringLiteral("Unknown widget type '%1'").arg(m_type));
+    if (!type->allowedParents.contains(parent->typeName()))
+        throw Error(QStringLiteral("Cannot add widget of type '%1' to widget of type '%2'")
+                        .arg(m_type, parent->typeName()));
+
+    QString name = m_name;
+    if (name.isEmpty())
+        name = parent->createUniqueName(m_type);
+    if (name.contains(QLatin1Char('/')))
+        throw Error(QStringLiteral("name cannot contain \"/\""));
+    if (parent->child(name))
+        throw Error(QStringLiteral("Widget '%1' already exists").arg(joinPath(parent->path(), name)));
+
+    std::unique_ptr<Widget> w = doc.makeWidget(m_type, name);
+    // Apply passed settings on the detached widget so that a failure
+    // leaves the document untouched. "__" separates sub-settings.
+    for (const auto& kv : m_settings) {
+        QString spath = kv.first;
+        spath.replace(QStringLiteral("__"), QStringLiteral("/"));
+        Setting* s = w->settings().findSetting(spath);
+        if (!s)
+            throw Error(QStringLiteral("Widget type '%1' has no setting '%2'").arg(m_type, spath));
+        QVariant v = kv.second;
+        // backward-compatibility names (e.g. colorbar 'image')
+        while (Setting* fwd = s->forwardTarget()) {
+            v = s->translateForward(v);
+            s = fwd;
+        }
+        s->setValue(v);
+    }
+
+    Widget* added = parent->insertChild(std::move(w), m_index);
+
+    if (m_autoadd) {
+        // Veusz graph/graph3d: add default axes unless the *parent*
+        // (e.g. a grid) already provides a shared axis of that name.
+        for (const DefaultChild& dc : added->type().defaultChildren) {
+            if (!parent->child(dc.name))
+                added->insertChild(doc.makeWidget(dc.type, dc.name));
+        }
+    }
+
+    m_createdName = name;
+    return name;
+}
+
+void OperationWidgetAdd::revert(Document& doc) {
+    Widget* parent = doc.resolveWidget(nullptr, m_parentPath);
+    Widget* w = parent->child(m_createdName);
+    if (w)
+        parent->takeChild(w);
+}
+
+// --------------------------------------------------------------------------
+// OperationCustomsSet
+
+QVariant OperationCustomsSet::apply(Document& doc) {
+    m_old = doc.customs(m_kind);
+    doc.replaceCustoms(m_kind, m_new);
+    return {};
+}
+
+void OperationCustomsSet::revert(Document& doc) { doc.replaceCustoms(m_kind, m_old); }
+
+// --------------------------------------------------------------------------
+// OperationWidgetDelete
+
+OperationWidgetDelete::OperationWidgetDelete(QString path) : m_path(std::move(path)) {}
+
+QString OperationWidgetDelete::description() const { return QStringLiteral("delete"); }
+
+QVariant OperationWidgetDelete::apply(Document& doc) {
+    Widget* w = doc.resolveWidget(nullptr, m_path);
+    if (w->isRoot())
+        throw Error(QStringLiteral("Cannot remove root widget"));
+    Widget* parent = w->parent();
+    m_parentPath = parent->path();
+    m_index = parent->childIndex(w);
+    m_removed = parent->takeChild(w);
+    return {};
+}
+
+void OperationWidgetDelete::revert(Document& doc) {
+    Widget* parent = doc.resolveWidget(nullptr, m_parentPath);
+    parent->insertChild(std::move(m_removed), m_index);
+}
+
+// --------------------------------------------------------------------------
+// OperationWidgetRename
+
+OperationWidgetRename::OperationWidgetRename(QString path, QString newName)
+    : m_path(std::move(path)), m_newName(std::move(newName)) {}
+
+QString OperationWidgetRename::description() const { return QStringLiteral("rename"); }
+
+QVariant OperationWidgetRename::apply(Document& doc) {
+    Widget* w = doc.resolveWidget(nullptr, m_path);
+    m_oldName = w->name();
+    w->rename(m_newName);
+    m_path = w->path();
+    return m_path;
+}
+
+void OperationWidgetRename::revert(Document& doc) {
+    Widget* w = doc.resolveWidget(nullptr, m_path);
+    w->rename(m_oldName);
+    m_path = w->path(); // original path again, for a subsequent redo
+}
+
+// --------------------------------------------------------------------------
+// OperationWidgetMove
+
+OperationWidgetMove::OperationWidgetMove(QString path, QString newParentPath, int newIndex,
+                                         QString newName)
+    : m_path(std::move(path)), m_newParentPath(std::move(newParentPath)), m_newIndex(newIndex),
+      m_newName(std::move(newName)) {}
+
+QString OperationWidgetMove::description() const { return QStringLiteral("move"); }
+
+QVariant OperationWidgetMove::apply(Document& doc) {
+    Widget* w = doc.resolveWidget(nullptr, m_path);
+    if (w->isRoot())
+        throw Error(QStringLiteral("Cannot move root widget"));
+    Widget* newParent = doc.resolveWidget(nullptr, m_newParentPath);
+    if (!w->type().allowedParents.contains(newParent->typeName()))
+        throw Error(QStringLiteral("Cannot move widget of type '%1' into '%2'")
+                        .arg(w->typeName(), newParent->typeName()));
+    for (Widget* p = newParent; p; p = p->parent())
+        if (p == w)
+            throw Error(QStringLiteral("Cannot move a widget into itself"));
+    Widget* oldParent = w->parent();
+    const QString name = m_newName.isEmpty() ? w->name() : m_newName;
+    const Widget* clash = newParent->child(name);
+    if (clash && clash != w)
+        throw Error(
+            QStringLiteral("Widget '%1' already exists").arg(joinPath(newParent->path(), name)));
+
+    m_oldParentPath = oldParent->path();
+    m_oldIndex = oldParent->childIndex(w);
+    m_oldName = w->name();
+    if (name != m_oldName)
+        w->rename(name); // (the name must be free in the old parent too)
+    std::unique_ptr<Widget> taken = oldParent->takeChild(w);
+    Widget* moved = newParent->insertChild(std::move(taken), m_newIndex);
+    m_movedPath = moved->path();
+    return m_movedPath;
+}
+
+void OperationWidgetMove::revert(Document& doc) {
+    Widget* w = doc.resolveWidget(nullptr, m_movedPath);
+    Widget* oldParent = doc.resolveWidget(nullptr, m_oldParentPath);
+    std::unique_ptr<Widget> taken = w->parent()->takeChild(w);
+    Widget* back = oldParent->insertChild(std::move(taken), m_oldIndex);
+    if (back->name() != m_oldName)
+        back->rename(m_oldName);
+}
+
+// --------------------------------------------------------------------------
+// OperationSettingSet
+
+OperationSettingSet::OperationSettingSet(QString path, SettingState newState)
+    : m_path(std::move(path)), m_new(std::move(newState)) {}
+
+std::unique_ptr<OperationSettingSet> OperationSettingSet::value(QString path, QVariant v) {
+    SettingState s;
+    s.value = std::move(v);
+    return std::unique_ptr<OperationSettingSet>(new OperationSettingSet(std::move(path), s));
+}
+
+std::unique_ptr<OperationSettingSet> OperationSettingSet::reference(QString path, QString ref) {
+    SettingState s;
+    s.reference = std::move(ref);
+    return std::unique_ptr<OperationSettingSet>(new OperationSettingSet(std::move(path), s));
+}
+
+std::unique_ptr<OperationSettingSet> OperationSettingSet::reset(QString path) {
+    return std::unique_ptr<OperationSettingSet>(new OperationSettingSet(std::move(path), {}));
+}
+
+QString OperationSettingSet::description() const { return QStringLiteral("change setting"); }
+
+QVariant OperationSettingSet::apply(Document& doc) {
+    Setting* s = doc.resolveSetting(nullptr, m_path);
+    // Backward-compatibility settings forward values to their replacement
+    // (Veusz SettingBackwardCompat.set ignores references).
+    while (Setting* fwd = s->forwardTarget()) {
+        if (!m_new.value) {
+            m_path = s->path();
+            m_old = m_new;
+            m_ignored = true;
+            return {};
+        }
+        m_new.value = s->translateForward(*m_new.value);
+        s = fwd;
+    }
+    m_path = s->path(); // normalise to absolute path
+    m_old = s->state();
+    if (m_new.value)
+        s->setValue(*m_new.value); // validates; throws before any change
+    else if (m_new.reference)
+        s->setReference(*m_new.reference);
+    else
+        s->resetToDefault();
+    return {};
+}
+
+void OperationSettingSet::revert(Document& doc) {
+    if (m_ignored)
+        return;
+    Setting* s = doc.resolveSetting(nullptr, m_path);
+    s->restoreState(m_old);
+}
+
+// --------------------------------------------------------------------------
+// OperationDatasetsSet
+
+OperationDatasetsSet::OperationDatasetsSet(Datasets datasets, QString descr, QStringList tags,
+                                           std::shared_ptr<const LinkedFile> link)
+    : m_new(std::move(datasets)), m_descr(std::move(descr)), m_tags(std::move(tags)),
+      m_link(std::move(link)) {
+    m_tags.sort();
+    m_tags.removeDuplicates();
+}
+
+std::unique_ptr<OperationDatasetsSet> OperationDatasetsSet::one(const QString& name,
+                                                                std::shared_ptr<const Dataset> ds) {
+    return std::make_unique<OperationDatasetsSet>(Datasets{{name, std::move(ds)}});
+}
+
+std::unique_ptr<OperationDatasetsSet> OperationDatasetsSet::remove(const QString& name) {
+    return std::make_unique<OperationDatasetsSet>(Datasets{{name, nullptr}},
+                                                  QStringLiteral("delete dataset"));
+}
+
+void OperationDatasetsSet::heldDatasets(std::vector<const Dataset*>& out) const {
+    for (const auto& kv : m_new)
+        out.push_back(kv.second.get());
+    for (const auto& kv : m_old)
+        if (kv.second)
+            out.push_back(kv.second->dataset.get());
+}
+
+QVariant OperationDatasetsSet::apply(Document& doc) {
+    m_old.clear();
+    QStringList names;
+    for (const auto& [name, ds] : m_new) {
+        if (!ds && !doc.datasets().count(name))
+            throw Error(QStringLiteral("No dataset '%1'").arg(name));
+    }
+    for (const auto& [name, ds] : m_new) {
+        auto it = doc.datasets().find(name);
+        m_old[name] = it == doc.datasets().end() ? std::nullopt
+                                                  : std::optional<DatasetEntry>(it->second);
+        doc.replaceDatasetEntry(name, ds ? std::optional<DatasetEntry>(DatasetEntry{ds, m_tags, m_link})
+                                         : std::nullopt);
+        names << name;
+    }
+    return names;
+}
+
+void OperationDatasetsSet::revert(Document& doc) {
+    for (auto& [name, entry] : m_old)
+        doc.replaceDatasetEntry(name, entry);
+}
+
+// --------------------------------------------------------------------------
+// OperationDatasetEntriesSet
+
+void OperationDatasetEntriesSet::heldDatasets(std::vector<const Dataset*>& out) const {
+    for (const Entries* entries : {&m_new, &m_old})
+        for (const auto& kv : *entries)
+            if (kv.second)
+                out.push_back(kv.second->dataset.get());
+}
+
+QVariant OperationDatasetEntriesSet::apply(Document& doc) {
+    m_old.clear();
+    for (const auto& [name, entry] : m_new) {
+        auto it = doc.datasets().find(name);
+        m_old[name] = it == doc.datasets().end() ? std::nullopt
+                                                  : std::optional<DatasetEntry>(it->second);
+        doc.replaceDatasetEntry(name, entry);
+    }
+    return {};
+}
+
+void OperationDatasetEntriesSet::revert(Document& doc) {
+    for (auto& [name, entry] : m_old)
+        doc.replaceDatasetEntry(name, entry);
+}
+
+// --------------------------------------------------------------------------
+// OperationDataTag
+
+QVariant OperationDataTag::apply(Document& doc) {
+    for (const QString& n : m_names)
+        if (!doc.datasets().count(n))
+            throw Error(QStringLiteral("No dataset '%1'").arg(n));
+    m_tagged.clear();
+    for (const QString& n : m_names) {
+        DatasetEntry e = doc.datasets().at(n);
+        if (!e.tags.contains(m_tag)) {
+            e.tags << m_tag;
+            e.tags.sort();
+            doc.replaceDatasetEntry(n, e);
+            m_tagged << n;
+        }
+    }
+    return {};
+}
+
+void OperationDataTag::revert(Document& doc) {
+    for (const QString& n : m_tagged) {
+        DatasetEntry e = doc.datasets().at(n);
+        e.tags.removeAll(m_tag);
+        doc.replaceDatasetEntry(n, e);
+    }
+    m_tagged.clear();
+}
+
+QVariant OperationDataUntag::apply(Document& doc) {
+    for (const QString& n : m_names)
+        if (!doc.datasets().count(n))
+            throw Error(QStringLiteral("No dataset '%1'").arg(n));
+    m_untagged.clear();
+    for (const QString& n : m_names) {
+        DatasetEntry e = doc.datasets().at(n);
+        if (e.tags.removeAll(m_tag) > 0) {
+            doc.replaceDatasetEntry(n, e);
+            m_untagged << n;
+        }
+    }
+    return {};
+}
+
+void OperationDataUntag::revert(Document& doc) {
+    for (const QString& n : m_untagged) {
+        DatasetEntry e = doc.datasets().at(n);
+        e.tags << m_tag;
+        e.tags.sort();
+        doc.replaceDatasetEntry(n, e);
+    }
+    m_untagged.clear();
+}
+
+// --------------------------------------------------------------------------
+// OperationMultiple
+
+OperationMultiple::OperationMultiple(QString descr) : m_descr(std::move(descr)) {}
+
+QVariant OperationMultiple::apply(Document& doc) {
+    QVariantList results;
+    m_applied = 0;
+    try {
+        for (auto& op : m_ops) {
+            results << op->apply(doc);
+            ++m_applied;
+        }
+    } catch (...) {
+        // roll back the part that succeeded, keeping the document unchanged
+        while (m_applied > 0)
+            m_ops[--m_applied]->revert(doc);
+        throw;
+    }
+    return results;
+}
+
+void OperationMultiple::revert(Document& doc) {
+    for (size_t i = m_ops.size(); i-- > 0;)
+        m_ops[i]->revert(doc);
+    m_applied = 0;
+}
+
+} // namespace feusz

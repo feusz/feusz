@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`import feusz` from an ordinary Python (plan D4 ②, Phase B): a document
+built with Veusz' commands, with an expression, saved, loaded and drawn."""
+
+import os
+import sys
+import tempfile
+import unittest
+
+import feusz
+
+
+class TestModule(unittest.TestCase):
+    def make(self):
+        doc = feusz.Document()
+        doc.Add("page")
+        doc.To("page1")
+        doc.Add("graph")
+        doc.To("graph1")
+        doc.SetData("x", [1, 2, 3])
+        doc.SetData("y", [1, 4, 9])
+        doc.Add("xy", xData="x", yData="y")
+        # (an expression: evaluated by the Python running this)
+        doc.Add("function", function="x**2")
+        return doc
+
+    def test_commands(self):
+        doc = self.make()
+        self.assertEqual(doc.Get("/page1/graph1/xy1/xData"), "x")
+        self.assertEqual(doc.GetData("y")[0].tolist() if hasattr(doc.GetData("y")[0], "tolist")
+                         else list(doc.GetData("y")[0]), [1.0, 4.0, 9.0])
+        self.assertEqual(doc.page_count, 1)
+        with self.assertRaises(RuntimeError):
+            doc.Set("/page1/graph1/nothing/x", 1)
+        with self.assertRaises(AttributeError):
+            doc.lowercase
+
+    def test_drawing(self):
+        doc = self.make()
+        svg = doc.svg()
+        self.assertIn("<svg", svg)
+        self.assertGreater(svg.count("<path"), 5)
+        self.assertEqual(doc._repr_svg_(), svg)
+        self.assertTrue(doc.png(dpi=30).startswith(b"\x89PNG"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for ext in ("png", "pdf", "svg", "emf"):
+                path = os.path.join(tmp, "plot." + ext)
+                doc.Export(path, dpi=30)
+                self.assertGreater(os.path.getsize(path), 100, ext)
+            with self.assertRaises(IndexError):
+                doc.Export(os.path.join(tmp, "x.png"), page=3)
+
+    def test_save_load(self):
+        doc = self.make()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "doc.vsz")
+            doc.Save(path)
+            back = feusz.Document(path)
+            self.assertEqual(back.Get("/page1/graph1/function1/function"), "x**2")
+            self.assertEqual(back.svg().count("<path"), doc.svg().count("<path"))
+
+    def test_export_pages(self):
+        doc = self.make()
+        doc.Add("page", widget="/")
+        with tempfile.TemporaryDirectory() as tmp:
+            # (Veusz Export: a list of pages; one file each with %PAGE%)
+            doc.Export(os.path.join(tmp, "p%PAGE%.png"), page=[0, 1], dpi=20)
+            self.assertEqual(sorted(os.listdir(tmp)), ["p1.png", "p2.png"])
+            doc.Export(os.path.join(tmp, "both.pdf"), page=[0, 1])
+            with open(os.path.join(tmp, "both.pdf"), "rb") as f:
+                pdf = f.read()
+            self.assertIn(b"/Count 2", pdf)
+            with self.assertRaises(NotImplementedError):
+                doc.Export(os.path.join(tmp, "x.svg"), svgtextastext=True)
+
+
+class TestFit(unittest.TestCase):
+    """(Feusz, plan §8.4) fitting through Action('fit'), and the fit's
+    statistics named as lmfit's"""
+
+    def test_fit_statistics(self):
+        d = feusz.Document()
+        d.Add('page')
+        d.To('page1')
+        d.Add('graph')
+        d.To('graph1')
+        d.SetData('xd', [0, 1, 2, 3, 4, 5])
+        d.SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0], symerr=[0.5] * 6)
+        d.Add('fit', name='fit1', xData='xd', yData='yd', fitter='lm')
+        d.Action('fit', widget='fit1')
+        values = d.Get('fit1/values')
+        self.assertAlmostEqual(values['b'], 1.9914, places=3)
+        st = d.FitStatistics('fit1')
+        self.assertEqual(st['var_names'], ['a', 'b'])
+        self.assertEqual((st['ndata'], st['nvarys'], st['nfree']), (6, 2, 4))
+        self.assertAlmostEqual(st['chisqr'], d.Get('fit1/chi2'), places=6)
+        self.assertAlmostEqual(st['redchi'], d.Get('fit1/redchi2'), places=6)
+        self.assertAlmostEqual(st['rsquared'], 0.99846, places=4)
+        self.assertGreater(st['params']['b']['stderr'], 0)
+        self.assertAlmostEqual(st['correl']['a']['b'], -15 / (55 * 6) ** 0.5, places=4)
+        self.assertEqual(len(st['residual']), 6)
+        band = d.FitBand('/page1/graph1/fit1', [0, 2.5, 5])
+        # (narrowest at the data's centre)
+        self.assertLess(band[1], band[0])
+        self.assertLess(band[1], band[2])
+        pred = d.FitBand('fit1', [2.5], prediction=True)
+        self.assertGreater(pred[0], band[1])
+        # nothing of this in the document
+        with tempfile.TemporaryDirectory() as tmp:
+            name = os.path.join(tmp, 'fit.vsz')
+            d.Save(name)
+            with open(name, encoding='utf-8') as f:
+                text = f.read()
+        self.assertNotIn('stderr', text)
+        self.assertNotIn('rsquared', text)
+
+
+    def test_fixed_and_bounds(self):
+        d = feusz.Document()
+        d.Add('page')
+        d.To('page1')
+        d.Add('graph')
+        d.To('graph1')
+        d.SetData('xd', [0, 1, 2, 3, 4, 5])
+        d.SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0], symerr=[0.5] * 6)
+        d.Add('fit', name='fit1', xData='xd', yData='yd', fitter='lm',
+              values={'a': 0.5, 'b': 1.0}, fixed=['a'])
+        d.Action('fit', widget='fit1')
+        values = d.Get('fit1/values')
+        self.assertEqual(values['a'], 0.5)
+        # the least-squares slope through (x, y - 0.5)
+        self.assertAlmostEqual(values['b'], 2.1382, places=3)
+        self.assertEqual(d.Get('fit1/dof'), 5)
+        st = d.FitStatistics('fit1')
+        self.assertEqual(st['var_names'], ['b'])
+        self.assertEqual(st['nvarys'], 1)
+        self.assertIsNone(st['params']['a']['stderr'])
+        self.assertFalse(st['params']['a']['vary'])
+        self.assertEqual(len(st['covar']), 1)
+
+        d.Set('fit1/fixed', [])
+        d.Set('fit1/upperBounds', {'b': 1.9})
+        d.Set('fit1/lowerBounds', {'a': 0.0})
+        d.Action('fit', widget='fit1')
+        values = d.Get('fit1/values')
+        self.assertLessEqual(values['b'], 1.9)
+        self.assertGreater(values['b'], 1.89)
+        self.assertGreaterEqual(values['a'], 0.0)
+        with self.assertRaises(Exception):
+            d.Set('fit1/lowerBounds', {'c': 0.0})
+            d.Action('fit', widget='fit1')
+
+
+class TestImplicit(unittest.TestCase):
+    """(Feusz, plan §8.4) the implicit widget: drawn, saved and read back"""
+
+    def test_round_trip(self):
+        d = feusz.Document()
+        d.Add('page')
+        d.To('page1')
+        d.Add('graph')
+        d.To('graph1')
+        d.Add('implicit', name='c', function='x**2 - y', precision='quadtree')
+        self.assertIn('<path', d.svg(0))
+        with tempfile.TemporaryDirectory() as tmp:
+            name = os.path.join(tmp, 'implicit.vsz')
+            d.Save(name)
+            e = feusz.Document(name)
+        self.assertEqual(e.WidgetType('/page1/graph1/c'), 'implicit')
+        self.assertEqual(e.Get('/page1/graph1/c/precision'), 'quadtree')
+        self.assertEqual(e.Get('/page1/graph1/c/function'), 'x**2 - y')
+
+
+class TestEmbed(unittest.TestCase):
+    """Veusz' embedding interface (plan §5.5)."""
+
+    def test_embedded(self):
+        from feusz.embed import Embedded
+        g = Embedded("test", hidden=True)
+        g.To(g.Add("page"))
+        graph = g.Root.page1.Add("graph")
+        self.assertEqual(graph.path, "/page1/graph1")
+        graph.x.label.val = "Time"
+        self.assertEqual(g.Get("/page1/graph1/x/label"), "Time")
+        self.assertEqual(graph.x.label.val, "Time")
+        self.assertEqual(graph.widgettype, "graph")
+        self.assertIn("x", graph.childnames_widgets)
+        self.assertEqual([w.name for w in g.Root.WalkWidgets("axis")], ["x", "y"])
+        with self.assertRaises(AttributeError):
+            g.Root.page1.nothing
+        graph.Rename("plot")
+        self.assertEqual(g.Root.page1.childnames_widgets, ["plot"])
+        # a second view: the same document
+        second = g.StartSecondView()
+        self.assertEqual(second.Get("/page1/plot/x/label"), "Time")
+        g.Zoom(2)
+        g.WaitForClose()
+        self.assertEqual(g._apiVersion(), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            g.Export(os.path.join(tmp, "plot.svg"))
+            self.assertTrue(os.path.exists(os.path.join(tmp, "plot.svg")))
+
+    def test_window_warning(self):
+        import warnings
+        from feusz import embed
+        embed._warned_window = False
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            embed.Embedded()
+            embed.Embedded()
+        self.assertEqual(len(caught), 1)
+
+    def test_as_veusz(self):
+        import importlib.util
+        from feusz import embed
+        if importlib.util.find_spec("veusz") is not None:
+            self.assertFalse(embed.install_as_veusz())
+            return
+        try:
+            self.assertTrue(embed.install_as_veusz())
+            import veusz.embed
+            self.assertIs(veusz.embed.Embedded, embed.Embedded)
+        finally:
+            sys.modules.pop("veusz", None)
+            sys.modules.pop("veusz.embed", None)
+
+
+def _has_infix_qt():
+    folder = os.path.dirname(feusz.__file__)
+    return any(name.startswith(("Qt6Core_", "libQt6Core_")) for name in os.listdir(folder))
+
+
+class TestBesidePyQt(unittest.TestCase):
+    """Plan §5.4: Feusz and PyQt in one Python. Its Qt has a library infix
+    (owner's decision), so the two Qts never meet; only a wheel built with
+    such a Qt can pass, hence the condition."""
+
+    SCRIPT = """
+import os, sys, tempfile
+def use_feusz():
+    import feusz
+    d = feusz.Document(); d.Add('page'); d.To('page1'); d.Add('graph')
+    p = os.path.join(tempfile.mkdtemp(), 'x.png'); d.Export(p, dpi=30)
+    assert os.path.getsize(p) > 100
+def use_pyqt():
+    from PyQt6.QtWidgets import QApplication, QLabel
+    app = QApplication.instance() or QApplication(sys.argv)
+    QLabel('x').show(); app.processEvents()
+steps = [use_pyqt, use_feusz] if sys.argv[1] == 'pyqt' else [use_feusz, use_pyqt]
+for step in steps + [use_feusz]:
+    step()
+print('ok')
+"""
+
+    @unittest.skipUnless(_has_infix_qt(), "Feusz' Qt has no library infix")
+    def test_both_orders(self):
+        try:
+            import PyQt6.QtWidgets  # noqa: F401 (only whether it is there)
+        except ImportError:
+            self.skipTest("PyQt6 is not installed")
+        import subprocess
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        for first in ("pyqt", "feusz"):
+            r = subprocess.run([sys.executable, "-c", self.SCRIPT, first], env=env,
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.stdout.strip(), "ok", first + " first: " + r.stderr[-2000:])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2, exit=True)

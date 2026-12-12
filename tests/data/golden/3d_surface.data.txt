@@ -1,0 +1,2 @@
+SetData2DXYFunc('radius', (-10.0, 10.0, 0.5), (-10.0, 10.0, 0.5), 'sqrt(x**2+y**2)', linked=True)
+SetData2DXYFunc('sincfn', (-10.0, 10.0, 0.5), (-10.0, 10.0, 0.5), 'sin(sqrt(x**2+y**2))/(sqrt(x**2+y**2)+0.2)', linked=True)

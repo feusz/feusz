@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
+            libfontconfig1-dev libfreetype-dev
+
+      # D10: track the latest stable Qt 6 release.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.*'   # newest Qt 6 release
+          cache: true
+
+      # D17: the embedded Python is the latest stable release; documents
+      # that are Python programs need numpy (as in Veusz).
+      - name: Install Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Install numpy
+        run: python -m pip install numpy
+
+      # HDF5 (Veusz' HDF5 import) comes from vcpkg at the baseline that
+      # vcpkg.json pins; CMake installs it when configuring, and the built
+      # packages are cached between runs.
+      - name: Set up vcpkg
+        shell: bash
+        run: |
+          baseline=$(python -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          temp=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
+          git clone --quiet https://github.com/microsoft/vcpkg.git "$temp/vcpkg"
+          git -C "$temp/vcpkg" checkout --quiet "$baseline"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cmd //c "$(cygpath -w "$temp/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
+          else
+            "$temp/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          mkdir -p "$temp/vcpkg-cache"
+          echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$temp/vcpkg-cache" >> "$GITHUB_ENV"
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
+          -DFEUSZ_WARNINGS_AS_ERRORS=ON
+          -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  spec-tool:
+    name: spec extractor (syntax)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      - name: Compile extractor
+        run: python -m py_compile tools/spec_extract/extract_veusz_spec.py
+      - name: Packaging tools
+        run: python -m py_compile tools/packaging/bundle_python.py tools/packaging/smoke_test.py
+      - name: Translation import tool
+        run: python -m doctest tools/translations/import_veusz.py
+      - name: Validate bundled spec JSON
+        run: |
+          python - <<'EOF'
+          import json
+          s = json.load(open('spec/veusz-4.2.1.json', encoding='utf-8'))
+          assert s['format'] == 'feusz-veusz-spec', s['format']
+          assert 'document' in s['widgets']
+          print(len(s['widgets']), 'widget types,', len(s['commands']), 'commands')
+          EOF

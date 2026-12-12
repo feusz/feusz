@@ -1,0 +1,1 @@
+ImportFileND('nd-1.csv', 'ndim', csvlocale='en_GB', linked=True, mode='csv')

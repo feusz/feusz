@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "oleclipboard.h"
+
+#include <QCoreApplication>
+#include <QDataStream>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QIODevice>
+#include <QMimeData>
+
+#ifdef Q_OS_WIN
+#include "olestorage/plotstorage.h"
+
+#include <QWindowsMimeConverter>
+
+#include <string>
+#endif
+
+namespace feusz::app {
+
+bool addOlePlot(QMimeData* mime, const QString& document, const QByteArray& presentation) {
+#ifdef Q_OS_WIN
+    // (as ole::writePlot() takes them)
+    if (document.toUtf8().size() + 64 > ole::maxStreamBytes ||
+        !ole::isPresentableMetafile(presentation))
+        return false;
+    QByteArray bytes;
+    QDataStream output(&bytes, QIODevice::WriteOnly);
+    output.setVersion(QDataStream::Qt_6_8);
+    output << document << presentation;
+    mime->setData(QLatin1String(kOlePlotMimeType), bytes);
+    return true;
+#else
+    Q_UNUSED(mime);
+    Q_UNUSED(document);
+    Q_UNUSED(presentation);
+    return false;
+#endif
+}
+
+qsizetype olePlotMaxBytes() {
+#ifdef Q_OS_WIN
+    return ole::maxStreamBytes;
+#else
+    return 0;
+#endif
+}
+
+QString olePlotServerProblem(QString* other) {
+#ifdef Q_OS_WIN
+    // (HKEY_CLASSES_ROOT: the user's registration, else the machine's, as
+    // OLE finds the server)
+    wchar_t clsid[40] = {};
+    StringFromGUID2(ole::plotClassId, clsid, 40);
+    const std::wstring key = L"CLSID\\" + std::wstring(clsid) + L"\\LocalServer32";
+    wchar_t value[1024] = {};
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, value,
+                     &size) != ERROR_SUCCESS)
+        return olePlotServerProblem(QString(), other);
+    return olePlotServerProblem(QString::fromWCharArray(value), other);
+#else
+    Q_UNUSED(other);
+    return {};
+#endif
+}
+
+QString olePlotServerProblem(const QString& registered, QString* other) {
+    if (registered.trimmed().isEmpty())
+        return QCoreApplication::translate(
+            "OleClipboard", "Feusz plots are not registered (feusz_ole -regserverperuser), so "
+                            "the plot pasted will not open for editing");
+    // ("path" -Embedding, or path -Embedding)
+    const QString command = registered.trimmed();
+    const QString program = command.startsWith(QLatin1Char('"'))
+                                ? command.mid(1, command.indexOf(QLatin1Char('"'), 1) - 1)
+                                : command.section(QLatin1Char(' '), 0, 0);
+    const QFileInfo server(program);
+    if (!server.isFile())
+        return QCoreApplication::translate("OleClipboard",
+                                           "The registered Feusz plot server %1 is gone, so the "
+                                           "plot pasted will not open for editing")
+            .arg(QDir::toNativeSeparators(program));
+    if (other && QDir(server.absolutePath()) != QDir(QCoreApplication::applicationDirPath()))
+        *other = QDir::toNativeSeparators(server.absolutePath());
+    return {};
+}
+
+#ifdef Q_OS_WIN
+namespace {
+
+CLIPFORMAT embedSourceFormat() {
+    static const auto format = CLIPFORMAT(RegisterClipboardFormatW(L"Embed Source"));
+    return format;
+}
+
+CLIPFORMAT objectDescriptorFormat() {
+    static const auto format = CLIPFORMAT(RegisterClipboardFormatW(L"Object Descriptor"));
+    return format;
+}
+
+bool offered(const FORMATETC& f) {
+    return f.dwAspect == DVASPECT_CONTENT &&
+           ((f.cfFormat == embedSourceFormat() && (f.tymed & TYMED_ISTORAGE)) ||
+            (f.cfFormat == objectDescriptorFormat() && (f.tymed & TYMED_HGLOBAL)));
+}
+
+class OlePlotConverter final : public QWindowsMimeConverter {
+public:
+    bool canConvertFromMime(const FORMATETC& f, const QMimeData* mime) const override {
+        return offered(f) && mime->hasFormat(QLatin1String(kOlePlotMimeType));
+    }
+    bool convertFromMime(const FORMATETC& f, const QMimeData* mime,
+                         STGMEDIUM* medium) const override {
+        return renderOlePlot(mime, f, medium);
+    }
+    QList<FORMATETC> formatsForMime(const QString& mimeType, const QMimeData*) const override {
+        return mimeType == QLatin1String(kOlePlotMimeType) ? olePlotFormats() : QList<FORMATETC>();
+    }
+    bool canConvertToMime(const QString&, IDataObject*) const override { return false; }
+    QVariant convertToMime(const QString&, IDataObject*, QMetaType) const override { return {}; }
+    QString mimeForFormat(const FORMATETC&) const override { return {}; }
+};
+
+} // namespace
+
+QList<FORMATETC> olePlotFormats() {
+    // (the order OLE containers look for: the object, then what it is)
+    FORMATETC embed{embedSourceFormat(), nullptr, DVASPECT_CONTENT, -1, TYMED_ISTORAGE};
+    FORMATETC descriptor{objectDescriptorFormat(), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    return {embed, descriptor};
+}
+
+bool renderOlePlot(const QMimeData* mime, const FORMATETC& format, STGMEDIUM* medium) {
+    if (!medium || !offered(format) || !mime->hasFormat(QLatin1String(kOlePlotMimeType)))
+        return false;
+    QDataStream input(mime->data(QLatin1String(kOlePlotMimeType)));
+    input.setVersion(QDataStream::Qt_6_8);
+    ole::StoredPlot plot;
+    input >> plot.document >> plot.presentation;
+    if (input.status() != QDataStream::Ok || !ole::isPresentableMetafile(plot.presentation))
+        return false;
+    plot.extent = ole::metafileExtent(plot.presentation);
+    *medium = {};
+    if (format.cfFormat == embedSourceFormat()) {
+        IStorage* storage = nullptr;
+        if (FAILED(ole::newPlotStorage(plot, &storage)))
+            return false;
+        medium->tymed = TYMED_ISTORAGE;
+        medium->pstg = storage;
+    } else {
+        const HGLOBAL descriptor = ole::newPlotObjectDescriptor(plot.extent);
+        if (!descriptor)
+            return false;
+        medium->tymed = TYMED_HGLOBAL;
+        medium->hGlobal = descriptor;
+    }
+    medium->pUnkForRelease = nullptr;
+    return true;
+}
+#endif
+
+void registerOlePlotClipboardFormats() {
+#ifdef Q_OS_WIN
+    // (only with the Windows platform, whose clipboard uses converters)
+    if (QGuiApplication::platformName() == QLatin1String("windows")) {
+        // Never destroyed: a converter unregisters itself from the platform integration,
+        // which is gone by the time statics are destroyed (Qt asserts then), and the
+        // clipboard is flushed while the integration is torn down, which needs it
+        static const auto* const converter = new OlePlotConverter;
+        Q_UNUSED(converter);
+    }
+#endif
+}
+
+} // namespace feusz::app

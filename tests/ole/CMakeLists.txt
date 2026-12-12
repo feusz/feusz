@@ -1,0 +1,17 @@
+qt_add_executable(test_ole test_ole.cpp)
+target_link_libraries(test_ole PRIVATE Feusz::oleplot Qt6::Test)
+feusz_set_warnings(test_ole)
+add_test(NAME test_ole COMMAND test_ole)
+set_tests_properties(test_ole PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(test_native_ole test_native_ole.cpp)
+target_link_libraries(test_native_ole PRIVATE feusz_oleserver Qt6::Test)
+feusz_set_warnings(test_native_ole)
+add_test(NAME test_native_ole COMMAND test_native_ole)
+set_tests_properties(test_native_ole PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(test_ole_clipboard test_ole_clipboard.cpp)
+target_link_libraries(test_ole_clipboard PRIVATE feusz_oleserver Feusz::gui Qt6::Test)
+feusz_set_warnings(test_ole_clipboard)
+add_test(NAME test_ole_clipboard COMMAND test_ole_clipboard)
+set_tests_properties(test_ole_clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -1,0 +1,1 @@
+ImportFile2D('2d_irregular.csv', ['irreg'], gridatedge=True, linked=True, mode='csv')
