@@ -33,7 +33,7 @@ struct Stroke {
     Cap cap = Cap::Square;
     Join join = Join::Bevel;
     double miterLimit = 4.0;
-    std::vector<double> dashes; // on/off lengths in pt; empty for a solid line
+    std::vector<double> dashes = {}; // on/off lengths in pt; empty for a solid line
     double dashOffset = 0.0;
     friend bool operator==(const Stroke&, const Stroke&) = default;
 };
@@ -50,7 +50,7 @@ struct Gradient {
 
 struct Fill {
     QColor color = Qt::black;
-    std::optional<Gradient> gradient;
+    std::optional<Gradient> gradient = std::nullopt;
     friend bool operator==(const Fill&, const Fill&) = default;
 };
 

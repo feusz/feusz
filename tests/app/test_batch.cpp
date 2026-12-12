@@ -39,14 +39,7 @@ QString writeFile(const QTemporaryDir& dir, const QString& name, const QByteArra
     return path;
 }
 
-QString feuszExecutable() {
-    QString executable =
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("feusz"));
-#ifdef Q_OS_WIN
-    executable += QStringLiteral(".exe");
-#endif
-    return executable;
-}
+QString feuszExecutable() { return QStringLiteral(FEUSZ_EXECUTABLE); }
 
 } // namespace
 

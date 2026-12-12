@@ -21,10 +21,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QTest>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace feusz;
 
@@ -54,6 +56,28 @@ LoadResult load(Document& doc, const QString& path) { return loadDocumentFile(do
 #endif
 
 bool skipped(const QString& name) { return !kHavePython && kPythonPrograms.contains(name); }
+
+// Whether two lines of save text differ only in numbers a few units in the
+// last place apart. Documents that are Python programs compute numbers with
+// numpy (sin, cos, ...), whose results differ so between platforms; the
+// references were made on Windows.
+bool sameUpToRounding(const QString& a, const QString& b) {
+    static const QRegularExpression number(
+        QStringLiteral(R"([-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?)"));
+    QString restA = a, restB = b;
+    restA.replace(number, QStringLiteral("#"));
+    restB.replace(number, QStringLiteral("#"));
+    if (restA != restB)
+        return false;
+    auto ia = number.globalMatch(a), ib = number.globalMatch(b);
+    while (ia.hasNext() && ib.hasNext()) {
+        const double x = ia.next().captured().toDouble(), y = ib.next().captured().toDouble();
+        if (std::abs(x - y) > 8 * std::numeric_limits<double>::epsilon() *
+                                  std::max(std::abs(x), std::abs(y)))
+            return false;
+    }
+    return !ia.hasNext() && !ib.hasNext();
+}
 
 // Parse <name>.datasets.txt: dataset name -> (Veusz class, dump text).
 QHash<QString, QPair<QString, QString>> readDatasetDumps(const QString& path) {
@@ -176,7 +200,8 @@ private slots:
             const QStringList e = expected.split(QLatin1Char('\n'));
             for (qsizetype i = 0; i < std::max(a.size(), e.size()); ++i) {
                 const QString al = a.value(i), el = e.value(i);
-                if (al != el)
+                if (al != el &&
+                    !(kPythonPrograms.contains(name) && sameUpToRounding(al, el)))
                     QFAIL(qPrintable(QStringLiteral("save text differs at line %1:\n  Veusz: %2\n  Feusz: %3")
                                          .arg(i + 1)
                                          .arg(el, al)));
@@ -198,7 +223,8 @@ private slots:
             } catch (const Error& e) {
                 got = QStringLiteral("<error %1>").arg(e.message());
             }
-            if (got != want && !(want.startsWith(QLatin1String("<error")) && got.startsWith(QLatin1String("<error"))))
+            if (got != want && !(want.startsWith(QLatin1String("<error")) && got.startsWith(QLatin1String("<error"))) &&
+                !(kPythonPrograms.contains(name) && sameUpToRounding(got, want)))
                 mismatches << QStringLiteral("%1: Veusz %2, Feusz %3").arg(path, want, got);
         }
         if (!mismatches.isEmpty())

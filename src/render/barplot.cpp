@@ -425,11 +425,11 @@ private:
                 const double v = i < data.size() ? data[i] : std::numeric_limits<double>::quiet_NaN();
                 if (!std::isfinite(v))
                     continue;
-                double& base = v < 0 ? neg[i] : pos[i];
-                starts.push_back(base);
-                base += v;
-                ends.push_back(base);
-                tops[i] = base;
+                Vec& totals = v < 0 ? neg : pos;
+                starts.push_back(totals[i]);
+                totals[i] += v;
+                ends.push_back(totals[i]);
+                tops[i] = totals[i];
                 p1.push_back(posns[i] - barwidth * 0.5);
                 p2.push_back(posns[i] + barwidth * 0.5);
             }

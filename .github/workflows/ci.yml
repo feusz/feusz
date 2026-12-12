@@ -33,11 +33,14 @@ jobs:
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
             libfontconfig1-dev libfreetype-dev
 
-      # D10: track the latest stable Qt 6 release.
+      # D10: track the latest stable Qt 6 release. On Windows, aqtinstall 3.3.0 (the
+      # newest release) cannot read Qt's repository from Qt 6.11 on, which keeps
+      # each compiler's packages apart (aqtinstall #1000, fixed in its master):
+      # Windows stays on Qt 6.10 until an aqtinstall release reads it.
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.*'   # newest Qt 6 release
+          version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
           cache: true
 
       # D17: the embedded Python is the latest stable release; documents

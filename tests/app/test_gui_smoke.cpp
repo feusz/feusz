@@ -351,11 +351,7 @@ private slots:
         file.write("Add('page', name='page1')\nTo('page1')\n"
                    "Add('graph', name='graph1')\n");
         file.close();
-        QString executable =
-            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("feusz"));
-#ifdef Q_OS_WIN
-        executable += QStringLiteral(".exe");
-#endif
+        const QString executable = QStringLiteral(FEUSZ_EXECUTABLE);
         QProcess editor;
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert(QStringLiteral("FEUSZ_TEST_MODE"), QStringLiteral("1"));
@@ -4132,7 +4128,8 @@ private slots:
             QImage(4, 4, QImage::Format_RGB32).save(&buffer, "PNG");
             const QString path = tmp.filePath(QLatin1String(name));
             QFile f(path);
-            f.open(QIODevice::WriteOnly);
+            if (!f.open(QIODevice::WriteOnly))
+                qFatal("cannot write %s", qPrintable(path));
             f.write(feusz::embedDocumentInPng(png, document));
             return path;
         };
@@ -4346,12 +4343,18 @@ private slots:
         text.setText(QStringLiteral("hello"));
         QVERIFY(MainWindow::droppedDocuments(&text).isEmpty());
 
+        // (Qt 6.12 takes a QPointF and deprecates the QPoint it took before)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        using DragPoint = QPointF;
+#else
+        using DragPoint = QPoint;
+#endif
         MainWindow w;
         QVERIFY(w.acceptDrops());
-        QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, {});
+        QDragEnterEvent enter(DragPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, {});
         QApplication::sendEvent(&w, &enter);
         QVERIFY(enter.isAccepted());
-        QDragEnterEvent refused(QPoint(10, 10), Qt::CopyAction, &text, Qt::LeftButton, {});
+        QDragEnterEvent refused(DragPoint(10, 10), Qt::CopyAction, &text, Qt::LeftButton, {});
         refused.ignore();
         QApplication::sendEvent(&w, &refused);
         QVERIFY(!refused.isAccepted());
@@ -7301,7 +7304,7 @@ private slots:
             return std::nullopt;
         };
         auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
-        for (const QString path :
+        for (const QString& path :
              {QStringLiteral("/page1/graph1/xy1"), QStringLiteral("/page1/graph1/y")}) {
             const auto point = pointOf(path);
             QVERIFY2(point, qPrintable(path));

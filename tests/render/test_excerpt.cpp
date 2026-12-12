@@ -137,6 +137,15 @@ QImage drawnPart(const DisplayList& list, const QRectF& rect) {
     return image;
 }
 
+// The share of pixels that may differ. Qt's FreeType engine (Linux) puts
+// glyphs at whole pixels, so text in the excerpt, whose edges are not whole
+// pixels of the page, can lie a pixel away from where it is on the page.
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+constexpr double kDiffering = 0.001;
+#else
+constexpr double kDiffering = 0.004;
+#endif
+
 // the share of pixels differing visibly
 double differing(const QImage& a, const QImage& b) {
     if (a.size() != b.size())
@@ -201,7 +210,7 @@ class TestExcerpt : public QObject {
         const QImage copied = renderImage(list, kDpi, Qt::white);
         const QImage there = drawnPart(drawn.list, area);
         const double share = differing(copied, there);
-        if (share > 0.001) {
+        if (share > kDiffering) {
             qWarning() << paths << "differing" << share << area;
             if (const QByteArray dir = qgetenv("FEUSZ_EXCERPT_IMAGES"); !dir.isEmpty()) {
                 const QString name = QString(paths.join(QLatin1Char('+')))
@@ -212,7 +221,7 @@ class TestExcerpt : public QObject {
                            QStringLiteral("-there.png"));
             }
         }
-        QVERIFY(share <= 0.001);
+        QVERIFY(share <= kDiffering);
     }
 
 private slots:

@@ -11,8 +11,10 @@ target_compile_definitions(test_gui_smoke PRIVATE
     FEUSZ_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/data/golden"
     FEUSZ_SELFTEST_DIR="${PROJECT_SOURCE_DIR}/tests/data/selftests")
 
-# The startup regression test launches the application beside the test binary.
+# The startup regression test launches the application (beside the test
+# binary on Windows only, so it is given its path)
 add_dependencies(test_gui_smoke feusz)
+target_compile_definitions(test_gui_smoke PRIVATE FEUSZ_EXECUTABLE="$<TARGET_FILE:feusz>")
 
 qt_add_executable(test_editlink test_editlink.cpp)
 target_link_libraries(test_editlink PRIVATE Feusz::olelink Qt6::Test)
@@ -30,8 +32,9 @@ add_test(NAME test_batch COMMAND test_batch)
 set_tests_properties(test_batch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 target_compile_definitions(test_batch PRIVATE
     FEUSZ_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/data/golden")
-# --export is run with the application beside the test binary
+# --export is run with the application
 add_dependencies(test_batch feusz)
+target_compile_definitions(test_batch PRIVATE FEUSZ_EXECUTABLE="$<TARGET_FILE:feusz>")
 
 qt_add_executable(test_translation test_translation.cpp)
 target_link_libraries(test_translation PRIVATE Feusz::gui Qt6::Test)

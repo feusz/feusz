@@ -294,7 +294,7 @@ QStringList drawScene3D(Context& ctx, DisplayList& out, const Widget& scene, con
     scene3.devicepixel = kDevicePixel;
 
     // add lighting if enabled
-    for (const QString name :
+    for (const QString& name :
          {QStringLiteral("Lighting1"), QStringLiteral("Lighting2"), QStringLiteral("Lighting3")}) {
         const SettingsGroup& light = group(s, name);
         if (!settingBool(light, QStringLiteral("enable")))

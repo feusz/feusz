@@ -35,7 +35,7 @@ struct DatasetReference {
     QString what;
     // false: Feusz cannot change it (`why` says why)
     bool changeable = true;
-    QString why;
+    QString why = {};
 };
 
 // Veusz substituteDatasets(): whether `expr` names dataset `name`

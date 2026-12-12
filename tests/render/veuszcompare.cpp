@@ -100,13 +100,6 @@ struct Style {
     std::optional<QRectF> clip; // points
 };
 
-QColor parseColor(const QString& v, const QString& opacity) {
-    QColor c(v);
-    if (!opacity.isEmpty())
-        c.setAlphaF(opacity.toDouble());
-    return c;
-}
-
 void applyStyle(Style& s, const QXmlStreamAttributes& a) {
     if (a.hasAttribute(QStringLiteral("fill"))) {
         const QString f = a.value(QStringLiteral("fill")).toString();

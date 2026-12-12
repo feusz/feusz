@@ -62,11 +62,14 @@ jobs:
             libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
 
-      # D10: the newest Qt 6 release
+      # D10: the newest Qt 6 release. On Windows, aqtinstall 3.3.0 (the
+      # newest release) cannot read Qt's repository from Qt 6.11 on, which keeps
+      # each compiler's packages apart (aqtinstall #1000, fixed in its master):
+      # Windows stays on Qt 6.10 until an aqtinstall release reads it.
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.*'
+          version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
           cache: true
 
       # D17: the Python embedded and shipped is the latest stable release

@@ -46,7 +46,7 @@ struct ArrayImportParams {
     QStringList twodAsOned;
     // HDF5 only: convert_datetime (name to 'veusz', 'unix' or a format)
     bool dateTimes = false;
-    QVariantMap convertDatetime;
+    QVariantMap convertDatetime = {};
 };
 
 class ArrayImport {

@@ -18,8 +18,8 @@
 #include <QTransform>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <initializer_list>
 #include <numbers>
 #include <vector>
 
@@ -347,9 +347,9 @@ QString drawLines(const Context& ctx, DisplayList& out, const Widget& w, const Q
     box.lengthAngle = settingString(s, QStringLiteral("mode"), QStringLiteral("length-angle")) ==
                       QLatin1String("length-angle");
     bool movable = boxes != nullptr;
-    for (const char* name :
-         box.lengthAngle ? std::initializer_list<const char*>{"xPos", "yPos", "length", "angle"}
-                         : std::initializer_list<const char*>{"xPos", "yPos", "xPos2", "yPos2"}) {
+    static constexpr std::array<const char*, 4> lengthAngleNames{"xPos", "yPos", "length", "angle"};
+    static constexpr std::array<const char*, 4> pointNames{"xPos", "yPos", "xPos2", "yPos2"};
+    for (const char* name : box.lengthAngle ? lengthAngleNames : pointNames) {
         const Setting* st = s.setting(QLatin1String(name));
         movable = movable && st && st->value().typeId() != QMetaType::QString;
     }

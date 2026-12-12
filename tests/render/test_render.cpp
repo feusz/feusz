@@ -1944,7 +1944,7 @@ private slots:
     // PlotLine/interpType: the xy widget is drawn (it was skipped), its
     // line as Bezier curves through the points and filled below them
     void xyBezierLines() {
-        for (const QString interp :
+        for (const QString& interp :
              {QStringLiteral("tight-Bezier"), QStringLiteral("loose-Bezier")}) {
             Document doc;
             QVERIFY(loadCommandScript(
@@ -3446,7 +3446,8 @@ private slots:
                                           "To('graph1')\nAdd('fit', name='fit1')\n"
                                           "Set('fit1/xData', 'xd')\nSet('fit1/yData', 'yd')\n"))
                     .ok);
-        for (const Item& item : renderPage(plain, *pages(plain)[0]).list.items())
+        const RenderResult result = renderPage(plain, *pages(plain)[0]);
+        for (const Item& item : result.list.items())
             if (const auto* p = std::get_if<PathItem>(&item))
                 QVERIFY(!(p->fill && p->fill->color.alpha() < 255));
 #endif

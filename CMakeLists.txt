@@ -39,6 +39,12 @@ function(feusz_set_warnings target)
         endif()
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        # GCC 13 warns of any reference-returning call given a temporary,
+        # such as group(w, QStringLiteral("Border")), which returns a part
+        # of `w` (GCC bug 107532; GCC 14 narrows the warning).
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+            target_compile_options(${target} PRIVATE -Wno-dangling-reference)
+        endif()
         if(FEUSZ_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE -Werror)
         endif()

@@ -135,20 +135,20 @@ nb::object fromVariant(const QVariant& v) {
         nb::list l;
         for (const QString& s : v.toStringList())
             l.append(toPyStr(s));
-        return std::move(l);
+        return l;
     }
     case QMetaType::QVariantList: {
         nb::list l;
         for (const QVariant& x : v.toList())
             l.append(fromVariant(x));
-        return std::move(l);
+        return l;
     }
     case QMetaType::QVariantMap: {
         nb::dict d;
         const QVariantMap m = v.toMap();
         for (auto it = m.constBegin(); it != m.constEnd(); ++it)
             d[toPyStr(it.key())] = fromVariant(it.value());
-        return std::move(d);
+        return d;
     }
     default:
         break;
@@ -247,7 +247,7 @@ nb::object datasetValues(nb::str pyname, nb::str pypart) {
             nb::list l;
             l.append(axis.range->first);
             l.append(axis.range->second);
-            return std::move(l);
+            return l;
         }
         const std::optional<Column>& c = part.mid(1) == QLatin1String("edge")   ? axis.edge
                                          : part.mid(1) == QLatin1String("cent") ? axis.cent
@@ -278,7 +278,7 @@ nb::object datasetValues(nb::str pyname, nb::str pypart) {
         nb::list l;
         for (const QString& s : dt->data())
             l.append(toPyStr(s));
-        return std::move(l);
+        return l;
     }
     if (const auto* d2 = dynamic_cast<const Dataset2D*>(ds.get())) {
         Column flat;
@@ -1077,7 +1077,15 @@ LoadResult runCommandScript(Document& doc, const QString& text, const QString& f
 // --------------------------------------------------------------------------
 // Console
 
-struct Console::Impl {
+// Impl holds nanobind's objects, whose types are hidden: so is Impl (GCC
+// -Wattributes otherwise)
+#if defined(__GNUC__) && !defined(_WIN32)
+#define FEUSZ_HIDDEN __attribute__((visibility("hidden")))
+#else
+#define FEUSZ_HIDDEN
+#endif
+
+struct FEUSZ_HIDDEN Console::Impl {
     Document* doc;
     std::unique_ptr<ScriptRunner> runner;
     // (Python objects: made and released with the GIL held)

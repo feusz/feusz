@@ -37,10 +37,10 @@ using Next = std::function<void()>;
 // `context`, deleted with the step
 struct Step {
     QString text;
-    std::function<QWidget*(MainWindow&)> flash;
+    std::function<QWidget*(MainWindow&)> flash = {};
     bool disableNext = false;
     bool closeStep = false;
-    std::function<void(MainWindow&, QObject* context, const Next& next)> setup;
+    std::function<void(MainWindow&, QObject* context, const Next& next)> setup = {};
     // an icon shown in the text as its %1
     const char* icon = nullptr;
 };
