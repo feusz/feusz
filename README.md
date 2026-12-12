@@ -48,6 +48,8 @@ changes as individual contributors.
   editable plot on the clipboard, together with EMF and PNG pictures.
 - **Modified Dataset Editor UI.** Feusz has a spreadsheet-like dataset editor 
   UI integrated into the main window. 
+- **3D-rotation by hand** 3D graphs can be grabbed and rotated by drag and drop.
+- **Snapping** Auto alignment of shapes or images when they are moved by hand.
 
 ## Building
 
