@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Feusz
-    VERSION 0.0.1
+    VERSION 0.0.2
     DESCRIPTION "Scientific plotting application (Veusz successor)"
     HOMEPAGE_URL "https://github.com/feusz/feusz"
     LANGUAGES CXX)
