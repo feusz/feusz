@@ -97,13 +97,20 @@ jobs:
           -DCMAKE_INSTALL_PREFIX=${{ runner.os == 'Linux' && '/usr' || 'stage' }}
           -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
-          -DFEUSZ_WARNINGS_AS_ERRORS=ON
+          -DFEUSZ_WARNINGS_AS_ERRORS=OFF
           -DFEUSZ_BUILD_TESTS=OFF
           -DFEUSZ_BUILD_PYMODULE=OFF
           -DFEUSZ_BUNDLE_PYTHON=ON
 
+      # (warnings are errors in CI, with the newest compilers; not here,
+      # where Linux builds with the oldest supported GCC, whose false
+      # warnings would stop a release. -k on Linux: every file that fails
+      # to compile is reported in one run)
       - name: Build
-        run: cmake --build build --config Release --parallel
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then keep_going="-- -k"; fi
+          cmake --build build --config Release --parallel $keep_going
 
       # ---- Windows: a folder Feusz-<version>, zipped
       - name: Package (Windows)
@@ -111,8 +118,11 @@ jobs:
         shell: bash
         run: |
           dest="Feusz-$FEUSZ_VERSION"
-          cmake --install build --config Release --component app --prefix "$dest"
-          cmake --install build --config Release --component bundled_python --prefix "$dest"
+          # (an absolute prefix: Qt's deployment script refuses a relative
+          # path for qt.conf)
+          prefix="$GITHUB_WORKSPACE/$dest"
+          cmake --install build --config Release --component app --prefix "$prefix"
+          cmake --install build --config Release --component bundled_python --prefix "$prefix"
           python -I tools/packaging/smoke_test.py "$dest/bin/feusz.exe" smoke
           7z a -tzip "feusz-$FEUSZ_VERSION-windows-x64.zip" "$dest" > /dev/null
 

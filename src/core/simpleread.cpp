@@ -317,7 +317,11 @@ std::vector<DescriptorPart> interpretDescriptor(const QString& descr) {
     std::vector<DescriptorPart> parts;
     std::optional<QString> name;
     DataType datatype = DataType::Unknown;
-    std::optional<std::pair<int, int>> idxrange;
+    // the index range, if given ([1:5]). (A flag and values rather than an
+    // optional pair: GCC 11 warns that the optional's pair "may be used
+    // uninitialized".)
+    bool hasRange = false;
+    int rangeStart = 0, rangeStop = 0;
     QStringList columns;
     for (qsizetype i = 0; i < tokens.size(); ++i) {
         QString token = tokens[i];
@@ -346,7 +350,9 @@ std::vector<DescriptorPart> interpretDescriptor(const QString& descr) {
         if (m.hasMatch()) {
             const int start = m.capturedLength(1) ? m.captured(1).toInt() : 1;
             const int stop = m.capturedLength(2) ? m.captured(2).toInt() : 999999999;
-            idxrange = std::make_pair(start, stop);
+            hasRange = true;
+            rangeStart = start;
+            rangeStop = stop;
             continue;
         }
         if (token.size() >= 2 && token.startsWith(QLatin1Char('`')) && token.endsWith(QLatin1Char('`')))
@@ -356,14 +362,14 @@ std::vector<DescriptorPart> interpretDescriptor(const QString& descr) {
             p.name = *name;
             p.datatype = datatype;
             p.columns = columns;
-            p.single = !idxrange;
-            if (idxrange) {
-                p.startIndex = idxrange->first;
-                p.stopIndex = idxrange->second;
+            p.single = !hasRange;
+            if (hasRange) {
+                p.startIndex = rangeStart;
+                p.stopIndex = rangeStop;
             }
             parts.push_back(std::move(p));
             datatype = DataType::Unknown;
-            idxrange.reset();
+            hasRange = false;
             columns.clear();
         }
         columns << QStringLiteral("D");
