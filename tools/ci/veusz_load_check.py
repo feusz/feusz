@@ -36,6 +36,27 @@ def annotate(name, why, text):
         '%', '%25').replace('\r', '%0D').replace('\n', '%0A')
     print('::error title=Veusz load check::' + message, flush=True)
 
+def export(args, env, path):
+    """Veusz exports `path`: '' and its output, or why not and its output."""
+    out = path[:-4] + '.png'
+    why = ''
+    try:
+        r = subprocess.run(shlex.split(args.veusz) + ['--export=' + out, path], env=env,
+                           capture_output=True, timeout=args.timeout,
+                           cwd=os.path.dirname(path))
+        text = (r.stdout + r.stderr).decode('utf-8', 'replace')
+        if r.returncode != 0:
+            why = 'exit code %d' % r.returncode
+        elif not os.path.exists(out):
+            why = 'no output file'
+        elif 'Traceback' in text or 'Error' in text:
+            why = 'an error in its output'
+    except subprocess.TimeoutExpired:
+        why, text = 'no result after %g s' % args.timeout, ''
+    except OSError as e:  # (the command not found, ...)
+        why, text = 'cannot run %r: %s' % (args.veusz, e), ''
+    return why, text
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -71,31 +92,27 @@ def main():
 
     env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
     failures = []
+    skipped = []
     for path in saved:
-        out = path[:-4] + '.png'
-        why = ''
-        try:
-            r = subprocess.run(shlex.split(args.veusz) + ['--export=' + out, path], env=env,
-                               capture_output=True, timeout=args.timeout,
-                               cwd=os.path.dirname(path))
-            text = (r.stdout + r.stderr).decode('utf-8', 'replace')
-            if r.returncode != 0:
-                why = 'exit code %d' % r.returncode
-            elif not os.path.exists(out):
-                why = 'no output file'
-            elif 'Traceback' in text or 'Error' in text:
-                why = 'an error in its output'
-        except subprocess.TimeoutExpired:
-            why, text = 'no result after %g s' % args.timeout, ''
-        except OSError as e:  # (the command not found, ...)
-            why, text = 'cannot run %r: %s' % (args.veusz, e), ''
+        why, text = export(args, env, path)
+        original = path.replace('.feusz-saved.vsz', '.vsz')
+        if (why and original != path and os.path.exists(original) and
+                export(args, env, original)[0]):
+            # (Veusz fails on the document as Veusz saved it too, e.g. a
+            # data file not kept in the repository: nothing to compare)
+            print('skip %s: Veusz cannot export the original either' %
+                  os.path.basename(path))
+            skipped.append(os.path.basename(path))
+            continue
         print('%s %s' % ('FAIL' if why else 'ok  ', os.path.basename(path)))
         if why:
             failures.append(os.path.basename(path))
             print(text[-3000:])
             if len(failures) <= 5:  # (GitHub shows 10 a step)
                 annotate(os.path.basename(path), why, text)
-    print('%d documents, %d failed' % (len(saved), len(failures)))
+    print('%d documents, %d failed, %d skipped' % (len(saved), len(failures), len(skipped)))
+    if len(skipped) > len(saved) // 2:
+        failures.append('(more skipped than checked: is Veusz working?)')
     if failures:
         annotate('%d of %d documents' % (len(failures), len(saved)), 'see the log',
                  ', '.join(failures))

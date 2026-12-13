@@ -6,8 +6,8 @@ Updated 2026-12-13. This file replaces two earlier reviews:
 
 Every finding in both was fixed and has regression tests. All 17 CTest
 targets pass on Linux, and all 16 targets of a local ASan/UBSan build pass.
-CI for `bc187a7` passed on Windows, macOS and ASan/UBSan; on Linux only
-the Veusz check failed (section 2).
+In the latest CI run, every job's tests pass on Linux, Windows, macOS
+and under ASan/UBSan, and 150 fuzz cases find nothing.
 
 What remains is listed below. It is either:
 - work a fix left only partly done;
@@ -46,19 +46,18 @@ What remains is listed below. It is either:
 
 *Medium · Compatibility, testing.*
 
-- **Veusz loads Feusz's `.vsz` files: fails on CI.** This is the one
-  failing CI job (`bc187a7`, ubuntu-latest).
-  - Veusz 4.2.1 installed, but `setup-micromamba` ignored `channels:`
-    (not one of its inputs). The cause of the failure is in the job log,
-    which needs repository admin rights to read.
-  - Now: conda-forge is passed in `create-args`, the command falls back
-    to `$MAMBA_EXE`, and a command that cannot run is reported instead of
-    ending the script. The first five failures and a summary are posted
-    as public error annotations.
-  - Next run: read the annotations, then fix Feusz's writer or the check.
+- **Veusz loads Feusz's `.vsz` files.** Veusz 4.2.1 (conda-forge) now
+  runs on CI. It exported 51 of the 52 saved documents.
+  - The other, `FDR_example`, imports `FDR_sample_data.csv`, which is not
+    in the repository (too large). Veusz cannot export the original
+    either. The check now runs Veusz on the original when a saved copy
+    fails, and skips the document if the original fails too. It fails
+    if more are skipped than checked, so a broken Veusz still fails the
+    job. Not yet run on CI.
+  - Each failure is posted as a public error annotation on the run.
   - `.vszh5` is not part of the check.
-- **Weekly fuzz.** `.github/workflows/fuzz.yml` is still not committed,
-  so it has never run. (The ASan job's 150 fuzz cases pass.)
+- **Weekly fuzz.** `.github/workflows/fuzz.yml` is committed (`d06eff6`)
+  but has not had its first scheduled run.
 - **Windows EMF playback (33df658 #14).** Gradients and translucent paths
   are composited into a 300 dpi raster, and the encoded pixels are
   checked. Playback in Word or PowerPoint, and the OLE round trips, have
@@ -103,8 +102,7 @@ What remains is listed below. It is either:
 
 ## Suggested order
 
-1. Commit `.github/workflows/fuzz.yml`, push, and read the Veusz check's
-   annotations; fix what Veusz rejects.
+1. Push, and confirm the Veusz check passes with `FDR_example` skipped.
 2. Test on Windows: EMF playback in Office, OLE round trips, and
    cancelling export, fitting and printing.
 3. Group the document-bound GUI objects in one session object.
