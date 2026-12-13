@@ -6,6 +6,7 @@
 #include "render/export.h"
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QUrl>
 
 #include <memory>
@@ -185,6 +186,13 @@ protected:
 
 private:
     void setDocument(std::unique_ptr<Document> doc);
+    template <class T> T* documentTool(T* tool) {
+        std::erase_if(m_documentTools, [](const auto& widget) { return widget.isNull(); });
+        m_documentTools.emplace_back(tool);
+        return tool;
+    }
+    void closeDocumentTools();
+    std::vector<QPointer<QWidget>> m_documentTools;
     void createDocks();
     void createActions();
     // Veusz makeDefaultDoc(): a page holding a "graph", "polar",

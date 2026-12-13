@@ -25,6 +25,7 @@ struct BatchExport {
     std::vector<int> pages{0}; // counted from 0
     double dpi = 100;          // bitmaps
     bool antialias = true;
+    bool strict = false;
     int quality = 85; // JPEG
     QString backcolor = QStringLiteral("#ffffff00");
 };

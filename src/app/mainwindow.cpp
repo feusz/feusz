@@ -79,6 +79,8 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPointer>
+#include <QProgressDialog>
+#include <QTimer>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QPushButton>
@@ -404,7 +406,16 @@ void MainWindow::createToolbars() {
     ShortcutsDialog::applyShortcuts(this);
 }
 
+void MainWindow::closeDocumentTools() {
+    // Capture sessions can outlive the dialog that started them.
+    qDeleteAll(findChildren<CapturingDialog*>());
+    const auto tools = std::exchange(m_documentTools, {});
+    for (const auto& tool : tools)
+        delete tool.data();
+}
+
 MainWindow::~MainWindow() {
+    closeDocumentTools();
     // The docked windows go while the document is there: deleting one can
     // move the focus to an editor, which commits its text when it is
     // deleted in turn. (The dataset editor, which stays a little longer,
@@ -418,8 +429,8 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::createDocks() {
-    m_treeModel = new WidgetTreeModel(m_doc.get(), this);
     m_tree = new QTreeView;
+    m_treeModel = new WidgetTreeModel(m_doc.get(), m_tree);
     m_tree->setObjectName(QStringLiteral("WidgetTree"));
     m_tree->setModel(m_treeModel);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -507,7 +518,7 @@ void MainWindow::createDocks() {
         // Veusz ReloadData(filenames=...)
         delete findChild<ReloadDialog*>();
         const QSet<QString> set(files.begin(), files.end());
-        auto* d = new ReloadDialog(m_doc.get(), this, &set);
+        auto* d = documentTool(new ReloadDialog(m_doc.get(), this, &set));
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });
@@ -817,7 +828,7 @@ void MainWindow::createActions() {
     QAction* custom = edit->addAction(tr("Custom definitions…"), this, [this] {
         auto* d = findChild<CustomDialog*>();
         if (!d) {
-            d = new CustomDialog(m_doc.get(), this);
+            d = documentTool(new CustomDialog(m_doc.get(), this));
             d->setAttribute(Qt::WA_DeleteOnClose);
         }
         d->show();
@@ -829,7 +840,7 @@ void MainWindow::createActions() {
     QAction* styles = edit->addAction(tr("Default styles…"), this, [this] {
         auto* d = findChild<StylesheetDialog*>();
         if (!d) {
-            d = new StylesheetDialog(m_doc.get(), this);
+            d = documentTool(new StylesheetDialog(m_doc.get(), this));
             d->setAttribute(Qt::WA_DeleteOnClose);
         }
         d->show();
@@ -919,7 +930,7 @@ void MainWindow::createActions() {
                 f->close();
                 return;
             }
-            auto* f = new FullScreenView(m_doc.get(), m_pageView->pagePath(), this);
+            auto* f = documentTool(new FullScreenView(m_doc.get(), m_pageView->pagePath(), this));
             f->showFullScreen();
         });
     fullScreen->setObjectName(QStringLiteral("ViewFullScreen"));
@@ -1022,7 +1033,7 @@ void MainWindow::createActions() {
             open->activateWindow();
             return;
         }
-        auto* d = new CaptureDialog(m_doc.get(), this);
+        auto* d = documentTool(new CaptureDialog(m_doc.get(), this));
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });
@@ -1110,20 +1121,7 @@ void MainWindow::applyUndoLimits() {
 void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     // (another document is saved into an embedded plot no more)
     closeOleLink();
-    // Tear down every view bound to the previous document first.
-    delete findChild<ImportDialog*>();
-    delete findChild<DataCreateDialog*>();
-    delete findChild<DataCreate2DDialog*>();
-    delete findChild<HistoDataDialog*>();
-    delete findChild<FilterDialog*>();
-    delete findChild<PluginDialog*>();
-    delete findChild<ReloadDialog*>();
-    delete findChild<CustomDialog*>();
-    delete findChild<StylesheetDialog*>();
-    delete findChild<FullScreenView*>();
-    delete findChild<CaptureDialog*>();
-    delete findChild<ExportDialog*>();
-    qDeleteAll(findChildren<CapturingDialog*>());
+    closeDocumentTools();
     // (the page view and the dataset editor first: the editor shows what
     // the Data pane chooses, in a panel on a dock)
     delete m_modes;
@@ -1144,6 +1142,8 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     m_data = nullptr;
 
     m_ci.reset();
+    // Keep the old document alive until the console has rebound its runner.
+    auto previousDocument = std::move(m_doc);
     m_doc = std::move(doc);
     applyUndoLimits();
     m_ci = std::make_unique<CommandInterface>(*m_doc);
@@ -1151,6 +1151,8 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     updateSecurity();
 
     m_pageView = new PageView(m_doc.get());
+    connect(m_pageView, &PageView::renderProblem, this,
+            [this](const QString& error) { statusBar()->showMessage(error, 10000); });
     m_pageView->setClickMode(m_clickMode);
     m_pageScroll = new QScrollArea(this);
     m_pageScroll->setObjectName(QStringLiteral("PageScroll"));
@@ -1462,6 +1464,32 @@ bool MainWindow::openFile(const QString& filename, bool interactive) {
     return true;
 }
 
+namespace {
+
+// Keep the synchronous Save/Close contract, but dispatch socket signals
+// and let the user cancel while the host is busy. No second request can
+// consume a late acknowledgement after a timeout.
+std::optional<ole::EditMessage> hostRequest(QWidget* parent, ole::EditChannel& link,
+                                            const ole::EditMessage& request, int timeout) {
+    QProgressDialog progress(QObject::tr("Waiting for the document host…"),
+                             QObject::tr("Cancel"), 0, 0, parent);
+    progress.setAutoClose(false);
+    std::optional<ole::EditMessage> reply;
+    QObject::connect(&link, &ole::EditChannel::received, &progress,
+                     [&](const ole::EditMessage& message) {
+                         reply = message;
+                         progress.accept();
+                     });
+    QObject::connect(&link, &ole::EditChannel::closed, &progress, &QDialog::reject);
+    QObject::connect(&progress, &QProgressDialog::canceled, &progress, &QDialog::reject);
+    QTimer::singleShot(timeout, &progress, &QDialog::reject);
+    if (link.send(request) && !reply && link.isOpen())
+        progress.exec();
+    return reply;
+}
+
+} // namespace
+
 bool MainWindow::editOlePlot(const QString& name, const QString& key) {
     // (see olelink/editlink.h)
     const auto fail = [this](const QString& why) {
@@ -1471,15 +1499,23 @@ bool MainWindow::editOlePlot(const QString& name, const QString& key) {
     };
     auto* socket = new QLocalSocket;
     socket->connectToServer(name);
-    if (!socket->waitForConnected(10000)) {
+    if (socket->state() == QLocalSocket::ConnectingState) {
+        QProgressDialog progress(tr("Connecting to the document host…"), tr("Cancel"), 0, 0, this);
+        connect(socket, &QLocalSocket::connected, &progress, &QDialog::accept);
+        connect(socket, &QLocalSocket::errorOccurred, &progress, &QDialog::reject);
+        connect(&progress, &QProgressDialog::canceled, &progress, &QDialog::reject);
+        QTimer::singleShot(10000, &progress, &QDialog::reject);
+        progress.exec();
+    }
+    if (socket->state() != QLocalSocket::ConnectedState) {
         const QString why = socket->errorString();
         delete socket;
         return fail(why);
     }
     auto link = std::make_unique<ole::EditChannel>(socket);
-    std::optional<ole::EditMessage> plot;
-    if (link->send({ole::EditMessage::Hello, key, {}, ole::editLinkVersion, {}}))
-        plot = link->waitForMessage(30000);
+    const auto plot = hostRequest(this, *link,
+                                  {ole::EditMessage::Hello, key, {}, ole::editLinkVersion, {}},
+                                  30000);
     if (!plot || plot->type != ole::EditMessage::Plot)
         return fail(tr("The plot did not answer."));
     // (a plot holds document commands only: the OLE server takes no Python
@@ -1533,16 +1569,24 @@ bool MainWindow::saveOlePlot() {
     // the document, and its first page as drawn here (the picture shown in
     // the plot's document: plan option A, 2026-12-08)
     const std::vector<const Widget*> pages = render::pages(*m_doc);
-    const QByteArray emf = pages.empty()
-                               ? QByteArray()
-                               : render::writeEmf(render::renderPage(*m_doc, *pages.front()).list);
+    QByteArray emf;
+    if (!pages.empty()) {
+        const auto result = render::renderPage(*m_doc, *pages.front());
+        if (!result.error.isEmpty() || (emf = render::writeEmf(result.list)).isEmpty()) {
+            QMessageBox::warning(this, tr("Save document"), tr("Could not render the embedded plot."));
+            return false;
+        }
+    }
     const QPointer<ole::EditChannel> link = m_oleLink;
-    std::optional<ole::EditMessage> reply;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    if (link->send({ole::EditMessage::Save, documentSaveText(*m_doc), emf, 0, {}}))
-        reply = link->waitForMessage(60000);
-    QApplication::restoreOverrideCursor();
-    if (!reply || reply->type != ole::EditMessage::Saved) {
+    const auto revision = m_doc->changeset();
+    const auto reply = hostRequest(this, *link,
+                                   {ole::EditMessage::Save, documentSaveText(*m_doc), emf, 0, {}},
+                                   60000);
+    if (!link || link != m_oleLink || !reply || reply->type != ole::EditMessage::Saved) {
+        if (link && link == m_oleLink) {
+            closeOleLink();
+            updateTitle();
+        }
         QMessageBox::warning(this, tr("Save document"),
                              tr("Could not save the plot into %1: the link to it was lost.\n\n"
                                 "To keep changes, save the document to a file.")
@@ -1552,6 +1596,10 @@ bool MainWindow::saveOlePlot() {
     if (!reply->value) {
         QMessageBox::warning(this, tr("Save document"),
                              tr("Could not save the plot into %1.\n\n%2").arg(host, reply->note));
+        return false;
+    }
+    if (revision != m_doc->changeset()) {
+        statusBar()->showMessage(tr("New changes remain unsaved."), 4000);
         return false;
     }
     m_doc->setModified(false);
@@ -1666,7 +1714,7 @@ void MainWindow::showImportDialog() {
         emit dialogShown(open);
         return;
     }
-    auto* d = new ImportDialog(m_doc.get(), this);
+    auto* d = documentTool(new ImportDialog(m_doc.get(), this));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
     emit dialogShown(d);
@@ -1772,7 +1820,7 @@ void MainWindow::setDataMode(bool toData) {
 void MainWindow::showDataCreateDialog(const QString& dataset) {
     auto* d = findChild<DataCreateDialog*>();
     if (!d) {
-        d = new DataCreateDialog(m_doc.get(), this);
+        d = documentTool(new DataCreateDialog(m_doc.get(), this));
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1785,7 +1833,7 @@ void MainWindow::showDataCreateDialog(const QString& dataset) {
 void MainWindow::showDataCreate2DDialog(const QString& dataset) {
     auto* d = findChild<DataCreate2DDialog*>();
     if (!d) {
-        d = new DataCreate2DDialog(m_doc.get(), this);
+        d = documentTool(new DataCreate2DDialog(m_doc.get(), this));
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1812,7 +1860,7 @@ void MainWindow::recreateDataset(const QString& dataset) {
 void MainWindow::showReloadDialog() {
     // Veusz slotDataReload(): a new dialog, which reloads at once
     delete findChild<ReloadDialog*>();
-    auto* d = new ReloadDialog(m_doc.get(), this);
+    auto* d = documentTool(new ReloadDialog(m_doc.get(), this));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
     d->raise();
@@ -1882,7 +1930,7 @@ void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,
         d = nullptr;
     }
     if (!d) {
-        d = new PluginDialog(m_doc.get(), *info, this, kind, currentWidget);
+        d = documentTool(new PluginDialog(m_doc.get(), *info, this, kind, currentWidget));
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1895,7 +1943,7 @@ void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,
 void MainWindow::showFilterDialog(const QString& dataset) {
     auto* d = findChild<FilterDialog*>();
     if (!d) {
-        d = new FilterDialog(m_doc.get(), this);
+        d = documentTool(new FilterDialog(m_doc.get(), this));
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1908,7 +1956,7 @@ void MainWindow::showFilterDialog(const QString& dataset) {
 void MainWindow::showHistogramDialog(const QString& dataset) {
     auto* d = findChild<HistoDataDialog*>();
     if (!d) {
-        d = new HistoDataDialog(m_doc.get(), this);
+        d = documentTool(new HistoDataDialog(m_doc.get(), this));
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -2378,7 +2426,10 @@ QString MainWindow::printPages(QPagedPaintDevice& device, const std::vector<int>
         const Setting* hide = all[size_t(page)]->settings().setting(QStringLiteral("hide"));
         if (hide && hide->value().toBool())
             continue;
-        lists.push_back(render::renderPage(*m_doc, *all[size_t(page)]).list);
+        auto result = render::renderPage(*m_doc, *all[size_t(page)]);
+        if (!result.error.isEmpty())
+            return result.error;
+        lists.push_back(std::move(result.list));
     }
     std::vector<const render::DisplayList*> ptrs;
     for (const auto& l : lists)
@@ -2469,7 +2520,7 @@ void MainWindow::exportDialog() {
         open->activateWindow();
         return;
     }
-    auto* d = new ExportDialog(m_doc.get(), m_filename, shownPage(), this);
+    auto* d = documentTool(new ExportDialog(m_doc.get(), m_filename, shownPage(), this));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
 }

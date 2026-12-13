@@ -50,6 +50,7 @@ struct RenderResult {
     // the points of xy plotters and functions, in the order of the
     // widget tree (Veusz widgetBoundsIterator())
     std::vector<PickSet> pickSets;
+    QString error; // fatal failures must prevent publishing a partial page
 };
 
 class TextMetrics;

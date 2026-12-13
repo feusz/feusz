@@ -20,6 +20,7 @@
 #include "render/export.h"
 #include "render/fit.h"
 #include "render/histo.h"
+#include "core/readhdf5.h"
 #include "render/markers.h"
 #include "render/numberformat.h"
 #include "render/painter.h"
@@ -1250,6 +1251,18 @@ private slots:
         QCOMPARE(QString::fromLatin1(data).count(sheet), 3);
     }
 
+    void emfCompositesTranslucentPaths() {
+        DisplayList page(QSizeF(72, 72));
+        QPainterPath box;
+        box.addRect(0, 0, 72, 72);
+        page.fillPath(box, Qt::white);
+        page.fillPath(box, QColor(255, 0, 0, 128));
+        const auto bytes = writeEmf(page);
+        // A white background under 50% red becomes opaque pink in the
+        // 300 dpi DIB (BGRA), never a solid red GDI brush.
+        QVERIFY(bytes.contains(QByteArray::fromHex("7f7fffff").repeated(300)));
+    }
+
     void bitmapLimits() {
         const auto list = sampleList();
         QVERIFY(renderImage(list, std::numeric_limits<double>::infinity()).isNull());
@@ -1861,6 +1874,25 @@ private slots:
         QVERIFY(w);
         QCOMPARE(w->counts, (V{6.0, 2.0, 8.0}));
         QCOMPARE(w->edges, (V{0.5, 1.3333333333333335, 2.166666666666667, 3.0}));
+    }
+
+    void weightedFractions() {
+        for (int factor : {1, 10}) {
+            Document doc;
+            const auto script = QStringLiteral(
+                "SetData('d', [0.5, 1.5, 5.0])\nSetData('w', [%1,%1,%1])\n"
+                "Add('page')\nTo('page1')\nAdd('graph')\nTo('graph1')\n"
+                "Add('histo', name='h')\nTo('h')\nSet('data','d')\nSet('weights','w')\n"
+                "Set('numbins',2)\nSet('minval',0.)\nSet('maxval',2.)\n"
+                "Set('calcmode','fraction-cumulative')\n").arg(factor);
+            const auto loaded = loadCommandScript(doc, script);
+            QVERIFY2(loaded.ok, qPrintable(loaded.error));
+            const auto* widget = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/h"));
+            std::array<double, 2> range{1e99, -1e99};
+            QVERIFY(histoRange(doc, *widget, QStringLiteral("cts"), false, range));
+            QCOMPARE(range[0], 0.5);
+            QCOMPARE(range[1], 1.);
+        }
     }
 
     // a histogram widget: the bins of its data as steps from zero
@@ -2909,6 +2941,23 @@ private slots:
         QCOMPARE(im.pixelColor(7 * w / 8, y), QColor(255, 255, 255));
         QCOMPARE(im.pixelColor(w / 4 - 2, y), QColor(0, 0, 0));
         QCOMPARE(im.pixelColor(w / 4 + 2, y), QColor(85, 85, 85));
+
+        for (const QString& mode : {QStringLiteral("resample-pixels"),
+                                    QStringLiteral("resample-smooth")}) {
+            Document reversed;
+            QString input = script.arg(mode, QStringLiteral("1.0"));
+            input.replace(QStringLiteral("Set('min', 1.0)"), QStringLiteral("Set('min', 10000.0)"));
+            QVERIFY(loadCommandScript(reversed, input).ok);
+            const auto page = renderPage(reversed, *pages(reversed).front());
+            QImage reversedImage;
+            for (const auto& item : page.list.items())
+                if (const auto* image = std::get_if<ImageItem>(&item))
+                    reversedImage = image->image;
+            QVERIFY(!reversedImage.isNull());
+            for (int i = 0; i < 4; ++i)
+                QCOMPARE(reversedImage.pixelColor((2 * i + 1) * reversedImage.width() / 8,
+                                                  reversedImage.height() / 2).red(), 255 - i * 85);
+        }
 
         // to 100: cropped to the two pixels within the graph
         const auto cropped = images(QStringLiteral("resample-pixels"), QStringLiteral("100.0"));
@@ -3986,7 +4035,7 @@ private slots:
                  dir.entryList({QStringLiteral("*.selftest")}, QDir::Files, QDir::Name))
                 files.push_back({dir, f});
         }
-        QVERIFY(files.size() > 70);
+        QCOMPARE(files.size(), size_t(89));
         // FEUSZ_COMPARE_EXTRA=<dir>: also compare documents that cannot be
         // published (an owner's own, made with
         // tools/spec_extract/make_selftests.py): <dir> holds the
@@ -4070,6 +4119,18 @@ private slots:
             const bool dataMissing = loaded.preservedCount > 0;
             if (dataMissing)
                 withoutData << name;
+            // The baseline omits two degenerate triangles, contour text
+            // positioned by a different tracer, and unsupported MathML.
+            const int allowance = name == QLatin1String("3d_surface") ? 2
+                                : name == QLatin1String("contour_labels") ? 8
+                                : name == QLatin1String("mathml") ? 122 : 0;
+#ifdef FEUSZ_WITH_PYTHON
+            if (!extra && !dataMissing && hdf5Supported() && c.veuszUnits - c.matched > allowance)
+                problems << name + QStringLiteral(": missing %1 reference units")
+                                       .arg(c.veuszUnits - c.matched);
+#else
+            Q_UNUSED(allowance);
+#endif
             if (!c.unmatched.isEmpty() && !labelsMoved && !dataMissing && !extra)
                 problems << name + QStringLiteral(": ") + c.unmatched.first();
             if (verbose) {
@@ -4099,7 +4160,12 @@ private slots:
             qInfo("data not imported (not checked): %s",
                   qPrintable(withoutData.join(QStringLiteral(", "))));
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
-        QVERIFY(compared > 30);
+#ifdef FEUSZ_WITH_PYTHON
+        if (hdf5Supported())
+            QCOMPARE(compared, 89);
+        else
+#endif
+            QVERIFY(compared > 30);
     }
 
     // every bundled example renders without problems

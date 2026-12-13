@@ -178,10 +178,14 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
     if (rank < 0)
         return std::nullopt;
     std::vector<hsize_t> dims(size_t(rank), 0);
-    H5Sget_simple_extent_dims(space.get(), dims.data(), nullptr);
+    if (H5Sget_simple_extent_dims(space.get(), dims.data(), nullptr) < 0)
+        throw Error(QStringLiteral("Cannot determine HDF5 array dimensions"));
     size_t count = 1;
     ImportArray out;
     for (hsize_t d : dims) {
+        if (d > hsize_t(std::numeric_limits<qsizetype>::max()) ||
+            (d && count > std::numeric_limits<size_t>::max() / d))
+            throw Error(QStringLiteral("HDF5 array dimensions are too large"));
         count *= size_t(d);
         out.shape.push_back(qsizetype(d));
     }
@@ -196,15 +200,23 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
     } else {
         mem = typeId(H5Tcopy(e.mem.get()));
     }
+    if (!elemSize || count > size_t(std::numeric_limits<qsizetype>::max()) / elemSize)
+        throw Error(QStringLiteral("HDF5 array is too large"));
+    if (e.kind == Kind::Number) {
+        // The conversion type is double or an array of doubles. HDF5 can
+        // populate the final vector directly, including compound members.
+        out.values.resize(count * elemSize / sizeof(double));
+        if (count && src.read(mem.get(), out.values.data()) < 0)
+            throw Error(QStringLiteral("Cannot read HDF5 numeric data"));
+        return out;
+    }
     std::vector<char> buf(std::max<size_t>(count * elemSize, 1));
     if (src.read(mem.get(), buf.data()) < 0)
         throw Error(QStringLiteral("Cannot read HDF5 data"));
 
     switch (e.kind) {
     case Kind::Number:
-        out.values.resize(count * elemSize / sizeof(double));
-        std::memcpy(out.values.data(), buf.data(), count * elemSize);
-        break;
+        break; // handled above
     case Kind::Integer:
         for (size_t i = 0; i < count; ++i)
             out.values.push_back(rawInteger(buf.data() + i * elemSize, elemSize, e.isSigned));
@@ -630,10 +642,10 @@ Vszh5Document readVszh5Document(const QString& filename) {
         return readValues(Source{ds.get(), false});
     };
     auto column = [&](hid_t group, const char* name) -> std::optional<Column> {
-        const auto v = values(group, QString::fromLatin1(name));
+        auto v = values(group, QString::fromLatin1(name));
         if (!v || v->texts)
             return std::nullopt;
-        return v->values;
+        return std::move(v->values);
     };
 
     // the script, as text (Veusz: document[0])
@@ -657,9 +669,9 @@ Vszh5Document readVszh5Document(const QString& filename) {
                 attributeValue(grp.get(), QStringLiteral("vsz_datatype")).toString();
             std::shared_ptr<const Dataset> ds;
             if (type == QLatin1String("1d")) {
-                const auto d = column(grp.get(), "data");
+                auto d = column(grp.get(), "data");
                 if (d)
-                    ds = std::make_shared<Dataset1D>(*d, column(grp.get(), "serr"),
+                    ds = std::make_shared<Dataset1D>(std::move(*d), column(grp.get(), "serr"),
                                                      column(grp.get(), "nerr"),
                                                      column(grp.get(), "perr"));
             } else if (type == QLatin1String("2d")) {
@@ -681,8 +693,8 @@ Vszh5Document readVszh5Document(const QString& filename) {
                         column(grp.get(), "xcent"), column(grp.get(), "ycent"));
                 }
             } else if (type == QLatin1String("date")) {
-                if (const auto d = column(grp.get(), "data"))
-                    ds = std::make_shared<DatasetDateTime>(*d);
+                if (auto d = column(grp.get(), "data"))
+                    ds = std::make_shared<DatasetDateTime>(std::move(*d));
             } else if (type == QLatin1String("text")) {
                 const auto d = values(grp.get(), QStringLiteral("data"));
                 if (d && d->texts)
@@ -691,9 +703,9 @@ Vszh5Document readVszh5Document(const QString& filename) {
                 // a dataset, not a group (Veusz writes these but cannot
                 // read them back)
                 if (H5Iget_type(grp.get()) == H5I_DATASET) {
-                    const auto d = readValues(Source{grp.get(), false});
+                    auto d = readValues(Source{grp.get(), false});
                     if (d && !d->texts)
-                        ds = std::make_shared<DatasetND>(d->shape, d->values);
+                        ds = std::make_shared<DatasetND>(std::move(d->shape), std::move(d->values));
                 }
             } else {
                 throw Error(QStringLiteral("Dataset '%1' has an unknown type '%2'")

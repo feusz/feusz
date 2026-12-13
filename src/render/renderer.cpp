@@ -74,7 +74,7 @@ public:
                 std::move(m_boxes),      std::move(m_labels),
                 std::move(m_shapes),     std::move(m_keys),
                 std::move(m_lines),      std::move(m_axisBoxes),
-                std::move(m_sceneBoxes), std::move(m_pickSets)};
+                std::move(m_sceneBoxes), std::move(m_pickSets), {}};
     }
 
     // Veusz Widget.draw(): the widget, then its children in reverse order
@@ -901,7 +901,13 @@ private:
 RenderResult renderPage(const Document& doc, const Widget& page, const RenderOptions& options) {
     PageRenderer r(doc, pageSize(doc, page), options);
     const QRectF all(QPointF(0, 0), pageSize(doc, page));
-    r.draw(page, all, all);
+    try {
+        r.draw(page, all, all);
+    } catch (const Error& e) {
+        RenderResult failed;
+        failed.error = e.message();
+        return failed;
+    }
     RenderResult result = r.finish();
     // the pick sets in the order of the tree (Veusz draws children in
     // reverse)

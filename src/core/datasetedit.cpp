@@ -231,43 +231,65 @@ int columnCount(const Dataset& ds) {
     return dynamic_cast<const Dataset1D*>(&ds) ? 4 : 1;
 }
 
-std::shared_ptr<const Dataset> withValue(const Dataset& ds, int column, qsizetype row,
-                                         const QVariant& value) {
-    if (!datasetEditable(ds) || ds.dimensions() != 1)
+std::shared_ptr<const Dataset> withValues(const Dataset& ds, const std::vector<CellEdit>& edits) {
+    if (!datasetEditable(ds))
         throw Error(QStringLiteral("The dataset cannot be edited"));
-    checkRow(row, ds.size());
-    if (column < 0 || column >= columnCount(ds))
-        throw Error(QStringLiteral("Invalid column name for dataset"));
+    if (const auto* grid = dynamic_cast<const Dataset2D*>(&ds)) {
+        auto rows = grid->rows();
+        for (const auto& [col, row, value] : edits) {
+            if (row < 0 || row >= grid->rowCount() || col < 0 || col >= grid->columnCount())
+                throw Error(QStringLiteral("Index out of range"));
+            rows[size_t(row)][size_t(col)] = toDouble(value);
+        }
+        const auto& x = grid->xAxis();
+        const auto& y = grid->yAxis();
+        return std::make_shared<Dataset2D>(std::move(rows), x.range, y.range, x.edge, y.edge,
+                                           x.cent, y.cent);
+    }
+    qsizetype length = ds.size();
+    for (const auto& e : edits) {
+        if (e.column < 0 || e.column >= columnCount(ds) || e.row < 0)
+            throw Error(QStringLiteral("Index out of range"));
+        length = std::max(length, e.row + 1);
+    }
     if (const auto* t = dynamic_cast<const DatasetText*>(&ds)) {
         QStringList data = t->data();
-        if (row == data.size())
-            data << QString();
-        data[row] = value.toString();
-        return std::make_shared<DatasetText>(data);
+        data.resize(length);
+        for (const auto& e : edits)
+            data[e.row] = e.value.toString();
+        return std::make_shared<DatasetText>(std::move(data));
     }
     if (const auto* t = dynamic_cast<const DatasetDateTime*>(&ds)) {
         Column data = t->data();
-        if (row == qsizetype(data.size()))
-            data.push_back(0);
-        data[size_t(row)] = toDouble(value);
+        data.resize(size_t(length));
+        for (const auto& e : edits)
+            data[size_t(e.row)] = toDouble(e.value);
         return std::make_shared<DatasetDateTime>(std::move(data));
     }
-    const auto& d = dynamic_cast<const Dataset1D&>(ds);
-    Columns c = columnsOf(d);
-    if (row == d.size())
-        for (auto& col : c)
-            if (col)
-                col->push_back(0);
-    if (!c[size_t(column)])
-        c[size_t(column)] = Column(c[0]->size(), 0.0);
-    double v = toDouble(value);
-    // (as Dataset1D stores errors: convertNumpyAbs, convertNumpyNegAbs)
-    if (column == 1 || column == 3)
-        v = std::abs(v);
-    else if (column == 2 && v != 0)
-        v = -std::abs(v);
-    (*c[size_t(column)])[size_t(row)] = v;
+    Columns c = columnsOf(dynamic_cast<const Dataset1D&>(ds));
+    for (auto& col : c)
+        if (col)
+            col->resize(size_t(length));
+    for (const auto& [column, row, value] : edits) {
+        auto& col = c[size_t(column)];
+        if (!col)
+            col.emplace(size_t(length), 0.);
+        double v = toDouble(value);
+        if (column == 1 || column == 3)
+            v = std::abs(v);
+        else if (column == 2 && v != 0)
+            v = -std::abs(v);
+        (*col)[size_t(row)] = v;
+    }
     return fromColumns(std::move(c));
+}
+
+std::shared_ptr<const Dataset> withValue(const Dataset& ds, int column, qsizetype row,
+                                         const QVariant& value) {
+    if (ds.dimensions() != 1)
+        throw Error(QStringLiteral("Expected a one-dimensional dataset"));
+    checkRow(row, ds.size());
+    return withValues(ds, {{column, row, value}});
 }
 
 std::shared_ptr<const Dataset> withRowsInserted(const Dataset& ds, qsizetype row, qsizetype count) {

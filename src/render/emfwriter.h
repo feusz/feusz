@@ -2,9 +2,8 @@
 // EMF (Windows enhanced metafile) written directly from a display list,
 // on every platform, as the SVG writer is (plan §5.6, §7.2). Follows Veusz
 // document/emf_export.py (EMFPaintEngine, with pyemf3): text becomes glyph
-// outlines, so the picture needs none of its fonts; GDI pens and brushes
-// have no transparency, so colours are drawn opaque and fully transparent
-// ones not at all. Unlike Veusz, images keep their transparency
+// outlines, so the picture needs none of its fonts. Pages with gradients
+// or translucent paths/text are composited at 300 dpi. Images keep alpha
 // (EMR_ALPHABLEND) and clips nest (EMR_SAVEDC, EMR_SELECTCLIPPATH).
 #pragma once
 

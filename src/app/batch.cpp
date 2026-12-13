@@ -146,6 +146,11 @@ std::optional<BatchExport> parseExportOptions(const QStringList& options, QStrin
             if (!isNumber(v) || v.toDouble() <= 0)
                 return wrong("not a positive number");
             out.dpi = v.toDouble();
+        } else if (name == QLatin1String("strict")) {
+            const auto t = truth(v);
+            if (!t)
+                return wrong("not True or False");
+            out.strict = *t;
         } else if (name == QLatin1String("antialias")) {
             const auto t = truth(v);
             if (!t)
@@ -218,7 +223,18 @@ QString exportDocument(const QString& document, const QString& output, const Bat
                 .arg(document)
                 .arg(page)
                 .arg(pages.size());
-        lists.push_back(render::renderPage(*doc, *pages[size_t(page)]).list);
+        auto result = render::renderPage(*doc, *pages[size_t(page)]);
+        if (!result.error.isEmpty())
+            return result.error;
+        if (!result.skippedTypes.isEmpty()) {
+            const QString reason = QStringLiteral("%1 page %2: %3")
+                                       .arg(document).arg(page)
+                                       .arg(result.skippedTypes.join(QStringLiteral("; ")));
+            if (how.strict)
+                return reason;
+            qWarning().noquote() << reason;
+        }
+        lists.push_back(std::move(result.list));
     }
     render::ExportOptions o;
     o.dpi = how.dpi;

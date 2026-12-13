@@ -1341,7 +1341,6 @@ QVariant ScriptRunner::run(const ScriptStatement& st) {
                 return {};
             }
         }
-        const auto before = doc.datasets();
         QVariant result;
         if (st.function.startsWith(QLatin1String("ImportFile")) ||
             st.function == QLatin1String("ImportFITSFile")) {
@@ -1361,13 +1360,11 @@ QVariant ScriptRunner::run(const ScriptStatement& st) {
         } else {
             result = apply(doc, d->ci, st);
         }
-        // ... and a modelled dataset replaces a preserved definition
-        for (const auto& kv : doc.datasets()) {
-            auto old = before.find(kv.first);
-            if (old != before.end() && old->second.dataset == kv.second.dataset)
-                continue;
-            std::erase_if(d->preserved, [&](const auto& p) { return p.second == kv.first; });
-        }
+        // preserve() removed any modelled value for these names. Only
+        // those names can now have been superseded by this command.
+        std::erase_if(d->preserved, [&](const auto& statement) {
+            return statement.second && doc.datasets().contains(*statement.second);
+        });
         return result;
     }
     case CommandClass::Preserve:

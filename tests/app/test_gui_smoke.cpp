@@ -325,14 +325,14 @@ private slots:
         });
         listening.get_future().wait();
         QString boxText;
-        const auto closeBox = [&boxText] {
-            QTimer::singleShot(0, [&boxText] {
-                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-                    boxText = box->text();
-                    box->close();
-                }
-            });
-        };
+        QTimer dismissError;
+        connect(&dismissError, &QTimer::timeout, [&] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                boxText = box->text();
+                dismissError.stop();
+                box->close();
+            }
+        });
         MainWindow w;
         QVERIFY(w.editOlePlot(name, QStringLiteral("key")));
         QVERIFY(w.editsOlePlot());
@@ -379,7 +379,7 @@ private slots:
 #endif
         // not taken: the user is told why
         w.document()->setModified(true);
-        closeBox();
+        dismissError.start(10);
         save->trigger();
         QVERIFY(w.document()->isModified());
         QVERIFY(boxText.contains(QStringLiteral("Not now.")));
@@ -6882,6 +6882,16 @@ private slots:
         action(QStringLiteral("Copy with names"))->trigger();
         QVERIFY(QApplication::clipboard()->text().startsWith(
             QStringLiteral("Data\tSym. errors\tNeg. errors\n1.0\t")));
+
+        // A physical row hidden by a filter must survive a multi-line paste.
+        d.table()->setRowHidden(1, true);
+        d.table()->setCurrentIndex(m->index(0, 0));
+        QApplication::clipboard()->setText(QStringLiteral("11\n12\n"));
+        action(QStringLiteral("Paste"))->trigger();
+        QCOMPARE(dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("a"))).data(),
+                 (feusz::Column{11, 7.5, 12}));
+        doc.undo();
+        d.table()->setRowHidden(1, false);
 
         // pasting (E5): at the current cell, rows added; one undo step
         QApplication::clipboard()->setText(QStringLiteral("10\t0.5\n20\t\n30\t0.25\n"));

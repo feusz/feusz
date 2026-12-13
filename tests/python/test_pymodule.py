@@ -3,6 +3,7 @@
 built with Veusz' commands, with an expression, saved, loaded and drawn."""
 
 import os
+import math
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,44 @@ class TestModule(unittest.TestCase):
             self.assertEqual(back.Get("/page1/graph1/function1/function"), "x**2")
             self.assertEqual(back.svg().count("<path"), doc.svg().count("<path"))
 
+    def test_round_trip_values_and_atomic_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "values.fsz")
+            d = feusz.Document()
+            values = [1e7, 10000001., math.nextafter(1., 2.), 1.23456789123456]
+            d.SetData("x", values, symerr=values)
+            d.SetData("a/`b", values)
+            d.SetData("empty", [])
+            d.Save(path)
+            d.Set("/width", "31cm")
+            d.Load(path)
+            self.assertEqual(d.Get("/width"), feusz.Document().Get("/width"))
+            self.assertEqual(list(d.GetData("x")[0]), values)
+            self.assertEqual(list(d.GetData("x")[1]), values)
+            self.assertEqual(list(d.GetData("a/`b")[0]), values)
+            self.assertEqual(list(d.GetData("empty")[0]), [])
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("Add('page')\nSet('wrong', 2)\n")
+            with self.assertRaises(RuntimeError):
+                d.Load(path)
+            self.assertEqual(list(d.GetData("x")[0]), values)
+            d.Add("page")
+            self.assertEqual(d.page_count, 1)
+
+    def test_strict_export(self):
+        d = self.make()
+        d.Add("xy", xData="x", yData="missing_y")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "series.svg")
+            with self.assertRaisesRegex(RuntimeError, "xy2.*missing_y"):
+                d.Export(path, strict=True)
+            self.assertFalse(os.path.exists(path))
+            with self.assertWarnsRegex(RuntimeWarning, "missing_y"):
+                d.Export(path)
+            self.assertTrue(os.path.exists(path))
+            d.Set("xy2/hide", True)
+            d.Export(path, strict=True)
+
     def test_hdf5_documents(self):
         doc = self.make()
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,6 +135,39 @@ class TestModule(unittest.TestCase):
 class TestFit(unittest.TestCase):
     """(Feusz, plan §8.4) fitting through Action('fit'), and the fit's
     statistics named as lmfit's"""
+
+    def fit_case(self, y, errors=None, x=None, **kwargs):
+        d = feusz.Document()
+        d.Add("page")
+        d.To("page1")
+        d.Add("graph")
+        d.To("graph1")
+        d.SetData("x", x if x is not None else list(range(len(y))))
+        d.SetData("y", y, symerr=errors)
+        d.Add("fit", xData="x", yData="y", fitter="lm", **kwargs)
+        return d
+
+    def test_weighted_constant_baseline(self):
+        d = self.fit_case([-10, 10, 20], defErrType="relative", defErr=0.1)
+        self.assertEqual(d.FitStatistics("fit1")["weights"], [1., 1., 0.5])
+        d = self.fit_case([0, 10, 10], [1, 10, 10], function="a+0*x", values={"a": 1.})
+        d.Action("fit", widget="fit1")
+        self.assertAlmostEqual(d.FitStatistics("fit1")["rsquared"], 0., places=8)
+
+    def test_fit_masks_and_errors(self):
+        d = self.fit_case([0, 1, 2, 3, 4], x=[100, 110, 120, 130, 140],
+                          variable="y", function="a+b*y", fitMin=1., fitMax=3.)
+        self.assertEqual(d.FitStatistics("fit1")["ndata"], 3)
+        for d in (self.fit_case([1, math.nan, math.nan]),
+                  self.fit_case([1, 2, 3], [1, 0, 1])):
+            before = d.Get("fit1/values")
+            with self.assertRaises(RuntimeError):
+                d.FitStatistics("fit1")
+            with self.assertRaises(RuntimeError):
+                d.Action("fit", widget="fit1")
+            self.assertEqual(d.Get("fit1/values"), before)
+        d = self.fit_case([1, 2])
+        self.assertEqual(d.FitStatistics("fit1")["redchi"], -1.)
 
     def test_fit_statistics(self):
         d = feusz.Document()

@@ -121,8 +121,12 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
     const DisplayList& list = *lists.front();
     if (ext == QLatin1String("svg"))
         return writeFile(filename, writeSvg(list, SvgOptions{o.title}));
-    if (ext == QLatin1String("emf"))
-        return writeFile(filename, writeEmf(list, EmfOptions{o.title}));
+    if (ext == QLatin1String("emf")) {
+        const auto emf = writeEmf(list, EmfOptions{o.title});
+        if (emf.isEmpty())
+            return QStringLiteral("Cannot composite EMF image at 300 DPI");
+        return writeFile(filename, emf);
+    }
     if (!exportFormats().contains(ext))
         return QStringLiteral("Unknown export format '%1'").arg(ext);
     // Veusz ExportRunnable.doExport(): PNG files may be transparent, others

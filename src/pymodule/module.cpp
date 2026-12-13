@@ -62,10 +62,19 @@ const Widget& pageOf(const Document& doc, int index) {
     return *all[size_t(index)];
 }
 
-render::DisplayList drawn(const Document& doc, int page) {
+render::DisplayList drawn(const Document& doc, int page, bool strict = false) {
     ensureGui();
-    nb::gil_scoped_release release; // (expressions take it when they need it)
-    return render::renderPage(doc, pageOf(doc, page)).list;
+    auto result = render::renderPage(doc, pageOf(doc, page));
+    if (!result.error.isEmpty())
+        throw std::runtime_error(result.error.toStdString());
+    if (!result.skippedTypes.isEmpty()) {
+        const auto message = result.skippedTypes.join(QStringLiteral("; ")).toStdString();
+        if (strict)
+            throw std::runtime_error(message);
+        if (PyErr_WarnEx(PyExc_RuntimeWarning, message.c_str(), 1) < 0)
+            throw nb::python_error();
+    }
+    return std::move(result.list);
 }
 
 } // namespace
@@ -84,14 +93,14 @@ NB_MODULE(_core, m) {
         QCoreApplication::addLibraryPath(QString::fromStdString(path));
     });
     python::bindDocument(m)
-        .def("page_count", [](python::ScriptedDocument& d) { return render::pages(d.doc).size(); })
+        .def("page_count", [](python::ScriptedDocument& d) { return render::pages(*d.doc).size(); })
         .def(
             "export",
             // Veusz CommandInterface.Export() and ExportDialog: pages to
             // one file (PDF), or with %PAGE% in the name one file each
             [](python::ScriptedDocument& d, const std::string& filename,
                const std::vector<int>& pages, double dpi, bool antialias, int quality,
-               const std::string& background) {
+               const std::string& background, bool strict) {
                 if (pages.empty())
                     throw std::invalid_argument("no page to export");
                 render::ExportOptions o;
@@ -104,10 +113,10 @@ NB_MODULE(_core, m) {
                 const QString name = QString::fromStdString(filename);
                 std::vector<render::DisplayList> lists;
                 for (int page : pages)
-                    lists.push_back(drawn(d.doc, page));
+                    lists.push_back(drawn(*d.doc, page, strict));
                 QString err;
                 if (render::hasPagePlaceholder(name)) {
-                    const std::vector<const Widget*> all = render::pages(d.doc);
+                    const std::vector<const Widget*> all = render::pages(*d.doc);
                     for (size_t i = 0; i < pages.size() && err.isEmpty(); ++i)
                         err = render::exportList(
                             lists[i],
@@ -124,14 +133,14 @@ NB_MODULE(_core, m) {
                     throw std::runtime_error(err.toStdString());
             },
             "filename"_a, "pages"_a, "dpi"_a = 100.0, "antialias"_a = true, "quality"_a = 85,
-            "background"_a = "#ffffff00")
+            "background"_a = "#ffffff00", "strict"_a = false)
         .def(
             "fit_statistics",
             // (Feusz, plan §8.4) render::fitStatistics() named as lmfit's
             // ModelResult
             [](python::ScriptedDocument& d, const std::string& path) {
                 const render::FitStatistics st =
-                    render::fitStatistics(d.doc, QString::fromStdString(path));
+                    render::fitStatistics(*d.doc, QString::fromStdString(path));
                 const auto list = [](const std::vector<double>& v) {
                     nb::list l;
                     for (double x : v)
@@ -191,21 +200,21 @@ NB_MODULE(_core, m) {
             "fit_band",
             [](python::ScriptedDocument& d, const std::string& path, const std::vector<double>& x,
                double sigma, bool prediction) {
-                return render::fitBand(render::fitStatistics(d.doc, QString::fromStdString(path)),
+                return render::fitBand(render::fitStatistics(*d.doc, QString::fromStdString(path)),
                                        x, sigma, prediction);
             },
             "path"_a, "x"_a, "sigma"_a = 1.0, "prediction"_a = false)
         .def(
             "svg",
             [](python::ScriptedDocument& d, int page) {
-                const QByteArray svg = render::writeSvg(drawn(d.doc, page));
+                const QByteArray svg = render::writeSvg(drawn(*d.doc, page));
                 return nb::str(svg.constData(), size_t(svg.size()));
             },
             "page"_a = 0)
         .def(
             "png",
             [](python::ScriptedDocument& d, int page, double dpi) {
-                const QImage image = render::renderImage(drawn(d.doc, page), dpi, Qt::white, true);
+                const QImage image = render::renderImage(drawn(*d.doc, page), dpi, Qt::white, true);
                 if (image.isNull())
                     throw std::runtime_error("Cannot allocate bitmap (512 MiB limit). "
                                              "Check the page size and DPI.");

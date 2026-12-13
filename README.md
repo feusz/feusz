@@ -51,6 +51,26 @@ changes as individual contributors.
 - **3D-rotation by hand** 3D graphs can be grabbed and rotated by drag and drop.
 - **Snapping** Auto alignment of shapes or images when they are moved by hand.
 
+## Checking scientific output
+
+- Batch exports warn when the renderer skips a plot. Use
+  `feusz --export-option strict=True --export figure.svg document.fsz`
+  to fail that export. In Python, use `doc.Export("figure.svg", strict=True)`.
+  This catches unresolved XY series and other reported skips. It cannot
+  detect a valid expression that selects the wrong observations.
+- Fractional fit errors use the absolute observation magnitude with a
+  minimum uncertainty of `1e-8`. Invalid uncertainties and insufficient
+  observations after filtering stop the fit. A failed fit leaves previous
+  results in place. Weighted R² uses inverse-variance weights and is
+  undefined (NaN) for constant observations. With zero degrees of freedom,
+  reduced chi-square is reported as `-1`.
+- Normalized weighted histograms require nonnegative weights and positive
+  finite total weight in the bins. Changing weight units leaves fractions
+  and densities unchanged.
+- EMF export uses a 300 dpi raster of the page when gradients or
+  translucent paths require compositing. This preserves overlapping
+  colors but limits detail when enlarging the result.
+
 ## HDF5 documents
 
 Use **File → Open** or drop a `.fszh5` or `.vszh5` file onto the window.

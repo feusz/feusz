@@ -476,14 +476,22 @@ bool ExportDialog::exportPages() {
     } else {
         outputs.emplace_back(render::exportFileName(filename, 0, QString(), tr("none")), chosen);
     }
+    QStringList warnings;
     int count = 0;
     for (const auto& [name, which] : outputs) {
         if (!mayWrite(name))
             continue;
         std::vector<render::DisplayList> lists;
         lists.reserve(which.size());
-        for (int pg : which)
-            lists.push_back(render::renderPage(*m_doc, *pages[size_t(pg)]).list);
+        for (int pg : which) {
+            auto result = render::renderPage(*m_doc, *pages[size_t(pg)]);
+            if (!result.error.isEmpty()) {
+                showMessage(result.error);
+                return false;
+            }
+            warnings << result.skippedTypes;
+            lists.push_back(std::move(result.list));
+        }
         std::vector<const render::DisplayList*> pointers;
         for (const render::DisplayList& list : lists)
             pointers.push_back(&list);
@@ -496,7 +504,10 @@ bool ExportDialog::exportPages() {
     }
     if (const QString dir = QFileInfo(filename).path(); !dir.isEmpty())
         p.setValue(QStringLiteral("dirname_export"), QFileInfo(filename).absolutePath());
-    if (count > 0)
+    if (!warnings.isEmpty()) {
+        warnings.removeDuplicates();
+        showMessage(tr("Incomplete export — %1").arg(warnings.join(QStringLiteral("; "))));
+    } else if (count > 0)
         showMessage(tr("Exported %n page(s)", nullptr, count));
     return count > 0;
 }

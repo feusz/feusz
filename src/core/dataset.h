@@ -201,7 +201,7 @@ struct DatasetEntry {
     std::shared_ptr<const LinkedFile> link;
 };
 
-// Python '%e' % v (e.g. 1.500000e+00, nan, -inf).
+// Round-trip scientific notation with at least six decimal places.
 QString pyFormatE(double v);
 
 // Veusz datasetNameToDescriptorName(): back-quote names that are not

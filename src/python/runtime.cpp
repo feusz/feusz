@@ -18,6 +18,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
+#include <QScopedValueRollback>
 #include <QStringList>
 
 #include <algorithm>
@@ -33,7 +34,7 @@ namespace {
 
 // The runner of the document being loaded; commands called from Python
 // go to it.
-ScriptRunner* g_runner = nullptr;
+thread_local ScriptRunner* g_runner = nullptr;
 
 QString toQString(nb::handle h) {
     Py_ssize_t size = 0;
@@ -203,7 +204,7 @@ nb::object callCommand(nb::str name, nb::tuple args, nb::dict kwargs, int line) 
 }
 
 // The document whose expressions are being evaluated.
-const Document* g_evalDoc = nullptr;
+thread_local const Document* g_evalDoc = nullptr;
 
 // (bytes, shape): a copy of `values` that the driver turns into a numpy
 // array (plan §5.4: Python never sees the document's own memory, so it
@@ -551,12 +552,7 @@ public:
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
         nb::gil_scoped_acquire gil;
-        const Document* previous = g_evalDoc;
-        g_evalDoc = &doc;
-        struct Restore {
-            const Document* d;
-            ~Restore() { g_evalDoc = d; }
-        } restore{previous};
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
         nb::list names;
         for (const auto& kv : doc.datasets())
@@ -716,12 +712,7 @@ public:
         if (!initialize(&error))
             return QStringLiteral("* Evaluation not supported here *");
         nb::gil_scoped_acquire gil;
-        const Document* previous = g_evalDoc;
-        g_evalDoc = &doc;
-        struct Restore {
-            const Document* d;
-            ~Restore() { g_evalDoc = d; }
-        } restore{previous};
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
         try {
             return toQString(driverFunction("evaluate_text")(
                 toPyStr(expr), customList(doc, Document::CustomKind::Import),
@@ -757,12 +748,7 @@ public:
         nb::gil_scoped_acquire gil;
         // the plugin's commands act on the document, as typed in the console
         ScriptRunner runner(doc, ScriptRunner::Live{});
-        ScriptRunner* const saved = g_runner;
-        g_runner = &runner;
-        struct Reset {
-            ScriptRunner* saved;
-            ~Reset() { g_runner = saved; }
-        } reset{saved};
+        QScopedValueRollback<ScriptRunner*> context(g_runner, &runner);
         nb::list commands;
         for (const QString& c : ScriptRunner::knownCommands())
             commands.append(toPyStr(c));
@@ -835,12 +821,7 @@ public:
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
         nb::gil_scoped_acquire gil;
-        const Document* previous = g_evalDoc;
-        g_evalDoc = &doc;
-        struct Restore {
-            const Document* d;
-            ~Restore() { g_evalDoc = d; }
-        } restore{previous};
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
         nb::list names;
         for (const auto& kv : doc.datasets())
@@ -885,12 +866,7 @@ public:
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
         nb::gil_scoped_acquire gil;
-        const Document* previous = g_evalDoc;
-        g_evalDoc = &doc;
-        struct Restore {
-            const Document* d;
-            ~Restore() { g_evalDoc = d; }
-        } restore{previous};
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
         nb::list names;
         for (const auto& kv : doc.datasets())
@@ -972,7 +948,8 @@ bool initializeInProcess(QString* error) {
 }
 
 ScriptedDocument::ScriptedDocument()
-    : runner(std::make_unique<ScriptRunner>(doc, ScriptRunner::Live{})) {}
+    : doc(std::make_unique<Document>()),
+      runner(std::make_unique<ScriptRunner>(*doc, ScriptRunner::Live{})) {}
 
 nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
     // Veusz embed.py's Node classes, as documents have them (nodes.py)
@@ -986,16 +963,18 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
         .def("save",
              [](ScriptedDocument& d, nb::str filename) {
                  // (as the application saves)
-                 saveDocumentFile(d.doc, toQString(filename));
+                 saveDocumentFile(*d.doc, toQString(filename));
              })
         .def("load", [](ScriptedDocument& d, nb::str filename) {
             // (the caller's own Python asks for it: a program in the file
             // runs, as Veusz' embedding API runs it)
-            d.runner.reset();
-            const LoadResult r = loadDocumentFile(d.doc, toQString(filename), loadOptions());
-            d.runner = std::make_unique<ScriptRunner>(d.doc, ScriptRunner::Live{});
+            auto candidate = std::make_unique<Document>();
+            const LoadResult r = loadDocumentFile(*candidate, toQString(filename), loadOptions());
             if (!r.ok)
                 throw Error(r.error);
+            auto runner = std::make_unique<ScriptRunner>(*candidate, ScriptRunner::Live{});
+            d.doc.swap(candidate);
+            d.runner.swap(runner);
         });
 }
 
@@ -1037,10 +1016,7 @@ LoadResult runCommandScript(Document& doc, const QString& text, const QString& f
     ScriptRunner runner(doc, directory, true);
     // the user agreed to run the document: its expressions are trusted too
     doc.setTrusted(true);
-    g_runner = &runner;
-    struct Reset {
-        ~Reset() { g_runner = nullptr; }
-    } reset;
+    QScopedValueRollback<ScriptRunner*> context(g_runner, &runner);
 
     nb::object failure;
     try {
@@ -1139,12 +1115,7 @@ void Console::run(const QString& text, const Output& output) {
         return;
     }
     nb::gil_scoped_acquire gil;
-    ScriptRunner* const saved = g_runner;
-    g_runner = d->runner.get();
-    struct Reset {
-        ScriptRunner* saved;
-        ~Reset() { g_runner = saved; }
-    } reset{saved};
+    QScopedValueRollback<ScriptRunner*> context(g_runner, d->runner.get());
     nb::object write = nb::cpp_function(
         [&output](nb::str s, bool error) { output(toQString(s), error); });
     try {

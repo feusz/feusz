@@ -274,6 +274,7 @@ void Document::clearHistory() {
         m_savedOffset.reset();
     m_undo.clear();
     m_redo.clear();
+    m_historyBytes = 0;
     m_historyTrimmed = false;
     emit historyChanged();
 }
@@ -335,7 +336,7 @@ void Document::trimHistory() {
             m_undo.pop_front();
             m_historyTrimmed = true;
         }
-    if (m_undoMemoryLimit <= 0)
+    if (m_undoMemoryLimit <= 0 || m_historyBytes <= m_undoMemoryLimit)
         return;
     // the datasets only the history keeps, and how many steps keep each
     std::set<const Dataset*> current;
@@ -372,6 +373,7 @@ void Document::trimHistory() {
     }
     for (size_t i = 0; i < drop; ++i)
         m_undo.pop_front();
+    m_historyBytes = total;
     if (drop > 0)
         m_historyTrimmed = true;
 }
@@ -382,6 +384,11 @@ std::shared_ptr<const Dataset> Document::dataset(const QString& name) const {
 }
 
 void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry) {
+    // Only displaced values can newly become history-only. Overcounting
+    // shared values is safe: trimHistory verifies the exact cost before eviction.
+    const auto old = dataset(name);
+    if (old && (!entry || old != entry->dataset))
+        m_historyBytes += datasetMemory(old.get());
     if (entry)
         m_data[name] = std::move(*entry);
     else

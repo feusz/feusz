@@ -188,6 +188,8 @@ void PageView::setPagePath(const QString& path) {
     // (Veusz setPageNumber(): another page is drawn unless updates are
     // disabled; the same one as the update policy says)
     const bool other = path != m_pagePath;
+    if (!other && !m_stale)
+        return;
     m_pagePath = path;
     if (other ? m_updateInterval != 0 : m_updateInterval == -1)
         refresh();
@@ -205,6 +207,8 @@ void PageView::rebuild() {
     }
     m_hasPage = page && page->typeName() == QLatin1String("page");
     render::RenderResult r = m_hasPage ? render::renderPage(*m_doc, *page) : render::RenderResult();
+    if (!r.error.isEmpty())
+        emit renderProblem(r.error);
     m_list = std::move(r.list);
     m_boxes = std::move(r.marginBoxes);
     if (m_hasPage) {

@@ -298,16 +298,14 @@ FitData fitData(const Document& doc, const Widget& w,
             log << QStringLiteral("Warning: No errors on values. Assuming fractional %1 errors.")
                        .arg(pyReprFloat(err));
             for (double y : yvals)
-                yserr.push_back(y * err < 1e-8 ? 1e-8 : y * err);
+                yserr.push_back(std::max(std::abs(y) * err, 1e-8));
         }
     }
     // (Veusz would fail on masking unequal arrays before its own check)
     if (xvals.size() != yvals.size() || xvals.size() != yserr.size())
         throw Error(QStringLiteral("Fit data not equal in length. Not fitting."));
 
-    // Veusz masks the variable's values by the axis' range, but by
-    // fitMin and fitMax the other values when the variable is y (as it
-    // does)
+    // xvals already contains the independent coordinate for either orientation.
     const auto mask = [&](const Vec& by, auto keepIf) {
         std::vector<bool> m(by.size());
         for (size_t i = 0; i < by.size(); ++i)
@@ -319,15 +317,16 @@ FitData fitData(const Document& doc, const Widget& w,
     if (settingBool(s, QStringLiteral("fitRange"))) {
         const auto drange =
             range(settingString(s, varX ? QStringLiteral("xAxis") : QStringLiteral("yAxis")));
-        mask(varX ? xvals : yvals, [&](double v) { return v >= drange[0] && v <= drange[1]; });
+        mask(xvals, [&](double v) { return v >= std::min(drange[0], drange[1]) &&
+                                            v <= std::max(drange[0], drange[1]); });
         log << QStringLiteral("Fitting %1 from %2 to %3").arg(variable, g(drange[0]), g(drange[1]));
     }
     const auto fitMin = floatOrAuto(s, QStringLiteral("fitMin"));
     const auto fitMax = floatOrAuto(s, QStringLiteral("fitMax"));
     if (fitMin)
-        mask(varX ? xvals : yvals, [&](double v) { return v >= *fitMin; });
+        mask(xvals, [&](double v) { return v >= *fitMin; });
     if (fitMax)
-        mask(varX ? xvals : yvals, [&](double v) { return v <= *fitMax; });
+        mask(xvals, [&](double v) { return v <= *fitMax; });
     if (fitMin || fitMax)
         log << QStringLiteral("Fitting %1 between %2 and %3")
                    .arg(variable, fitMin ? pyReprFloat(*fitMin) : QStringLiteral("Auto"),
@@ -361,18 +360,23 @@ FitData fitData(const Document& doc, const Widget& w,
         if (!(lower[i] < upper[i]))
             throw Error(QStringLiteral("The bounds of '%1' are empty").arg(names[qsizetype(i)]));
 
-    if (size_t(std::count(vary.begin(), vary.end(), true)) > xvals.size())
-        throw Error(QStringLiteral("No degrees of freedom for fit. Not fitting"));
-
     // only consider finite values
     std::vector<bool> finite(xvals.size());
     for (size_t i = 0; i < xvals.size(); ++i)
-        finite[i] = std::isfinite(xvals[i]) && std::isfinite(yvals[i]) && std::isfinite(yserr[i]);
+        finite[i] = std::isfinite(xvals[i]) && std::isfinite(yvals[i]);
     keep(xvals, finite);
     keep(yvals, finite);
     keep(yserr, finite);
     if (xvals.empty())
         throw Error(QStringLiteral("No data values. Not fitting."));
+
+    if (size_t(std::count(vary.begin(), vary.end(), true)) > xvals.size())
+        throw Error(QStringLiteral("Too few finite observations for the free parameters"));
+    for (double error : yserr) {
+        const double variance = error * error;
+        if (!(error > 0 && variance > 0 && std::isfinite(variance) && std::isfinite(1. / variance)))
+            throw Error(QStringLiteral("Fit uncertainties must be positive and finite"));
+    }
 
     // Veusz evalfunc(): the function with the fit's values and the
     // parameters set
@@ -546,6 +550,12 @@ FitReport fitWidget(Document& doc, const QString& path, QStringList& log) {
         }
     }
 
+    if (!r.converged || !std::isfinite(r.chi2) || r.params.size() != n ||
+        !std::all_of(r.params.begin(), r.params.end(), [](double p) { return std::isfinite(p); }))
+        throw Error(QStringLiteral("Fit did not converge to a finite solution. Settings unchanged."));
+    if (!minuit && d.nvary() && cov.empty())
+        throw Error(QStringLiteral("Singular fit. Check parameter independence."));
+
     FitReport report;
     report.names = names;
     report.values = r.params;
@@ -708,8 +718,16 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
     if (st.best_fit.size() != d.x.size())
         throw Error(QStringLiteral("The fit's function cannot be evaluated"));
     double mean = 0;
-    for (double y : d.y)
-        mean += y / double(d.y.size());
+    double weightSum = 0;
+    const double maxWeight = *std::max_element(st.weights.begin(), st.weights.end());
+    for (size_t i = 0; i < d.y.size(); ++i) {
+        const double ratio = st.weights[i] / maxWeight;
+        const double w = ratio * ratio;
+        if (w > 0) {
+            weightSum += w;
+            mean = std::lerp(mean, d.y[i], w / weightSum);
+        }
+    }
     double sstot = 0;
     for (size_t i = 0; i < d.x.size(); ++i) {
         const double r = (st.best_fit[i] - d.y[i]) * st.weights[i];
@@ -717,15 +735,16 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
         st.chisqr += r * r;
         sstot += (d.y[i] - mean) * (d.y[i] - mean) * st.weights[i] * st.weights[i];
     }
-    st.redchi = st.chisqr / std::max(1, st.nfree);
-    st.rsquared = 1 - st.chisqr / std::max(sstot, std::numeric_limits<double>::min());
+    st.redchi = st.nfree > 0 ? st.chisqr / st.nfree : -1.;
+    st.rsquared = sstot > 0 ? 1 - st.chisqr / sstot : std::numeric_limits<double>::quiet_NaN();
     const double n = st.ndata;
     st.aic = n * std::log(st.chisqr / n) + 2 * st.nvarys;
     st.bic = n * std::log(st.chisqr / n) + std::log(n) * st.nvarys;
 
     // covariance of the varying parameters: (J^T W J)^-1, scaled by
     // redchi
-    st.covar = covariance(d, d.params, st.redchi);
+    if (st.nfree > 0)
+        st.covar = covariance(d, d.params, st.redchi);
     const size_t nv = d.nvary();
     st.stderrs.assign(d.params.size(), std::numeric_limits<double>::quiet_NaN());
     if (!st.covar.empty()) {

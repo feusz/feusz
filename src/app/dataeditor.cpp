@@ -55,6 +55,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 #include <climits>
 #include <cmath>
 #include <functional>
@@ -101,6 +102,8 @@ QString cellText(const QVariant& v) {
     return v.metaType().id() == QMetaType::Double ? pyReprFloat(v.toDouble()) : v.toString();
 }
 
+std::optional<QVariant> uiValue(const Dataset& ds, const QVariant& value);
+
 } // namespace
 
 // The base of the editor's table models: the document's changes as
@@ -124,9 +127,33 @@ public:
     bool setCell(int row, int column, const QVariant& value) {
         if (column < 0 || column >= columnCount() || row < 0)
             return false;
-        const bool done = setData(createIndex(row, column), value, Qt::EditRole);
-        refresh(); // (rows added: the batch tells the view at its end)
-        return done;
+        const auto cell = source(createIndex(row, column));
+        const auto ds = stored(cell.name);
+        if (!ds || !editable(cell.name))
+            return false;
+        if (const auto* grid = dynamic_cast<const Dataset2D*>(ds.get())) {
+            const auto number = uiNumber(value);
+            if (!number || row >= grid->rowCount())
+                return false;
+            m_edits[cell.name].push_back({column, gridRow(*grid, row), *number});
+        } else {
+            const auto converted = uiValue(*ds, value);
+            if (!converted || cell.column < 0)
+                return false;
+            m_edits[cell.name].push_back({cell.column, row, *converted});
+        }
+        return true;
+    }
+
+    void commitCells(const QString& description) {
+        auto edits = std::exchange(m_edits, {});
+        if (edits.empty())
+            return;
+        auto op = std::make_unique<OperationMultiple>(description);
+        for (const auto& [name, cells] : edits)
+            op->add(std::make_unique<OperationDatasetEdit>(
+                name, datasetedit::withValues(*stored(name), cells), description));
+        m_doc->applyOperation(std::move(op));
     }
 
     // Feusz (dataset_editor.md §6): the dataset shown at `index` and
@@ -208,6 +235,8 @@ protected:
         return ds && !datasetEditable(*ds) ? QStringLiteral("ƒ ") : QString();
     }
 
+    virtual int gridRow(const Dataset2D&, int row) const { return row; }
+    std::map<QString, std::vector<datasetedit::CellEdit>> m_edits;
     Document* m_doc;
 
 private:
@@ -573,7 +602,7 @@ private:
         return std::dynamic_pointer_cast<const Dataset2D>(values(m_name));
     }
     // the dataset's row (0 lowest y) shown at table row `row`
-    int gridRow(const Dataset2D& d, int row) const {
+    int gridRow(const Dataset2D& d, int row) const override {
         return m_lowFirst ? row : int(d.rowCount()) - row - 1;
     }
 
@@ -1847,18 +1876,22 @@ void DataEditor::pasteCells() {
         at = selected.front();
     if (!at.isValid() && targets.isEmpty())
         return;
-    m_doc->beginBatch(tr("paste values"));
     int refused = 0;
     if (!targets.isEmpty()) {
         for (const QModelIndex& i : targets)
-            refused += !model->setCell(i.row(), i.column(), rows.front().front());
+            if (!m_table->isRowHidden(i.row()))
+                refused += !model->setCell(i.row(), i.column(), rows.front().front());
     } else {
-        for (qsizetype r = 0; r < rows.size(); ++r)
+        int dest = at.row();
+        for (qsizetype r = 0; r < rows.size(); ++r, ++dest) {
+            while (dest < model->rowCount() && m_table->isRowHidden(dest))
+                ++dest;
             for (qsizetype c = 0; c < rows[r].size(); ++c)
                 if (!rows[r][c].isEmpty()) // (an empty cell leaves the value)
-                    refused += !model->setCell(at.row() + int(r), at.column() + int(c), rows[r][c]);
+                    refused += !model->setCell(dest, at.column() + int(c), rows[r][c]);
+        }
     }
-    m_doc->endBatch();
+    model->commitCells(tr("paste values"));
     // (Feusz: in passing, as the other edits of many cells)
     if (refused)
         emit message(tr("%n value(s) could not be pasted (read only, not a number, or no "
@@ -2595,7 +2628,8 @@ std::map<int, std::vector<int>> DataEditor::selectedColumns() const {
     if (cells.isEmpty() && m_table->currentIndex().isValid())
         cells << m_table->currentIndex();
     for (const QModelIndex& i : cells)
-        out[i.column()].push_back(i.row());
+        if (!m_table->isRowHidden(i.row()))
+            out[i.column()].push_back(i.row());
     for (auto& [column, rows] : out)
         std::sort(rows.begin(), rows.end());
     return out;
@@ -2607,9 +2641,8 @@ void DataEditor::editCells(const QString& description,
     auto* model = dynamic_cast<DataTableModel*>(m_table->model());
     if (!model)
         return;
-    m_doc->beginBatch(description);
     const int refused = edit(*model);
-    m_doc->endBatch();
+    model->commitCells(description);
     if (refused)
         emit message(
             tr("%n cell(s) could not be changed (read only, or not a number).", nullptr, refused));

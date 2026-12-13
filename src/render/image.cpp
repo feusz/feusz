@@ -8,6 +8,7 @@
 
 #include "core/dataset.h"
 #include "core/document.h"
+#include "core/error.h"
 #include "core/setting.h"
 #include "core/widget.h"
 
@@ -23,6 +24,18 @@ namespace {
 
 using Vec = std::vector<double>;
 using Rows = std::vector<std::vector<double>>;
+
+void checkRaster(double width, double height) {
+    constexpr double maxPixels = 512. * 1024 * 1024 / 4;
+    if (!(width > 0 && height > 0 && width <= maxPixels && height <= maxPixels &&
+          width * height <= maxPixels))
+        throw Error(QStringLiteral("Invalid intermediate image size or 512 MiB limit exceeded"));
+}
+
+void checkImage(const QImage& image) {
+    if (image.isNull())
+        throw Error(QStringLiteral("Could not allocate intermediate plot image"));
+}
 
 const SettingsGroup& group(const Widget& w, const QString& name) {
     const SettingsGroup* g = w.settings().group(name);
@@ -125,8 +138,10 @@ QImage resampleNonlinearImage(const QImage& img, int x0, int y0, int x1, int y1,
         std::swap(x0, x1);
     if (y0 > y1)
         std::swap(y0, y1);
+    checkRaster(double(x1) - x0, double(y1) - y0);
     const int xw = x1 - x0, yw = y1 - y0;
     QImage outimg(xw, yw, img.format());
+    checkImage(outimg);
     const int xdim = int(xedge.size()), ydim = int(yedge.size());
     const int maxix = std::min(xdim - 2, img.width() - 1);
     const int maxiy = std::min(ydim - 2, img.height() - 1);
@@ -156,9 +171,13 @@ QImage applyColorMap(const Context& ctx, const QString& cmapName, bool invert,
     ColorMap cmap = colorMap(ctx.document(), cmapName, invert);
     cmap = orderedColorMap(std::move(cmap), minval, maxval);
     cmap = transparentColorMap(std::move(cmap), transparency);
+    if (rows.empty() || rows.front().empty())
+        return {};
+    checkRaster(double(rows.front().size()), double(rows.size()));
     const int yw = int(rows.size());
     const int xw = rows.empty() ? 0 : int(rows[0].size());
     QImage img(xw, yw, QImage::Format_ARGB32);
+    checkImage(img);
     // numpyToQImage(): numpy row 0 is the bottom line of the image
     for (int y = 0; y < yw; ++y) {
         auto* line = reinterpret_cast<QRgb*>(img.scanLine(yw - y - 1));
@@ -285,12 +304,42 @@ QString drawImage(const Context& ctx, DisplayList& out, const Widget& image, Axi
             drawmode == QLatin1String("resample-smooth")) {
             // map the image to a linear bitmap, cropped to the graph
             cropGridImageToBox(img, xe, ye, posn);
+            if (xe.size() < 2 || ye.size() < 2) {
+                out.endClip();
+                return {};
+            }
+            checkImage(img);
+            // The sampler walks left to right, top to bottom. Normalize the
+            // grid and its corresponding source pixels together after cropping.
+            const bool flipX = xe.front() > xe.back();
+            const bool flipY = ye.front() < ye.back();
+            if (flipX)
+                std::reverse(xe.begin(), xe.end());
+            if (flipY)
+                std::reverse(ye.begin(), ye.end());
+            if (flipX || flipY) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+                img = img.flipped((flipX ? Qt::Horizontal : Qt::Orientations()) |
+                                  (flipY ? Qt::Vertical : Qt::Orientations()));
+#else
+                img = img.mirrored(flipX, flipY);
+#endif
+                checkImage(img);
+            }
+            for (double v : {xe.front(), xe.back(), ye.front(), ye.back()})
+                if (!(std::abs(v) < std::numeric_limits<int>::max()))
+                    throw Error(QStringLiteral("Invalid resampling coordinate"));
             const int x0 = int(std::min(xe.front(), xe.back()));
             const int x1 = int(std::max(xe.front(), xe.back()));
             const int y0 = int(std::min(ye.front(), ye.back()));
             const int y1 = int(std::max(ye.front(), ye.back()));
+            if (x0 == x1 || y0 == y1) {
+                out.endClip();
+                return {};
+            }
+            checkRaster(double(x1) - x0, double(y1) - y0);
             QImage flat;
-            if (drawmode == QLatin1String("resample-pixels")) {
+            if (drawmode == QLatin1String("resample-pixels") || x1 - x0 < 4 || y1 - y0 < 4) {
                 flat = resampleNonlinearImage(img, x0, y0, x1, y1, xe, ye);
             } else {
                 // rendered smaller and scaled up to smooth
@@ -306,6 +355,7 @@ QString drawImage(const Context& ctx, DisplayList& out, const Widget& image, Axi
                                            floorDiv(y1), xs, ys)
                         .scaled(x1 - x0, y1 - y0, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
             }
+            checkImage(flat);
             out.drawImage(flat, QRectF(x0, y0, x1 - x0, y1 - y0), false);
             out.endClip();
             return {};
@@ -380,11 +430,16 @@ QString drawImage(const Context& ctx, DisplayList& out, const Widget& image, Axi
 #endif
         }
         if (drawmode == QLatin1String("resample-pixels") ||
-            drawmode == QLatin1String("resample-smooth"))
-            img = img.scaled(int(xw), int(yw), Qt::IgnoreAspectRatio,
+            drawmode == QLatin1String("resample-smooth")) {
+            const double width = std::max(std::abs(xw), 1.);
+            const double height = std::max(std::abs(yw), 1.);
+            checkRaster(width, height);
+            img = img.scaled(int(width), int(height), Qt::IgnoreAspectRatio,
                              drawmode == QLatin1String("resample-smooth")
                                  ? Qt::SmoothTransformation
                                  : Qt::FastTransformation);
+        }
+        checkImage(img);
         out.drawImage(img, target, false);
     }
     out.endClip();

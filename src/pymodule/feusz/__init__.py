@@ -62,11 +62,13 @@ class Document:
         raise AttributeError(name)
 
     def Export(self, filename, color=True, page=0, dpi=100, antialias=True, quality=85,
-               backcolor="#ffffff00", pdfdpi=150, svgdpi=96, svgtextastext=False):
+               backcolor="#ffffff00", pdfdpi=150, svgdpi=96, svgtextastext=False, strict=False):
         """Write page `page` (from 0), or the pages in a list, to
         `filename`; the format follows its extension (pdf, svg, emf, png,
         jpg, ...). Several pages go to one PDF file, or with %PAGE% (or
         %PAGE00%, %PAGE000%, %PAGENAME%) in the name to one file each.
+
+        With strict=True, unresolved series prevent export.
 
         As Veusz' Export, except that `color`, `pdfdpi`, `svgdpi` and
         `svgtextastext` are not supported yet: other values than these
@@ -80,7 +82,7 @@ class Document:
         except TypeError:
             pages = [int(page)]
         self._doc.export(os.fspath(filename), pages, float(dpi), bool(antialias), int(quality),
-                         backcolor)
+                         backcolor, bool(strict))
 
     def Save(self, filename):
         """Save HDF5 for .fszh5 or .vszh5, otherwise a command script."""

@@ -181,6 +181,8 @@ private:
     // until memory-based limits are measured (docs/plan §5.1).
     int m_undoLimit = 1000;
     qint64 m_undoMemoryLimit = qint64(256) << 20;
+    // Upper bound on bytes displaced since the last exact history scan.
+    qint64 m_historyBytes = 0;
     bool m_historyTrimmed = false;
     void trimHistory();
     quint64 m_changeset = 0;

@@ -59,6 +59,17 @@ public:
         const Setting* ys = m_s.setting(QStringLiteral("yData"));
         std::optional<PlotData> xv = plotData(m_ctx.document(), xs, unknown);
         std::optional<PlotData> yv = plotData(m_ctx.document(), ys, unknown);
+        QStringList missing;
+        for (const auto& [setting, values] :
+             {std::pair{xs, &xv}, std::pair{ys, &yv}}) {
+            if (settingEmpty(setting))
+                continue;
+            const QString name = setting->value().toString();
+            if (!*values || (!name.isEmpty() && !m_ctx.document().evaluationLog(name).isEmpty()))
+                missing << name;
+        }
+        if (!missing.isEmpty())
+            return QStringLiteral("%1: cannot evaluate %2").arg(m_w.path(), missing.join(QStringLiteral(", ")));
         if (unknown)
             return QStringLiteral("xy (data needs Python)");
         auto empty = [](const std::optional<PlotData>& d) { return !d || d->data.empty(); };

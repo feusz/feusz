@@ -65,6 +65,13 @@ int columnCount(const Dataset& ds);
 // if needed. Error values are stored as Feusz stores them when reading
 // a file (positive, or negative for negative errors), where Veusz keeps
 // them as typed until the document is reloaded.
+struct CellEdit {
+    int column;
+    qsizetype row;
+    QVariant value;
+};
+std::shared_ptr<const Dataset> withValues(const Dataset& ds, const std::vector<CellEdit>& edits);
+
 std::shared_ptr<const Dataset> withValue(const Dataset& ds, int column, qsizetype row,
                                          const QVariant& value);
 // Veusz insertRows(): `count` rows of zeros (or empty texts) at `row`

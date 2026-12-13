@@ -253,22 +253,30 @@ struct Binned {
     std::optional<Vec> perr, nerr;
 };
 
-std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& unknown) {
+std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& unknown,
+                                   QString* error = nullptr) {
+    const auto fail = [&](const QString& reason) {
+        if (error)
+            *error = w.path() + QStringLiteral(": ") + reason;
+        return std::nullopt;
+    };
     const SettingsGroup& s = w.settings();
     const Setting* dsetn = s.setting(QStringLiteral("data"));
     if (settingEmpty(dsetn))
         return std::nullopt;
     const auto ds = plotData(doc, dsetn, unknown);
-    if (!ds || ds->data.empty())
+    if (!ds)
+        return fail(QStringLiteral("cannot evaluate histogram data"));
+    if (ds->data.empty())
         return std::nullopt;
     Vec data = ds->data;
     std::optional<Vec> weights;
-    if (const Setting* ws = s.setting(QStringLiteral("weights")); !settingEmpty(ws))
-        if (const auto wd = plotData(doc, ws, unknown); wd && !wd->data.empty()) {
-            const size_t minlen = std::min(wd->data.size(), data.size());
-            weights = Vec(wd->data.begin(), wd->data.begin() + std::ptrdiff_t(minlen));
-            data.resize(minlen);
-        }
+    if (const Setting* ws = s.setting(QStringLiteral("weights")); !settingEmpty(ws)) {
+        const auto wd = plotData(doc, ws, unknown);
+        if (!wd || wd->data.size() != data.size())
+            return fail(QStringLiteral("histogram weights must match the data length"));
+        weights = wd->data;
+    }
     if (unknown)
         return std::nullopt;
 
@@ -325,6 +333,15 @@ std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& u
         e = scaleBkd(scaling, e);
 
     const QString calcmode = settingString(s, QStringLiteral("calcmode"), QStringLiteral("counts"));
+    // Normalize by the mass actually binned, before cumulative summation.
+    const double mass = std::accumulate(b.hist.begin(), b.hist.end(), 0.);
+    if (calcmode.startsWith(QLatin1String("fraction")) || calcmode == QLatin1String("density")) {
+        if (!(mass > 0) || !std::isfinite(mass) ||
+            (weights && std::any_of(weights->begin(), weights->end(),
+                                    [](double w) { return w < 0 || !std::isfinite(w); })))
+            return fail(QStringLiteral("normalization requires finite nonnegative weights "
+                                       "and positive in-range mass"));
+    }
     if (calcmode == QLatin1String("counts-cumulative") ||
         calcmode == QLatin1String("fraction-cumulative")) {
         std::partial_sum(b.hist.begin(), b.hist.end(), b.hist.begin());
@@ -350,11 +367,11 @@ std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& u
         }
     }
     if (calcmode == QLatin1String("density")) {
-        double total = 0; // (counts: exact as integers)
-        for (double v : b.hist)
-            total += v;
         for (size_t i = 0; i < b.hist.size(); ++i) {
-            const double scale = (1 / total) / (b.edges[i + 1] - b.edges[i]);
+            const double width = b.edges[i + 1] - b.edges[i];
+            if (!(width > 0) || !std::isfinite(width))
+                return std::nullopt;
+            const double scale = (1 / mass) / width;
             b.hist[i] *= scale;
             if (b.perr)
                 (*b.perr)[i] *= scale;
@@ -363,7 +380,7 @@ std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& u
         }
     }
     if (calcmode.startsWith(QLatin1String("fraction"))) {
-        const double invcts = 1. / double(data.size());
+        const double invcts = 1. / mass;
         for (Vec* v : {&b.hist, b.perr ? &*b.perr : nullptr, b.nerr ? &*b.nerr : nullptr})
             if (v)
                 for (double& x : *v)
@@ -383,6 +400,8 @@ std::optional<Histogram> numpyHistogram(const Vec& a, const std::optional<Vec>& 
                                         int numbins, const QString& estimator,
                                         const std::optional<Vec>& binEdges, double first,
                                         double last) {
+    if (weights && weights->size() != a.size())
+        return std::nullopt;
     Histogram h;
     if (binEdges) {
         if (binEdges->size() < 2 || !std::is_sorted(binEdges->begin(), binEdges->end()))
@@ -502,7 +521,10 @@ QString drawHisto(const Context& ctx, DisplayList& out, const Widget& w, Axis& x
                   const QRectF& posn) {
     const SettingsGroup& s = w.settings();
     bool unknown = false;
-    const auto b = computeHisto(ctx.document(), w, unknown);
+    QString error;
+    const auto b = computeHisto(ctx.document(), w, unknown, &error);
+    if (!error.isEmpty())
+        return error;
     if (unknown)
         return QStringLiteral("histo (data needs Python)");
     if (!b)

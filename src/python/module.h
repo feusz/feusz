@@ -21,7 +21,7 @@ namespace feusz::python {
 // A document driven from Python by Veusz' commands.
 struct ScriptedDocument {
     ScriptedDocument();
-    Document doc;
+    std::unique_ptr<Document> doc;
     std::unique_ptr<ScriptRunner> runner;
 };
 

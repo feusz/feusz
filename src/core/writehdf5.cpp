@@ -9,6 +9,7 @@
 
 #include <QDateTime>
 #include <QTemporaryDir>
+#include <QFileInfo>
 
 namespace feusz {
 namespace {
@@ -159,7 +160,11 @@ void writeContents(hid_t file, const Vszh5Document& doc) {
 void writeVszh5Document(const Vszh5Document& doc, QIODevice& output) {
     // HDF5 requires a seekable path. Only publish the finished file after
     // flushing and closing HDF5, keeping memory use independent of file size.
-    QTemporaryDir dir;
+    // Stage on the destination volume when writing a file. A small system
+    // temporary partition must not limit the size of a scientific document.
+    const auto* target = qobject_cast<QFileDevice*>(&output);
+    const QString base = target ? QFileInfo(target->fileName()).absolutePath() : QDir::tempPath();
+    QTemporaryDir dir(QDir(base).filePath(QStringLiteral(".feusz-XXXXXX")));
     if (!dir.isValid())
         throw Error(dir.errorString());
     QFile source(dir.filePath(QStringLiteral("document.h5")));

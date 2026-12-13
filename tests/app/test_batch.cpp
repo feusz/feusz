@@ -52,6 +52,22 @@ private slots:
     }
 
     // Veusz export(): the options are Export()'s keyword arguments
+    void strictMissingSeries() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = writeFile(dir, QStringLiteral("missing.fsz"),
+            "Add('page')\nTo('page1')\nAdd('graph')\nTo('graph1')\n"
+            "SetData('x', [1,2])\nAdd('xy', xData='x', yData='missing')\n");
+        const QString target = dir.filePath(QStringLiteral("missing.svg"));
+        QString error;
+        const auto options = parseExportOptions({QStringLiteral("strict=True")}, error);
+        QVERIFY2(options, qPrintable(error));
+        const auto problem = exportDocument(source, target, *options, false);
+        QVERIFY2(problem.contains(QStringLiteral("xy1")) && problem.contains(QStringLiteral("missing")),
+                 qPrintable(problem));
+        QVERIFY(!QFileInfo::exists(target));
+    }
+
     void options() {
         QString error;
         auto o = parseExportOptions({}, error);

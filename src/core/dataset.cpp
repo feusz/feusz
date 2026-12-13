@@ -8,7 +8,8 @@
 #include <QRegularExpression>
 
 #include <cmath>
-#include <cstdio>
+#include <algorithm>
+#include <charconv>
 
 namespace feusz {
 
@@ -18,8 +19,13 @@ QString pyFormatE(double v) {
     if (std::isinf(v))
         return v > 0 ? QStringLiteral("inf") : QStringLiteral("-inf");
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%e", v);
-    return QString::fromLatin1(buf);
+    // Keep the familiar six decimal places where sufficient, extending
+    // the mantissa whenever the shortest round-trip needs more digits.
+    auto end = std::to_chars(buf, buf + sizeof buf, v, std::chars_format::scientific).ptr;
+    const auto exponent = std::find(buf, end, 'e');
+    if (exponent - buf < (std::signbit(v) ? 9 : 8))
+        end = std::to_chars(buf, buf + sizeof buf, v, std::chars_format::scientific, 6).ptr;
+    return QString::fromLatin1(buf, end - buf);
 }
 
 QString datasetNameToDescriptorName(const QString& name) {
@@ -68,6 +74,22 @@ Dataset1D::Dataset1D(Raw, Column data, std::optional<Column> serr, std::optional
 
 // Veusz Dataset.saveDataDumpToText()
 QString Dataset1D::saveText(const QString& name) const {
+    if (m_data.empty() || name.contains(QLatin1Char('`')) || name.isEmpty()) {
+        const auto literal = [](const Column& data) {
+            QStringList values;
+            for (double v : data)
+                values << pyReprFloat(v);
+            return QLatin1Char('[') + values.join(QStringLiteral(", ")) + QLatin1Char(']');
+        };
+        QStringList args{pyReprString(name), literal(m_data)};
+        if (m_serr)
+            args << QStringLiteral("symerr=") + literal(*m_serr);
+        if (m_nerr)
+            args << QStringLiteral("negerr=") + literal(*m_nerr);
+        if (m_perr)
+            args << QStringLiteral("poserr=") + literal(*m_perr);
+        return QStringLiteral("SetData(%1)\n").arg(args.join(QStringLiteral(", ")));
+    }
     QString descriptor = datasetNameToDescriptorName(name) + QStringLiteral("(numeric)");
     if (m_serr)
         descriptor += QStringLiteral(",+-");

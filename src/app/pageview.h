@@ -211,6 +211,7 @@ signals:
     // Veusz sigAxisValuesFromMouse: the mouse moved (axisValuesText(), or
     // empty when outside every graph or the view)
     void axisValuesChanged(const QString& text);
+    void renderProblem(const QString& text);
     // (Veusz sigWidgetClicked: with Ctrl the selection toggles it, with
     // Shift adds it)
     void widgetClicked(const QString& path, Qt::KeyboardModifiers modifiers = {});

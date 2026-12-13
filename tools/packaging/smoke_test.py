@@ -59,6 +59,27 @@ def run(feusz, args):
     return r.returncode
 
 
+def check_series(feusz, out):
+    source = out / "series.fsz"
+    source.write_text("""SetData('x',[0.0,1.0])
+SetData('y',[0.0,1.0])
+Add('page')
+To('page1')
+Add('graph')
+To('graph1')
+Add('xy')
+To('xy1')
+Set('xData','x')
+Set('yData','y')
+Set('PlotLine/color','#13579b')
+""", encoding="utf-8")
+    target = out / "series.svg"
+    target.unlink(missing_ok=True)
+    code = run(feusz, ["--export-option", "strict=True", "--export", str(target), str(source)])
+    return (code == 0 and target.is_file()
+            and 'stroke="#13579b"' in target.read_text(encoding="utf-8").lower())
+
+
 def main():
     feusz = pathlib.Path(sys.argv[1]).resolve()
     out = pathlib.Path(sys.argv[2]).resolve()
@@ -70,6 +91,7 @@ def main():
         if not ok:
             failures.append(what)
 
+    check(check_series(feusz, out), "SVG contains the XY series stroke")
     for name, ext in (("barplots", "pdf"), ("3d_surface", "png"), ("contour_labels", "svg")):
         target = out / (name + "." + ext)
         code = run(feusz, ["--export", str(target), str(EXAMPLES / (name + ".vsz"))])

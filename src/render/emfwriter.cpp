@@ -2,6 +2,7 @@
 #include "render/emfwriter.h"
 
 #include "render/text.h"
+#include "render/export.h"
 
 #include <QFontMetricsF>
 #include <QImage>
@@ -330,6 +331,23 @@ struct Writer {
 } // namespace
 
 QByteArray writeEmf(const DisplayList& list, const EmfOptions& options) {
+    // Classic GDI path records cannot represent partial opacity or
+    // gradient stops. Composite in drawing order before encoding the DIB.
+    const auto translucent = [](const QColor& c) { return c.alpha() > 0 && c.alpha() < 255; };
+    for (const Item& item : list.items()) {
+        const auto* path = std::get_if<PathItem>(&item);
+        const auto* text = std::get_if<TextItem>(&item);
+        if ((path && ((path->fill && (path->fill->gradient || translucent(path->fill->color))) ||
+                      (path->stroke && translucent(path->stroke->color)))) ||
+            (text && translucent(text->color))) {
+            const QImage image = renderImage(list, 300, Qt::transparent);
+            if (image.isNull())
+                return {};
+            DisplayList flat(list.pageSize());
+            flat.drawImage(image, QRectF(QPointF(), list.pageSize()), true);
+            return writeEmf(flat, options);
+        }
+    }
     Records r;
     const QSizeF size = list.pageSize();
     const int32_t w = std::max(1, unit(size.width())), h = std::max(1, unit(size.height()));

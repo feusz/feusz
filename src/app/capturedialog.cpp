@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDoubleValidator>
+#include <QDeadlineTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QGridLayout>
@@ -58,21 +59,24 @@ public:
         m_name = QStringLiteral("%1:%2").arg(host).arg(port);
         m_socket.connectToHost(host, port);
     }
-    bool open(QString& error) {
-        if (m_socket.waitForConnected(10000))
-            return true;
-        error = m_socket.errorString();
-        return false;
-    }
     QString read(QString& finished) override {
+        if (m_socket.state() == QAbstractSocket::ConnectingState ||
+            m_socket.state() == QAbstractSocket::HostLookupState) {
+            if (m_deadline.hasExpired())
+                finished = QObject::tr("Connection timed out");
+            return {};
+        }
         const QByteArray data = m_socket.readAll();
         if (data.isEmpty() && m_socket.state() == QAbstractSocket::UnconnectedState)
-            finished = QObject::tr("Remote socket closed");
+            finished = m_socket.error() == QAbstractSocket::RemoteHostClosedError
+                           ? QObject::tr("Remote socket closed")
+                           : m_socket.errorString();
         return m_decoder(data);
     }
 
 private:
     QTcpSocket m_socket;
+    QDeadlineTimer m_deadline{10000};
 };
 
 class CommandSource final : public CaptureSource {
@@ -80,38 +84,49 @@ public:
     explicit CommandSource(const QString& commandLine) {
         m_name = commandLine;
         // Veusz Popen(shell=True); errors go where Feusz' own do
-        m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        m_process->setProcessChannelMode(QProcess::ForwardedErrorChannel);
 #ifdef Q_OS_WIN
-        m_process.setProgram(QStringLiteral("cmd.exe"));
-        m_process.setNativeArguments(QStringLiteral("/c ") + commandLine);
+        m_process->setProgram(QStringLiteral("cmd.exe"));
+        m_process->setNativeArguments(QStringLiteral("/c ") + commandLine);
 #else
-        m_process.setProgram(QStringLiteral("/bin/sh"));
-        m_process.setArguments({QStringLiteral("-c"), commandLine});
+        m_process->setProgram(QStringLiteral("/bin/sh"));
+        m_process->setArguments({QStringLiteral("-c"), commandLine});
 #endif
-        m_process.start(QIODevice::ReadOnly);
+        m_process->start(QIODevice::ReadOnly);
     }
     ~CommandSource() override {
-        // Veusz close(): killed if still running
-        if (m_process.state() != QProcess::NotRunning) {
-            m_process.kill();
-            m_process.waitForFinished(3000);
+        // Let Qt reap the process without blocking destruction of the dialog.
+        if (m_process->state() == QProcess::NotRunning) {
+            delete m_process;
+        } else {
+            QObject::connect(m_process, &QProcess::finished, m_process, &QObject::deleteLater);
+            QObject::connect(m_process, &QProcess::errorOccurred, m_process,
+                             [process = m_process](QProcess::ProcessError error) {
+                                 if (error == QProcess::FailedToStart)
+                                     process->deleteLater();
+                             });
+            m_process->kill();
         }
     }
-    bool open(QString& error) {
-        if (m_process.waitForStarted(10000))
-            return true;
-        error = m_process.errorString();
-        return false;
-    }
     QString read(QString& finished) override {
-        const QByteArray data = m_process.readAllStandardOutput();
-        if (data.isEmpty() && m_process.state() == QProcess::NotRunning)
-            finished = QObject::tr("Process ended (status code %1)").arg(m_process.exitCode());
+        if (m_process->state() == QProcess::Starting) {
+            if (m_deadline.hasExpired())
+                finished = QObject::tr("Command startup timed out");
+            return {};
+        }
+        if (m_process->error() == QProcess::FailedToStart) {
+            finished = m_process->errorString();
+            return {};
+        }
+        const QByteArray data = m_process->readAllStandardOutput();
+        if (data.isEmpty() && m_process->state() == QProcess::NotRunning)
+            finished = QObject::tr("Process ended (status code %1)").arg(m_process->exitCode());
         return m_decoder(data);
     }
 
 private:
-    QProcess m_process;
+    QProcess* m_process = new QProcess;
+    QDeadlineTimer m_deadline{10000};
 };
 
 // Veusz int() and float() of a field
@@ -130,13 +145,13 @@ std::unique_ptr<CaptureSource> CaptureSource::file(const QString& filename, QStr
 
 std::unique_ptr<CaptureSource> CaptureSource::socket(const QString& host, quint16 port,
                                                      QString& error) {
-    auto s = std::make_unique<SocketSource>(host, port);
-    return s->open(error) ? std::move(s) : nullptr;
+    error.clear();
+    return std::make_unique<SocketSource>(host, port);
 }
 
 std::unique_ptr<CaptureSource> CaptureSource::command(const QString& commandLine, QString& error) {
-    auto s = std::make_unique<CommandSource>(commandLine);
-    return s->open(error) ? std::move(s) : nullptr;
+    error.clear();
+    return std::make_unique<CommandSource>(commandLine);
 }
 
 CapturingDialog::CapturingDialog(Document* doc, std::unique_ptr<DataCapture> capture,

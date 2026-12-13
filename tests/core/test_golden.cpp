@@ -32,6 +32,23 @@ using namespace feusz;
 
 namespace {
 
+// Veusz fixtures have six decimal places. Only reduce extra digits in
+// scientific dataset tokens for this comparison, never when saving a file.
+QString referencePrecision(const QString& text) {
+    static const QRegularExpression number(
+        QStringLiteral(R"((?<!\S)-?\d\.\d{7,}e[+-]\d+(?!\S))"));
+    auto matches = number.globalMatch(text);
+    QString out;
+    qsizetype pos = 0;
+    while (matches.hasNext()) {
+        const auto m = matches.next();
+        out += text.sliced(pos, m.capturedStart() - pos);
+        out += QString::number(m.captured().toDouble(), 'e', 6);
+        pos = m.capturedEnd();
+    }
+    return out + text.sliced(pos);
+}
+
 QString readText(const QString& path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
@@ -254,7 +271,7 @@ private slots:
                 QVERIFY2(!w.contains(QLatin1String("not imported")), qPrintable(w));
         const QString want = readText(dir.filePath(name + QStringLiteral(".data.txt")));
         if (doc.preservedStatements().isEmpty()) {
-            QCOMPARE(dataSaveText(doc, dir.absolutePath()), want);
+            QCOMPARE(referencePrecision(dataSaveText(doc, dir.absolutePath())), want);
             return;
         }
         for (const auto& [dsname, entry] : doc.datasets()) {
@@ -291,7 +308,7 @@ private slots:
                 if (dynamic_cast<const DatasetFiltered*>(entry.dataset.get()))
                     continue; // filter expressions need Python
             }
-            QCOMPARE(dumpText(doc, *entry.dataset, dsname), dump);
+            QCOMPARE(referencePrecision(dumpText(doc, *entry.dataset, dsname)), dump);
         }
     }
 
