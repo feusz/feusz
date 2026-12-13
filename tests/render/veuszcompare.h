@@ -45,6 +45,7 @@ struct Comparison {
     int feuszUnits = 0;
     int veuszUnits = 0;
     int matched = 0;
+    int missingCollapsedTriangles = 0;
     QStringList unmatched; // Feusz units with no Veusz counterpart
     QStringList missing;   // Veusz units Feusz did not draw (up to a limit)
 };

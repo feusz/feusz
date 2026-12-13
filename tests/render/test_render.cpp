@@ -4119,15 +4119,19 @@ private slots:
             const bool dataMissing = loaded.preservedCount > 0;
             if (dataMissing)
                 withoutData << name;
-            // The baseline omits two degenerate triangles, contour text
-            // positioned by a different tracer, and unsupported MathML.
-            const int allowance = name == QLatin1String("3d_surface") ? 2
+            // Surface corner triangles with coincident vertices can lose
+            // their fill and stroke to rounding (two pairs on macOS).
+            // Never spend that allowance on ordinary triangles.
+            const int allowance = name == QLatin1String("3d_surface")
+                                      ? std::min(4, c.missingCollapsedTriangles)
                                 : name == QLatin1String("contour_labels") ? 8
                                 : name == QLatin1String("mathml") ? 122 : 0;
 #ifdef FEUSZ_WITH_PYTHON
             if (!extra && !dataMissing && hdf5Supported() && c.veuszUnits - c.matched > allowance)
-                problems << name + QStringLiteral(": missing %1 reference units")
-                                       .arg(c.veuszUnits - c.matched);
+                problems << name + QStringLiteral(": missing %1 reference units (allowed %2), sample [%3]")
+                                       .arg(c.veuszUnits - c.matched)
+                                       .arg(allowance)
+                                       .arg(c.missing.join(QStringLiteral(", ")));
 #else
             Q_UNUSED(allowance);
 #endif

@@ -682,9 +682,17 @@ Comparison compareUnits(const std::vector<Unit>& feusz, const std::vector<Unit>&
         else
             c.unmatched << f.describe();
     }
-    for (size_t i = 0; i < veusz.size() && c.missing.size() < 20; ++i)
-        if (!used[i])
-            c.missing << veusz[i].describe();
+    for (size_t i = 0; i < veusz.size(); ++i) {
+        if (used[i])
+            continue;
+        const Unit& unit = veusz[i];
+        const auto& points = unit.points;
+        if ((unit.kind == Unit::Fill || unit.kind == Unit::Stroke) && points.size() == 3 &&
+            (points[0] == points[1] || points[1] == points[2] || points[2] == points[0]))
+            ++c.missingCollapsedTriangles;
+        if (c.missing.size() < 20)
+            c.missing << unit.describe();
+    }
     return c;
 }
 

@@ -722,10 +722,10 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
     const double maxWeight = *std::max_element(st.weights.begin(), st.weights.end());
     for (size_t i = 0; i < d.y.size(); ++i) {
         const double ratio = st.weights[i] / maxWeight;
-        const double w = ratio * ratio;
-        if (w > 0) {
-            weightSum += w;
-            mean = std::lerp(mean, d.y[i], w / weightSum);
+        const double normalizedWeight = ratio * ratio;
+        if (normalizedWeight > 0) {
+            weightSum += normalizedWeight;
+            mean = std::lerp(mean, d.y[i], normalizedWeight / weightSum);
         }
     }
     double sstot = 0;
