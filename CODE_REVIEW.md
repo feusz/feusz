@@ -130,6 +130,13 @@ What remains is listed below. It is either:
     `cumsum`, still runs to completion.
   - There is no memory limit beyond the size checks. A subprocess with an
     OS memory limit would close this gap.
+  - *Accepted risk (owner's decision, 2026-12-13).* Untrusted Python
+    stays in process, under the allow-list, the deadline and the size
+    limits. Two alternatives were considered and set aside:
+    - a numpy allocator (`PyDataMem_SetHandler`) with a byte budget;
+    - a worker process with OS limits (Job Objects on Windows,
+      `RLIMIT_AS` on Linux; macOS only kill-on-timeout).
+    Revisit if documents from untrusted sources become a common use.
 
 ## Suggested order
 
@@ -138,4 +145,5 @@ What remains is listed below. It is either:
    printing in the GUI. (EMF playback in Office is done; see §2.)
 3. ~~Group the document-bound GUI objects in one session object.~~ Done
    (`DocumentSession`, see §1).
-4. Run untrusted Python in a subprocess with an OS memory limit.
+4. ~~Run untrusted Python in a subprocess with an OS memory limit.~~
+   Not done: accepted risk (see §3, "Untrusted documents").
