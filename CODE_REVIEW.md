@@ -60,8 +60,31 @@ What remains is listed below. It is either:
   but has not had its first scheduled run.
 - **Windows EMF playback (33df658 #14).** Gradients and translucent paths
   are composited into a 300 dpi raster, and the encoded pixels are
-  checked. Playback in Word or PowerPoint, and the OLE round trips, have
-  not been verified.
+  checked.
+  - *Verified 2026-12-13 in Word and PowerPoint on Windows 11.*
+    Six golden documents were exported to EMF and inserted through COM
+    automation. PowerPoint exported each slide as PNG, and Word went
+    through PDF. Each was compared with Feusz's own 150 dpi PNG:
+    - vector EMF (`axis_function`, `example_csv`, `3d_surface`): mean
+      difference 1.5–4.1 of 255;
+    - raster fallback (`shapes`, `functions`, `polar`, translucent fills):
+      2.7–4.6 of 255.
+    - Word places the picture 2–7 px lower on its page, with no scaling.
+      Corrected for that, its difference is 0.8–3.0.
+    - Text, axes, markers, error bars, 3D surfaces and translucent
+      overlaps all match.
+  - Not covered: gradient fills (none of the six documents has one), and
+    `markerspolygon`, a Python program that needs `--unsafe-mode`.
+  - Design note: one translucent item turns the whole page into a 300 dpi
+    bitmap (about 12.5 MB for a 15 cm page) with no vector text left.
+    Office shows it correctly, but it cannot be scaled cleanly or edited
+    there. Compositing only the translucent items would keep the rest
+    vector.
+  - With `QT_QPA_PLATFORM=offscreen`, the Windows Qt finds no fonts, so
+    text exported that way is drawn as empty boxes. Check text output
+    with the `windows` platform.
+- **OLE round trips.** Not verified. They need `feusz_ole
+  -regserverperuser` from the current build; the owner registers it.
 - **Native Windows and macOS.** CI runs the whole suite there, workers
   and cancellation included, offscreen. Nobody has used the GUI on
   either.
@@ -103,7 +126,7 @@ What remains is listed below. It is either:
 ## Suggested order
 
 1. Push, and confirm the Veusz check passes with `FDR_example` skipped.
-2. Test on Windows: EMF playback in Office, OLE round trips, and
-   cancelling export, fitting and printing.
+2. Test on Windows: OLE round trips, and cancelling export, fitting and
+   printing in the GUI. (EMF playback in Office is done; see §2.)
 3. Group the document-bound GUI objects in one session object.
 4. Run untrusted Python in a subprocess with an OS memory limit.
