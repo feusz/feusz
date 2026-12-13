@@ -15,6 +15,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -26,12 +27,17 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpressionValidator>
 #include <QSpinBox>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <atomic>
+#include <memory>
 
 namespace feusz::app {
 
@@ -476,37 +482,113 @@ bool ExportDialog::exportPages() {
     } else {
         outputs.emplace_back(render::exportFileName(filename, 0, QString(), tr("none")), chosen);
     }
-    QStringList warnings;
-    int count = 0;
-    for (const auto& [name, which] : outputs) {
-        if (!mayWrite(name))
-            continue;
-        std::vector<render::DisplayList> lists;
-        lists.reserve(which.size());
-        for (int pg : which) {
-            auto result = render::renderPage(*m_doc, *pages[size_t(pg)]);
-            if (!result.error.isEmpty()) {
-                showMessage(result.error);
-                return false;
+    // (the files that may be written, asked here, before the work)
+    std::vector<std::pair<QString, std::vector<int>>> todo;
+    for (auto& output : outputs)
+        if (mayWrite(output.first))
+            todo.push_back(std::move(output));
+
+    // Review 9eb892f #12: the pages are drawn and written on a worker,
+    // from a copy of the document, so the window stays responsive and
+    // the export can be cancelled.
+    struct Outcome {
+        QString renderError, exportError, failedFile;
+        QStringList warnings, dataWarnings;
+        int count = 0;
+        bool cancelled = false;
+    };
+    Outcome outcome;
+    std::shared_ptr<const Document> copy = m_doc->snapshot();
+    QStringList pagePaths;
+    for (const Widget* page : pages)
+        pagePaths << page->path();
+    std::atomic<bool> cancel{false};
+    std::atomic<int> drawn{0};
+    int total = 0;
+    for (const auto& output : todo)
+        total += int(output.second.size());
+
+    QThread* worker = QThread::create([&] {
+        render::RenderOptions renderOptions;
+        renderOptions.cancel = &cancel;
+        for (const auto& [name, which] : todo) {
+            std::vector<render::DisplayList> lists;
+            lists.reserve(which.size());
+            for (int pg : which) {
+                const Widget* page = copy->resolveWidget(nullptr, pagePaths[pg]);
+                auto result = render::renderPage(*copy, *page, renderOptions);
+                if (result.cancelled) {
+                    outcome.cancelled = true;
+                    return;
+                }
+                if (!result.error.isEmpty()) {
+                    outcome.renderError = result.error;
+                    return;
+                }
+                outcome.warnings << result.skippedTypes;
+                outcome.dataWarnings << result.warnings;
+                lists.push_back(std::move(result.list));
+                ++drawn;
             }
-            warnings << result.skippedTypes;
-            lists.push_back(std::move(result.list));
+            if (cancel) {
+                outcome.cancelled = true;
+                return;
+            }
+            std::vector<const render::DisplayList*> pointers;
+            for (const render::DisplayList& list : lists)
+                pointers.push_back(&list);
+            if (QString error = render::exportLists(pointers, name, options); !error.isEmpty()) {
+                outcome.exportError = std::move(error);
+                outcome.failedFile = name;
+                return;
+            }
+            outcome.count += int(which.size());
         }
-        std::vector<const render::DisplayList*> pointers;
-        for (const render::DisplayList& list : lists)
-            pointers.push_back(&list);
-        if (const QString error = render::exportLists(pointers, name, options); !error.isEmpty()) {
-            QMessageBox::critical(this, tr("Error - Feusz"),
-                                  tr("Error exporting to file '%1'\n\n%2").arg(name, error));
-            return false;
-        }
-        count += int(which.size());
+    });
+    {
+        QProgressDialog progress(tr("Exporting…"), tr("Cancel"), 0, std::max(total, 1), this);
+        progress.setWindowModality(Qt::WindowModal);
+        progress.setMinimumDuration(500);
+        connect(&progress, &QProgressDialog::canceled, this, [&] { cancel = true; });
+        QEventLoop loop;
+        connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
+        QTimer tick;
+        connect(&tick, &QTimer::timeout, this, [&] {
+            if (!cancel)
+                progress.setValue(drawn);
+        });
+        tick.start(100);
+        worker->start();
+        if (!worker->isFinished())
+            loop.exec();
+        worker->wait();
+        delete worker;
+    }
+    QStringList& warnings = outcome.warnings;
+    QStringList& dataWarnings = outcome.dataWarnings;
+    const int count = outcome.count;
+    if (outcome.cancelled) {
+        showMessage(tr("Export cancelled"));
+        return false;
+    }
+    if (!outcome.renderError.isEmpty()) {
+        showMessage(outcome.renderError);
+        return false;
+    }
+    if (!outcome.exportError.isEmpty()) {
+        QMessageBox::critical(this, tr("Error - Feusz"),
+                              tr("Error exporting to file '%1'\n\n%2")
+                                  .arg(outcome.failedFile, outcome.exportError));
+        return false;
     }
     if (const QString dir = QFileInfo(filename).path(); !dir.isEmpty())
         p.setValue(QStringLiteral("dirname_export"), QFileInfo(filename).absolutePath());
     if (!warnings.isEmpty()) {
         warnings.removeDuplicates();
         showMessage(tr("Incomplete export — %1").arg(warnings.join(QStringLiteral("; "))));
+    } else if (!dataWarnings.isEmpty()) {
+        dataWarnings.removeDuplicates();
+        showMessage(tr("Exported with warnings — %1").arg(dataWarnings.join(QStringLiteral("; "))));
     } else if (count > 0)
         showMessage(tr("Exported %n page(s)", nullptr, count));
     return count > 0;

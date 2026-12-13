@@ -183,6 +183,25 @@ void plotMarkers(DisplayList& out, const std::vector<double>& x, const std::vect
     if (colors)
         n = std::min(n, colors->size());
     QPointF last(-1e6, -1e6);
+    // (Feusz) markers alike but for their place (and fill colour): one
+    // item holding the shape once, not a path each
+    if (!scaling && !(!colors && shape->fill && style.patternFill)) {
+        std::vector<QPointF> points;
+        std::vector<QColor> pointColors;
+        points.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            const QPointF pt(x[i], y[i]);
+            if (!cliprect.contains(pt) || smallDelta(last, pt))
+                continue;
+            points.push_back(pt);
+            if (colors)
+                pointColors.push_back((*colors)[i]);
+            last = pt;
+        }
+        out.drawMarkers(path, std::move(points), colors ? std::nullopt : fill, stroke,
+                        std::move(pointColors));
+        return;
+    }
     for (size_t i = 0; i < n; ++i) {
         const QPointF pt(x[i], y[i]);
         if (!cliprect.contains(pt) || smallDelta(last, pt))

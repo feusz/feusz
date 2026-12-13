@@ -286,8 +286,9 @@ std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& u
         sdata[i] = scaleFwd(scaling, data[i]);
     // numpy nanmin(), nanmax() (nan if all are)
     double mn = kNaN, mx = kNaN;
+    // (Feusz: and infinities, for which numpy raises)
     for (double v : sdata)
-        if (!std::isnan(v)) {
+        if (std::isfinite(v)) {
             mn = std::isnan(mn) ? v : std::min(mn, v);
             mx = std::isnan(mx) ? v : std::max(mx, v);
         }

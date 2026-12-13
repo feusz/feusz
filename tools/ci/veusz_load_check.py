@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Veusz reads what Feusz saves (review 9eb892f #15).
+
+Loads each test document with the feusz Python module, saves it as .vsz
+(Veusz' format: what only Feusz has becomes "#feusz: " comments), and
+exports the saved file with Veusz. Veusz must export it without errors.
+Also saves a document that uses Feusz' own settings and widgets.
+
+    PYTHONPATH=build/python veusz_load_check.py --veusz veusz
+"""
+
+import argparse, glob, os, shutil, subprocess, sys, tempfile, warnings
+
+def feusz_only_document(feusz):
+    d = feusz.Document()
+    d.SetData('x', [1, 2, 3, 4])
+    d.SetData('y', [1.1, 3.9, 9.2, 15.8])
+    d.Add('page')
+    d.To('page1')
+    d.Add('graph')
+    d.To('graph1')
+    d.Add('xy', xData='x', yData='y')
+    d.Add('fit', xData='x', yData='y', function='a*x**2+b', fitter='lm')
+    d.Add('implicit')
+    d.Set('implicit1/function', 'x**2+y**2-4')
+    return d
+
+def main():
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--veusz', default='veusz', help='the veusz command')
+    ap.add_argument('--timeout', type=float, default=120)
+    args = ap.parse_args()
+    import feusz
+
+    work = tempfile.mkdtemp(prefix='veusz-check-')
+    # (a copy of the test data: documents import files beside them)
+    data = os.path.join(work, 'data')
+    shutil.copytree(os.path.join(root, 'tests', 'data'), data)
+    saved = []
+    for source in sorted(glob.glob(os.path.join(data, 'golden', '*.vsz'))):
+        try:
+            doc = feusz.Document(source)
+        except Exception as e:  # (documents Feusz cannot load are tested elsewhere)
+            print('skip %s: %s' % (os.path.basename(source), e))
+            continue
+        target = source[:-4] + '.feusz-saved.vsz'
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            doc.Save(target)
+        saved.append(target)
+    target = os.path.join(data, 'golden', 'feusz-only.feusz-saved.vsz')
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        feusz_only_document(feusz).Save(target)
+    if not any('Veusz will ignore' in str(x.message) for x in w):
+        sys.exit('saving Feusz-only features as .vsz gave no warning')
+    saved.append(target)
+
+    env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+    failures = []
+    for path in saved:
+        out = path[:-4] + '.png'
+        try:
+            r = subprocess.run([args.veusz, '--export=' + out, path], env=env,
+                               capture_output=True, timeout=args.timeout,
+                               cwd=os.path.dirname(path))
+            text = (r.stdout + r.stderr).decode('utf-8', 'replace')
+            ok = (r.returncode == 0 and os.path.exists(out) and
+                  'Traceback' not in text and 'Error' not in text)
+        except subprocess.TimeoutExpired:
+            ok, text = False, 'no result after %g s' % args.timeout
+        print('%s %s' % ('ok  ' if ok else 'FAIL', os.path.basename(path)))
+        if not ok:
+            failures.append(os.path.basename(path))
+            print(text[-3000:])
+    print('%d documents, %d failed' % (len(saved), len(failures)))
+    sys.exit(1 if failures else 0)
+
+if __name__ == '__main__':
+    main()

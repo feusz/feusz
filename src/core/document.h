@@ -55,6 +55,13 @@ public:
     // Non-throwing lookup of an absolute setting path; nullptr if absent.
     Setting* findSetting(const QString& absPath) const noexcept;
 
+    // (Feusz) A copy of the document for work on another thread (review
+    // 9eb892f #12): its widgets, settings, datasets (shared: they are
+    // immutable), customs, trust, file name and the values derived so
+    // far, without history. The copy is independent: it may be used on
+    // one other thread while this document goes on changing.
+    std::unique_ptr<Document> snapshot() const;
+
     // Construct a (detached) widget of a registered type.
     std::unique_ptr<Widget> makeWidget(const QString& type, const QString& name);
 
@@ -144,7 +151,10 @@ public:
     // The file the document was loaded from or saved to, absolute (Veusz
     // Document.filename), or empty
     const QString& fileName() const { return m_fileName; }
-    void setFileName(QString fileName) { m_fileName = std::move(fileName); }
+    void setFileName(QString fileName) {
+        m_fileName = std::move(fileName);
+        clearEvaluations();
+    }
 
     // Statements of a loaded file that Feusz does not model yet (dataset
     // expressions, file imports, plugins, definitions), kept verbatim so
@@ -192,13 +202,15 @@ private:
     CustomList m_customs[4];
     bool m_trusted = false;
     QString m_fileName;
-    // values of derived datasets for m_evalChangeset
+    // Values of derived datasets. They depend only on the datasets, the
+    // custom definitions, trust (and, to be safe, the compatibility level
+    // and file name), whose setters clear them: not on widgets, so that
+    // editing a widget does not recompute every derived dataset.
     struct Evaluation {
         std::shared_ptr<const Dataset> values; // nullptr while computing
         QStringList log;
     };
     mutable std::map<QString, Evaluation> m_evaluations;
-    mutable quint64 m_evalChangeset = ~quint64(0);
     void clearEvaluations() const { m_evaluations.clear(); }
     // Signed steps from the saved state, independent of cache invalidation
     // and trimming the oldest undo entries. Empty when unreachable.

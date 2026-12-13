@@ -76,6 +76,36 @@ struct Replayer {
         p.setBrush(item.fill ? toQBrush(*item.fill) : QBrush(Qt::NoBrush));
         p.drawPath(item.path);
     }
+    void operator()(const MarkerItem& item) const {
+        // only the markers that can show: the device (and clip) in the
+        // item's coordinates
+        QRectF visible(-1e300, -1e300, 2e300, 2e300);
+        if (const QPaintDevice* d = p.device(); d && p.transform().isInvertible()) {
+            visible = p.transform().inverted().mapRect(QRectF(0, 0, d->width(), d->height()));
+            if (p.hasClipping())
+                visible = visible.intersected(p.clipBoundingRect());
+        }
+        const double m =
+            item.stroke ? item.stroke->width * std::max(1.0, item.stroke->miterLimit) : 0;
+        const QRectF box = item.shapeBounds.adjusted(-m, -m, m, m);
+        p.setPen(item.stroke ? toQPen(*item.stroke) : QPen(Qt::NoPen));
+        if (item.colors.empty())
+            p.setBrush(item.fill ? toQBrush(*item.fill) : QBrush(Qt::NoBrush));
+        for (size_t i = 0; i < item.size(); ++i) {
+            const QPointF& pt = item.points[i];
+            if (!box.translated(pt).intersects(visible))
+                continue;
+            if (!item.colors.empty()) {
+                const QColor& c = item.colors[i];
+                if (c.alpha() == 0 && !item.stroke)
+                    continue;
+                p.setBrush(c.alpha() == 0 ? QBrush(Qt::NoBrush) : QBrush(c));
+            }
+            // (the path placed, as a PathItem of the marker would be:
+            // the same output)
+            p.drawPath(item.shape.translated(pt));
+        }
+    }
     void operator()(const TextItem& item) const {
         p.save();
         p.translate(item.origin);
@@ -100,6 +130,8 @@ struct Replayer {
 
 // A box (points) holding all the item draws (roughly, for text)
 QRectF itemBounds(const Item& item) {
+    if (const auto* m = std::get_if<MarkerItem>(&item))
+        return m->bounds();
     if (const auto* p = std::get_if<PathItem>(&item)) {
         const double m = p->stroke ? p->stroke->width * std::max(1.0, p->stroke->miterLimit) : 0;
         return p->path.controlPointRect().adjusted(-m, -m, m, m);

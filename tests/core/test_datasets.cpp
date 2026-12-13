@@ -1453,6 +1453,22 @@ private slots:
         ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("c"), bins3, {},
                            QStringLiteral("fractions"), QStringLiteral("largetosmall"));
         QVERIFY(near(oneD(doc, QStringLiteral("c"))->data(), {1.0, 0.8, 0.4}));
+        // review 9eb892f #4: automatic edges reach the largest value
+        // exactly (as numpy.linspace), so it is counted
+        ci.SetData(QStringLiteral("a"), QVariantList{0.1, 0.4, 0.5, 0.97});
+        ci.CreateHistogram(QStringLiteral("a"), QString(), QStringLiteral("ah"),
+                           QVariant::fromValue(PyTuple{{qlonglong(3), QStringLiteral("Auto"),
+                                                        QStringLiteral("Auto"), false}}));
+        QVERIFY(near(oneD(doc, QStringLiteral("ah"))->data(), {1, 2, 1}));
+        // review 9eb892f #8: an edit that changes no data keeps what was
+        // derived; one that changes its input derives it again
+        const auto derived = doc.evaluated(QStringLiteral("ah"));
+        ci.Add(QStringLiteral("page"));
+        ci.Set(QStringLiteral("/page1/width"), QStringLiteral("10cm"));
+        QCOMPARE(doc.evaluated(QStringLiteral("ah")), derived);
+        ci.SetData(QStringLiteral("a"), QVariantList{0.1, 0.2, 0.5, 0.97});
+        QVERIFY(doc.evaluated(QStringLiteral("ah")) != derived);
+        QVERIFY(near(oneD(doc, QStringLiteral("ah"))->data(), {2, 1, 1}));
         ci.CreateHistogram(QStringLiteral("x"), QStringLiteral("mp"), QStringLiteral("m"), {},
                            QVariantList{0, 2, 4});
         QVERIFY(near(oneD(doc, QStringLiteral("m"))->data(), {3, 2}));

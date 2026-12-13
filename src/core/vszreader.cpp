@@ -1185,6 +1185,17 @@ void clearDocument(Document& doc) {
 
 } // namespace
 
+QString restoreFeuszStatements(const QString& text) {
+    const QLatin1StringView prefix(kFeuszCommentPrefix);
+    if (!text.contains(prefix))
+        return text;
+    QStringList lines = text.split(QLatin1Char('\n'));
+    for (QString& line : lines)
+        if (line.startsWith(prefix))
+            line.remove(0, prefix.size());
+    return lines.join(QLatin1Char('\n'));
+}
+
 std::vector<ScriptStatement> parseCommandScript(const QString& text) {
     const std::vector<Token> toks = Tokenizer(text).run();
     std::vector<ScriptStatement> out;
@@ -1266,7 +1277,7 @@ void runCommandsOnDocument(Document& doc, const QString& text, const QString& de
     doc.beginBatch(descr);
     try {
         ScriptRunner runner(doc, ScriptRunner::Live{});
-        for (const ScriptStatement& st : parseCommandScript(text)) {
+        for (const ScriptStatement& st : parseCommandScript(restoreFeuszStatements(text))) {
             if (!st.isLiteralCall)
                 throw Error(QStringLiteral("Line %1: %2").arg(st.line).arg(st.problem));
             runner.run(st);
@@ -1419,7 +1430,7 @@ LoadResult loadCommandScript(Document& doc, const QString& text, const QString& 
     LoadResult r;
     std::vector<ScriptStatement> stmts;
     try {
-        stmts = parseCommandScript(text);
+        stmts = parseCommandScript(restoreFeuszStatements(text));
     } catch (const ScriptSyntaxError& e) {
         r.error = QStringLiteral("Syntax error: %1").arg(e.message());
         r.errorLine = e.line();
@@ -1476,6 +1487,7 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
     const QString path = QFileInfo(filename).absoluteFilePath();
     const QString dir = QFileInfo(filename).absolutePath();
     doc.setFileName(path);
+    h5.script = restoreFeuszStatements(h5.script);
     r = loadCommandScript(doc, h5.script, dir);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         r = options.runPython(doc, h5.script, path, dir);
@@ -1524,6 +1536,7 @@ LoadResult loadDocumentFile(Document& doc, const QString& filename,
     } else {
         text = QString::fromUtf8(bytes);
     }
+    text = restoreFeuszStatements(text);
     const QString dir = QFileInfo(filename).absolutePath();
     doc.setFileName(QFileInfo(filename).absoluteFilePath());
     LoadResult r = loadCommandScript(doc, text, dir);

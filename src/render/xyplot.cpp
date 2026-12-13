@@ -9,6 +9,7 @@
 #include "render/clip.h"
 #include "render/colormap.h"
 #include "render/errorbars.h"
+#include "render/image.h"
 #include "render/markers.h"
 #include "render/picker.h"
 #include "render/plotters.h"
@@ -631,6 +632,7 @@ std::vector<QColor> dataColors(const Context& ctx, const Widget& w, const Vec& v
     const QString scaling = settingString(c, QStringLiteral("scaling"), QStringLiteral("linear"));
     const double cmin = settingNumber(c, QStringLiteral("min"), 0);
     const double cmax = settingNumber(c, QStringLiteral("max"), 1);
+    warnLogLimits(ctx, w.path(), scaling, cmin, cmax);
     const ColorMap cmap =
         transparentColorMap(colorMap(ctx.document(), cmapname, invert), transparency);
     std::vector<QColor> colors;

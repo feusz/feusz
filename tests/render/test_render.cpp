@@ -69,6 +69,14 @@ using namespace feusz::render;
 
 namespace {
 
+// A page drawn, its markers as a path each (MarkerItem::path()), as the
+// tests inspect them one by one
+RenderResult renderTest(const Document& doc, const Widget& page, const RenderOptions& options = {}) {
+    RenderResult r = renderPage(doc, page, options);
+    r.list = r.list.expanded();
+    return r;
+}
+
 int countElements(const QByteArray& svg, const QString& name) {
     QXmlStreamReader r(svg);
     int n = 0;
@@ -184,7 +192,7 @@ private slots:
                                         "Add('label', name='ds', autoadd=False)\nTo('ds')\n"
                                         "Set('label', 'Data')\nSet('xPos', 'd')\n"))
                     .ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         // two for the first label; none for the one placed by a dataset
         QCOMPARE(r.labelBoxes.size(), size_t(2));
         const double cm = 720.0 / 25.4;
@@ -235,7 +243,7 @@ private slots:
         ci.Add(QStringLiteral("graph"));
         ci.Set(QStringLiteral("graph1/x/min"), 0.0);
         ci.Set(QStringLiteral("graph1/x/max"), 10.0);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         const auto x = std::find_if(r.axisBoxes.begin(), r.axisBoxes.end(), [](const AxisBox& a) {
             return a.path.endsWith(QLatin1String("/x"));
         });
@@ -340,7 +348,7 @@ private slots:
                                         "Add('ellipse', name='e', autoadd=False)\nTo('e')\n"
                                         "Set('width', 'd')\n"))
                     .ok);
-        const RenderResult res = renderPage(doc, *pages(doc)[0]);
+        const RenderResult res = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(res.shapeBoxes.size(), size_t(1)); // (not the ellipse sized by data)
         const ShapeBox& b = res.shapeBoxes[0];
         const double cm = 720.0 / 25.4;
@@ -371,7 +379,7 @@ private slots:
                                         "Set('xPos', [5])\nSet('yPos', [5])\n"
                                         "Set('width', [4])\nSet('height', [2])\n"))
                     .ok);
-        RenderResult res = renderPage(doc, *pages(doc)[0]);
+        RenderResult res = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(res.shapeBoxes.size(), size_t(1));
         ShapeBox b = res.shapeBoxes[0];
         QVERIFY(b.sizeAxes);
@@ -393,7 +401,7 @@ private slots:
         ci.Set(QStringLiteral("/p/g/x/max"), 100.0);
         ci.Set(QStringLiteral("/p/g/r/xPos"), QVariantList{10});
         ci.Set(QStringLiteral("/p/g/r/width"), QVariantList{18});
-        res = renderPage(doc, *pages(doc)[0]);
+        res = renderTest(doc, *pages(doc)[0]);
         b = res.shapeBoxes[0];
         const double left = b.posn.left(),
                      right = b.posn.left() + b.posn.width() * std::log10(19) / 2;
@@ -441,14 +449,14 @@ private slots:
                     .ok);
         const double cm = 720.0 / 25.4;
         const auto image = [&] {
-            const RenderResult r = renderPage(doc, *pages(doc)[0]);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
             for (const Item& item : r.list.items())
                 if (const auto* i = std::get_if<ImageItem>(&item))
                     return *i;
             return ImageItem{};
         };
         const auto blue = [&] {
-            const RenderResult r = renderPage(doc, *pages(doc)[0]);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
             QRectF bounds;
             for (const Item& item : r.list.items())
                 if (const auto* p = std::get_if<PathItem>(&item))
@@ -476,7 +484,7 @@ private slots:
         // (the SVG drawn twice as large, clipped to the part kept: 4cm square)
         b = blue();
         QVERIFY(std::abs(b.width() - 8 * cm) < 0.01 && std::abs(b.height() - 4 * cm) < 0.01);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         bool clipped = false;
         for (const Item& item : r.list.items())
             if (const auto* c = std::get_if<ClipBegin>(&item)) {
@@ -525,7 +533,7 @@ private slots:
                                                   "Set('key', 'A line')\nTo('..')\n"
                                                   "Add('key', name='k')\n"))
                 .ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(r.keyBoxes.size(), size_t(1));
         const KeyBox& b = r.keyBoxes[0];
         QCOMPARE(b.path, QStringLiteral("/p/g/k"));
@@ -555,7 +563,7 @@ private slots:
                                         "Add('line', name='ds', autoadd=False)\nTo('ds')\n"
                                         "Set('xPos', 'd')\n"))
                     .ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         // one, and two cycling the point-to-point line's ends; none for
         // the line placed by a dataset
         QCOMPARE(r.lineBoxes.size(), size_t(3));
@@ -667,7 +675,7 @@ private slots:
                                                   "Set('x/min', 0.)\nSet('x/max', 4.)\n"
                                                   "Set('y/min', 1.)\nSet('y/max', 100.)\n"))
                 .ok);
-        const RenderResult res = renderPage(doc, *pages(doc)[0]);
+        const RenderResult res = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(res.axisBoxes.size(), size_t(2));
         for (const AxisBox& b : res.axisBoxes) {
             QVERIFY(b.zoomable);
@@ -803,7 +811,7 @@ private slots:
                                         "Add('xy', name='two', xData='b', yData='a')\n"
                                         "Add('xy', name='three', xData='', yData='a')\n"))
                     .ok);
-        const RenderResult res = renderPage(doc, *pages(doc)[0]);
+        const RenderResult res = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(res.pickSets.size(), size_t(2));
         const PickSet& one = res.pickSets[0];
         QCOMPARE(one.path, QStringLiteral("/p/g/one"));
@@ -830,7 +838,7 @@ private slots:
                                           "Add('polar', name='g')\nTo('g')\n"
                                           "Add('nonorthpoint', name='n', data1='r', data2='t')\n"))
                     .ok);
-        const RenderResult pr = renderPage(polar, *pages(polar)[0]);
+        const RenderResult pr = renderTest(polar, *pages(polar)[0]);
         QCOMPARE(pr.pickSets.size(), size_t(1));
         const PickSet& n = pr.pickSets[0];
         QCOMPARE(n.path, QStringLiteral("/p/g/n"));
@@ -857,7 +865,7 @@ private slots:
                                         "Set('zRotation', 10.)\n"
                                         "Add('graph3d', name='g', autoadd=True)\n"))
                     .ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(r.sceneBoxes.size(), size_t(1));
         SceneBox s = r.sceneBoxes[0];
         QCOMPARE(s.path, QStringLiteral("/p/s"));
@@ -922,7 +930,7 @@ private slots:
                                         "Set('topMargin', '0.5cm')\n"
                                         "Set('bottomMargin', '1cm')\n"))
                     .ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(r.marginBoxes.size(), size_t(1));
         const double cm = 720.0 / 25.4;
         QCOMPARE(r.marginBoxes[0].path, QStringLiteral("/p/g"));
@@ -1131,7 +1139,7 @@ private slots:
         ExportOptions options;
         options.dpi = 30;
         options.document = documentSaveText(doc, tmp.path());
-        QVERIFY(exportList(renderPage(doc, *pages(doc)[0]).list, file, options).isEmpty());
+        QVERIFY(exportList(renderTest(doc, *pages(doc)[0]).list, file, options).isEmpty());
         QFile f(file);
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray png = f.readAll();
@@ -1199,7 +1207,7 @@ private slots:
         QVERIFY2(d.error.contains(QLatin1String("compressed")), qPrintable(d.error));
         // a plain PNG: none
         const QString plain = tmp.filePath(QStringLiteral("plain.png"));
-        QVERIFY(exportList(renderPage(doc, *pages(doc)[0]).list, plain, ExportOptions{}).isEmpty());
+        QVERIFY(exportList(renderTest(doc, *pages(doc)[0]).list, plain, ExportOptions{}).isEmpty());
         Document none;
         const LoadResult r2 = loadDocumentFile(none, plain);
         QVERIFY(!r2.ok && r2.error.contains(QLatin1String("no Feusz document")));
@@ -1214,6 +1222,19 @@ private slots:
         QPainterPath p;
         p.addRect(1, 2, 3, 4);
         QCOMPARE(svgPathData(p), QStringLiteral("M 1 2 L 4 2 L 4 6 L 1 6 L 1 2 Z"));
+        // (review 9eb892f #6: formatted without regular expressions)
+        QCOMPARE(svgNumber(-2.5), QStringLiteral("-2.5"));
+        QCOMPARE(svgNumber(1e6), QStringLiteral("1000000"));
+        QCOMPARE(svgNumber(0.10004), QStringLiteral("0.1"));
+        QCOMPARE(svgNumber(-0.25), QStringLiteral("-0.25"));
+        QPainterPath two;
+        two.moveTo(0, 0);
+        two.cubicTo(1, 0, 1, 1, 0.5, 1.25);
+        two.closeSubpath();
+        two.moveTo(10, 10);
+        two.lineTo(11, 10);
+        QCOMPARE(svgPathData(two),
+                 QStringLiteral("M 0 0 C 1 0 1 1 0.5 1.25 L 0 0 Z M 10 10 L 11 10"));
     }
 
     void svgStructure() {
@@ -1430,7 +1451,7 @@ private slots:
         QCOMPARE(ps.size(), size_t(1));
         const double cm = 720.0 / 25.4;
         QCOMPARE(pageSize(doc, *ps[0]), QSizeF(10 * cm, 5 * cm));
-        const RenderResult page = renderPage(doc, *ps[0]);
+        const RenderResult page = renderTest(doc, *ps[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const auto& items = page.list.items();
         QVERIFY(items.size() > 2); // then the axis
@@ -1452,7 +1473,7 @@ private slots:
                                         "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
                                         "Set('aspect', 1.0)\n"))
                     .ok);
-        const RenderResult sq = renderPage(doc, *pages(doc)[0]);
+        const RenderResult sq = renderTest(doc, *pages(doc)[0]);
         const auto& f2 = std::get<PathItem>(sq.list.items().back());
         QCOMPARE(f2.path.boundingRect(), QRectF(2.5 * cm, 0, 5 * cm, 5 * cm));
     }
@@ -1503,7 +1524,7 @@ private slots:
                                         "Add('function', name='f', autoadd=False)\nTo('f')\n"
                                         "Set('function', 'x**2')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
 #ifdef FEUSZ_WITH_PYTHON
         QCOMPARE(page.skippedTypes, QStringList{});
         const PathItem* curve = nullptr;
@@ -1545,7 +1566,7 @@ private slots:
                         "Add('bar', name='bar1', autoadd=False)\nTo('bar1')\n"
                         "Set('lengths', ('a', 'b'))\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         std::vector<const PathItem*> bars;
         for (const Item& item : page.list.items())
@@ -1579,7 +1600,7 @@ private slots:
                          "Set('label', 'Hello')\nSet('xPos', [0.25, 0.75])\nSet('yPos', [0.5])\n"
                          "Set('Border/hide', False)\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         std::vector<const TextItem*> texts;
         std::vector<const PathItem*> borders;
@@ -1627,7 +1648,7 @@ private slots:
                              QStringLiteral("Add('bar', name='b', autoadd=False)\nTo('b')\n"
                                             "Set('lengths', ('l',))\nSet('labels', 'names')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const auto ticks = textsOf(page, {"one", "two", "three"});
         QCOMPARE(ticks.size(), size_t(3));
@@ -1646,7 +1667,7 @@ private slots:
                         "Set('xData', [1.0, 2.0])\nSet('yData', [5.0, 5.0])\nSet('labels', 'pt')\n"
                         "Set('Label/posnVert', 'top')\n"))
                 .ok);
-        const RenderResult page2 = renderPage(xy, *pages(xy)[0]);
+        const RenderResult page2 = renderTest(xy, *pages(xy)[0]);
         QCOMPARE(page2.skippedTypes, QStringList{});
         // "pt" above each point; the axis labels only the first (the text
         // is not repeated for them, as in Veusz)
@@ -1671,7 +1692,7 @@ private slots:
                                               "Add('label', name='l', autoadd=False)\nTo('l')\n"
                                               "Set('label', 'when')\n"))
                 .ok);
-        const RenderResult page3 = renderPage(dates, *pages(dates)[0]);
+        const RenderResult page3 = renderTest(dates, *pages(dates)[0]);
         QCOMPARE(page3.skippedTypes, QStringList{});
         // (both also on the axis, labelled by the points; the first in
         // the text label too)
@@ -1708,7 +1729,7 @@ private slots:
                         "Set('xPos', [0.8, 0.9, 0.9])\nSet('yPos', [0.1, 0.1, 0.2])\n"
                         "Set('Line/hide', True)\nSet('Fill/color', 'cyan')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const double cm = 720.0 / 25.4;
         auto near = [](double a, double b) { return std::abs(a - b) < 1e-6; };
@@ -1764,7 +1785,7 @@ private slots:
                     "Set('xData', [1.0, 2.0, 3.0])\nSet('yData', [3.0, 5.0, 7.0])\n"
                     "Set('values', {'a': 1.0, 'b': 2.0})\nSet('Line/color', 'red')\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
 #ifdef FEUSZ_WITH_PYTHON
         QCOMPARE(page.skippedTypes, QStringList{});
         const double w = 100 * 72 / 25.4, h = 50 * 72 / 25.4;
@@ -1807,7 +1828,7 @@ private slots:
                     "Set('values', ('d',))\nSet('Fill/color', 'red')\n"
                     "Set('outliersmarker', 'square')\nSet('MarkersFill/color', 'blue')\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const double w = 100 * 72 / 25.4, h = 50 * 72 / 25.4;
         auto ypos = [h](double v) { return h - v / 120 * h; };
@@ -1827,6 +1848,40 @@ private slots:
         QVERIFY(std::abs(boxes[0].width() - w * 0.5 * 0.75) < 1e-6);
         QCOMPARE(outliers.size(), size_t(1));
         QVERIFY(std::abs(outliers[0].center().y() - ypos(100)) < 1e-6);
+
+        // review 9eb892f #2: a value at Q3 + 1.5 IQR (here 8.5) is inside
+        // the whisker (Tukey), not an outlier
+        Document fence;
+        QString script = QStringLiteral(
+            "SetData('d', [1.0, 2.0, 3.0, 4.0, 5.0, 8.5])\n"
+            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+            "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+            "Add('axis', name='x', autoadd=False)\n"
+            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+            "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 120.0)\nTo('..')\n"
+            "Add('boxplot', name='b', autoadd=False)\nTo('b')\n"
+            "Set('values', ('d',))\nSet('outliersmarker', 'square')\n"
+            "Set('MarkersFill/color', 'blue')\n");
+        QVERIFY(loadCommandScript(fence, script).ok);
+        const RenderResult fenced = renderTest(fence, *pages(fence)[0]);
+        for (const Item& item : fenced.list.items()) {
+            const auto* p = std::get_if<PathItem>(&item);
+            QVERIFY(!(p && p->fill && p->fill->color == QColor(Qt::blue)));
+        }
+
+        // tied quartiles (IQR 0): the whiskers are at the quartiles, and 0
+        // and 2 are outliers (they were inverted, review 9eb892f #2)
+        Document tied;
+        script.replace(QLatin1String("[1.0, 2.0, 3.0, 4.0, 5.0, 8.5]"),
+                       QLatin1String("[0.0, 1.0, 1.0, 1.0, 1.0, 2.0]"));
+        QVERIFY(loadCommandScript(tied, script).ok);
+        const RenderResult tiedPage = renderTest(tied, *pages(tied)[0]);
+        int tiedOutliers = 0;
+        for (const Item& item : tiedPage.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->fill->color == QColor(Qt::blue))
+                ++tiedOutliers;
+        QCOMPARE(tiedOutliers, 2);
     }
 
     // numpy.histogram(): counts and edges as numpy gives them (values from
@@ -1913,7 +1968,7 @@ private slots:
                         "Add('histo', name='h', autoadd=False)\nTo('h')\n"
                         "Set('data', 'd')\nSet('numbins', 3)\nSet('color', 'red')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const double h = 50 * 72 / 25.4;
         std::vector<QPointF> line;
@@ -2017,7 +2072,7 @@ private slots:
                                  "Set('FillBelow/hide', False)\nSet('FillBelow/color', 'blue')\n")
                                  .arg(interp))
                         .ok);
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             QCOMPARE(page.skippedTypes, QStringList{});
             const QPainterPath* line = nullptr;
             const QPainterPath* fill = nullptr;
@@ -2068,7 +2123,7 @@ private slots:
                              "Set('data', 'z')\nSet('key', 'boxes')\nTo('..')\n"
                              "Add('key', name='k', autoadd=False)\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         QStringList texts;
         for (const Item& item : page.list.items())
@@ -2103,7 +2158,7 @@ private slots:
                                         "Set('direction', 'vertical')\nTo('..')\n") +
                              extra)
                     .ok;
-            return ok ? renderPage(doc, *pages(doc)[0]) : RenderResult();
+            return ok ? renderTest(doc, *pages(doc)[0]) : RenderResult();
         };
         auto hatchLines = [](const RenderResult& r) {
             // the hatching: lines 1 device pixel wide in red
@@ -2170,7 +2225,7 @@ private slots:
                                         "Add('axis', name='y', autoadd=False)\nTo('y')\n"
                                         "Set('direction', 'vertical')\nSet('match', 'nowhere')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         QMap<QString, int> labels;
         for (const Item& item : page.list.items())
@@ -2208,7 +2263,7 @@ private slots:
                     "Set('marker', 'square')\nSet('MarkerFill/color', 'red')\n"
                     "Set('PlotLine/hide', True)\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const double w = 100 * 72 / 25.4;
         std::vector<double> xs;
@@ -2238,7 +2293,7 @@ private slots:
                            "Add('axis', name='y', autoadd=False)\nTo('y')\n"
                            "Set('direction', 'vertical')\nTo('..')\n"))
                 .ok);
-        const RenderResult page2 = renderPage(dates, *pages(dates)[0]);
+        const RenderResult page2 = renderTest(dates, *pages(dates)[0]);
         QCOMPARE(page2.skippedTypes, QStringList{});
         QStringList labels;
         for (const Item& item : page2.list.items())
@@ -2280,7 +2335,7 @@ private slots:
                     .ok;
             if (!ok)
                 return out;
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             if (!page.skippedTypes.isEmpty())
                 return out;
             for (const Item& item : page.list.items()) {
@@ -2400,7 +2455,7 @@ private slots:
                                         "Set('direction', 'vertical')\n"
                                         "To('..')\nAdd('xy', name='xy1', autoadd=False)\n"))
                     .ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         QSet<QString> owners;
         for (size_t i = 0; i < r.list.items().size(); ++i)
             owners.insert(r.list.ownerOf(i));
@@ -2480,7 +2535,7 @@ private slots:
         };
         Document doc;
         QVERIFY(loadCommandScript(doc, script).ok);
-        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(r.skippedTypes, QStringList{});
         QVERIFY(texts(r).contains(QStringLiteral("Xlabel")));
         QVERIFY(texts(r).contains(QStringLiteral("0.4")));
@@ -2502,7 +2557,7 @@ private slots:
                                                 "Set('marker', 'square')\n"
                                                 "Set('MarkerFill/color', 'red')\n"))
                 .ok);
-        const RenderResult rp = renderPage(points, *pages(points)[0]);
+        const RenderResult rp = renderTest(points, *pages(points)[0]);
         QCOMPARE(rp.skippedTypes, QStringList{});
         int markers = 0;
         for (const Item& item : rp.list.items())
@@ -2528,7 +2583,7 @@ private slots:
                                        "Add('function3d', name='l', autoadd=False)\nTo('l')\n"
                                        "Set('fnx', 't')\nSet('fny', 't')\nSet('fnz', 't')\n"))
                     .ok);
-        const RenderResult rf = renderPage(function, *pages(function)[0]);
+        const RenderResult rf = renderTest(function, *pages(function)[0]);
 #ifdef FEUSZ_WITH_PYTHON
         QCOMPARE(rf.skippedTypes, QStringList{});
         QVERIFY(texts(rf).contains(QStringLiteral("10"))); // (z: 0 to 10)
@@ -2559,7 +2614,7 @@ private slots:
                                             "Set('DataColor/max', 3.0)\n"
                                             "Set('transparency', 0)\n"))
                     .ok);
-        const RenderResult rv = renderPage(volume, *pages(volume)[0]);
+        const RenderResult rv = renderTest(volume, *pages(volume)[0]);
         QCOMPARE(rv.skippedTypes, QStringList{});
         QVERIFY(texts(rv).contains(QStringLiteral("2.5")));
         QVERIFY(texts(rv).contains(QStringLiteral("3")));
@@ -2585,7 +2640,7 @@ private slots:
                                        "Add('surface3d', name='s', autoadd=False)\nTo('s')\n"
                                        "Set('data', 'd')\nSet('Surface/color', 'red')\n"))
                     .ok);
-        const RenderResult rs = renderPage(surface, *pages(surface)[0]);
+        const RenderResult rs = renderTest(surface, *pages(surface)[0]);
         QCOMPARE(rs.skippedTypes, QStringList{});
         QVERIFY(texts(rs).contains(QStringLiteral("4")));
         QVERIFY(texts(rs).contains(QStringLiteral("5")));
@@ -2626,7 +2681,7 @@ private slots:
                                               "To('g')\nSet('maxradius', 2.0)\n") +
                                margins + point.arg(QStringLiteral("1.0"), QStringLiteral("90.0")))
                     .ok);
-        const RenderResult p = renderPage(polar, *pages(polar)[0]);
+        const RenderResult p = renderTest(polar, *pages(polar)[0]);
         QCOMPARE(p.skippedTypes, QStringList{});
         auto pm = markers(p);
         QCOMPARE(pm.size(), size_t(1));
@@ -2649,7 +2704,7 @@ private slots:
                                       margins +
                                       point.arg(100. / 3, 0, 'g', 17).arg(100. / 3, 0, 'g', 17))
                     .ok);
-        const RenderResult t = renderPage(ternary, *pages(ternary)[0]);
+        const RenderResult t = renderTest(ternary, *pages(ternary)[0]);
         QCOMPARE(t.skippedTypes, QStringList{});
         auto tm = markers(t);
         QCOMPARE(tm.size(), size_t(1));
@@ -2732,7 +2787,7 @@ private slots:
         QCOMPARE(lev.levels, (std::vector<double>{0.5, 1.0, 1.5}));
         QVERIFY(lev.sublevels.empty());
 
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         // pixel centres 0.5, 1.5, 2.5 across 3 x units: vertical lines at
         // x = 1, 1.5 and 2 units
@@ -2816,7 +2871,7 @@ private slots:
                          "Set('xData', [0.25, 1.0])\nSet('yData', [0.25, 1.0])\n"
                          "Set('marker', 'square')\nSet('PlotLine/hide', True)\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
 #ifdef FEUSZ_WITH_PYTHON
         QCOMPARE(page.skippedTypes, QStringList{});
         std::vector<QPointF> centres;
@@ -2856,7 +2911,7 @@ private slots:
                                                       "xrange=(0, 2), yrange=(0, 2))\n") +
                                            graph)
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         std::map<int, QRectF> boxes; // grey level -> box
         for (const Item& item : page.list.items())
@@ -2883,7 +2938,7 @@ private slots:
                     big, QStringLiteral("SetData2D('img', [") + rows.join(QStringLiteral(", ")) +
                              QStringLiteral("], xrange=(0, 2), yrange=(0, 2))\n") + graph)
                     .ok);
-        const RenderResult page2 = renderPage(big, *pages(big)[0]);
+        const RenderResult page2 = renderTest(big, *pages(big)[0]);
         QCOMPARE(page2.skippedTypes, QStringList{});
         std::vector<const ImageItem*> images;
         for (const Item& item : page2.list.items())
@@ -2895,6 +2950,86 @@ private slots:
         QCOMPARE(images[0]->image.pixelColor(39, 0), QColor(255, 255, 255)); // top right
         // over the whole graph (the axes are the data's range)
         QVERIFY(images[0]->target.width() > 200 && images[0]->target.height() > 50);
+    }
+
+    // review 9eb892f #3: on a log colour scale, values that are not
+    // positive are transparent (as in Veusz) and the rest keep their
+    // colours; the export says why
+    void logScaledImages() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "SetData2D('img', [[0.0, 1.0], [10.0, 100.0]], xrange=(0, 2), "
+                             "yrange=(0, 2))\n"
+                             "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                             "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                             "Add('axis', name='x', autoadd=False)\n"
+                             "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                             "Set('direction', 'vertical')\nTo('..')\n"
+                             "Add('image', name='image1', autoadd=False)\nTo('image1')\n"
+                             "Set('data', 'img')\nSet('colorMap', 'grey')\n"
+                             "Set('colorScaling', 'log')\n"))
+                    .ok);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
+        std::set<int> levels;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->stroke && p->stroke->color == p->fill->color)
+                levels.insert(p->fill->color.red());
+        // 1, 10 and 100 over the decades 1 to 100: black, mid grey, white
+        QCOMPARE(levels, (std::set<int>{0, 127, 255}));
+        QVERIFY2(page.warnings.join(QLatin1Char('\n')).contains(QLatin1String("not positive")),
+                 qPrintable(page.warnings.join(QLatin1Char('\n'))));
+    }
+
+    // review 9eb892f #12: a cancelled rendering stops and says so
+    void cancelledRender() {
+        Document doc;
+        QVERIFY(loadCommandScript(doc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
+                                                      "To('page1')\nAdd('graph')\n"))
+                    .ok);
+        std::atomic<bool> cancel{true};
+        RenderOptions options;
+        options.cancel = &cancel;
+        const RenderResult r = renderPage(doc, *pages(doc)[0], options);
+        QVERIFY(r.cancelled);
+        QVERIFY(r.list.isEmpty());
+        cancel = false;
+        const RenderResult full = renderPage(doc, *pages(doc)[0], options);
+        QVERIFY(!full.cancelled && full.error.isEmpty() && !full.list.isEmpty());
+    }
+
+    // review 9eb892f #13: infinite values do not stretch an automatic
+    // range (to 1e100); the finite ones set it
+    void infiniteAutoRange() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "SetData('x', [1.0, 2.0, 3.0])\nSetData('y', [1.0, inf, 2.0])\n"
+                             "Set('width', '10cm')\nSet('height', '5cm')\n"
+                             "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                             "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                             "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                             "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                             "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                             "Set('autoRange', 'exact')\nTo('..')\n"
+                             "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                             "Set('direction', 'vertical')\nSet('autoRange', 'exact')\nTo('..')\n"
+                             "Add('xy', name='xy1', autoadd=False)\nTo('xy1')\n"
+                             "Set('xData', 'x')\nSet('yData', 'y')\nSet('PlotLine/hide', True)\n"
+                             "Set('MarkerFill/color', 'blue')\n"))
+                    .ok);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
+        const double h = 50 * 72 / 25.4;
+        std::vector<double> ys;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->fill && p->fill->color == QColor(Qt::blue))
+                ys.push_back(p->path.boundingRect().center().y());
+        // 1 at the bottom, 2 at the top
+        QCOMPARE(ys.size(), size_t(2));
+        QVERIFY(std::abs(ys[0] - h) < 1e-6);
+        QVERIFY(std::abs(ys[1]) < 1e-6);
     }
 
     // Veusz drawNonlinearImage(): on a log axis, resample-pixels maps the
@@ -2919,7 +3054,7 @@ private slots:
             std::vector<ImageItem> out;
             if (!loadCommandScript(doc, script.arg(mode, xmax)).ok)
                 return out;
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             if (!page.skippedTypes.isEmpty())
                 return out;
             for (const Item& item : page.list.items())
@@ -2948,7 +3083,7 @@ private slots:
             QString input = script.arg(mode, QStringLiteral("1.0"));
             input.replace(QStringLiteral("Set('min', 1.0)"), QStringLiteral("Set('min', 10000.0)"));
             QVERIFY(loadCommandScript(reversed, input).ok);
-            const auto page = renderPage(reversed, *pages(reversed).front());
+            const auto page = renderTest(reversed, *pages(reversed).front());
             QImage reversedImage;
             for (const auto& item : page.list.items())
                 if (const auto* image = std::get_if<ImageItem>(&item))
@@ -2992,7 +3127,7 @@ private slots:
                                         "Add('colorbar', name='cb', autoadd=False)\nTo('cb')\n"
                                         "Set('widgetName', 'image1')\nSet('label', 'level')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         std::vector<const ImageItem*> images;
         QStringList texts;
@@ -3066,7 +3201,7 @@ private slots:
                         "Set('Color/points', [0.0, 10.0])\nSet('Color/max', 10.0)\n"
                         "Set('scalePoints', [1.0, 2.0])\nSet('MarkerFill/colorMap', 'grey')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         std::vector<const PathItem*> markers;
         for (const Item& item : page.list.items())
@@ -3104,7 +3239,7 @@ private slots:
             std::vector<QColor> out;
             if (!r.ok)
                 return out;
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             for (const Item& item : page.list.items())
                 if (const auto* p = std::get_if<PathItem>(&item);
                     p && p->stroke && !p->fill && p->path.elementCount() >= 2 &&
@@ -3147,7 +3282,7 @@ private slots:
                         "Set('FillAbove/hide', False)\nSet('FillAbove/color', 'blue')\n"
                         "Set('FillAbove/toData', [0.5, 0.5, 0.5])\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         std::vector<QRectF> red, blue;
         for (const Item& item : page.list.items())
             if (const auto* p = std::get_if<PathItem>(&item); p && p->fill) {
@@ -3189,7 +3324,7 @@ private slots:
             std::vector<int> out; // elements of each marker's path, left to right
             if (!r.ok)
                 return out;
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             std::vector<std::pair<double, int>> found;
             for (const Item& item : page.list.items())
                 if (const auto* p = std::get_if<PathItem>(&item);
@@ -3227,7 +3362,7 @@ private slots:
                                         "Set('Fill/gradient', 'horizontal')\n"
                                         "Set('Fill/gradientColor', 'blue')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         const PathItem* rect = nullptr;
         for (const Item& item : page.list.items())
             if (const auto* p = std::get_if<PathItem>(&item); p && p->fill && p->fill->gradient)
@@ -3267,7 +3402,7 @@ private slots:
                          axis)
                      .ok)
                 return out;
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             for (const Item& item : page.list.items()) {
                 if (const auto* t = std::get_if<TextItem>(&item))
                     out.labels << t->text;
@@ -3313,8 +3448,7 @@ private slots:
                               QStringLiteral("0.75"), QStringLiteral("1")}));
     }
 
-    // Veusz utils.fitLM() on a straight line, with the covariance of
-    // weighted least squares
+    // Veusz utils.fitLM() on a straight line
     void fitLMLine() {
         const std::vector<double> x{0, 1, 2, 3, 4, 5};
         const std::vector<double> y{1.1, 2.9, 5.2, 6.8, 9.1, 11.0};
@@ -3345,12 +3479,35 @@ private slots:
         for (size_t i = 0; i < x.size(); ++i)
             chi2 += std::pow((a + b * x[i] - y[i]) / 0.5, 2);
         QVERIFY(std::abs(r.chi2 - chi2) < 1e-4);
-        // covariance: inverse of (X^T X) / sigma^2
+        QVERIFY(log.last().startsWith(QStringLiteral("chi^2 = ")));
+    }
+
+    // the fit action with the L-M fitter reports the covariance of weighted
+    // least squares, the inverse of (X^T X) / sigma^2
+    void fitLMCovariance() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("SetData('xd', [0, 1, 2, 3, 4, 5])\n"
+                                        "SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0],\n"
+                                        "        symerr=[0.5, 0.5, 0.5, 0.5, 0.5, 0.5])\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                        "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                                        "Set('xData', 'xd')\nSet('yData', 'yd')\n"
+                                        "Set('fitter', 'lm')\n"))
+                    .ok);
+        QStringList log;
+        const FitReport r = fitWidget(doc, QStringLiteral("/page1/graph1/fit1"), log);
+        const double n = 6, sx = 15, sxx = 55, det = n * sxx - sx * sx;
         QCOMPARE(r.covariance.size(), size_t(4));
         QVERIFY(std::abs(r.covariance[0] - 0.25 * sxx / det) < 1e-5);
         QVERIFY(std::abs(r.covariance[3] - 0.25 * n / det) < 1e-5);
         QVERIFY(std::abs(r.covariance[1] + 0.25 * sx / det) < 1e-5);
-        QVERIFY(log.last().startsWith(QStringLiteral("chi^2 = ")));
+        QVERIFY(std::abs(r.errors[0] - std::sqrt(0.25 * sxx / det)) < 1e-5);
+#endif
     }
 
     // Veusz Fit.actionFit() through Action('fit'): values, chi2, dof,
@@ -3487,7 +3644,7 @@ private slots:
                                     "Set('values', {'a': 1.0380952380952, 'b': 1.9914285714286})\n"
                                     "Set('Band/hide', False)\nSet('Band/sigma', 2.0)\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         const PathItem* band = nullptr;
         const PathItem* curve = nullptr;
         // (the curve: drawn next)
@@ -3514,7 +3671,7 @@ private slots:
                                           "To('graph1')\nAdd('fit', name='fit1')\n"
                                           "Set('fit1/xData', 'xd')\nSet('fit1/yData', 'yd')\n"))
                     .ok);
-        const RenderResult result = renderPage(plain, *pages(plain)[0]);
+        const RenderResult result = renderTest(plain, *pages(plain)[0]);
         for (const Item& item : result.list.items())
             if (const auto* p = std::get_if<PathItem>(&item))
                 QVERIFY(!(p->fill && p->fill->color.alpha() < 255));
@@ -3550,7 +3707,7 @@ private slots:
                          extra)
                      .ok)
                 return false;
-            const RenderResult page = renderPage(doc, *pages(doc)[0]);
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
             if (!page.skippedTypes.isEmpty())
                 return false;
             const double cm = 720.0 / 25.4;
@@ -3606,7 +3763,7 @@ private slots:
                                     "Set('key1/Background/hide', True)\n"
                                     "Set('key1/Border/hide', True)\n"))
                 .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         // the bars' value ranges (y: 4 at the top, -4 at the bottom of 10cm)
         const double cm = 720.0 / 25.4;
@@ -3697,7 +3854,7 @@ private slots:
         };
         Document doc;
         QVERIFY(loadCommandScript(doc, script).ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         const auto lines = redPaths(page);
         QCOMPARE(lines.size(), size_t(1));
@@ -3713,7 +3870,7 @@ private slots:
         Document arrows;
         QVERIFY(
             loadCommandScript(arrows, script + QStringLiteral("Set('arrowfront', 'arrow')\n")).ok);
-        const RenderResult page2 = renderPage(arrows, *pages(arrows)[0]);
+        const RenderResult page2 = renderTest(arrows, *pages(arrows)[0]);
         QCOMPARE(page2.skippedTypes, QStringList{});
         int heads = 0, shafts = 0;
         for (const PathItem* item : redPaths(page2))
@@ -3728,7 +3885,7 @@ private slots:
                                                           "Set('Fill/style', 'forward diagonals')\n"
                                                           "Set('Fill/color', 'blue')\n"))
                     .ok);
-        const RenderResult page3 = renderPage(hatched, *pages(hatched)[0]);
+        const RenderResult page3 = renderTest(hatched, *pages(hatched)[0]);
         QCOMPARE(page3.skippedTypes, QStringList{});
         int blue = 0, redFilled = 0;
         for (const Item& item : page3.list.items())
@@ -3746,7 +3903,7 @@ private slots:
                                                                   "Set('Line/hide', True)\n"
                                                                   "Set('Fill/color', 'green')\n"))
                     .ok);
-        const RenderResult page4 = renderPage(noLine, *pages(noLine)[0]);
+        const RenderResult page4 = renderTest(noLine, *pages(noLine)[0]);
         QCOMPARE(page4.skippedTypes, QStringList{});
         int green = 0, stroked = 0;
         for (const Item& item : page4.list.items())
@@ -3786,7 +3943,7 @@ private slots:
         };
         Document doc;
         QVERIFY(loadCommandScript(doc, script).ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         QCOMPARE(page.skippedTypes, QStringList{});
         auto texts = keyTexts(page);
         QCOMPARE(texts.size(), size_t(2));
@@ -3796,7 +3953,7 @@ private slots:
 
         Document two;
         QVERIFY(loadCommandScript(two, script + QStringLiteral("Set('columns', 2)\n")).ok);
-        const RenderResult page2 = renderPage(two, *pages(two)[0]);
+        const RenderResult page2 = renderTest(two, *pages(two)[0]);
         texts = keyTexts(page2);
         QCOMPARE(texts.size(), size_t(2));
         QCOMPARE(texts[1]->origin.y(), texts[0]->origin.y());
@@ -3845,8 +4002,35 @@ private slots:
         style.size = 2;
         style.fill = Fill{Qt::red};
         plotMarkers(out, {10, 10, 20, 500}, {10, 10, 20, 20}, style, QRectF(0, 0, 100, 100));
-        QCOMPARE(out.items().size(), size_t(2));
-        QCOMPARE(std::get<PathItem>(out.items()[1]).path.boundingRect(), QRectF(18, 18, 4, 4));
+        // (one item holding the shape once, at its points)
+        QCOMPARE(out.items().size(), size_t(1));
+        const auto& run = std::get<MarkerItem>(out.items()[0]);
+        QCOMPARE(run.points, std::vector<QPointF>({{10, 10}, {20, 20}}));
+        // as a path each, as drawn
+        const DisplayList paths = out.expanded();
+        QCOMPARE(paths.items().size(), size_t(2));
+        QCOMPARE(std::get<PathItem>(paths.items()[1]).path.boundingRect(), QRectF(18, 18, 4, 4));
+        QCOMPARE(std::get<PathItem>(paths.items()[1]).fill->color, QColor(Qt::red));
+
+        // per-point colours: a transparent one leaves out that marker
+        DisplayList colored;
+        const std::vector<QColor> colors{QColor(Qt::blue), QColor(0, 0, 0, 0)};
+        plotMarkers(colored, {10, 20}, {10, 20}, style, QRectF(0, 0, 100, 100), nullptr, false,
+                    &colors);
+        const DisplayList coloredPaths = colored.expanded();
+        QCOMPARE(coloredPaths.items().size(), size_t(1));
+        QCOMPARE(std::get<PathItem>(coloredPaths.items()[0]).fill->color, QColor(Qt::blue));
+
+        // drawn as the paths are: the same pixels
+        QImage a(40, 40, QImage::Format_ARGB32_Premultiplied), b = a;
+        a.fill(Qt::white);
+        b.fill(Qt::white);
+        {
+            QPainter pa(&a), pb(&b);
+            replay(out, pa, true);
+            replay(paths, pb, true);
+        }
+        QCOMPARE(a, b);
     }
 
     // Veusz DateTicks: whole days across a few days, whole months across a
@@ -3907,7 +4091,7 @@ private slots:
                                         "Set('Background/backhide', False)\n"
                                         "Set('Background/backcolor', 'yellow')\n"))
                     .ok);
-        const RenderResult page = renderPage(doc, *pages(doc)[0]);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
         const auto& items = page.list.items();
         // back fill, clip, the hatch lines, end of clip
         QCOMPARE(items.size(), size_t(4));
@@ -4077,7 +4261,7 @@ private slots:
             QVERIFY2(error.isEmpty(), qPrintable(f + QStringLiteral(": ") + error));
             RenderOptions options;
             options.metrics = &selfTestMetrics();
-            const RenderResult rendered = renderPage(doc, *ps[0], options);
+            const RenderResult rendered = renderTest(doc, *ps[0], options);
             const auto feusz = test::listUnits(rendered.list);
             const test::Comparison c = test::compareUnits(feusz, veusz);
             // FEUSZ_COMPARE_DUMP=<example>: every Feusz unit, all points
@@ -4184,7 +4368,7 @@ private slots:
             if (!loadDocumentFile(doc, golden.filePath(f)).ok)
                 continue; // Python programs need the runtime (test_golden covers it)
             for (const Widget* page : pages(doc)) {
-                const RenderResult r = renderPage(doc, *page);
+                const RenderResult r = renderTest(doc, *page);
                 QCOMPARE(r.list.openClips(), 0);
                 QVERIFY2(r.list.pageSize().width() > 0, qPrintable(f));
                 QVERIFY(!writeSvg(r.list).isEmpty());

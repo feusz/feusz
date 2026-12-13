@@ -9,6 +9,7 @@
 #include "core/pyrepr.h"
 #include "core/readhdf5.h"
 #include "core/setting.h"
+#include "core/vszreader.h"
 #include "core/widget.h"
 
 #include <QCoreApplication>
@@ -17,6 +18,7 @@
 #include <QSaveFile>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -25,7 +27,33 @@ namespace feusz {
 namespace {
 
 // Veusz Setting.saveText() (veusz/setting/setting.py).
-QString settingSaveText(const Setting& s, const QString& rootname, bool saveAll) {
+QString settingSaveTextImpl(const Setting& s, const QString& rootname, bool saveAll);
+
+// Lines that only Feusz may read, as comments for Veusz
+QString commentedForVeusz(const QString& text) {
+    const QLatin1StringView prefix(kFeuszCommentPrefix);
+    QString out;
+    out.reserve(text.size() + 16);
+    for (const QStringView line : QStringView(text).split(QLatin1Char('\n'))) {
+        if (line.isEmpty())
+            continue;
+        if (!line.startsWith(prefix))
+            out += prefix;
+        out += line;
+        out += QLatin1Char('\n');
+    }
+    return out;
+}
+
+QString settingSaveText(const Setting& s, const QString& rootname, bool saveAll,
+                        Dialect dialect) {
+    QString text = settingSaveTextImpl(s, rootname, saveAll);
+    if (dialect == Dialect::Veusz && s.spec().feuszOnly && !text.isEmpty())
+        text = commentedForVeusz(text);
+    return text;
+}
+
+QString settingSaveTextImpl(const Setting& s, const QString& rootname, bool saveAll) {
     const SettingSpec& sp = s.spec();
     // SettingBackwardCompat.saveText() returns '' and readonly settings
     // are never written.
@@ -68,28 +96,67 @@ QString settingSaveText(const Setting& s, const QString& rootname, bool saveAll)
 
 } // namespace
 
-QString settingsSaveText(const SettingsGroup& group, const QString& rootname, bool saveAll) {
+Dialect dialectOfFile(const QString& filename) {
+    const QString ext = QFileInfo(filename).suffix().toLower();
+    return ext == QLatin1String("vsz") || ext == QLatin1String("vszh5") ||
+                   ext == QLatin1String("vst")
+               ? Dialect::Veusz
+               : Dialect::Feusz;
+}
+
+QString settingsSaveText(const SettingsGroup& group, const QString& rootname, bool saveAll,
+                         Dialect dialect) {
     QString text;
     for (const auto& node : group.children()) {
         if (node->isGroup())
             text += settingsSaveText(*static_cast<const SettingsGroup*>(node.get()),
-                                     rootname + node->name() + QLatin1Char('/'), saveAll);
+                                     rootname + node->name() + QLatin1Char('/'), saveAll,
+                                     dialect);
         else
-            text += settingSaveText(*static_cast<const Setting*>(node.get()), rootname, saveAll);
+            text += settingSaveText(*static_cast<const Setting*>(node.get()), rootname, saveAll,
+                                    dialect);
     }
     return text;
 }
 
-QString widgetSaveText(const Widget& widget, bool saveAll) {
-    QString text = settingsSaveText(widget.settings(), {}, saveAll);
+QString widgetSaveText(const Widget& widget, bool saveAll, Dialect dialect) {
+    QString text = settingsSaveText(widget.settings(), {}, saveAll, dialect);
     for (const auto& c : widget.children()) {
         const QString name = pyReprString(c->name());
-        text += QStringLiteral("Add('%1', name=%2, autoadd=False)\n").arg(c->typeName(), name);
-        const QString ctext = widgetSaveText(*c, saveAll);
+        QString child = QStringLiteral("Add('%1', name=%2, autoadd=False)\n").arg(c->typeName(), name);
+        const QString ctext = widgetSaveText(*c, saveAll, dialect);
         if (!ctext.isEmpty())
-            text += QStringLiteral("To(%1)\n%2To('..')\n").arg(name, ctext);
+            child += QStringLiteral("To(%1)\n%2To('..')\n").arg(name, ctext);
+        // (a widget of Feusz' own type: all of it, for Feusz only)
+        if (dialect == Dialect::Veusz && c->type().feuszOnly)
+            child = commentedForVeusz(child);
+        text += child;
     }
     return text;
+}
+
+QStringList feuszOnlyFeatures(const Document& doc) {
+    QStringList out;
+    std::function<void(const SettingsGroup&)> settings = [&](const SettingsGroup& g) {
+        for (const auto& node : g.children()) {
+            if (node->isGroup())
+                settings(*static_cast<const SettingsGroup*>(node.get()));
+            else if (const auto* s = static_cast<const Setting*>(node.get());
+                     s->spec().feuszOnly && !s->isDefault() && !s->spec().readonly)
+                out << s->path();
+        }
+    };
+    std::function<void(const Widget&)> widget = [&](const Widget& w) {
+        if (w.type().feuszOnly) {
+            out << w.path();
+            return;
+        }
+        settings(w.settings());
+        for (const auto& c : w.children())
+            widget(*c);
+    };
+    widget(*doc.root());
+    return out;
 }
 
 static QString documentHeader(const Document& doc) {
@@ -106,10 +173,11 @@ static QString documentHeader(const Document& doc) {
     return text;
 }
 
-QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData linked) {
+QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData linked,
+                         Dialect dialect) {
     QString text = documentHeader(doc);
     text += dataSaveText(doc, saveDir, linked);
-    text += widgetSaveText(*doc.root());
+    text += widgetSaveText(*doc.root(), false, dialect);
     return text;
 }
 
@@ -202,10 +270,12 @@ void saveDocumentFile(const Document& doc, const QString& filename) {
         h5.script = documentHeader(doc);
         h5.script += dataScript(doc, info.absolutePath(), LinkedData::Linked, &h5,
                                 ext == QLatin1String("fszh5"));
-        h5.script += widgetSaveText(*doc.root());
+        h5.script += widgetSaveText(*doc.root(), false, dialectOfFile(filename));
         writeVszh5Document(h5, file);
     } else {
-        const QByteArray bytes = documentSaveText(doc, info.absolutePath()).toUtf8();
+        const QByteArray bytes = documentSaveText(doc, info.absolutePath(), LinkedData::Linked,
+                                                  dialectOfFile(filename))
+                                     .toUtf8();
         if (file.write(bytes) != bytes.size())
             throw failed();
     }
@@ -229,23 +299,23 @@ QString customsSaveText(const Document& doc) {
     return text;
 }
 
-QString styleSheetSaveText(const Document& doc) {
+QString styleSheetSaveText(const Document& doc, Dialect dialect) {
     // Veusz exportStyleSheet(): stylesheet.saveText(True, rootname='')
     for (const auto& node : doc.root()->settings().children())
         if (node->isGroup() && node->name() == QLatin1String("StyleSheet"))
             return settingsSaveText(*static_cast<const SettingsGroup*>(node.get()),
-                                    QStringLiteral("StyleSheet/"), true);
+                                    QStringLiteral("StyleSheet/"), true, dialect);
     return {};
 }
 
-QString styleSheetFileText(const Document& doc) {
+QString styleSheetFileText(const Document& doc, Dialect dialect) {
     // Veusz Document.exportStyleSheet()
     return QStringLiteral("# Feusz exported stylesheet (version %1)\n# Saved at %2\n\n")
                .arg(QCoreApplication::applicationVersion().isEmpty()
                         ? QStringLiteral("dev")
                         : QCoreApplication::applicationVersion(),
                     QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)) +
-           styleSheetSaveText(doc);
+           styleSheetSaveText(doc, dialect);
 }
 
 QString customsFileText(const Document& doc) {

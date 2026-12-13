@@ -5,6 +5,7 @@
 #include "core/error.h"
 #include "core/operations.h"
 #include "core/pyrepr.h"
+#include "core/vszwriter.h"
 #include "core/widget.h"
 
 #include <QSignalSpy>
@@ -16,6 +17,40 @@ class TestDocument : public QObject {
     Q_OBJECT
 
 private slots:
+    // review 9eb892f #12: a copy for another thread saves the same, and
+    // does not change with the document
+    void snapshot() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("xy1/xData"), QStringLiteral("x"));
+        ci.Set(QStringLiteral("xy1/MarkerFill/color"), QStringLiteral("red"));
+        ci.SetToReference(QStringLiteral("xy1/PlotLine/color"), QStringLiteral("../MarkerFill/color"));
+        ci.Set(QStringLiteral("/StyleSheet/Font/size"), QStringLiteral("16pt"));
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("k"), QStringLiteral("2"));
+        doc.setTrusted(true);
+
+        const auto copy = doc.snapshot();
+        const auto saved = [](const Document& d) {
+            return documentSaveText(d).section(QLatin1Char('\n'), 2); // (after the time)
+        };
+        QCOMPARE(saved(*copy), saved(doc));
+        QVERIFY(copy->isTrusted());
+        QVERIFY(!copy->canUndo());
+        QCOMPARE(copy->dataset(QStringLiteral("x")), doc.dataset(QStringLiteral("x")));
+        QCOMPARE(copy->root()->children()[0]->document(), copy.get());
+
+        ci.Set(QStringLiteral("xy1/MarkerFill/color"), QStringLiteral("blue"));
+        ci.SetData(QStringLiteral("x"), QVariantList{4});
+        CommandInterface cc(*copy);
+        QCOMPARE(cc.Get(QStringLiteral("/page1/graph1/xy1/PlotLine/color")).toString(),
+                 QStringLiteral("red"));
+        QCOMPARE(copy->dataset(QStringLiteral("x"))->size(), qsizetype(3));
+    }
+
     void addPageGraphAutoAddsAxes() {
         Document doc;
         CommandInterface ci(doc);

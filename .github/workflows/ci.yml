@@ -93,6 +93,27 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure --parallel 4
 
+      # Review 9eb892f #15: Veusz reads the .vsz files Feusz saves (what only
+      # Feusz has is kept in comments Veusz skips). Installing Veusz from
+      # PyPI can fail for reasons of its own: then the check is skipped,
+      # and the job says so.
+      - name: Install Veusz (Linux)
+        id: veusz
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y --no-install-recommends libxcb-cursor0
+          python -m pip install 'veusz==4.2.1'
+      - name: Veusz loads Feusz' .vsz files (Linux)
+        if: runner.os == 'Linux' && steps.veusz.outcome == 'success'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: build/python
+        run: python tools/ci/veusz_load_check.py --veusz veusz
+      - name: Veusz not installed (Linux)
+        if: runner.os == 'Linux' && steps.veusz.outcome != 'success'
+        run: echo "::warning::Veusz could not be installed; the Veusz load check did not run"
+
       # Diagnostics: when a test fails, every unit Feusz and Veusz drew for
       # the 3D examples, and the comparison of all examples, to compare with
       # a local run (the comparison differs on CI Linux/macOS, not locally)
@@ -114,6 +135,73 @@ jobs:
         with:
           name: compare-${{ matrix.os }}
           path: compare-*.txt
+          if-no-files-found: ignore
+
+  # Review 9eb892f #15: memory errors and undefined behaviour in the C++
+  # (parsers, HDF5, EMF, rendering), and a short fuzz of the document
+  # reader, in a build with AddressSanitizer and UBSan. (Without the
+  # Python module: a sanitized extension cannot load in a plain python.)
+  sanitizers:
+    name: ASan + UBSan (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
+            libfontconfig1-dev libfreetype-dev ninja-build
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.*'
+          cache: true
+      - name: Install Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      - name: Install numpy
+        run: python -m pip install numpy
+      - uses: ./.github/actions/setup-vcpkg
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: sanitizers
+          max-size: 1G
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
+          -DFEUSZ_BUILD_PYMODULE=OFF
+          -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
+          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+          "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+          "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"
+      - name: Build
+        run: cmake --build build --parallel -- -k 0
+      # (leaks: Qt and CPython keep some memory until exit by design;
+      # timings: a sanitized build is several times slower)
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:quarantine_size_mb=64
+          UBSAN_OPTIONS: print_stacktrace=1
+          FEUSZ_SKIP_PERF: 1
+        run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1200
+      - name: Fuzz the document reader
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: python tools/ci/fuzz_documents.py --feusz build/src/app/feusz --cases 150 --timeout 120 --out fuzz-out
+      - name: Upload failing fuzz cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-cases-sanitizers
+          path: fuzz-out
           if-no-files-found: ignore
 
   spec-tool:

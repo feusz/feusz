@@ -28,6 +28,9 @@ namespace {
 
 // Qt's GUI part, for fonts and drawing: made once, unless the program
 // already has it (plan §11: without a screen where there is none)
+// The application ensureGui() made, if it did (not one of the program's)
+QGuiApplication* g_ownApp = nullptr;
+
 void ensureGui() {
     if (QCoreApplication* app = QCoreApplication::instance()) {
         if (!qobject_cast<QGuiApplication*>(app))
@@ -43,7 +46,8 @@ void ensureGui() {
     static int argc = 1;
     static char name[] = "feusz";
     static char* argv[] = {name, nullptr};
-    new QGuiApplication(argc, argv); // (for the life of the process)
+    // (until the interpreter exits: see _shutdown)
+    g_ownApp = new QGuiApplication(argc, argv);
     python::setColorFunctions(
         {[](const QString& text) -> std::optional<std::array<int, 7>> {
              const QColor c = QColor::fromString(text);
@@ -74,6 +78,10 @@ render::DisplayList drawn(const Document& doc, int page, bool strict = false) {
         if (PyErr_WarnEx(PyExc_RuntimeWarning, message.c_str(), 1) < 0)
             throw nb::python_error();
     }
+    // (drawn, with a problem in the data: a warning, even when strict)
+    for (const QString& w : result.warnings)
+        if (PyErr_WarnEx(PyExc_RuntimeWarning, w.toUtf8().constData(), 1) < 0)
+            throw nb::python_error();
     return std::move(result.list);
 }
 
@@ -89,6 +97,13 @@ NB_MODULE(_core, m) {
     python::installExpressionEvaluator();
     render::installColormapProvider();
     render::registerWidgetActions();
+    // At interpreter exit (atexit): the application ensureGui() made goes
+    // before Qt's static data, which otherwise is destroyed first and
+    // complains ("QThreadStorage: entry destroyed before end of thread")
+    m.def("_shutdown", [] {
+        delete g_ownApp;
+        g_ownApp = nullptr;
+    });
     m.def("_add_library_path", [](const std::string& path) {
         QCoreApplication::addLibraryPath(QString::fromStdString(path));
     });

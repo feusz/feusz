@@ -9,6 +9,8 @@
 #include <QStringList>
 #include <QVariant>
 
+#include <atomic>
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -185,6 +187,24 @@ public:
 
 void setExpressionEvaluator(ExpressionEvaluator* evaluator);
 ExpressionEvaluator* expressionEvaluator();
+
+// (Feusz, review 9eb892f #12) Cancelling the work of a thread: while a
+// CancelScope lives, rendering and expression evaluation on its thread
+// stop soon after `*flag` becomes true (set from another thread).
+class CancelScope {
+public:
+    explicit CancelScope(const std::atomic<bool>* flag);
+    ~CancelScope();
+    CancelScope(const CancelScope&) = delete;
+    CancelScope& operator=(const CancelScope&) = delete;
+
+private:
+    const std::atomic<bool>* m_previous;
+};
+// Whether the work of this thread can be cancelled (a CancelScope with a
+// flag lives), and whether it has been
+bool cancellable();
+bool cancelRequested();
 
 // A 1D dataset given by expressions (Veusz DatasetExpression,
 // SetDataExpression(..., linked=True)).

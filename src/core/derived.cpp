@@ -113,6 +113,10 @@ struct Histogram {
             for (qlonglong i = 0; i <= numbins; ++i)
                 out.push_back(std::exp(double(i) * delta + lmin));
         }
+        // (as numpy.linspace: the ends exactly, or rounding can leave the
+        // largest value outside the last bin, which drops it)
+        out.front() = minval;
+        out.back() = maxval;
         return out;
     }
 

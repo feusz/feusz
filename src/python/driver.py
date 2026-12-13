@@ -210,6 +210,425 @@ def _validate(tree, names):
             elif isinstance(node.op, (ast.LShift, ast.RShift)) and not (
                     isinstance(node.right, ast.Constant) and not _big_number(node.right)):
                 raise UnsafeExpression('shifts must be by a small constant')
+        elif isinstance(node, ast.Constant):
+            v = node.value
+            if type(v) is int and v.bit_length() > 63:
+                raise UnsafeExpression('integer is too large')
+            if isinstance(v, (str, bytes)) and len(v) > _MAX_LENGTH:
+                raise UnsafeExpression('string is too long')
+
+# ---------------------------------------------------------------------------
+# Resource limits for untrusted documents. The allow-list above stops an
+# expression from doing anything but compute; these stop it computing for
+# ever or filling the memory (review 9eb892f, finding 1). An untrusted
+# evaluation has a deadline, checked by a profile hook on every Python call
+# and by guards that the validated expression's operators are rewritten
+# into. The guards keep Python integers below 2**63 (larger results become
+# floats, as numpy's would overflow), limit the length of sequences and
+# strings made by repetition, refuse object arrays and string formatting,
+# and check the size of an array an operator or a function would make
+# before it is made. Work done inside one C call (one numpy operation on
+# arrays of the limited size) is not interrupted, but each is bounded.
+
+import operator, time
+
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return float(default)
+
+# seconds an untrusted document's evaluation may take
+def _untrusted_timeout():
+    return _env_float('FEUSZ_UNTRUSTED_TIMEOUT', 10)
+# elements of an array or sequence an untrusted expression may make, beyond
+# the size of what it is given (the document's own data)
+_MAX_ELEMENTS = 1 << 22
+_MAX_INT_BITS = 63
+
+class EvaluationTimeout(RuntimeError):
+    """An untrusted evaluation ran past its deadline. (Code that catches it
+    and goes on is stopped again at its next call.)"""
+
+class EvaluationCancelled(RuntimeError):
+    """The work this evaluation was for was cancelled (see CancelScope)."""
+
+import threading
+
+# (per thread: evaluations may run on a worker, review 9eb892f #12)
+_state = threading.local()
+
+def _deadline():
+    """time.monotonic() when this thread's evaluation must stop, or None"""
+    return getattr(_state, 'deadline', None)
+
+def _timeout_message():
+    return ('evaluation took longer than %g s; trust the document to allow '
+            'longer computations' % _untrusted_timeout())
+
+def _check():
+    d = _deadline()
+    if d is not None and time.monotonic() > d:
+        raise EvaluationTimeout(_timeout_message())
+
+def _cancel_check():
+    if _feusz.cancel_requested():
+        raise EvaluationCancelled('cancelled')
+
+def _profile(frame, event, arg):
+    # (each call: the deadline, if any; every 256th: cancellation, if the
+    # thread's work can be cancelled)
+    d = _state.deadline
+    if d is not None and time.monotonic() > d:
+        raise EvaluationTimeout(_timeout_message())
+    if _state.cancellable:
+        _state.calls += 1
+        if not _state.calls & 255:
+            _cancel_check()
+
+class _limits:
+    """The deadline (and profile hook) of an untrusted evaluation; nested
+    evaluations keep the earliest deadline. Trusted ones have none, but
+    stop when the work they are for is cancelled."""
+
+    def __init__(self, trusted):
+        self._on = not trusted
+
+    def __enter__(self):
+        self._saved = (_deadline(), getattr(_state, 'cancellable', False))
+        self._profile = sys.getprofile()
+        deadline = self._saved[0]
+        if self._on:
+            d = time.monotonic() + _untrusted_timeout()
+            deadline = d if deadline is None else min(d, deadline)
+        cancellable = _feusz.cancellable()
+        _state.deadline, _state.cancellable = deadline, cancellable
+        _state.calls = 0
+        if cancellable:
+            _cancel_check()
+        if deadline is not None or cancellable:
+            sys.setprofile(_profile)
+        return self
+
+    def __exit__(self, *exc):
+        _state.deadline, _state.cancellable = self._saved
+        sys.setprofile(self._profile)
+        return False
+
+def _too_large(what='the result'):
+    return UnsafeExpression('%s would be too large for an untrusted document '
+                            '(trust the document to allow it)' % what)
+
+def _size(v):
+    """Elements of a value (1 for a scalar)."""
+    import numpy as N
+    if isinstance(v, N.ndarray):
+        return v.size
+    if isinstance(v, (str, bytes, list, tuple, range)):
+        return len(v)
+    return 1
+
+def _limit_for(*inputs):
+    return max([_MAX_ELEMENTS] + [_size(v) for v in inputs])
+
+def _no_objects(*values):
+    import numpy as N
+    for v in values:
+        if isinstance(v, N.ndarray) and v.dtype == object:
+            raise UnsafeExpression('object arrays are not allowed in an untrusted document')
+
+def _check_broadcast(*values):
+    """Refuse operands whose broadcast result is too large."""
+    import numpy as N
+    arrays = [v for v in values if isinstance(v, N.ndarray)]
+    if len(arrays) < 1:
+        return
+    _no_objects(*arrays)
+    if len(arrays) < 2 and not any(isinstance(v, (list, tuple)) for v in values):
+        return
+    try:
+        shape = N.broadcast_shapes(*[N.shape(v) for v in values
+                                     if isinstance(v, (N.ndarray, list, tuple))])
+    except ValueError:
+        return  # (numpy will say the shapes do not match)
+    n = 1
+    for d in shape:
+        n *= int(d)
+    if n > _limit_for(*values):
+        raise _too_large()
+
+def _int(v):
+    return type(v) is int  # (not bool)
+
+def _cap_int(r):
+    if _int(r) and r.bit_length() > _MAX_INT_BITS:
+        return float(r)
+    return r
+
+_BINOPS = {
+    'Add': operator.add, 'Sub': operator.sub, 'Mult': operator.mul,
+    'MatMult': operator.matmul, 'Div': operator.truediv,
+    'FloorDiv': operator.floordiv, 'Mod': operator.mod, 'Pow': operator.pow,
+    'LShift': operator.lshift, 'RShift': operator.rshift,
+    'BitOr': operator.or_, 'BitXor': operator.xor, 'BitAnd': operator.and_}
+
+def _binop(op, a, b):
+    """An operator of an untrusted expression (see above)."""
+    _check()
+    f = _BINOPS[op]
+    if _int(a) and _int(b):
+        if op == 'Pow' and b > 0 and abs(a) > 1 and a.bit_length() * b > _MAX_INT_BITS:
+            return float(a) ** b
+        if op == 'Mult' and a.bit_length() + b.bit_length() > _MAX_INT_BITS:
+            return float(a) * float(b)
+        if op == 'LShift' and b > 0 and a and a.bit_length() + b > _MAX_INT_BITS:
+            return float(a) * 2.0 ** b
+        return _cap_int(f(a, b))
+    seqs = (str, bytes, list, tuple)
+    if isinstance(a, seqs) or isinstance(b, seqs):
+        if op == 'Mod' and isinstance(a, (str, bytes)):
+            raise UnsafeExpression('string formatting is not allowed in an untrusted document')
+        if op == 'Mult':
+            seq, n = (a, b) if isinstance(a, seqs) else (b, a)
+            if _int(n) and isinstance(seq, seqs) and len(seq) * max(n, 0) > _MAX_ELEMENTS:
+                raise _too_large()
+        elif op == 'Add' and isinstance(a, seqs) and isinstance(b, seqs):
+            if len(a) + len(b) > _limit_for(a, b):
+                raise _too_large()
+    if op == 'MatMult':
+        import numpy as N
+        x, y = N.asarray(a), N.asarray(b)
+        _no_objects(x, y)
+        if x.ndim and y.ndim:
+            k = max(x.shape[-1], 1)
+            if (x.size // k) * (y.size // k) > _limit_for(x, y):
+                raise _too_large()
+    else:
+        _check_broadcast(a, b)
+    return f(a, b)
+
+_CMPOPS = {
+    'Eq': operator.eq, 'NotEq': operator.ne, 'Lt': operator.lt, 'LtE': operator.le,
+    'Gt': operator.gt, 'GtE': operator.ge, 'Is': operator.is_, 'IsNot': operator.is_not,
+    'In': lambda a, b: a in b, 'NotIn': lambda a, b: a not in b}
+
+def _compare(ops, *values):
+    """A comparison (chain) of an untrusted expression: Python's result,
+    with each pair's broadcast size checked. (The operands are all
+    evaluated first.)"""
+    _check()
+    r = True
+    for i, op in enumerate(ops):
+        a, b = values[i], values[i + 1]
+        if op not in ('Is', 'IsNot', 'In', 'NotIn'):
+            _check_broadcast(a, b)
+        r = _CMPOPS[op](a, b)
+        if i + 1 < len(ops) and not r:
+            return r
+    return r
+
+class _Guard(ast.NodeTransformer):
+    """Operators and comparisons of a validated untrusted expression as
+    calls of _binop and _compare (names the expression cannot use: they
+    start with "_")."""
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        return ast.copy_location(ast.Call(
+            func=ast.Name('_B_', ast.Load()),
+            args=[ast.Constant(type(node.op).__name__), node.left, node.right],
+            keywords=[]), node)
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        ops = ast.Tuple([ast.Constant(type(o).__name__) for o in node.ops], ast.Load())
+        return ast.copy_location(ast.Call(
+            func=ast.Name('_C_', ast.Load()),
+            args=[ops, node.left] + list(node.comparators), keywords=[]), node)
+
+def _guarded(tree):
+    return ast.fix_missing_locations(_Guard().visit(tree))
+
+# Functions of an untrusted context that could make large results: each
+# estimates the size of its result from its arguments (or raises), before
+# the call. Those not here make results no larger than their inputs.
+
+def _arg(args, kwargs, i, name, default=None):
+    if len(args) > i:
+        return args[i]
+    return kwargs.get(name, default)
+
+def _prod(shape):
+    import numpy as N
+    n = 1
+    for d in (N.atleast_1d(N.asarray(shape, dtype=float)).tolist()
+              if not isinstance(shape, int) else [shape]):
+        if not (d >= 0) or d == float('inf'):
+            raise _too_large()
+        n *= d
+    return n
+
+def _arange_size(args, kwargs):
+    import math
+    vals = list(args[:3])
+    if len(vals) == 1:
+        start, stop, step = 0, vals[0], kwargs.get('step', 1)
+    else:
+        start, stop = _arg(args, kwargs, 0, 'start', 0), _arg(args, kwargs, 1, 'stop')
+        step = _arg(args, kwargs, 2, 'step', 1)
+    if stop is None:
+        start, stop = 0, start
+    try:
+        n = math.ceil((float(stop) - float(start)) / float(step))
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return 0  # (numpy says what is wrong)
+    return max(n, 0)
+
+def _repeat_size(args, kwargs):
+    import numpy as N
+    a, r = _arg(args, kwargs, 0, 'a'), _arg(args, kwargs, 1, 'repeats', 1)
+    if _int(r):
+        return _size(a) * max(r, 0)
+    return float(N.sum(N.asarray(r, dtype=float)))
+
+def _diag_size(args, kwargs):
+    import numpy as N
+    v = N.asarray(_arg(args, kwargs, 0, 'v'))
+    k = abs(int(_arg(args, kwargs, 1, 'k', 0)))
+    return (v.size + k) ** 2 if v.ndim == 1 else v.size
+
+def _bins_size(args, kwargs, i, square=False):
+    import numpy as N
+    bins = _arg(args, kwargs, i, 'bins', 10)
+    if isinstance(bins, (int, float)) and not isinstance(bins, bool):
+        return float(bins) ** 2 if square else float(bins)
+    return _size(N.asarray(bins)) ** (2 if square else 1)
+
+def _bincount_size(args, kwargs):
+    import numpy as N
+    x = N.asarray(_arg(args, kwargs, 0, 'x'))
+    m = _arg(args, kwargs, 2, 'minlength', 0) or 0
+    return max(float(N.max(x)) + 1 if x.size else 0, float(m))
+
+def _cov_size(args, kwargs):
+    import numpy as N
+    m = N.asarray(_arg(args, kwargs, 0, 'm'))
+    k = m.shape[0] if m.ndim == 2 else 1
+    return k * k
+
+def _dot_size(args, kwargs):
+    import numpy as N
+    a, b = N.asarray(args[0]), N.asarray(args[1])
+    if not a.ndim or not b.ndim:
+        return max(a.size, b.size)
+    k = max(a.shape[-1], 1)
+    return (a.size // k) * (b.size // k)
+
+_SIZES = {
+    'zeros': lambda a, k: _prod(_arg(a, k, 0, 'shape')),
+    'ones': lambda a, k: _prod(_arg(a, k, 0, 'shape')),
+    'full': lambda a, k: _prod(_arg(a, k, 0, 'shape')),
+    'arange': _arange_size,
+    'linspace': lambda a, k: float(_arg(a, k, 2, 'num', 50)),
+    'logspace': lambda a, k: float(_arg(a, k, 2, 'num', 50)),
+    'geomspace': lambda a, k: float(_arg(a, k, 2, 'num', 50)),
+    'eye': lambda a, k: float(_arg(a, k, 0, 'N')) * float(
+        _arg(a, k, 1, 'M') or _arg(a, k, 0, 'N')),
+    'identity': lambda a, k: float(_arg(a, k, 0, 'n')) ** 2,
+    'tri': lambda a, k: float(_arg(a, k, 0, 'N')) * float(
+        _arg(a, k, 1, 'M') or _arg(a, k, 0, 'N')),
+    'tile': lambda a, k: _size(_arg(a, k, 0, 'A')) * _prod(_arg(a, k, 1, 'reps')),
+    'repeat': _repeat_size,
+    'resize': lambda a, k: _prod(_arg(a, k, 1, 'new_shape')),
+    'broadcast_to': lambda a, k: _prod(_arg(a, k, 1, 'shape')),
+    'outer': lambda a, k: _size(a[0]) * _size(a[1]),
+    'kron': lambda a, k: _size(a[0]) * _size(a[1]),
+    'meshgrid': lambda a, k: len(a) * _prod([_size(x) for x in a]) if a else 0,
+    'diag': _diag_size,
+    'histogram': lambda a, k: _bins_size(a, k, 1),
+    'histogram_bin_edges': lambda a, k: _bins_size(a, k, 1),
+    'histogram2d': lambda a, k: _bins_size(a, k, 2, square=True),
+    'bincount': _bincount_size,
+    'convolve': lambda a, k: _size(a[0]) + _size(a[1]),
+    'correlate': lambda a, k: _size(a[0]) + _size(a[1]),
+    'polyfit': lambda a, k: _size(a[0]) * (float(_arg(a, k, 2, 'deg', 1)) + 1),
+    'concatenate': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
+    'stack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
+    'hstack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
+    'vstack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
+    'column_stack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
+    'append': lambda a, k: _size(a[0]) + _size(_arg(a, k, 1, 'values')),
+    'cov': _cov_size,
+    'corrcoef': _cov_size,
+    'dot': _dot_size,
+    'inner': _dot_size,
+}
+# functions of several arrays, which broadcast them
+_BROADCASTS = frozenset(('where', 'clip', 'isclose', 'allclose', 'interp', 'select'))
+
+def _limited_function(name, f):
+    """`f` checking the deadline, and the size of its result if it can
+    make large ones (or refusing object arrays)."""
+    size = _SIZES.get(name)
+    broadcasts = name in _BROADCASTS or (
+        hasattr(f, 'nin') and getattr(f, 'nin', 1) >= 2)
+
+    def limited(*args, **kwargs):
+        _check()
+        if kwargs.get('dtype') in (object, 'O', 'object'):
+            raise UnsafeExpression('object arrays are not allowed in an untrusted document')
+        if size is not None:
+            try:
+                n = size(args, kwargs)
+            except UnsafeExpression:
+                raise
+            except Exception:
+                n = 0  # (numpy says what is wrong with the arguments)
+            if n > _limit_for(*args):
+                raise _too_large('the result of %s()' % name)
+        elif broadcasts:
+            _check_broadcast(*args)
+        return f(*args, **kwargs)
+    limited.__name__ = name
+    return limited
+
+def _safe_range(*args):
+    r = range(*args)
+    if len(r) > _MAX_ELEMENTS:
+        raise _too_large('range()')
+    return r
+
+def _safe_sum(iterable, start=0):
+    _check()
+    if not isinstance(start, (int, float, complex)):
+        raise UnsafeExpression('sum() of sequences is not allowed in an untrusted document')
+    return _cap_int(builtins.sum(iterable, start))
+
+def _int_result(f, name):
+    """`f` refusing integers of more than 63 bits (int(1e300), floor(...))"""
+    def limited(*args, **kwargs):
+        _check()
+        r = f(*args, **kwargs)
+        if _int(r) and r.bit_length() > _MAX_INT_BITS:
+            raise OverflowError('%s() gives an integer too large for an untrusted '
+                                'document' % name)
+        return r
+    limited.__name__ = name
+    return limited
+
+# (these compute with unbounded integers before returning)
+_UNSAFE_MATH = frozenset(('factorial', 'comb', 'perm', 'prod', 'lcm'))
+
+def _untrusted_value(name, val, module=None):
+    """What an untrusted context holds for `val`: guarded if need be, or
+    None if it may not be used."""
+    if module in ('math', 'cmath'):
+        if name in _UNSAFE_MATH:
+            return None
+        return _int_result(val, name) if callable(val) else val
+    if callable(val) and not isinstance(val, type):
+        return _limited_function(name, val)
+    return val
 
 def _allowed_names(ctx):
     names = {n for n in ctx if n[:1] != '_'}
@@ -239,7 +658,7 @@ def _compile(expr, trusted, names, what='<expression>'):
                 raise UnsafeExpression('expression is too long')
             tree = ast.parse(expr, mode='eval')
             _validate(tree, names)
-            code = compile(tree, what, 'eval')
+            code = compile(_guarded(tree), what, 'eval')
         if len(_compiled) > 1000:
             _compiled.clear()
         _compiled[key] = code
@@ -266,6 +685,18 @@ def _base_context(trusted):
         ctx['os_path_join'] = os.path.join
         ctx['os_path_dirname'] = os.path.dirname
         ctx['ENVIRON'] = dict(os.environ)
+    else:
+        # (resource limits: see _binop)
+        for name, val in list(ctx.items()):
+            if name != '__builtins__':
+                ctx[name] = _untrusted_value(name, val)
+        b = ctx['__builtins__']
+        b['range'] = _safe_range
+        b['sum'] = _safe_sum
+        b['int'] = _int_result(int, 'int')
+        b['round'] = _int_result(round, 'round')
+        ctx['_B_'] = _binop
+        ctx['_C_'] = _compare
     ctx['veusz_markercodes'] = _MARKER_CODES
     return ctx
 
@@ -293,8 +724,11 @@ def _add_import(ctx, module, val, trusted, log):
                         not isinstance(val, type(mod.sin))):
                     log.append("Did not import '%s' from module '%s': not allowed "
                                "in an untrusted document" % (s, module))
+                elif _untrusted_value(s, val, module) is None:
+                    log.append("Did not import '%s' from module '%s': it can compute "
+                               "for too long in an untrusted document" % (s, module))
                 else:
-                    ctx[s] = val
+                    ctx[s] = _untrusted_value(s, val, module)
     except Exception:
         if symbols:
             log.append("Failed to import '%s' from module '%s'" % (
@@ -323,7 +757,8 @@ def _add_definition(ctx, name, val, trusted, log):
                 _compile(val, False, _allowed_names(ctx) | set(args))
             else:
                 _compile(val, False, _allowed_names(ctx))
-            code = compile(defn, '<definition>', 'eval')
+            # (its operators guarded, as an expression's)
+            code = compile(_guarded(ast.parse(defn, mode='eval')), '<definition>', 'eval')
         ctx[target] = eval(code, ctx)
     except UnsafeExpression as e:
         log.append("Unsafe definition '%s': %s" % (target, e))
@@ -359,6 +794,8 @@ def _evaluate(ctx, names, trusted, expr, part, parametric=None):
     env['_DS_'] = _dataset
     if parametric is not None:
         p = parametric
+        if not trusted and p[2] > _MAX_ELEMENTS:
+            raise _too_large('the parametric range')
         if p[2] >= 2:
             deltat = (p[1]-p[0]) / (p[2]-1)
             env['t'] = N.arange(p[2])*deltat + p[0]
@@ -1041,3 +1478,22 @@ def console_run(env, text, commands, write):
                     sys.stderr.write(line)
     finally:
         sys.stdout, sys.stderr, sys.stdin = saved
+
+
+# (Feusz) Each evaluation of an untrusted document has a deadline (see
+# _limits); nested ones keep the earliest.
+def _with_limits(f):
+    import functools, inspect
+    sig = inspect.signature(f)
+
+    @functools.wraps(f)
+    def limited(*args, **kwargs):
+        trusted = sig.bind(*args, **kwargs).arguments.get('trusted', True)
+        with _limits(bool(trusted)):
+            return f(*args, **kwargs)
+    return limited
+
+for _name in ('evaluate1d', 'evaluate_function', 'evaluate_grid', 'evaluate_text',
+              'evaluate2d', 'dataset_plugin'):
+    globals()[_name] = _with_limits(globals()[_name])
+del _name

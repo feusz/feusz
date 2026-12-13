@@ -1621,7 +1621,17 @@ bool MainWindow::saveFile(const QString& filename) {
     m_doc->setFileName(m_filename);
     Preferences::instance().addRecentFile(m_filename);
     updateTitle();
-    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(filename).fileName()), 4000);
+    // (a Veusz format keeps what only Feusz has as comments, which Veusz
+    // skips: say so)
+    const QStringList only =
+        dialectOfFile(filename) == Dialect::Veusz ? feuszOnlyFeatures(*m_doc) : QStringList();
+    if (only.isEmpty())
+        statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(filename).fileName()), 4000);
+    else
+        statusBar()->showMessage(
+            tr("Saved %1. Veusz will ignore what only Feusz has: %2")
+                .arg(QFileInfo(filename).fileName(), only.join(QStringLiteral(", "))),
+            15000);
     return true;
 }
 

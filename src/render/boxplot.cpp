@@ -42,14 +42,14 @@ bool calculate(const Widget& w) {
 double nanmin(const Vec& v) {
     double out = kNaN;
     for (double x : v)
-        if (!std::isnan(x))
+        if (std::isfinite(x)) // (Feusz: infinities too)
             out = std::isnan(out) ? x : std::min(out, x);
     return out;
 }
 double nanmax(const Vec& v) {
     double out = kNaN;
     for (double x : v)
-        if (!std::isnan(x))
+        if (std::isfinite(x)) // (Feusz: infinities too)
             out = std::isnan(out) ? x : std::max(out, x);
     return out;
 }
@@ -109,11 +109,14 @@ Stats calculateStats(const Vec& data, const QString& whiskermode) {
         s.topwhisker = percentile(cleaned, 98);
         s.botwhisker = percentile(cleaned, 2);
     } else { // 1.5IQR
+        // Tukey: the whiskers reach the most extreme values within the
+        // fences, fences included. (Veusz takes the last value strictly
+        // below the top fence, which with tied quartiles (IQR 0) puts the
+        // top whisker below the median and every value among the outliers.)
         const double iqr = s.topquart - s.botquart;
-        // numpy searchsorted(); index -1 is the last value
         const auto top =
-            std::lower_bound(cleaned.begin(), cleaned.end(), s.topquart + 1.5 * iqr) - cleaned.begin();
-        s.topwhisker = cleaned[top > 0 ? size_t(top - 1) : cleaned.size() - 1];
+            std::upper_bound(cleaned.begin(), cleaned.end(), s.topquart + 1.5 * iqr) - cleaned.begin();
+        s.topwhisker = cleaned[top > 0 ? size_t(top - 1) : 0];
         const auto bot =
             std::lower_bound(cleaned.begin(), cleaned.end(), s.botquart - 1.5 * iqr) - cleaned.begin();
         s.botwhisker = cleaned[std::min(size_t(std::max<std::ptrdiff_t>(bot, 0)), cleaned.size() - 1)];

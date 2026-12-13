@@ -208,7 +208,9 @@ void updateRangeAuto(const Values& d, std::array<double, 2>& range, bool noneg) 
             if (noneg && !(x > 0))
                 continue;
             any = true; // numpy nanmin ignores NaN
-            if (!std::isnan(x)) {
+            // (Feusz: and infinities, which would stretch the axis to
+            // its limit of 1e100 and flatten the finite data)
+            if (std::isfinite(x)) {
                 lo = std::min(lo, x);
                 hi = std::max(hi, x);
             }
@@ -264,14 +266,17 @@ bool plotterRange(const Document& doc, const Widget& p, const QString& dep, bool
             // (numpy min() and max() are nan if a value is; Python min()
             // and max() then keep the range)
             const auto [lo, hi] = data->pointRanges();
-            double mn = lo[0], mx = hi[0];
+            // (Feusz: infinities are left out, as for other plotters)
+            double mn = INFINITY, mx = -INFINITY;
             for (size_t i = 0; i < lo.size(); ++i) {
+                if (std::isinf(lo[i]) || std::isinf(hi[i]))
+                    continue;
                 mn = std::isnan(mn) || std::isnan(lo[i]) ? NAN : std::min(mn, lo[i]);
                 mx = std::isnan(mx) || std::isnan(hi[i]) ? NAN : std::max(mx, hi[i]);
             }
-            if (!std::isnan(mn))
+            if (std::isfinite(mn))
                 range[0] = std::min(range[0], mn);
-            if (!std::isnan(mx))
+            if (std::isfinite(mx))
                 range[1] = std::max(range[1], mx);
         }
         return !unknown;

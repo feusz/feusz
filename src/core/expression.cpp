@@ -23,6 +23,18 @@ void ExpressionEvaluator::toolsPlugin(Document&, const QString& name, const QVar
 }
 ExpressionEvaluator* expressionEvaluator() { return g_evaluator; }
 
+namespace {
+thread_local const std::atomic<bool>* g_cancel = nullptr;
+}
+
+CancelScope::CancelScope(const std::atomic<bool>* flag) : m_previous(g_cancel) {
+    if (flag)
+        g_cancel = flag;
+}
+CancelScope::~CancelScope() { g_cancel = m_previous; }
+bool cancellable() { return g_cancel != nullptr; }
+bool cancelRequested() { return g_cancel && g_cancel->load(std::memory_order_relaxed); }
+
 bool isIdentifier(const QString& s) {
     static const QRegularExpression re(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*$"));
     return re.match(s).hasMatch();

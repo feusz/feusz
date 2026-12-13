@@ -33,9 +33,11 @@ std::optional<QString> cFormat(const QString& args, char type, double v) {
     QString s = QString::fromLatin1(buf, n);
     // Python spells these "inf" and "nan" (C libraries differ)
     if (!std::isfinite(v)) {
-        s.replace(QRegularExpression(QStringLiteral("(?i)infinity|inf")),
+        static const QRegularExpression infRe(QStringLiteral("(?i)infinity|inf"));
+        static const QRegularExpression nanRe(QStringLiteral(R"((?i)-?nan(\([^)]*\))?)"));
+        s.replace(infRe,
                   QLatin1String(std::isupper(type) ? "INF" : "inf"));
-        s.replace(QRegularExpression(QStringLiteral(R"((?i)-?nan(\([^)]*\))?)")),
+        s.replace(nanRe,
                   QLatin1String(std::isupper(type) ? "NAN" : "nan"));
     }
     return s;

@@ -17,7 +17,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QTest>
+
+#include <atomic>
+#include <thread>
 
 #include <cmath>
 
@@ -60,6 +64,8 @@ class TestPython : public QObject {
 
 private slots:
     void initTestCase() {
+        // (untrustedLimits: a short deadline; Python reads it as it starts)
+        qputenv("FEUSZ_UNTRUSTED_TIMEOUT", "2");
         QString error;
         QVERIFY2(python::initialize(&error), qPrintable(error));
         python::installExpressionEvaluator();
@@ -497,6 +503,79 @@ private slots:
         doc.setTrusted(true);
         ci.SetDataExpression(QStringLiteral("t"), QStringLiteral("g(array([1, 2]))"), {}, {}, {}, true);
         QCOMPARE(valuesOf(doc, QStringLiteral("t")), (Column{3}));
+    }
+
+    // review 9eb892f #1: an untrusted document cannot compute for ever or
+    // fill the memory: each evaluation has a deadline, and results that
+    // would be too large are refused before they are made
+    void untrustedLimits() {
+        QElapsedTimer timer;
+        timer.start();
+        for (const char* bad :
+             {"max(range(10**18))", "sum(range(10**15))", "ones(10**11)", "'a'*10**11",
+              "[1]*10**10", "outer(arange(1e5), arange(1e5))", "arange(1e12)",
+              "linspace(0, 1, 10**10)", "tile(x, 10**9)", "zeros((10**5, 10**5))",
+              "repeat(x, 10**10)", "arange(4e6)[:, None] + arange(4e6)",
+              "histogram(x, bins=10**10)[0]", "array(x, 'O') * 10", "'%s' % x",
+              "int(1e300)", "123456789012345678901234567890 + x"}) {
+            const QString msg = untrustedError(QString::fromLatin1(bad));
+            QVERIFY2(msg != QLatin1String("evaluated"), bad);
+        }
+        // ints beyond 63 bits become floats, as numpy's would overflow
+        QCOMPARE(untrustedError(QStringLiteral("x + 2**62*2**62*2**62")), QStringLiteral("evaluated"));
+        // (and what computes in reasonable time still does)
+        for (const char* good : {"x*2", "sin(x) + mean(x)", "arange(10)[1:3] + 1",
+                                 "linspace(0, 1, 2) + x", "where(x > 1, 2**10, 3)",
+                                 "outer(x, x)[0]", "sum(range(10))*x"})
+            QCOMPARE(untrustedError(QString::fromLatin1(good)), QStringLiteral("evaluated"));
+
+        // definitions that call each other 2**40 times meet the deadline
+        Document doc;
+        CommandInterface ci(doc);
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("f0(n)"), QStringLiteral("n"));
+        for (int i = 1; i <= 40; ++i)
+            ci.AddCustom(QStringLiteral("definition"), QStringLiteral("f%1(n)").arg(i),
+                         QStringLiteral("f%1(n) + f%1(n)").arg(i - 1));
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("f40(1)"), {}, {}, {}, true);
+        QVERIFY(valuesOf(doc, QStringLiteral("e")).empty());
+        const QString log = doc.evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'));
+        QVERIFY2(log.contains(QLatin1String("longer than")), qPrintable(log));
+        // ... and a trusted document has no limits
+        doc.setTrusted(true);
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("f10(1)"), {}, {}, {}, true);
+        QCOMPARE(valuesOf(doc, QStringLiteral("e")), (Column{1024}));
+        QVERIFY2(timer.elapsed() < 15000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    // review 9eb892f #12: work on another thread stops when cancelled,
+    // trusted evaluations included (they have no deadline)
+    void cancellation() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("f0(n)"), QStringLiteral("n"));
+        for (int i = 1; i <= 40; ++i)
+            ci.AddCustom(QStringLiteral("definition"), QStringLiteral("f%1(n)").arg(i),
+                         QStringLiteral("f%1(n) + f%1(n)").arg(i - 1));
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("f40(1)"), {}, {}, {}, true);
+        const auto copy = doc.snapshot();
+        std::atomic<bool> cancel{false};
+        std::shared_ptr<const Dataset> result;
+        QElapsedTimer timer;
+        timer.start();
+        std::thread worker([&] {
+            const CancelScope scope(&cancel);
+            result = copy->evaluated(QStringLiteral("e"));
+        });
+        QTest::qWait(300);
+        cancel = true;
+        worker.join();
+        QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+        const QString log = copy->evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'));
+        QVERIFY2(log.contains(QLatin1String("cancelled")), qPrintable(log));
+        // (without a scope, nothing is cancelled)
+        QVERIFY(!cancellable());
+        QVERIFY(!cancelRequested());
     }
 
     // GetData in a Python program gives the values of expressions

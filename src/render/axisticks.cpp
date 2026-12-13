@@ -258,7 +258,8 @@ const std::vector<DateInterval>& dateIntervals() {
 double intervalSeconds(const std::array<int, 7>& t) {
     const auto [yr, mn, dy, hr, mi, s, ms] = t;
     return ms * 1e-6 + s + mi * 60 + hr * 60 * 60 + dy * 24 * 60 * 60 +
-           mn * (365 / 12.) * 24 * 60 * 60 + double(yr * 365 * 24 * 60 * 60);
+           mn * (365 / 12.) * 24 * 60 * 60 +
+           double(yr) * 365 * 24 * 60 * 60; // (exact: in int it overflowed past 68 years)
 }
 
 struct DateFound {

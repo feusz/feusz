@@ -26,9 +26,6 @@ struct FitLMResult {
     double chi2 = 0;
     int dof = 0;
     bool converged = false; // (else the maximum number of iterations)
-    // (Feusz) the parameters' covariance (n * n, row order) at the
-    // result: the inverse of Veusz' alpha matrix; empty if singular
-    std::vector<double> covariance;
 };
 
 // Veusz utils.fitLM(): minimise chi2 = sum(((func - y) / errors)^2) by the

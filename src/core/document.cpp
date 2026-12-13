@@ -107,6 +107,49 @@ Setting* Document::findSetting(const QString& absPath) const noexcept {
     return nullptr;
 }
 
+namespace {
+
+// the settings' states of `from` onto `to`, of the same spec
+void copySettings(const SettingsGroup& from, SettingsGroup& to) {
+    std::vector<const Setting*> source;
+    from.forEachSetting([&](const Setting* s) { source.push_back(s); });
+    size_t i = 0;
+    to.forEachSetting([&](Setting* s) {
+        if (i < source.size())
+            s->restoreState(source[i]->state());
+        ++i;
+    });
+}
+
+void copyTree(const Widget& from, Widget& to, Document* doc) {
+    copySettings(from.settings(), to.settings());
+    for (const auto& c : from.children()) {
+        auto w = std::make_unique<Widget>(&c->type(), c->name(), nullptr, doc);
+        copyTree(*c, *w, doc);
+        to.insertChild(std::move(w));
+    }
+}
+
+} // namespace
+
+std::unique_ptr<Document> Document::snapshot() const {
+    auto out = std::make_unique<Document>(m_spec);
+    out->m_compatLevel = m_compatLevel;
+    out->m_preserved = m_preserved;
+    out->m_data = m_data;
+    for (int i = 0; i < 4; ++i)
+        out->m_customs[i] = m_customs[i];
+    out->m_trusted = m_trusted;
+    out->m_fileName = m_fileName;
+    out->m_changeset = m_changeset;
+    for (const auto& [name, e] : m_evaluations)
+        if (e.values) // (not those being computed)
+            out->m_evaluations.emplace(name, e);
+    copyTree(*m_root, *out->m_root, out.get());
+    out->m_savedOffset = m_savedOffset;
+    return out;
+}
+
 std::unique_ptr<Widget> Document::makeWidget(const QString& type, const QString& name) {
     const WidgetTypeSpec* t = m_spec->widgetType(type);
     if (!t || type == QLatin1String("document"))
@@ -401,10 +444,6 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& name) const {
     const auto* derived = dynamic_cast<const DerivedDataset*>(ds.get());
     if (!derived)
         return ds;
-    if (m_evalChangeset != m_changeset) {
-        m_evalChangeset = m_changeset;
-        clearEvaluations();
-    }
     if (auto it = m_evaluations.find(name); it != m_evaluations.end()) {
         if (it->second.values)
             return it->second.values;
@@ -456,6 +495,7 @@ void Document::setCompatLevel(int level) {
         return;
     emit aboutToChange();
     m_compatLevel = level;
+    clearEvaluations();
     m_savedOffset.reset();
     markChanged();
 }

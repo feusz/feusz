@@ -92,11 +92,13 @@ RGBVec colorMapRGBs(const Context& ctx, const Vec& vals, const QString& cmapname
 }
 
 // Veusz utils.applyScaling() of a DataColor group's values
-Vec scaledColors(const SettingsGroup& colorGroup, const Vec& cvals) {
+Vec scaledColors(const Context& ctx, const Widget& w, const SettingsGroup& colorGroup,
+                 const Vec& cvals) {
     const QString scaling =
         settingString(colorGroup, QStringLiteral("scaling"), QStringLiteral("linear"));
     const double cmin = settingNumber(colorGroup, QStringLiteral("min"), 0);
     const double cmax = settingNumber(colorGroup, QStringLiteral("max"), 1);
+    warnLogLimits(ctx, w.path(), scaling, cmin, cmax);
     Vec out;
     out.reserve(cvals.size());
     for (double v : cvals)
@@ -143,7 +145,7 @@ void pointsAndLine(DrawTarget& t, const Widget& p, ObjectContainer* cont,
         const QString cmapname = settingString(markerFill, QStringLiteral("colorMap"));
         if (cvals && cmapname != QLatin1String("none"))
             markerfillprop->rgbs =
-                colorMapRGBs(ctx, scaledColors(colorGroup, cvals->data), cmapname,
+                colorMapRGBs(ctx, scaledColors(ctx, p, colorGroup, cvals->data), cmapname,
                              settingBool(markerFill, QStringLiteral("colorMapInvert")),
                              settingNumber(markerFill, QStringLiteral("transparency")));
     }
@@ -163,7 +165,7 @@ void pointsAndLine(DrawTarget& t, const Widget& p, ObjectContainer* cont,
         LineProp* lineprop = makeLineProp(ctx, plotLine);
         const QString cmapname = settingString(plotLine, QStringLiteral("colorMap"));
         if (cvals && cmapname != QLatin1String("none"))
-            lineprop->rgbs = colorMapRGBs(ctx, scaledColors(colorGroup, cvals->data), cmapname,
+            lineprop->rgbs = colorMapRGBs(ctx, scaledColors(ctx, p, colorGroup, cvals->data), cmapname,
                                           settingBool(plotLine, QStringLiteral("colorMapInvert")),
                                           settingNumber(plotLine, QStringLiteral("transparency")));
         auto* lineobj = new PolyLine(lineprop);
@@ -665,6 +667,10 @@ Object* surface3D(DrawTarget& t, const Widget& p, Axis3D* const axes[3], QString
     const auto colordata =
         data2D(t.ctx.document(), dataColor.setting(QStringLiteral("points")), unknown);
     if (surfprop && colordata) {
+        warnLogLimits(t.ctx, p.path(),
+                      settingString(dataColor, QStringLiteral("scaling"), QStringLiteral("linear")),
+                      settingNumber(dataColor, QStringLiteral("min"), 0),
+                      settingNumber(dataColor, QStringLiteral("max"), 1));
         const QImage colorimg = applyColorMap(
             t.ctx, settingString(surface, QStringLiteral("colorMap")),
             settingBool(surface, QStringLiteral("colorMapInvert")),
@@ -820,6 +826,10 @@ Object* volume3D(DrawTarget& t, const Widget& p, Axis3D* const axes[3], QString&
     }
 
     const std::vector<std::vector<double>> transimg{trans ? *trans : Vec()};
+    warnLogLimits(t.ctx, p.path(),
+                  settingString(dataColor, QStringLiteral("scaling"), QStringLiteral("linear")),
+                  settingNumber(dataColor, QStringLiteral("min"), 0),
+                  settingNumber(dataColor, QStringLiteral("max"), 1));
     const QImage colorimg = applyColorMap(
         t.ctx, settingString(s, QStringLiteral("colorMap"), QStringLiteral("grey")),
         settingBool(s, QStringLiteral("colorInvert")),

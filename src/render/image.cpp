@@ -42,22 +42,56 @@ const SettingsGroup& group(const Widget& w, const QString& name) {
     return g ? *g : w.settings();
 }
 
-// Veusz Image.getDataValueRange()
+// Veusz Image.getDataValueRange(). (Feusz) Automatic limits leave out
+// infinities, and on a log scale values that are not positive, which it
+// cannot show: Veusz takes their minimum, so a single zero makes every
+// colour undefined and the whole image transparent.
 std::pair<double, double> dataValueRange(const SettingsGroup& s, const Dataset2D* data) {
+    const bool log =
+        settingString(s, QStringLiteral("colorScaling"), QStringLiteral("linear")) ==
+        QLatin1String("log");
     auto extreme = [&](bool wantMin) {
         double out = std::nan("");
         for (const auto& row : data->rows())
             for (double v : row)
-                if (!std::isnan(v) && (std::isnan(out) || (wantMin ? v < out : v > out)))
+                if (std::isfinite(v) && !(log && v <= 0) &&
+                    (std::isnan(out) || (wantMin ? v < out : v > out)))
                     out = v;
         return out;
     };
     const bool haveData = data && data->rowCount() != 0;
     const std::optional<double> mn = floatOrAuto(s, QStringLiteral("min"));
-    const double minval = mn ? *mn : haveData ? extreme(true) : 0.;
+    double minval = mn ? *mn : haveData ? extreme(true) : 0.;
     const std::optional<double> mx = floatOrAuto(s, QStringLiteral("max"));
-    const double maxval = mx ? *mx : haveData ? extreme(false) : minval + 1;
+    double maxval = mx ? *mx : haveData ? extreme(false) : minval + 1;
+    // (no data to take them from: Veusz' defaults)
+    if (std::isnan(minval))
+        minval = log ? 1. : 0.;
+    if (std::isnan(maxval))
+        maxval = log ? 10. : minval + 1;
     return {minval, maxval};
+}
+
+// (Feusz) a warning if a log colour scale cannot show some of `data`
+void warnLogScale(const Context& ctx, const Widget& w, const Dataset2D* data, double minval,
+                  double maxval) {
+    if (settingString(w.settings(), QStringLiteral("colorScaling"), QStringLiteral("linear")) !=
+        QLatin1String("log"))
+        return;
+    if (!(minval > 0 && maxval > 0)) {
+        warnLogLimits(ctx, w.path(), QStringLiteral("log"), minval, maxval);
+        return;
+    }
+    if (!data)
+        return;
+    for (const auto& row : data->rows())
+        for (double v : row)
+            if (v <= 0) {
+                ctx.warn(QStringLiteral("%1: values that are not positive are transparent on a "
+                                        "log colour scale")
+                             .arg(w.path()));
+                return;
+            }
 }
 
 // Veusz qtloops.plotImageAsRects() and plotNonlinearImageAsBoxes(): a
@@ -164,6 +198,12 @@ QImage resampleNonlinearImage(const QImage& img, int x0, int y0, int x1, int y1,
 }
 
 } // namespace
+
+void warnLogLimits(const Context& ctx, const QString& who, const QString& scaling, double minval,
+                   double maxval) {
+    if (scaling == QLatin1String("log") && !(minval > 0 && maxval > 0))
+        ctx.warn(QStringLiteral("%1: the limits of a log colour scale must be positive").arg(who));
+}
 
 QImage applyColorMap(const Context& ctx, const QString& cmapName, bool invert,
                      const QString& scaling, const Rows& rows, double minval, double maxval,
@@ -276,6 +316,7 @@ QString drawImage(const Context& ctx, DisplayList& out, const Widget& image, Axi
         return {};
 
     const auto [minval, maxval] = dataValueRange(s, data.get());
+    warnLogScale(ctx, image, data.get(), minval, maxval);
     QImage img = applyColorMap(
         ctx, settingString(s, QStringLiteral("colorMap"), QStringLiteral("grey")),
         settingBool(s, QStringLiteral("colorInvert")),

@@ -326,11 +326,17 @@ struct Writer {
         r.simple(EMR_SELECTCLIPPATH, {1u /* RGN_AND */});
     }
     void operator()(const ClipEnd&) { r.simple(EMR_RESTOREDC, {uint32_t(-1)}); }
+    // (writeEmf() expands markers into paths first)
+    void operator()(const MarkerItem&) {}
 };
 
 } // namespace
 
 QByteArray writeEmf(const DisplayList& list, const EmfOptions& options) {
+    // (markers held together: written as a path each)
+    if (std::any_of(list.items().begin(), list.items().end(),
+                    [](const Item& i) { return std::holds_alternative<MarkerItem>(i); }))
+        return writeEmf(list.expanded(), options);
     // Classic GDI path records cannot represent partial opacity or
     // gradient stops. Composite in drawing order before encoding the DIB.
     const auto translucent = [](const QColor& c) { return c.alpha() > 0 && c.alpha() < 255; };

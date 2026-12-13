@@ -47,6 +47,12 @@ struct ScriptStatement {
     QString problem;        // why the statement is not a literal call
 };
 
+// (Feusz) Lines a Veusz-format save (.vsz, .vszh5, .vst) wrote as
+// comments because Veusz cannot read them, starting "#feusz: ", restored
+// as statements; line numbers are kept. Veusz skips them as comments.
+inline constexpr char kFeuszCommentPrefix[] = "#feusz: ";
+QString restoreFeuszStatements(const QString& text);
+
 // Parse a script into statements. Throws ScriptSyntaxError for text that
 // cannot be tokenised (unterminated strings, unbalanced brackets).
 std::vector<ScriptStatement> parseCommandScript(const QString& text);

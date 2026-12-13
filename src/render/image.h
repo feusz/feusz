@@ -43,6 +43,12 @@ struct ColorbarParameters {
 std::optional<ColorbarParameters> colorbarParameters(const Context& ctx, const Widget& plotter,
                                                      QString& why);
 
+// (Feusz) Warns through `ctx` that `who` uses a log colour scale with
+// limits that are not positive: every colour is then undefined
+// (transparent), as in Veusz, but no longer silently.
+void warnLogLimits(const Context& ctx, const QString& who, const QString& scaling, double minval,
+                   double maxval);
+
 // Veusz applyColorMap(): the image of the values of `rows` (row 0 at the
 // bottom) through the colour map; `transparency` 0..100, and `alpha`
 // (rows of 0..1 values, if given) scales each pixel's alpha

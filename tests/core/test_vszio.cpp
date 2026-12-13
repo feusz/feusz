@@ -196,6 +196,55 @@ private slots:
         QCOMPARE(styleSheetSaveText(other), text);
         QCOMPARE(other.undoDescription(), QStringLiteral("load stylesheet"));
     }
+
+    // review 9eb892f #5: what only Feusz has is saved in Veusz' formats as
+    // comments Veusz skips ("#feusz: "), and restored by Feusz
+    void veuszDialect() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("fit"));
+        ci.Set(QStringLiteral("fit1/fitter"), QStringLiteral("lm"));
+        ci.Add(QStringLiteral("implicit"));
+        ci.Set(QStringLiteral("implicit1/function"), QStringLiteral("x**2+y**2-1"));
+        QCOMPARE(feuszOnlyFeatures(doc),
+                 (QStringList{QStringLiteral("/page1/graph1/fit1/fitter"),
+                              QStringLiteral("/page1/graph1/implicit1")}));
+        QCOMPARE(dialectOfFile(QStringLiteral("a.vsz")), Dialect::Veusz);
+        QCOMPARE(dialectOfFile(QStringLiteral("a.vszh5")), Dialect::Veusz);
+        QCOMPARE(dialectOfFile(QStringLiteral("a.fsz")), Dialect::Feusz);
+
+        // (without the time of saving)
+        const auto saved = [](const Document& d, Dialect dialect = Dialect::Feusz) {
+            QStringList lines =
+                documentSaveText(d, {}, LinkedData::Linked, dialect).split(QLatin1Char('\n'));
+            lines.removeIf([](const QString& l) { return l.startsWith(QLatin1String("# Saved at")); });
+            return lines.join(QLatin1Char('\n'));
+        };
+        const QString feusz = saved(doc);
+        QVERIFY(feusz.contains(QLatin1String("\nSet('fitter', 'lm')\n")));
+        QVERIFY(!feusz.contains(QLatin1String(kFeuszCommentPrefix)));
+        const QString veusz = saved(doc, Dialect::Veusz);
+        QVERIFY2(veusz.contains(QLatin1String("\n#feusz: Set('fitter', 'lm')\n")), qPrintable(veusz));
+        QVERIFY(veusz.contains(QLatin1String("\n#feusz: Add('implicit', name='implicit1'")));
+        // every line Veusz runs is one it knows (no "implicit", "fitter")
+        for (const QString& line : veusz.split(QLatin1Char('\n')))
+            if (!line.startsWith(QLatin1Char('#')))
+                QVERIFY2(!line.contains(QLatin1String("implicit")) &&
+                             !line.contains(QLatin1String("fitter")),
+                         qPrintable(line));
+        // (as many lines: errors keep their line numbers)
+        QCOMPARE(veusz.count(QLatin1Char('\n')), feusz.count(QLatin1Char('\n')));
+        QCOMPARE(restoreFeuszStatements(veusz), feusz);
+
+        Document back;
+        QVERIFY(loadCommandScript(back, veusz).ok);
+        QCOMPARE(saved(back), feusz);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestVszIO)

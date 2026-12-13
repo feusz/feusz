@@ -402,9 +402,11 @@ bool drawnAsPolygon(const PathItem& item) {
     return first.x != last.x || first.y != last.y;
 }
 
-std::vector<Unit> listUnits(const DisplayList& list) {
+std::vector<Unit> listUnits(const DisplayList& unexpanded) {
     std::vector<Unit> out;
     std::vector<std::optional<QRectF>> clips{std::nullopt};
+    // (markers as a path each, as Veusz draws them)
+    const DisplayList list = unexpanded.expanded();
     for (const Item& item : list.items()) {
         if (const auto* c = std::get_if<ClipBegin>(&item)) {
             // (Veusz writes clip paths relative too, drifting the same way)

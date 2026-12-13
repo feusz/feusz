@@ -234,6 +234,9 @@ QString exportDocument(const QString& document, const QString& output, const Bat
                 return reason;
             qWarning().noquote() << reason;
         }
+        // (drawn, with a problem in the data: not an error, even when strict)
+        for (const QString& w : result.warnings)
+            qWarning().noquote() << QStringLiteral("%1 page %2: %3").arg(document).arg(page).arg(w);
         lists.push_back(std::move(result.list));
     }
     render::ExportOptions o;

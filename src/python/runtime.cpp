@@ -365,6 +365,9 @@ NB_MODULE(_feusz, m) {
     m.def("datasets", &datasetList);
     m.def("resource", &resourceText);
     m.def("setting", &settingValue);
+    // (review 9eb892f #12: see CancelScope)
+    m.def("cancellable", [] { return feusz::cancellable(); });
+    m.def("cancel_requested", [] { return feusz::cancelRequested(); });
 }
 
 struct State {
@@ -963,7 +966,19 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
         .def("save",
              [](ScriptedDocument& d, nb::str filename) {
                  // (as the application saves)
-                 saveDocumentFile(*d.doc, toQString(filename));
+                 const QString file = toQString(filename);
+                 saveDocumentFile(*d.doc, file);
+                 // (a Veusz format: say what Veusz will leave out)
+                 if (dialectOfFile(file) == Dialect::Veusz)
+                     if (const QStringList only = feuszOnlyFeatures(*d.doc); !only.isEmpty()) {
+                         const QByteArray msg =
+                             QStringLiteral("Veusz will ignore what only Feusz has (kept for "
+                                            "Feusz as comments): %1")
+                                 .arg(only.join(QStringLiteral(", ")))
+                                 .toUtf8();
+                         if (PyErr_WarnEx(PyExc_UserWarning, msg.constData(), 1) < 0)
+                             throw nb::python_error();
+                     }
              })
         .def("load", [](ScriptedDocument& d, nb::str filename) {
             // (the caller's own Python asks for it: a program in the file

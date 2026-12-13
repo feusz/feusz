@@ -61,6 +61,27 @@ struct PathItem {
     std::optional<Stroke> stroke;
 };
 
+// (Feusz) Markers of one shape at many points: marker i is `shape`
+// translated to points[i], filled with colors[i] (if `colors` is given)
+// or `fill`, and stroked with `stroke`, as if each were a PathItem. One
+// shape for all keeps a scatter plot's memory to its points.
+struct MarkerItem {
+    QPainterPath shape;
+    std::vector<QPointF> points;
+    std::optional<Fill> fill;
+    std::optional<Stroke> stroke;
+    std::vector<QColor> colors; // per point, or empty
+    // the bounds of the shape (untranslated), cached
+    QRectF shapeBounds;
+
+    size_t size() const { return points.size(); }
+    // marker i as a PathItem, or nullopt if it is invisible (as drawPath()
+    // would leave it out)
+    std::optional<PathItem> path(size_t i) const;
+    // a box (points) holding everything the markers draw
+    QRectF bounds() const;
+};
+
 // A run of text in one font, with its baseline starting at `origin` and
 // rotated by `angle` degrees clockwise about it.
 struct TextItem {
@@ -90,7 +111,7 @@ struct ClipBegin {
 };
 struct ClipEnd {};
 
-using Item = std::variant<PathItem, TextItem, ImageItem, ClipBegin, ClipEnd>;
+using Item = std::variant<PathItem, MarkerItem, TextItem, ImageItem, ClipBegin, ClipEnd>;
 
 class DisplayList {
 public:
@@ -104,12 +125,20 @@ public:
     void fillPath(const QPainterPath& path, const QColor& color);
     void strokePath(const QPainterPath& path, const Stroke& stroke);
     void drawPath(const QPainterPath& path, std::optional<Fill> fill, std::optional<Stroke> stroke);
+    // (Feusz) `shape` at each of `points` (see MarkerItem); `colors`, if
+    // not empty, fill each instead of `fill`
+    void drawMarkers(const QPainterPath& shape, std::vector<QPointF> points,
+                     std::optional<Fill> fill, std::optional<Stroke> stroke,
+                     std::vector<QColor> colors = {});
     void drawText(TextItem text) { add(std::move(text)); }
     void drawImage(const QImage& image, const QRectF& target, bool smooth);
     void beginClip(const QPainterPath& path);
     void endClip();
     // Appends another list (e.g. a widget's own) at this point.
     void append(const DisplayList& other);
+    // (Feusz) The list with each MarkerItem as the PathItems of its
+    // markers, owners kept: for code that handles paths one by one
+    DisplayList expanded() const;
 
     // Clips still open (beginClip without endClip).
     int openClips() const { return int(m_clips.size()); }

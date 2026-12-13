@@ -91,7 +91,9 @@ void clippedPolyline(DisplayList& out, const QRectF& clip, const QPolygonF& pts,
 // as Veusz draws with a transformed painter
 void appendTransformed(DisplayList& out, const DisplayList& part, const QTransform& t,
                        double angle) {
-    for (Item item : part.items()) {
+    // (markers as a path each, transformed one by one)
+    const DisplayList flat = part.expanded();
+    for (Item item : flat.items()) {
         if (auto* p = std::get_if<PathItem>(&item)) {
             p->path = t.map(p->path);
             if (p->fill && p->fill->gradient) // (Feusz: its box, with the path)

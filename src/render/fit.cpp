@@ -174,22 +174,6 @@ FitLMResult fitLM(const FitFunction& func, std::vector<double> params, const std
                .arg(r.dof)
                .arg(g(r.dof != 0 ? chi2 / r.dof : std::numeric_limits<double>::infinity()));
 
-    // (Feusz) the covariance: alpha's inverse at the result
-    if (n > 0 && std::isfinite(chi2)) {
-        derivatives(func, params, x, y, inve2, oldfunc, chi2, deltaderiv, beta, derivs);
-        const std::vector<double> alpha = alphaMatrix(derivs, inve2);
-        std::vector<double> cov(n * n);
-        bool ok = true;
-        for (size_t c = 0; c < n && ok; ++c) {
-            Vec e(n, 0.);
-            e[c] = 1;
-            ok = solve(alpha, e);
-            for (size_t rr = 0; rr < n; ++rr)
-                cov[rr * n + c] = e[rr];
-        }
-        if (ok)
-            r.covariance = std::move(cov);
-    }
     r.params = std::move(params);
     r.chi2 = chi2;
     return r;
@@ -240,7 +224,11 @@ std::array<double, 2> plottedRange(const Document& doc, const Widget& fit, const
     while (page && page->typeName() != QLatin1String("page"))
         page = page->parent();
     if (axis && page) {
-        const RenderResult result = renderPage(doc, *page);
+        // (the page's layout gives the range, which "next-tick" rounding
+        // makes depend on the axis' length; nothing needs drawing)
+        RenderOptions options;
+        options.layoutOnly = true;
+        const RenderResult result = renderPage(doc, *page, options);
         for (const AxisBox& box : result.axisBoxes)
             if (box.path == axis->path() && box.zoomable) {
                 const double a = box.inverse(box.minzoom), b = box.inverse(box.maxzoom);

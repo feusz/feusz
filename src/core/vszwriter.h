@@ -8,6 +8,7 @@
 // Add/To/Set/SetToReference commands (Veusz Widget.getSaveText()).
 
 #include <QString>
+#include <QStringList>
 
 namespace feusz {
 
@@ -15,14 +16,29 @@ class Document;
 class SettingsGroup;
 class Widget;
 
+// (Feusz) Who is to read what is written. For Veusz (.vsz, .vszh5, .vst),
+// what Veusz cannot read (Feusz' own settings and widget types) is written
+// as comment lines starting with kFeuszCommentPrefix ("#feusz: "): Veusz
+// skips them, Feusz restores them (restoreFeuszStatements()).
+enum class Dialect { Feusz, Veusz };
+
+// The dialect of a file name: Veusz for .vsz, .vszh5 and .vst
+Dialect dialectOfFile(const QString& filename);
+
 // Veusz Settings.saveText(): commands restoring non-default settings of
 // `group`, with setting paths prefixed by `rootname`.
 QString settingsSaveText(const SettingsGroup& group, const QString& rootname = {},
-                         bool saveAll = false);
+                         bool saveAll = false, Dialect dialect = Dialect::Feusz);
 
 // Veusz Widget.getSaveText(): settings of `widget` followed by its
 // children (Add ... autoadd=False, To(name), ..., To('..')).
-QString widgetSaveText(const Widget& widget, bool saveAll = false);
+QString widgetSaveText(const Widget& widget, bool saveAll = false,
+                       Dialect dialect = Dialect::Feusz);
+
+// (Feusz) What Veusz cannot read in the document: the paths of widgets of
+// Feusz' own types and of Feusz' own settings changed from their defaults
+// (a Veusz-format save keeps them only for Feusz, as comments)
+QStringList feuszOnlyFeatures(const Document& doc);
 
 // The data part of a saved document: datasets, preserved statements,
 // dataset tags and custom definitions (Veusz saveToFile order).
@@ -42,15 +58,17 @@ QString customsFileText(const Document& doc);
 
 // Veusz exportStyleSheet(): every setting of the document's stylesheet
 // (Set('StyleSheet/...') commands), and a file of them (.vst)
-QString styleSheetSaveText(const Document& doc);
-QString styleSheetFileText(const Document& doc);
+QString styleSheetSaveText(const Document& doc, Dialect dialect = Dialect::Feusz);
+QString styleSheetFileText(const Document& doc, Dialect dialect = Dialect::Veusz);
 
-// Atomically save a script or an HDF5 document (.fszh5 / .vszh5).
-// Throws Error without replacing the original file on failure.
+// Atomically save a script or an HDF5 document (.fszh5 / .vszh5), in the
+// dialect of its name. Throws Error without replacing the original file on
+// failure.
 void saveDocumentFile(const Document& doc, const QString& filename);
 
 // Complete document file text.
 QString documentSaveText(const Document& doc, const QString& saveDir = {},
-                         LinkedData linked = LinkedData::Linked);
+                         LinkedData linked = LinkedData::Linked,
+                         Dialect dialect = Dialect::Feusz);
 
 } // namespace feusz

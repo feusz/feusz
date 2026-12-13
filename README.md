@@ -58,6 +58,16 @@ changes as individual contributors.
   to fail that export. In Python, use `doc.Export("figure.svg", strict=True)`.
   This catches unresolved XY series and other reported skips. It cannot
   detect a valid expression that selects the wrong observations.
+- Problems with the data drawn are reported as warnings, but the export
+  still succeeds. Examples are values that a log colour scale cannot show,
+  or log colour limits that are not positive. Batch exports print them,
+  the export dialog shows them, and Python raises them as `RuntimeWarning`.
+  On a log colour scale, values that are not positive are transparent.
+  The rest of the image keeps its colours, as in Veusz.
+- Box-plot whiskers follow Tukey's rule: a value at Q3 + 1.5·IQR is inside
+  the whisker. Histogram bins with automatic limits end exactly at the
+  largest value, so it is counted. Infinite values are left out of
+  automatic axis ranges.
 - Fractional fit errors use the absolute observation magnitude with a
   minimum uncertainty of `1e-8`. Invalid uncertainties and insufficient
   observations after filtering stop the fit. A failed fit leaves previous
@@ -89,6 +99,13 @@ their source files. Feusz stores nD arrays directly in `.fszh5` and uses
 
 The Python API selects the output format by extension. Load only documents
 you trust, since they can contain Python code.
+
+Veusz cannot read settings and widget types that only Feusz has, such as
+`fitter`, fit bounds and `implicit` plots. When you save in Veusz formats
+(`.vsz`, `.vszh5`), Feusz writes those statements as `#feusz: ` comments.
+Veusz skips the comments, and Feusz restores them when it opens the file.
+The status bar, or a `UserWarning` in Python, lists what Veusz will ignore.
+Feusz formats (`.fsz`, `.fszh5`) keep everything as ordinary statements.
 
 ```python
 import feusz
@@ -142,6 +159,16 @@ feusz --export a.pdf --export b.png --export-option dpi=300 a.vsz b.vsz
   or from a trusted folder (plan §6); Veusz runs any document exported
   from the command line as Python. `--unsafe-mode` also trusts every
   document opened in a window, as in Veusz.
+- Expressions in documents you have not trusted are also limited in what
+  they can compute. Each evaluation stops after 10 seconds; set
+  `FEUSZ_UNTRUSTED_TIMEOUT` before starting Feusz to change this. Arrays,
+  ranges and repeated sequences larger than about four million elements,
+  or than the document's own data, are refused before they are made.
+  Integers beyond 63 bits become floats, and string formatting with `%`
+  is refused. Trust the document to lift these limits.
+- Export from the export dialog runs in the background on a copy of the
+  document, with a **Cancel** button. Cancelling stops the rendering and
+  any Python evaluation it is waiting for.
 - `--translation` loads a translation (a `.qm` file, or a language Feusz
   has, such as `ja`). `--veusz-plugin` is accepted, but plugins are not
   loaded from files yet (Feusz says so).

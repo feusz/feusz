@@ -15,6 +15,7 @@ Veusz' embedding API, and drawn without a screen::
 In Jupyter a document shows itself as SVG (its first page).
 """
 
+import atexit
 import os
 import posixpath
 import sys
@@ -33,6 +34,9 @@ if sys.platform == "win32":
             os.add_dll_directory(_dir)
 
 from . import _core
+
+# (the Qt application Feusz made, before Qt's own data at exit)
+atexit.register(_core._shutdown)
 
 # Qt's plugins, in a wheel (only for this Qt: not through QT_PLUGIN_PATH,
 # which a PyQt or PySide in the same process would read too)

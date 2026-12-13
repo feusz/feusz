@@ -187,7 +187,9 @@ void appendTransformed(DisplayList& out, const DisplayList& src, const QTransfor
     const double angle =
         std::atan2(transform.m12(), transform.m11()) * 180 / std::numbers::pi;
     const double scale = std::sqrt(std::abs(transform.determinant()));
-    for (const Item& item : src.items()) {
+    // (markers as a path each, transformed one by one)
+    const DisplayList flat = src.expanded();
+    for (const Item& item : flat.items()) {
         if (const auto* p = std::get_if<PathItem>(&item)) {
             PathItem q = *p;
             q.path = transform.map(p->path);

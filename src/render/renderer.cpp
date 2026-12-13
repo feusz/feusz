@@ -3,6 +3,7 @@
 
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/setting.h"
 #include "core/widget.h"
 #include "render/axis.h"
@@ -59,10 +60,13 @@ namespace {
 
 using Bounds = QRectF;
 
+// (thrown to stop a cancelled rendering)
+struct Cancelled {};
+
 class PageRenderer {
 public:
     PageRenderer(const Document& doc, QSizeF size, const RenderOptions& options)
-        : m_ctx(doc, size), m_out(size) {
+        : m_ctx(doc, size), m_out(size), m_layoutOnly(options.layoutOnly) {
         if (options.metrics)
             m_ctx.setMetrics(*options.metrics);
     }
@@ -70,17 +74,27 @@ public:
     RenderResult finish() {
         while (m_out.openClips() > 0)
             m_out.endClip();
-        return {std::move(m_out),        QStringList(m_skipped.begin(), m_skipped.end()),
-                std::move(m_boxes),      std::move(m_labels),
-                std::move(m_shapes),     std::move(m_keys),
-                std::move(m_lines),      std::move(m_axisBoxes),
-                std::move(m_sceneBoxes), std::move(m_pickSets), {}};
+        RenderResult r;
+        r.list = std::move(m_out);
+        r.skippedTypes = QStringList(m_skipped.begin(), m_skipped.end());
+        r.warnings = m_ctx.warnings();
+        r.marginBoxes = std::move(m_boxes);
+        r.labelBoxes = std::move(m_labels);
+        r.shapeBoxes = std::move(m_shapes);
+        r.keyBoxes = std::move(m_keys);
+        r.lineBoxes = std::move(m_lines);
+        r.axisBoxes = std::move(m_axisBoxes);
+        r.sceneBoxes = std::move(m_sceneBoxes);
+        r.pickSets = std::move(m_pickSets);
+        return r;
     }
 
     // Veusz Widget.draw(): the widget, then its children in reverse order
     // (the first child is drawn last, on top). `outer` is the space axes
     // may spread into.
     void draw(const Widget& w, const Bounds& parent, const Bounds& outer) {
+        if (cancelRequested())
+            throw Cancelled();
         if (settingBool(w.settings(), QStringLiteral("hide")))
             return;
         const OwnerScope owner(m_out, w.path());
@@ -104,6 +118,9 @@ public:
             drawGraph(w, parent, outer);
             return;
         }
+        // (the layout only: what follows does not affect axes)
+        if (m_layoutOnly && !isAxisWidget(w))
+            return;
         if (type == QLatin1String("scene3d")) {
             SceneBox control;
             for (const QString& why :
@@ -890,6 +907,7 @@ private:
                 m_axisBoxes.push_back(std::move(*box));
     }
     std::set<QString> m_skipped;
+    bool m_layoutOnly = false;
     std::map<const Widget*, std::unique_ptr<Axis>> m_axes;
     std::map<const Widget*, QString> m_unknownRange;
     std::map<const Widget*, QString> m_unknownLabels; // label-mode axis -> plotter
@@ -899,13 +917,21 @@ private:
 } // namespace
 
 RenderResult renderPage(const Document& doc, const Widget& page, const RenderOptions& options) {
+    const CancelScope cancelScope(options.cancel);
     PageRenderer r(doc, pageSize(doc, page), options);
     const QRectF all(QPointF(0, 0), pageSize(doc, page));
     try {
         r.draw(page, all, all);
+        if (cancelRequested())
+            throw Cancelled();
     } catch (const Error& e) {
         RenderResult failed;
         failed.error = e.message();
+        return failed;
+    } catch (const Cancelled&) {
+        RenderResult failed;
+        failed.error = QStringLiteral("cancelled");
+        failed.cancelled = true;
         return failed;
     }
     RenderResult result = r.finish();

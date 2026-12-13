@@ -71,6 +71,68 @@ void DisplayList::drawPath(const QPainterPath& path, std::optional<Fill> fill,
     add(PathItem{path, std::move(fill), std::move(stroke)});
 }
 
+std::optional<PathItem> MarkerItem::path(size_t i) const {
+    std::optional<Fill> f = colors.empty() ? fill : std::optional<Fill>(Fill{colors[i]});
+    // (as drawPath(): what is invisible is left out)
+    if (f && f->color.alpha() == 0)
+        f.reset();
+    if (!f && !stroke)
+        return std::nullopt;
+    return PathItem{shape.translated(points[i]), std::move(f), stroke};
+}
+
+QRectF MarkerItem::bounds() const {
+    if (points.empty())
+        return {};
+    double x0 = points[0].x(), x1 = x0, y0 = points[0].y(), y1 = y0;
+    for (const QPointF& p : points) {
+        x0 = std::min(x0, p.x());
+        x1 = std::max(x1, p.x());
+        y0 = std::min(y0, p.y());
+        y1 = std::max(y1, p.y());
+    }
+    const double m = stroke ? stroke->width * std::max(1.0, stroke->miterLimit) : 0;
+    return QRectF(QPointF(x0, y0), QPointF(x1, y1))
+        .adjusted(shapeBounds.left() - m, shapeBounds.top() - m, shapeBounds.right() + m,
+                  shapeBounds.bottom() + m);
+}
+
+void DisplayList::drawMarkers(const QPainterPath& shape, std::vector<QPointF> points,
+                              std::optional<Fill> fill, std::optional<Stroke> stroke,
+                              std::vector<QColor> colors) {
+    // (as drawPath(): what is invisible is left out)
+    if (fill && fill->color.alpha() == 0)
+        fill.reset();
+    if (stroke && (stroke->color.alpha() == 0 || stroke->width <= 0))
+        stroke.reset();
+    if (!colors.empty() && colors.size() != points.size())
+        colors.clear();
+    if ((colors.empty() && !fill && !stroke) || shape.isEmpty() || points.empty())
+        return;
+    MarkerItem item{shape, std::move(points), std::move(fill), std::move(stroke),
+                    std::move(colors), shape.controlPointRect()};
+    add(std::move(item));
+}
+
+DisplayList DisplayList::expanded() const {
+    DisplayList out(m_size);
+    for (size_t i = 0; i < m_items.size(); ++i) {
+        const QStringList owners = ownersOf(i);
+        for (const QString& o : owners)
+            out.pushOwner(o);
+        if (const auto* m = std::get_if<MarkerItem>(&m_items[i])) {
+            for (size_t k = 0; k < m->size(); ++k)
+                if (auto p = m->path(k))
+                    out.add(std::move(*p));
+        } else {
+            out.add(m_items[i]);
+        }
+        for (qsizetype n = 0; n < owners.size(); ++n)
+            out.popOwner();
+    }
+    return out;
+}
+
 void DisplayList::drawImage(const QImage& image, const QRectF& target, bool smooth) {
     if (image.isNull() || target.isEmpty())
         return;

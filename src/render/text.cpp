@@ -857,7 +857,9 @@ std::array<double, 4> TextRenderer::render(DisplayList& out) {
     QTransform t;
     t.translate(m_xi, m_yi);
     t.rotate(m_angle);
-    for (const Item& item : local.items()) {
+    // (markers as a path each, transformed one by one)
+    const DisplayList flat = local.expanded();
+    for (const Item& item : flat.items()) {
         if (const auto* text = std::get_if<TextItem>(&item)) {
             TextItem moved = *text;
             moved.origin = t.map(text->origin);

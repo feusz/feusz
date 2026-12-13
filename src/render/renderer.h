@@ -10,6 +10,7 @@
 
 #include <QStringList>
 
+#include <atomic>
 #include <vector>
 
 namespace feusz {
@@ -40,6 +41,9 @@ struct MarginBox {
 struct RenderResult {
     DisplayList list;
     QStringList skippedTypes; // widget types not drawn yet, sorted
+    // (Feusz) problems with the data drawn, such as values a log colour
+    // scale cannot show (drawn, unlike skippedTypes; see Context::warn())
+    QStringList warnings;
     std::vector<MarginBox> marginBoxes;
     std::vector<LabelBox> labelBoxes;
     std::vector<ShapeBox> shapeBoxes;
@@ -51,6 +55,9 @@ struct RenderResult {
     // widget tree (Veusz widgetBoundsIterator())
     std::vector<PickSet> pickSets;
     QString error; // fatal failures must prevent publishing a partial page
+    // (Feusz) the rendering was cancelled (RenderOptions::cancel): `error`
+    // says so, and the page is not complete
+    bool cancelled = false;
 };
 
 class TextMetrics;
@@ -58,6 +65,14 @@ class TextMetrics;
 struct RenderOptions {
     // font metrics for text layout; null for the real fonts
     const TextMetrics* metrics = nullptr;
+    // (Feusz) only the layout: pages, graphs, grids and their axes, with
+    // the axes' ranges and boxes, without drawing plotters, labels, shapes,
+    // keys, colour bars or 3D scenes (e.g. a fit's plotted range)
+    bool layoutOnly = false;
+    // (Feusz, review 9eb892f #12) when set to true (from another thread),
+    // the rendering stops at the next widget, and expressions being
+    // evaluated for it stop soon (see CancelScope)
+    const std::atomic<bool>* cancel = nullptr;
 };
 
 RenderResult renderPage(const Document& doc, const Widget& page, const RenderOptions& options = {});

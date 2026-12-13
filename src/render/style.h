@@ -11,6 +11,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -124,7 +125,17 @@ public:
     // A QPen as Veusz makes it: colour, width (pt) and Veusz line style
     Stroke pen(const QColor& color, double width, const QString& style) const;
 
+    // (Feusz) Problems with the data of what is drawn that the user should
+    // hear of, such as values a log colour scale cannot show. Copies of the
+    // context share them; each message is kept once.
+    void warn(const QString& message) const {
+        if (!m_warnings->contains(message))
+            m_warnings->append(message);
+    }
+    const QStringList& warnings() const { return *m_warnings; }
+
 private:
+    std::shared_ptr<QStringList> m_warnings = std::make_shared<QStringList>();
     const Document& m_doc;
     QSizeF m_page;
     DocColors m_colors;

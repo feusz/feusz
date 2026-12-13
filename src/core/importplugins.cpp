@@ -27,6 +27,12 @@ namespace feusz {
 
 namespace {
 
+// (compiled once: these split every line of a file)
+const QRegularExpression& whitespaceRe() {
+    static const QRegularExpression re(QStringLiteral("\\s+"));
+    return re;
+}
+
 const QString kQdp = QStringLiteral("QDP import");
 const QString kNpy = QStringLiteral("Numpy NPY import");
 const QString kNpz = QStringLiteral("Numpy NPZ import");
@@ -122,7 +128,7 @@ public:
                 }
                 continue;
             }
-            QStringList p = line.toLower().split(QRegularExpression(QStringLiteral("\\s+")),
+            QStringList p = line.toLower().split(whitespaceRe(),
                                                   Qt::SkipEmptyParts);
             if (haveCont) {
                 p = contline + p;
@@ -854,7 +860,7 @@ ImportedDatasets importGnuplot2D(const QString& filename, const QString& encodin
     std::vector<std::array<double, 3>> block;
     for (const QString& line : textLines(readTextFile(filename, encoding))) {
         const QStringList f =
-            line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+            line.split(whitespaceRe(), Qt::SkipEmptyParts);
         if (f.isEmpty()) {
             if (!block.empty())
                 blocks.push_back(std::move(block));

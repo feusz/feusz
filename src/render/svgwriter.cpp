@@ -2,40 +2,77 @@
 #include "render/svgwriter.h"
 
 #include <QBuffer>
-#include <QRegularExpression>
 #include <QXmlStreamWriter>
 
 #include <cmath>
 
 namespace feusz::render {
 
-QString svgNumber(double v) {
-    if (!std::isfinite(v))
-        return QStringLiteral("0");
+namespace {
+
+// "%.4f" without trailing zeros (and without a trailing point)
+void appendSvgNumber(QString& out, double v) {
+    if (!std::isfinite(v)) {
+        out += QLatin1Char('0');
+        return;
+    }
     // 1/10000 pt is far below anything visible, and keeps files small
     double r = std::round(v * 10000.0) / 10000.0;
     if (r == 0.0)
         r = 0.0; // no "-0"
-    return QString::number(r, 'f', 4).remove(QRegularExpression(QStringLiteral("\\.?0+$")));
+    // (QString::number() ignores the C locale, which may use a comma)
+    const QString text = QString::number(r, 'f', 4);
+    qsizetype n = text.size();
+    // (always has a point: trim its zeros, then the point itself)
+    while (n > 0 && text[n - 1] == QLatin1Char('0'))
+        --n;
+    if (n > 0 && text[n - 1] == QLatin1Char('.'))
+        --n;
+    out += QStringView(text).first(n);
+}
+
+} // namespace
+
+QString svgNumber(double v) {
+    QString out;
+    appendSvgNumber(out, v);
+    return out;
 }
 
 QString svgPathData(const QPainterPath& path) {
-    QStringList out;
+    QString out;
     const int n = path.elementCount();
+    out.reserve(n * 20);
+    const auto word = [&](QLatin1Char c) {
+        if (!out.isEmpty())
+            out += QLatin1Char(' ');
+        out += c;
+    };
+    const auto point = [&](double x, double y) {
+        out += QLatin1Char(' ');
+        appendSvgNumber(out, x);
+        out += QLatin1Char(' ');
+        appendSvgNumber(out, y);
+    };
+    int start = 0; // the element starting the current subpath
     for (int i = 0; i < n; ++i) {
         const QPainterPath::Element e = path.elementAt(i);
         switch (e.type) {
         case QPainterPath::MoveToElement:
-            out << QStringLiteral("M") << svgNumber(e.x) << svgNumber(e.y);
+            start = i;
+            word(QLatin1Char('M'));
+            point(e.x, e.y);
             break;
         case QPainterPath::LineToElement:
-            out << QStringLiteral("L") << svgNumber(e.x) << svgNumber(e.y);
+            word(QLatin1Char('L'));
+            point(e.x, e.y);
             break;
         case QPainterPath::CurveToElement: {
-            out << QStringLiteral("C") << svgNumber(e.x) << svgNumber(e.y);
+            word(QLatin1Char('C'));
+            point(e.x, e.y);
             for (int k = 1; k <= 2 && i + 1 < n; ++k) {
                 const QPainterPath::Element d = path.elementAt(++i);
-                out << svgNumber(d.x) << svgNumber(d.y);
+                point(d.x, d.y);
             }
             break;
         }
@@ -44,17 +81,13 @@ QString svgPathData(const QPainterPath& path) {
         }
         // a closed subpath ends where it started: say so
         if (i + 1 < n ? path.elementAt(i + 1).type == QPainterPath::MoveToElement : true) {
-            // find the start of this subpath
-            int start = i;
-            while (start > 0 && path.elementAt(start).type != QPainterPath::MoveToElement)
-                --start;
             const QPainterPath::Element s = path.elementAt(start);
             const QPainterPath::Element last = path.elementAt(i);
             if (i > start && s.x == last.x && s.y == last.y)
-                out << QStringLiteral("Z");
+                word(QLatin1Char('Z'));
         }
     }
-    return out.join(QLatin1Char(' '));
+    return out;
 }
 
 namespace {
@@ -145,6 +178,12 @@ struct Writer {
         }
         if (item.stroke)
             strokeAttrs(w, *item.stroke);
+    }
+    void operator()(const MarkerItem& m) const {
+        // (a path each, as the markers were before Feusz held them together)
+        for (size_t i = 0; i < m.size(); ++i)
+            if (const auto p = m.path(i))
+                (*this)(*p);
     }
     void operator()(const TextItem& t) const {
         w.writeStartElement(QStringLiteral("text"));

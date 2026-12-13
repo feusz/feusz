@@ -253,7 +253,7 @@ ContourLevels dataLevels(const Widget& w, const auto& data) {
     double dmin = std::numeric_limits<double>::quiet_NaN(), dmax = dmin;
     for (const auto& row : data.rows())
         for (double v : row)
-            if (!std::isnan(v)) {
+            if (std::isfinite(v)) { // (Feusz: infinities too)
                 dmin = std::isnan(dmin) ? v : std::min(dmin, v);
                 dmax = std::isnan(dmax) ? v : std::max(dmax, v);
             }

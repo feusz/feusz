@@ -24,3 +24,10 @@ target_compile_definitions(test_excerpt PRIVATE
 feusz_set_warnings(test_excerpt)
 add_test(NAME test_excerpt COMMAND test_excerpt)
 set_tests_properties(test_excerpt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# review 9eb892f #15: performance budgets (FEUSZ_SKIP_PERF skips the timings)
+qt_add_executable(test_perf test_perf.cpp)
+target_link_libraries(test_perf PRIVATE Feusz::render Qt6::Test)
+feusz_set_warnings(test_perf)
+add_test(NAME test_perf COMMAND test_perf)
+set_tests_properties(test_perf PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" LABELS perf)
