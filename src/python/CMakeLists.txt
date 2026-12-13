@@ -25,14 +25,37 @@ file(TO_CMAKE_PATH "${FEUSZ_PYTHON_HOME}" FEUSZ_PYTHON_HOME)
 target_compile_definitions(feusz_python PRIVATE FEUSZ_PYTHON_HOME="${FEUSZ_PYTHON_HOME}")
 
 # Copy the Python DLL next to an executable (Windows has no rpath).
+# qt_standard_project_setup() puts every executable in one directory
+# (CMAKE_RUNTIME_OUTPUT_DIRECTORY) on Windows: one target copies the DLLs
+# there, once, and the executables depend on it. (A copy after linking each
+# of them raced in parallel builds: one copy read the DLL while another
+# wrote it, "permission denied".)
 function(feusz_copy_python_dll target)
-    if(WIN32)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.dll"
-                "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}.dll"
-                "$<TARGET_FILE_DIR:${target}>")
+    if(NOT WIN32)
+        return()
     endif()
+    set(dlls "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.dll"
+             "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}.dll")
+    if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+        # (each executable in its own directory: no copies to race)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${dlls} "$<TARGET_FILE_DIR:${target}>")
+        return()
+    endif()
+    if(NOT TARGET feusz_python_dlls)
+        # (multi-configuration generators put executables in a directory
+        # per configuration below it)
+        get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+        set(dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+        if(multi)
+            string(APPEND dir "/$<CONFIG>")
+        endif()
+        add_custom_target(feusz_python_dlls
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${dlls} "${dir}"
+            VERBATIM)
+    endif()
+    add_dependencies(${target} feusz_python_dlls)
 endfunction()
 
 function(feusz_use_python target)
