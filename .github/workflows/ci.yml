@@ -93,6 +93,29 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure --parallel 4
 
+      # Diagnostics: when a test fails, every unit Feusz and Veusz drew for
+      # the 3D examples, and the comparison of all examples, to compare with
+      # a local run (the comparison differs on CI Linux/macOS, not locally)
+      - name: Dump Veusz comparison (on failure)
+        if: failure()
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          FEUSZ_COMPARE_VERBOSE: 1
+        run: |
+          for d in 3d_points 3d_surface; do
+            FEUSZ_COMPARE_DUMP=$d build/tests/render/test_render veuszComparison \
+              -maxwarnings 0 > compare-$d.txt 2>&1 || true
+          done
+
+      - name: Upload comparison dumps (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compare-${{ matrix.os }}
+          path: compare-*.txt
+          if-no-files-found: ignore
+
   spec-tool:
     name: spec extractor (syntax)
     runs-on: ubuntu-latest
