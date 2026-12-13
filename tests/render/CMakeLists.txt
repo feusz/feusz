@@ -29,5 +29,8 @@ set_tests_properties(test_excerpt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscr
 qt_add_executable(test_perf test_perf.cpp)
 target_link_libraries(test_perf PRIVATE Feusz::render Qt6::Test)
 feusz_set_warnings(test_perf)
+# the budgets are for optimised code: a Debug build reports its timings
+# without failing on them
+target_compile_definitions(test_perf PRIVATE $<$<CONFIG:Debug>:FEUSZ_PERF_UNOPTIMIZED>)
 add_test(NAME test_perf COMMAND test_perf)
 set_tests_properties(test_perf PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" LABELS perf)

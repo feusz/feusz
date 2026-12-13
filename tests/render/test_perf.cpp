@@ -3,7 +3,8 @@
 // budgets several times today's, to catch a regression by an order of
 // magnitude (the review found SVG export 40x slower than it had to be, and
 // a scatter plot holding 3.7 KB per marker). Set FEUSZ_SKIP_PERF to skip
-// the timings (in sanitizer builds); the structure is checked always.
+// the timings (in sanitizer builds; Debug builds skip them too); the
+// structure is checked always.
 #include "core/commandinterface.h"
 #include "core/document.h"
 #include "core/widget.h"
@@ -42,7 +43,13 @@ QString scatterScript(int n) {
         .arg(xs.join(QLatin1Char(',')), ys.join(QLatin1Char(',')));
 }
 
-bool timed() { return qEnvironmentVariableIsEmpty("FEUSZ_SKIP_PERF"); }
+bool timed() {
+#ifdef FEUSZ_PERF_UNOPTIMIZED
+    return false; // (a Debug build: the budgets are for optimised code)
+#else
+    return qEnvironmentVariableIsEmpty("FEUSZ_SKIP_PERF");
+#endif
+}
 
 void budget(const char* what, qint64 ms, qint64 limit) {
     qInfo("%s: %lld ms (budget %lld ms)", what, qlonglong(ms), qlonglong(limit));

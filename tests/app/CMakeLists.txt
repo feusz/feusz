@@ -1,6 +1,11 @@
 qt_add_executable(test_gui_smoke test_gui_smoke.cpp)
 target_link_libraries(test_gui_smoke PRIVATE Feusz::gui Qt6::Test)
 feusz_set_warnings(test_gui_smoke)
+# (one large file: a Debug build has more sections than MSVC's default
+# object format holds, error C1128)
+if(MSVC)
+    target_compile_options(test_gui_smoke PRIVATE /bigobj)
+endif()
 if(FEUSZ_WITH_PYTHON)
     feusz_copy_python_dll(test_gui_smoke)
     target_compile_definitions(test_gui_smoke PRIVATE FEUSZ_WITH_PYTHON)
