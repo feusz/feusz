@@ -100,6 +100,9 @@ private:
     void rebuild();
     // Veusz widget actions: a button for each (the fit's Fit function)
     void addActions(const Widget& w);
+    // (Feusz) the action `name` of the widgets `paths` run on a worker, if
+    // each has a registered operation (WidgetActionOperation): false if not
+    bool runActionInBackground(const QString& name, const QStringList& paths);
     void addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& group);
     QTreeWidgetItem* addSetting(QTreeWidgetItem* parentItem, Setting* s);
     // Veusz PropertyList._addGroupedSettingsControl(): the group's first

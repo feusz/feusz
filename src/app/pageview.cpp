@@ -4,6 +4,7 @@
 #include "core/clipboard.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/operations.h"
 #include "core/preferences.h"
 #include "core/setting.h"
@@ -24,10 +25,12 @@
 #include <QPolygonF>
 #include <QScrollBar>
 #include <QStyle>
+#include <QThread>
 #include <QTimer>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -197,7 +200,25 @@ void PageView::setPagePath(const QString& path) {
         m_stale = true;
 }
 
+namespace {
+int g_renderWait = 150; // ms (setRenderWait())
+} // namespace
+
+void PageView::setRenderWait(int ms) { g_renderWait = ms; }
+
+struct PageView::RenderJob {
+    std::unique_ptr<Document> doc; // the snapshot drawn (null: no page)
+    QString pagePath;
+    std::atomic<bool> cancel{false};
+    render::RenderResult result;
+};
+
 void PageView::rebuild() {
+    // (a newer page replaces the one being drawn)
+    if (m_job) {
+        m_job->cancel = true;
+        m_job.reset();
+    }
     const Widget* page = nullptr;
     try {
         if (!m_pagePath.isEmpty())
@@ -205,8 +226,81 @@ void PageView::rebuild() {
     } catch (const Error&) {
         page = nullptr;
     }
-    m_hasPage = page && page->typeName() == QLatin1String("page");
-    render::RenderResult r = m_hasPage ? render::renderPage(*m_doc, *page) : render::RenderResult();
+    auto job = std::make_shared<RenderJob>();
+    job->pagePath = m_pagePath;
+    if (!page || page->typeName() != QLatin1String("page")) {
+        showDrawn(*job);
+        return;
+    }
+    // Review 9eb892f #12: drawn on a worker, from a copy of the document
+    // (the document may change meanwhile), so a slow page does not hold
+    // the window and a newer change cancels it
+    job->doc = m_doc->snapshot();
+    QThread* worker = QThread::create([job] {
+        render::RenderOptions options;
+        options.cancel = &job->cancel;
+        try {
+            const Widget* p = job->doc->resolveWidget(nullptr, job->pagePath);
+            job->result = render::renderPage(*job->doc, *p, options);
+        } catch (const Error& e) {
+            job->result.error = e.message();
+        }
+    });
+    m_workers.push_back(worker);
+    m_job = job;
+    m_jobWorker = worker;
+    connect(worker, &QThread::finished, this, [this, worker, job] {
+        m_workers.erase(std::remove(m_workers.begin(), m_workers.end(), worker), m_workers.end());
+        worker->deleteLater();
+        if (job == m_job) {
+            m_job.reset();
+            showDrawn(*job);
+        }
+    });
+    worker->start();
+    if (g_renderWait == 0) {
+        update(); // (marked as being drawn)
+        return;
+    }
+    bool done = false;
+    const auto wait = [&] {
+        done = worker->wait(g_renderWait < 0 ? QDeadlineTimer(QDeadlineTimer::Forever)
+                                             : QDeadlineTimer(g_renderWait));
+    };
+    // (the console may hold Python, which the worker may need)
+    if (ExpressionEvaluator* e = expressionEvaluator())
+        e->allowingOtherThreads(wait);
+    else
+        wait();
+    if (done) {
+        m_job.reset(); // (the worker's finished() then only tidies up)
+        showDrawn(*job);
+    } else {
+        update();
+    }
+}
+
+void PageView::finishDrawing() {
+    if (!m_job)
+        return;
+    const std::shared_ptr<RenderJob> job = m_job;
+    QThread* worker = m_jobWorker;
+    if (ExpressionEvaluator* e = expressionEvaluator())
+        e->allowingOtherThreads([worker] { worker->wait(); });
+    else
+        worker->wait();
+    m_job.reset(); // (the worker's finished() then only tidies up)
+    showDrawn(*job);
+}
+
+void PageView::showDrawn(RenderJob& job) {
+    if (job.result.cancelled)
+        return;
+    // the values derived for the page kept for the next (if still valid)
+    if (job.doc)
+        m_doc->adoptEvaluations(*job.doc);
+    m_hasPage = job.doc != nullptr;
+    render::RenderResult r = std::move(job.result);
     if (!r.error.isEmpty())
         emit renderProblem(r.error);
     m_list = std::move(r.list);
@@ -219,7 +313,7 @@ void PageView::rebuild() {
         try {
             const auto size = [&](const char* name) {
                 return render::distanceToPt(
-                    m_doc->resolveSetting(nullptr, QLatin1String(name))->toUIText(), 0);
+                    job.doc->resolveSetting(nullptr, QLatin1String(name))->toUIText(), 0);
             };
             if (const auto w = size("/width"), h = size("/height"); w && h)
                 m_boxes.push_back({QStringLiteral("/"), QRectF(0, 0, *w, *h), anywhere, true});
@@ -250,6 +344,9 @@ void PageView::rebuild() {
             m_pick.y = it->y[i];
         }
     }
+    updateSize();
+    update();
+    emit drawn();
 }
 
 void PageView::setSelectedPath(const QString& path) {
@@ -803,6 +900,16 @@ PageView::~PageView() {
     // (the cursor not left as the scrolling one)
     if (m_scrolling)
         QApplication::restoreOverrideCursor();
+    // (pages being drawn: stopped, and waited for)
+    if (m_job)
+        m_job->cancel = true;
+    for (QThread* worker : m_workers) {
+        if (ExpressionEvaluator* e = expressionEvaluator())
+            e->allowingOtherThreads([worker] { worker->wait(); });
+        else
+            worker->wait();
+        delete worker;
+    }
 }
 
 void PageView::endScrolling() {
@@ -1931,6 +2038,15 @@ void PageView::paintEvent(QPaintEvent*) {
     render::replay(m_list, p,
                    Preferences::instance().value(QStringLiteral("plot_antialias")).toBool());
     p.restore();
+    // (a newer page is being drawn: this one is out of date)
+    if (m_job) {
+        const QString text = tr("Drawing…");
+        const QRectF box = QRectF(p.fontMetrics().boundingRect(text)).adjusted(-8, -4, 8, 4);
+        const QRectF at(pageRect.topRight() + QPointF(-box.width() - 6, 6), box.size());
+        p.fillRect(at, QColor(0, 0, 0, 150));
+        p.setPen(Qt::white);
+        p.drawText(at, Qt::AlignCenter, text);
+    }
     // the grid widgets snap to (if its lines are not too close to see)
     if (const double step = gridStep(); step > 0 && step * scale >= 4) {
         QPen pen(QColor(128, 128, 128, 70), 1);

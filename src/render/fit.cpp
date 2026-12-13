@@ -463,6 +463,13 @@ double toInternal(double p, double lo, double hi) {
 } // namespace
 
 FitReport fitWidget(Document& doc, const QString& path, QStringList& log) {
+    FitReport report;
+    doc.applyOperation(fitOperation(doc, path, log, &report));
+    return report;
+}
+
+std::unique_ptr<Operation> fitOperation(const Document& doc, const QString& path,
+                                        QStringList& log, FitReport* reportOut) {
     const Widget* w = doc.resolveWidget(doc.root(), path);
     const SettingsGroup& s = w->settings();
     ExpressionEvaluator* evaluator = expressionEvaluator();
@@ -608,8 +615,9 @@ FitReport fitWidget(Document& doc, const QString& path, QStringList& log) {
         ops->add(OperationSettingSet::value(it->second->path() + QStringLiteral("/label"),
                                             txt.join(QStringLiteral("\\\\"))));
     }
-    doc.applyOperation(std::move(ops));
-    return report;
+    if (reportOut)
+        *reportOut = std::move(report);
+    return ops;
 }
 
 namespace {
@@ -777,9 +785,11 @@ std::vector<double> fitBand(const FitStatistics& st, const std::vector<double>& 
 }
 
 void registerWidgetActions() {
-    registerWidgetAction(
+    registerWidgetActionOperation(
         QStringLiteral("fit"), QStringLiteral("fit"),
-        [](Document& doc, const QString& path, QStringList& log) { fitWidget(doc, path, log); });
+        [](const Document& doc, const QString& path, QStringList& log) {
+            return fitOperation(doc, path, log);
+        });
 }
 
 } // namespace feusz::render

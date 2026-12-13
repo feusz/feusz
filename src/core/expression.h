@@ -60,6 +60,11 @@ class ExpressionEvaluator {
 public:
     virtual ~ExpressionEvaluator() = default;
 
+    // (Feusz) Runs `wait`, a wait for work on other threads that may
+    // evaluate expressions, letting them: Python's evaluator releases the
+    // GIL during it if this thread holds it (as in the console)
+    virtual void allowingOtherThreads(const std::function<void()>& wait) { wait(); }
+
     struct Result1D {
         Column values;
         bool scalar = false; // the expression gave a single number

@@ -70,9 +70,32 @@ void registerWidgetAction(const QString& widgetType, const QString& action, Widg
     widgetActions()[{widgetType, action}] = std::move(fn);
 }
 
+namespace {
+std::map<std::pair<QString, QString>, WidgetActionOperation>& widgetActionOperations() {
+    static std::map<std::pair<QString, QString>, WidgetActionOperation> actions;
+    return actions;
+}
+} // namespace
+
+void registerWidgetActionOperation(const QString& widgetType, const QString& action,
+                                   WidgetActionOperation fn) {
+    widgetActionOperations()[{widgetType, action}] = std::move(fn);
+}
+
+const WidgetActionOperation* widgetActionOperation(const QString& widgetType,
+                                                   const QString& action) {
+    const auto& actions = widgetActionOperations();
+    const auto it = actions.find({widgetType, action});
+    return it == actions.end() ? nullptr : &it->second;
+}
+
 void CommandInterface::Action(const QString& action, const QString& widget) {
     Widget* w = m_doc.resolveWidget(currentWidget(), widget);
     m_actionLog.clear();
+    if (const WidgetActionOperation* op = widgetActionOperation(w->typeName(), action)) {
+        m_doc.applyOperation((*op)(m_doc, w->path(), m_actionLog));
+        return;
+    }
     if (auto it = widgetActions().find({w->typeName(), action}); it != widgetActions().end()) {
         it->second(m_doc, w->path(), m_actionLog);
         return;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "propertyeditor.h"
 
+#include "backgroundwork.h"
+
 #include "core/commandinterface.h"
 #include "core/dataset.h"
 #include "core/datasetrename.h"
@@ -385,6 +387,8 @@ void PropertyEditor::addActions(const Widget& w) {
         connect(button, &QPushButton::clicked, this, [this, paths, name] {
             // (after the click: the action rebuilds this editor)
             QTimer::singleShot(0, this, [this, paths, name] {
+                if (runActionInBackground(name, paths))
+                    return;
                 CommandInterface ci(*m_doc);
                 for (const QString& p : paths) {
                     try {
@@ -397,6 +401,55 @@ void PropertyEditor::addActions(const Widget& w) {
         });
         setItemWidget(item, 1, button);
     }
+}
+
+bool PropertyEditor::runActionInBackground(const QString& name, const QStringList& paths) {
+    // (review 9eb892f #12) an action that only computes (a fit) runs on a
+    // worker, from a copy of the document, with Cancel; its results are
+    // then set, each widget's as one step
+    std::vector<WidgetActionOperation> fns;
+    for (const QString& p : paths) {
+        const WidgetActionOperation* fn = nullptr;
+        try {
+            fn = widgetActionOperation(m_doc->resolveWidget(nullptr, p)->typeName(), name);
+        } catch (const Error&) {
+        }
+        if (!fn)
+            return false;
+        fns.push_back(*fn);
+    }
+    const std::shared_ptr<const Document> copy = m_doc->snapshot();
+    std::vector<std::unique_ptr<Operation>> ops(size_t(paths.size()));
+    QStringList errors(paths.size());
+    const bool finished = runInBackground(
+        this, tr("Fitting…"), int(paths.size()),
+        [&](const std::atomic<bool>& cancel, std::atomic<int>& done) {
+            for (qsizetype i = 0; i < paths.size() && !cancel; ++i) {
+                QStringList log;
+                try {
+                    ops[size_t(i)] = fns[size_t(i)](*copy, paths[i], log);
+                } catch (const Error& e) {
+                    errors[i] = e.message();
+                }
+                ++done;
+            }
+        });
+    if (!finished) {
+        emit errorMessage(tr("Cancelled: nothing changed"));
+        return true;
+    }
+    for (qsizetype i = 0; i < paths.size(); ++i) {
+        if (!errors[i].isEmpty()) {
+            emit errorMessage(errors[i]);
+            continue;
+        }
+        try {
+            m_doc->applyOperation(std::move(ops[size_t(i)]));
+        } catch (const Error& e) {
+            emit errorMessage(e.message());
+        }
+    }
+    return true;
 }
 
 void PropertyEditor::addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& group) {

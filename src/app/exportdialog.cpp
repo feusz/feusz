@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "exportdialog.h"
 
+#include "backgroundwork.h"
+
 #include "core/document.h"
 #include "core/preferences.h"
 #include "core/vszwriter.h"
@@ -15,7 +17,6 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -27,12 +28,10 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPixmap>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpressionValidator>
 #include <QSpinBox>
-#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -502,68 +501,46 @@ bool ExportDialog::exportPages() {
     QStringList pagePaths;
     for (const Widget* page : pages)
         pagePaths << page->path();
-    std::atomic<bool> cancel{false};
-    std::atomic<int> drawn{0};
     int total = 0;
     for (const auto& output : todo)
         total += int(output.second.size());
 
-    QThread* worker = QThread::create([&] {
-        render::RenderOptions renderOptions;
-        renderOptions.cancel = &cancel;
-        for (const auto& [name, which] : todo) {
-            std::vector<render::DisplayList> lists;
-            lists.reserve(which.size());
-            for (int pg : which) {
-                const Widget* page = copy->resolveWidget(nullptr, pagePaths[pg]);
-                auto result = render::renderPage(*copy, *page, renderOptions);
-                if (result.cancelled) {
-                    outcome.cancelled = true;
+    outcome.cancelled = !runInBackground(
+        this, tr("Exporting…"), total,
+        [&](const std::atomic<bool>& cancel, std::atomic<int>& drawn) {
+            render::RenderOptions renderOptions;
+            renderOptions.cancel = &cancel;
+            for (const auto& [name, which] : todo) {
+                std::vector<render::DisplayList> lists;
+                lists.reserve(which.size());
+                for (int pg : which) {
+                    const Widget* page = copy->resolveWidget(nullptr, pagePaths[pg]);
+                    auto result = render::renderPage(*copy, *page, renderOptions);
+                    if (result.cancelled)
+                        return;
+                    if (!result.error.isEmpty()) {
+                        outcome.renderError = result.error;
+                        return;
+                    }
+                    outcome.warnings << result.skippedTypes;
+                    outcome.dataWarnings << result.warnings;
+                    lists.push_back(std::move(result.list));
+                    ++drawn;
+                }
+                if (cancel)
+                    return;
+                std::vector<const render::DisplayList*> pointers;
+                for (const render::DisplayList& list : lists)
+                    pointers.push_back(&list);
+                if (QString error = render::exportLists(pointers, name, options);
+                    !error.isEmpty()) {
+                    outcome.exportError = std::move(error);
+                    outcome.failedFile = name;
                     return;
                 }
-                if (!result.error.isEmpty()) {
-                    outcome.renderError = result.error;
-                    return;
-                }
-                outcome.warnings << result.skippedTypes;
-                outcome.dataWarnings << result.warnings;
-                lists.push_back(std::move(result.list));
-                ++drawn;
+                outcome.count += int(which.size());
             }
-            if (cancel) {
-                outcome.cancelled = true;
-                return;
-            }
-            std::vector<const render::DisplayList*> pointers;
-            for (const render::DisplayList& list : lists)
-                pointers.push_back(&list);
-            if (QString error = render::exportLists(pointers, name, options); !error.isEmpty()) {
-                outcome.exportError = std::move(error);
-                outcome.failedFile = name;
-                return;
-            }
-            outcome.count += int(which.size());
-        }
-    });
-    {
-        QProgressDialog progress(tr("Exporting…"), tr("Cancel"), 0, std::max(total, 1), this);
-        progress.setWindowModality(Qt::WindowModal);
-        progress.setMinimumDuration(500);
-        connect(&progress, &QProgressDialog::canceled, this, [&] { cancel = true; });
-        QEventLoop loop;
-        connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
-        QTimer tick;
-        connect(&tick, &QTimer::timeout, this, [&] {
-            if (!cancel)
-                progress.setValue(drawn);
         });
-        tick.start(100);
-        worker->start();
-        if (!worker->isFinished())
-            loop.exec();
-        worker->wait();
-        delete worker;
-    }
     QStringList& warnings = outcome.warnings;
     QStringList& dataWarnings = outcome.dataWarnings;
     const int count = outcome.count;

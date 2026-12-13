@@ -20,6 +20,7 @@
 namespace feusz {
 
 class Document;
+class Operation;
 class Widget;
 
 // A widget action that needs more than the core (the fit's, done by the
@@ -27,6 +28,19 @@ class Widget;
 // messages for the user (Veusz prints them) to `log`. Throws feusz::Error.
 using WidgetAction = std::function<void(Document& doc, const QString& path, QStringList& log)>;
 void registerWidgetAction(const QString& widgetType, const QString& action, WidgetAction fn);
+
+// (Feusz, review 9eb892f #12) A widget action that only reads the document
+// and gives the operation that does it (the fit's): it can run on another
+// thread, on a snapshot of the document (Document::snapshot()), and the
+// operation then be applied to the document itself. Action() applies it at
+// once. Throws feusz::Error.
+using WidgetActionOperation = std::function<std::unique_ptr<Operation>(
+    const Document& doc, const QString& path, QStringList& log)>;
+void registerWidgetActionOperation(const QString& widgetType, const QString& action,
+                                   WidgetActionOperation fn);
+// The registered operation of an action, or nullptr
+const WidgetActionOperation* widgetActionOperation(const QString& widgetType,
+                                                   const QString& action);
 
 class CommandInterface {
 public:

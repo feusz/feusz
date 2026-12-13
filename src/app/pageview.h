@@ -6,11 +6,13 @@
 
 #include <QWidget>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
 class QAbstractScrollArea;
 class QLineEdit;
+class QThread;
 class QTimer;
 
 namespace feusz {
@@ -61,6 +63,19 @@ public:
 
     // The display list of the current page (empty if there is none).
     const render::DisplayList& displayList() const { return m_list; }
+
+    // (Feusz, review 9eb892f #12) The page is drawn on a worker thread,
+    // from a snapshot of the document: a page drawn within this many ms
+    // replaces the old one at once, as if drawn here; a slower one is
+    // shown when it is ready (the old page stays, marked as being drawn
+    // again), and a newer change cancels it. -1 waits until it is drawn
+    // (tests); 0 never waits. Default 150.
+    static void setRenderWait(int ms);
+    // Whether a page is being drawn (and the one shown is older)
+    bool isDrawing() const { return m_job != nullptr; }
+    // Waits for the page being drawn, if any, and shows it (for what
+    // needs the page as the document is: copying, exporting it)
+    void finishDrawing();
 
     // The widget outlined (by path; empty for none)
     void setSelectedPath(const QString& path);
@@ -212,6 +227,9 @@ signals:
     // empty when outside every graph or the view)
     void axisValuesChanged(const QString& text);
     void renderProblem(const QString& text);
+    // (Feusz) a page drawn (from the document as it was when asked) is
+    // now shown
+    void drawn();
     // (Veusz sigWidgetClicked: with Ctrl the selection toggles it, with
     // Shift adds it)
     void widgetClicked(const QString& path, Qt::KeyboardModifiers modifiers = {});
@@ -240,6 +258,12 @@ protected:
 
 private:
     void rebuild();
+    // (Feusz) a page drawn on a worker (see setRenderWait())
+    struct RenderJob;
+    void showDrawn(RenderJob& job);
+    std::shared_ptr<RenderJob> m_job; // the page being drawn, or null
+    QThread* m_jobWorker = nullptr;   // (drawing m_job)
+    std::vector<QThread*> m_workers;  // (running, or finished but not yet told)
     // a click (from where the button was pressed, to where it was
     // released; view coordinates) in one of the graph modes
     void graphClick(QPointF from, QPointF to);

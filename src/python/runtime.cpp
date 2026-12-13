@@ -549,6 +549,14 @@ std::shared_ptr<const Dataset> pluginValues(const QString& kind, nb::handle h) {
 
 class PythonEvaluator final : public ExpressionEvaluator {
 public:
+    void allowingOtherThreads(const std::function<void()>& wait) override {
+        if (!Py_IsInitialized() || !PyGILState_Check()) {
+            wait();
+            return;
+        }
+        nb::gil_scoped_release release;
+        wait();
+    }
     Result1D evaluate1D(const Document& doc, const QString& expr, const QString& part,
                         const QVariant& parametric, QStringList& log) override {
         QString error;

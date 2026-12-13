@@ -147,7 +147,17 @@ std::unique_ptr<Document> Document::snapshot() const {
             out->m_evaluations.emplace(name, e);
     copyTree(*m_root, *out->m_root, out.get());
     out->m_savedOffset = m_savedOffset;
+    out->m_evaluationEpoch = m_evaluationEpoch;
+    out->m_snapshotOf = this;
     return out;
+}
+
+void Document::adoptEvaluations(const Document& copy) {
+    if (copy.m_snapshotOf != this || copy.m_evaluationEpoch != m_evaluationEpoch)
+        return;
+    for (const auto& [name, e] : copy.m_evaluations)
+        if (e.values)
+            m_evaluations.emplace(name, e); // (not replacing any)
 }
 
 std::unique_ptr<Widget> Document::makeWidget(const QString& type, const QString& name) {

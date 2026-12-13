@@ -17,6 +17,7 @@
 #include "tabletext.h"
 #ifdef FEUSZ_WITH_PYTHON
 #include "consolewindow.h"
+#include "python/runtime.h"
 #endif
 #include "aboutdialog.h"
 #include "capturedialog.h"
@@ -42,6 +43,7 @@
 #include "propertyeditor.h"
 #include "reloaddialog.h"
 #include "render/emfwriter.h"
+#include "render/fit.h"
 #include "render/renderer.h"
 #include "render/style.h"
 #include "render/text.h"
@@ -94,6 +96,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -193,6 +196,69 @@ private slots:
         // groups them)
         feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
                                                 QStringLiteral("none"));
+        // (pages drawn before a test looks at them, however slow the build:
+        // asyncPageDrawing() tests the other way)
+        PageView::setRenderWait(-1);
+    }
+
+    // Review 9eb892f #12: a slow page is drawn on a worker; the window
+    // shows the old one until it is ready, a newer change cancels it, and
+    // what it derived is kept in the document
+    void asyncPageDrawing() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("Feusz was built without Python");
+#else
+        MainWindow w;
+        w.show();
+        auto* view = w.findChild<PageView*>();
+        QVERIFY(view);
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("slow(v)"),
+                     QStringLiteral("__import__('time').sleep(0.6) or v"));
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("slow(x)*2"), {}, {}, {}, true);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("xy1/xData"), QStringLiteral("x"));
+        ci.Set(QStringLiteral("xy1/yData"), QStringLiteral("e"));
+        view->setPagePath(QStringLiteral("/page1"));
+        QTRY_VERIFY_WITH_TIMEOUT(!view->isDrawing(), 10000);
+
+        PageView::setRenderWait(0);
+        QSignalSpy drawn(view, &PageView::drawn);
+        // a change of data: drawn again, slowly, on the worker
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3, 4});
+        view->refresh();
+        QVERIFY(view->isDrawing());
+        // ... the window answering meanwhile; a newer change replaces it
+        ci.SetData(QStringLiteral("x"), QVariantList{5, 6});
+        view->refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!view->isDrawing(), 10000);
+        QTest::qWait(800); // (the replaced one would have been shown by now)
+        PageView::setRenderWait(-1);
+        QCOMPARE(drawn.count(), 1);
+        QVERIFY(!view->displayList().isEmpty());
+        // the values derived for the page are the document's now
+        QElapsedTimer timer;
+        timer.start();
+        const auto e = doc.evaluated(QStringLiteral("e"));
+        QVERIFY2(timer.elapsed() < 300, qPrintable(QString::number(timer.elapsed())));
+        QVERIFY(e && e->size() == 2);
+
+        // what needs the page as the document is (copy, export) waits for it
+        PageView::setRenderWait(0);
+        ci.SetData(QStringLiteral("x"), QVariantList{7, 8, 9});
+        view->refresh();
+        QVERIFY(view->isDrawing());
+        view->finishDrawing();
+        PageView::setRenderWait(-1);
+        QVERIFY(!view->isDrawing());
+        QCOMPARE(drawn.count(), 2);
+        QCOMPARE(doc.evaluated(QStringLiteral("e"))->size(), qsizetype(3));
+#endif
     }
 
     void hdf5Documents() {
@@ -516,6 +582,53 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         for (QPushButton* b : editor.findChildren<QPushButton*>())
             QVERIFY(b->text() != QStringLiteral("Zero margins"));
+    }
+
+    // review 9eb892f #12: the fit's button fits on a worker, from a copy of
+    // the document, and sets the results as one step
+    void fitButton() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("Feusz was built without Python");
+#else
+        QString error;
+        QVERIFY2(feusz::python::initialize(&error), qPrintable(error));
+        feusz::python::installExpressionEvaluator();
+        feusz::render::registerWidgetActions(); // (as the application does)
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{0, 1, 2, 3, 4});
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 3, 5, 7, 9});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("fit"));
+        ci.Set(QStringLiteral("fit1/function"), QStringLiteral("a + b*x"));
+        ci.Set(QStringLiteral("fit1/fitter"), QStringLiteral("lm"));
+        const int steps = int(doc.undoDescriptions().size());
+        PropertyEditor editor(&doc, PropertyEditor::Mode::Properties);
+        editor.setWidgetPath(QStringLiteral("/page1/graph1/fit1"));
+        QPushButton* fit = nullptr;
+        for (QPushButton* b : editor.findChildren<QPushButton*>())
+            if (b->text() == QStringLiteral("Fit function"))
+                fit = b;
+        QVERIFY(fit);
+        QStringList errors;
+        connect(&editor, &PropertyEditor::errorMessage, [&](const QString& e) { errors << e; });
+        fit->click();
+        QTRY_VERIFY_WITH_TIMEOUT(int(doc.undoDescriptions().size()) == steps + 1 ||
+                                     !errors.isEmpty(),
+                                 10000);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("fit"));
+        const QVariantMap values =
+            doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/fit1/values"))
+                ->value()
+                .toMap();
+        // (to the fitter's tolerance)
+        QVERIFY(std::abs(values.value(QStringLiteral("a")).toDouble() - 1) < 1e-3);
+        QVERIFY(std::abs(values.value(QStringLiteral("b")).toDouble() - 2) < 1e-3);
+        doc.undo();
+        QCOMPARE(int(doc.undoDescriptions().size()), steps);
+#endif
     }
 
     // the editor of a setting (by its path) in either property editor
@@ -6823,6 +6936,79 @@ private slots:
     // inserted and deleted; several datasets side by side; 2D headers;
     // new, duplicated, unlinked and deleted datasets. (Feusz: the
     // datasets chosen in a Data pane, dataset_editor.md E3)
+    // 33df658 #10: pasting into and filling many cells keeps one copy of
+    // the dataset for undo, not one per cell (1,000 cells of a 100,000-row
+    // dataset were about 800 MB)
+    void bulkEditMemory() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        constexpr int n = 100000;
+        QVariantList values, errors;
+        for (int i = 0; i < n; ++i) {
+            values << double(i);
+            errors << 0.5;
+        }
+        ci.SetData(QStringLiteral("big"), values, errors);
+        doc.clearHistory();
+        const qint64 one = qint64(n) * 2 * sizeof(double); // (data and errors)
+        DataBrowser browser(&doc);
+        DataEditor d(&doc, &browser);
+        d.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&d));
+        browser.select({QStringLiteral("big")});
+        QAbstractItemModel* m = d.table()->model();
+        QVERIFY(m);
+        auto action = [&](const QString& text) {
+            for (QAction* a : d.table()->actions())
+                if (a->text() == text)
+                    return a;
+            return static_cast<QAction*>(nullptr);
+        };
+        const auto big = [&] {
+            return dynamic_cast<const feusz::Dataset1D&>(*doc.dataset(QStringLiteral("big")));
+        };
+
+        // 1,000 rows of two columns pasted
+        QString text;
+        for (int i = 0; i < 1000; ++i)
+            text += QStringLiteral("%1\t0.25\n").arg(-i);
+        QApplication::clipboard()->setText(text);
+        d.table()->setCurrentIndex(m->index(0, 0));
+        QElapsedTimer timer;
+        timer.start();
+        action(QStringLiteral("Paste"))->trigger();
+        const qint64 pasteMs = timer.elapsed();
+        QCOMPARE(big().data()[999], -999.0);
+        QCOMPARE((*big().serr())[999], 0.25);
+        QCOMPARE(doc.undoDescriptions().size(), 1);
+        QVERIFY2(doc.undoMemory() <= 2 * one,
+                 qPrintable(QStringLiteral("%1 bytes kept for undo").arg(doc.undoMemory())));
+        qInfo("paste of 1,000 rows: %lld ms, %lld bytes kept for undo", qlonglong(pasteMs),
+              qlonglong(doc.undoMemory()));
+
+        // one value filling 50,000 selected cells
+        QApplication::clipboard()->setText(QStringLiteral("7\n"));
+        d.table()->selectionModel()->select(QItemSelection(m->index(0, 0), m->index(49999, 0)),
+                                            QItemSelectionModel::ClearAndSelect);
+        timer.restart();
+        action(QStringLiteral("Paste"))->trigger();
+        const qint64 fillMs = timer.elapsed();
+        QCOMPARE(big().data()[49999], 7.0);
+        QCOMPARE(big().data()[50000], 50000.0);
+        QCOMPARE(doc.undoDescriptions().size(), 2);
+        QVERIFY2(doc.undoMemory() <= 4 * one,
+                 qPrintable(QStringLiteral("%1 bytes kept for undo").arg(doc.undoMemory())));
+        qInfo("fill of 50,000 cells: %lld ms, %lld bytes kept for undo", qlonglong(fillMs),
+              qlonglong(doc.undoMemory()));
+
+        // each undone in one step
+        doc.undo();
+        QCOMPARE(big().data()[49999], 49999.0);
+        doc.undo();
+        QCOMPARE(big().data()[999], 999.0);
+        QCOMPARE((*big().serr())[999], 0.5);
+    }
+
     void dataEditDialog() {
         feusz::Document doc;
         feusz::CommandInterface ci(doc);

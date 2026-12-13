@@ -15,6 +15,7 @@ add_library(feusz_gui STATIC
     capturedialog.h capturedialog.cpp
     customdialog.h customdialog.cpp
     exportdialog.h exportdialog.cpp
+    backgroundwork.h backgroundwork.cpp
     stylesheetdialog.h stylesheetdialog.cpp
     fullscreenview.h fullscreenview.cpp
     preferencesdialog.h preferencesdialog.cpp

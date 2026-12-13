@@ -9,10 +9,12 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace feusz {
 class Document;
+class Operation;
 }
 
 namespace feusz::render {
@@ -52,6 +54,11 @@ struct FitReport {
 // its values, chi2, dof, redchi2 and outExpr (and its output label's
 // text) in one undoable operation. Throws feusz::Error if it cannot fit.
 FitReport fitWidget(Document& doc, const QString& path, QStringList& log);
+// (Feusz) The same, without changing the document: the operation that
+// sets the fit's results (its report in `report`, if given). It only reads
+// `doc`, so it can fit on another thread from a snapshot.
+std::unique_ptr<Operation> fitOperation(const Document& doc, const QString& path,
+                                        QStringList& log, FitReport* report = nullptr);
 
 // (Feusz, plan §8.4) The statistics of a fit at its current values, as
 // lmfit's ModelResult names them: computed when asked, from the document's

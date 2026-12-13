@@ -10,7 +10,7 @@ Also saves a document that uses Feusz' own settings and widgets.
     PYTHONPATH=build/python veusz_load_check.py --veusz veusz
 """
 
-import argparse, glob, os, shutil, subprocess, sys, tempfile, warnings
+import argparse, glob, os, shlex, shutil, subprocess, sys, tempfile, warnings
 
 def feusz_only_document(feusz):
     d = feusz.Document()
@@ -29,7 +29,8 @@ def feusz_only_document(feusz):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--veusz', default='veusz', help='the veusz command')
+    ap.add_argument('--veusz', default='veusz',
+                    help='the veusz command (may have arguments, e.g. "micromamba run -n veusz veusz")')
     ap.add_argument('--timeout', type=float, default=120)
     args = ap.parse_args()
     import feusz
@@ -63,7 +64,7 @@ def main():
     for path in saved:
         out = path[:-4] + '.png'
         try:
-            r = subprocess.run([args.veusz, '--export=' + out, path], env=env,
+            r = subprocess.run(shlex.split(args.veusz) + ['--export=' + out, path], env=env,
                                capture_output=True, timeout=args.timeout,
                                cwd=os.path.dirname(path))
             text = (r.stdout + r.stderr).decode('utf-8', 'replace')

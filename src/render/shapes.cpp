@@ -11,6 +11,7 @@
 #include "render/recorder.h"
 #include "render/style.h"
 
+#include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
@@ -145,6 +146,10 @@ void drawPicture(const Context& ctx, DisplayList& out, const Widget& w, const Pi
             DisplayListDevice device(out, ctx.pageSize());
             QPainter painter(&device);
             painter.setTransform(t);
+            // (the renderer is shared by the picture cache, and pages may
+            // be drawn on several threads: its view box is set while held)
+            static QMutex svgMutex;
+            const QMutexLocker lock(&svgMutex);
             const QRectF box = pic.svg->viewBoxF();
             pic.svg->setViewBox(irect);
             pic.svg->render(&painter, rect);

@@ -61,6 +61,11 @@ public:
     // far, without history. The copy is independent: it may be used on
     // one other thread while this document goes on changing.
     std::unique_ptr<Document> snapshot() const;
+    // (Feusz) The values a snapshot of this document derived, kept here
+    // too if the data they depend on has not changed since the snapshot
+    // was made (so a page drawn from a snapshot does not derive them again
+    // next time). Nothing if `copy` is not a snapshot of this document.
+    void adoptEvaluations(const Document& copy);
 
     // Construct a (detached) widget of a registered type.
     std::unique_ptr<Widget> makeWidget(const QString& type, const QString& name);
@@ -211,7 +216,13 @@ private:
         QStringList log;
     };
     mutable std::map<QString, Evaluation> m_evaluations;
-    void clearEvaluations() const { m_evaluations.clear(); }
+    // (incremented as the evaluations are cleared: see adoptEvaluations())
+    mutable quint64 m_evaluationEpoch = 0;
+    const Document* m_snapshotOf = nullptr;
+    void clearEvaluations() const {
+        m_evaluations.clear();
+        ++m_evaluationEpoch;
+    }
     // Signed steps from the saved state, independent of cache invalidation
     // and trimming the oldest undo entries. Empty when unreachable.
     std::optional<qint64> m_savedOffset = 0;

@@ -11,40 +11,47 @@ What remains is listed below. It is either:
 - work a fix left only partly done;
 - validation that could not be run on the Linux development machine.
 
-## 1. Rendering and evaluation still run on the UI thread
+## 1. Process-wide state and document teardown
 
-*Medium · Architecture, usability.* Partly fixed: 9eb892f #12, and 33df658 #16 and #17.
+*Low · Architecture.* What remains of 9eb892f #12 and 33df658 #17.
 
 **Done.**
-- `Document::snapshot()` makes an independent copy of a document for
-  another thread.
-- `CancelScope` and `RenderOptions::cancel` stop rendering and Python
-  evaluation, in trusted documents too.
-- The Python driver keeps its deadline and cancel state per thread.
-- The export dialog renders and writes on a worker, from a snapshot, with
-  Cancel.
+- Export and the page view render on workers from document snapshots
+  (`Document::snapshot()`).
+- The page view shows a page drawn within 150 ms at once. A slower one
+  replaces the old page when it is ready; until then the old page is
+  marked "Drawing…".
+- A newer change cancels the page being drawn (`CancelScope`), in trusted
+  documents too.
+- Values a snapshot derives are adopted by the document if its data has
+  not changed since (`Document::adoptEvaluations()`).
+- Copy as image and exporting the shown page wait for the page being
+  drawn (`PageView::finishDrawing()`).
+- Waits release the GIL when the console holds it
+  (`ExpressionEvaluator::allowingOtherThreads()`).
+- Fitting from the property editor runs on a worker, with Cancel. Actions
+  that only compute register a `WidgetActionOperation`, which returns the
+  operation to apply.
+- Printing draws its pages on a worker, each page once, with Cancel. The
+  pages are then painted onto the printer on the UI thread.
+- `runInBackground()` (`src/app/backgroundwork.h`) shows a progress dialog
+  with Cancel for export, fitting and printing.
 
 **Open.**
-- **Page view.** `PageView::rebuild()` (`src/app/pageview.cpp`) still renders
-  the page synchronously on every document change. A slow trusted
-  expression or a large 3D page still freezes the window and cannot be
-  cancelled. Rendering on a worker needs:
-  - a page that can arrive later, with the previous one shown until then;
-  - picking, dragging and in-place editing while a render is pending;
-  - coalescing of renders requested in quick succession.
-- **Other synchronous callers.** These still render on the UI thread:
-  - copy as image and the OLE copy (`mainwindow.cpp`);
-  - printing;
-  - fitting.
-- **Process-wide state.** Workers read this state while it is unguarded:
-  - the expression evaluator (`setExpressionEvaluator`);
-  - `Preferences::instance()`;
-  - `g_unsafeMode` in `mainwindow.cpp`;
-  - the driver's `_compiled` and `_contexts` caches (the GIL protects them).
+- **Process-wide state.** Workers still reach some process-wide state:
+  - the expression evaluator, set once at start-up;
+  - the picture cache, locked;
+  - the driver's `_compiled` and `_contexts` caches, under the GIL.
 
-  This is safe today only because the export dialog is modal while its
-  worker runs. Pass the evaluator and preferences to the render context
-  explicitly before adding more workers.
+  This is safe as used today, but it is not enforced. Pass the evaluator
+  to the render context explicitly before adding more kinds of workers.
+- **Python waits.** A worker evaluating Python holds the GIL during each
+  evaluation. A console command started meanwhile waits for it.
+- **Remaining UI-thread work.** These still run synchronously on the UI
+  thread:
+  - the first 150 ms of drawing a page;
+  - painting onto a printer;
+  - fits run from Python or the console (`Action('fit')`).
 - **Document teardown.** The GUI still deletes dialogs, views and docks
   that depend on the document by hand before replacing it (33df658 #17).
   Group these lifetimes in one document session object.
@@ -56,16 +63,16 @@ What remains is listed below. It is either:
 - **Veusz loads Feusz's `.vsz` files.**
   - On the Feusz side the check passes: Feusz-only statements become
     `#feusz: ` comments, and the round trip is tested.
-  - Veusz 4.2.1 itself has never read these files. The CI step
-    `tools/ci/veusz_load_check.py` will check it. It installs Veusz from
-    PyPI and skips the check, with a warning, if the install fails.
+  - Veusz 4.2.1 itself has never read these files. In the first CI run
+    (`c79725b`), installing Veusz from PyPI failed: PyPI has only its
+    source, which needs sip, PyQt6 and a matching Qt to build. The job
+    then skipped the check and still passed.
+  - CI now installs the prebuilt Veusz from conda-forge, and a failed
+    install fails the job. This has not run yet.
   - `.vszh5` is not part of the check.
-- **The new CI jobs have not run on GitHub yet.** These are the ASan/UBSan
-  job, the weekly fuzz workflow (`.github/workflows/fuzz.yml`) and the
-  Veusz check. Locally:
-  - 270 fuzz cases on the release build and 60 on the sanitized build
-    found no failures;
-  - the sanitized test suite passes.
+- **CI jobs.** The ASan/UBSan job passed in its first run, including 150
+  fuzz cases. `.github/workflows/fuzz.yml` was not committed, so the weekly
+  fuzz has never run.
 - **Windows EMF playback (33df658 #14).**
   - Gradients and translucent paths are composited into a 300 dpi raster,
     and the encoded pixels are checked.
@@ -73,7 +80,7 @@ What remains is listed below. It is either:
     the OLE round trips.
 - **Native Windows and macOS.** All behaviour checks ran on Linux only. Two
   areas are untested elsewhere:
-  - the export worker and cancellation;
+  - the export and page-view workers, and cancellation;
   - the Python `atexit` shutdown.
 - **Installed bundles (33df658 #18).** The packaged SVG smoke check ran
   against a local executable, not an installed release bundle.
@@ -82,9 +89,13 @@ What remains is listed below. It is either:
 
 *Low · Performance, reliability.* From 33df658 #10 and #13, and 9eb892f #1.
 
-- **Bulk edits.** Bulk edits in the data editor now commit one replacement
-  per dataset. Peak and retained memory for paste, fill, replace and undo
-  have not been profiled.
+- **Bulk edits.** Bulk edits in the data editor commit one replacement
+  per dataset, and `bulkEditMemory` measures them on a 100,000-row dataset
+  with errors:
+  - pasting 1,000 rows keeps 1.6 MB for undo, one copy, in 4 ms;
+  - filling 50,000 cells keeps another 1.6 MB, in 124 ms.
+
+  Peak memory during an edit is not measured.
 - **Raster limit.** The 512 MiB limit applies to each image, not to a whole
   export.
 - **HDF5 saves.** These are staged beside the destination and replace it
@@ -102,11 +113,9 @@ What remains is listed below. It is either:
 
 ## Suggested order
 
-1. Read the results of the first GitHub runs of the new CI jobs. In
-   particular, check whether Veusz installed and loaded the files.
-2. Move the page view to a worker, using the snapshot and cancellation
-   already in place. Then pass the evaluator and preferences explicitly.
-3. Test on Windows: EMF playback in Office, OLE round trips and export
-   cancellation.
-4. Profile memory of bulk edits, and add allocation-failure injection
-   tests.
+1. Commit `.github/workflows/fuzz.yml`. Check that the conda-forge Veusz
+   installs on CI and loads the files.
+2. Pass the evaluator to the render context explicitly.
+3. Test on Windows: EMF playback in Office, OLE round trips, and
+   cancelling export, fitting and printing.
+4. Add allocation-failure injection tests.

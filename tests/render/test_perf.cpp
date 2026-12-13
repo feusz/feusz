@@ -6,6 +6,7 @@
 // the timings (in sanitizer builds); the structure is checked always.
 #include "core/commandinterface.h"
 #include "core/document.h"
+#include "core/widget.h"
 #include "core/vszreader.h"
 #include "render/displaylist.h"
 #include "render/export.h"
@@ -82,6 +83,25 @@ private slots:
         budget("SVG of 100k points", t.elapsed(), 10000);
         // (a path element per marker, as before)
         QVERIFY(svg.count("<path") > n / 2);
+    }
+
+    // the page view copies the document at every change (review 9eb892f
+    // #12): a document of 400 widgets
+    void snapshot() {
+        QString script = scatterScript(1000);
+        for (int g = 0; g < 20; ++g) {
+            script += QStringLiteral("To('/page1')\nAdd('graph', name='g%1')\nTo('g%1')\n").arg(g);
+            for (int i = 0; i < 18; ++i)
+                script += QStringLiteral("Add('xy', xData='x', yData='y', marker='square')\n");
+        }
+        Document doc;
+        QVERIFY(loadCommandScript(doc, script).ok);
+        QElapsedTimer t;
+        t.start();
+        constexpr int n = 20;
+        for (int i = 0; i < n; ++i)
+            QVERIFY(doc.snapshot());
+        budget("snapshot of 400 widgets", t.elapsed() / n, 50);
     }
 
     void longPathSvg() {

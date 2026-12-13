@@ -94,25 +94,27 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 4
 
       # Review 9eb892f #15: Veusz reads the .vsz files Feusz saves (what only
-      # Feusz has is kept in comments Veusz skips). Installing Veusz from
-      # PyPI can fail for reasons of its own: then the check is skipped,
-      # and the job says so.
+      # Feusz has is kept in comments Veusz skips). PyPI has only Veusz's
+      # source, which needs sip, PyQt6 and a matching Qt to build;
+      # conda-forge has it built. A failed install fails the job: a check
+      # that did not run must not pass.
       - name: Install Veusz (Linux)
-        id: veusz
         if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y --no-install-recommends libxcb-cursor0
-          python -m pip install 'veusz==4.2.1'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: veusz
+          create-args: veusz=4.2.1
+          channels: conda-forge
+          init-shell: none
+          cache-environment: true
       - name: Veusz loads Feusz' .vsz files (Linux)
-        if: runner.os == 'Linux' && steps.veusz.outcome == 'success'
+        if: runner.os == 'Linux'
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONPATH: build/python
-        run: python tools/ci/veusz_load_check.py --veusz veusz
-      - name: Veusz not installed (Linux)
-        if: runner.os == 'Linux' && steps.veusz.outcome != 'success'
-        run: echo "::warning::Veusz could not be installed; the Veusz load check did not run"
+        run: >
+          python tools/ci/veusz_load_check.py
+          --veusz "micromamba run -n veusz veusz"
 
       # Diagnostics: when a test fails, every unit Feusz and Veusz drew for
       # the 3D examples, and the comparison of all examples, to compare with

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mainwindow.h"
 
+#include "backgroundwork.h"
+
 #include "batch.h"
 #include "core/clipboard.h"
 #include "core/commandinterface.h"
@@ -98,6 +100,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <map>
 #include <functional>
 
 namespace feusz::app {
@@ -2429,21 +2432,51 @@ QString MainWindow::printPages(QPagedPaintDevice& device, const std::vector<int>
     for (const auto& c : m_doc->root()->children())
         if (c->typeName() == QLatin1String("page"))
             all.push_back(c.get());
-    std::vector<render::DisplayList> lists;
+    std::vector<int> shown;
     for (int page : pages) {
         if (page < 0 || page >= int(all.size()))
             continue;
         const Setting* hide = all[size_t(page)]->settings().setting(QStringLiteral("hide"));
         if (hide && hide->value().toBool())
             continue;
-        auto result = render::renderPage(*m_doc, *all[size_t(page)]);
-        if (!result.error.isEmpty())
-            return result.error;
-        lists.push_back(std::move(result.list));
+        shown.push_back(page);
     }
+    // (review 9eb892f #12) each page drawn once, on a worker from a copy of
+    // the document, with Cancel; painted onto the printer here
+    std::map<int, render::DisplayList> drawn;
+    for (int page : shown)
+        drawn.emplace(page, render::DisplayList());
+    QStringList paths;
+    for (const auto& [page, list] : drawn)
+        paths << all[size_t(page)]->path();
+    const std::shared_ptr<const Document> copy = m_doc->snapshot();
+    QString error;
+    const bool finished = runInBackground(
+        this, tr("Printing…"), int(drawn.size()),
+        [&](const std::atomic<bool>& cancel, std::atomic<int>& done) {
+            render::RenderOptions options;
+            options.cancel = &cancel;
+            qsizetype i = 0;
+            for (auto& [page, list] : drawn) {
+                auto result = render::renderPage(
+                    *copy, *copy->resolveWidget(nullptr, paths[i++]), options);
+                if (result.cancelled)
+                    return;
+                if (!result.error.isEmpty()) {
+                    error = result.error;
+                    return;
+                }
+                list = std::move(result.list);
+                ++done;
+            }
+        });
+    if (!finished)
+        return tr("Printing cancelled");
+    if (!error.isEmpty())
+        return error;
     std::vector<const render::DisplayList*> ptrs;
-    for (const auto& l : lists)
-        ptrs.push_back(&l);
+    for (int page : shown)
+        ptrs.push_back(&drawn.at(page));
     return render::paintPages(ptrs, device);
 }
 
@@ -2479,11 +2512,14 @@ void MainWindow::printDialog() {
     const QString error = printPages(
         printer,
         render::printOrder(from, to, printer.pageOrder() == QPrinter::LastPageFirst, copies));
-    if (!error.isEmpty())
+    if (error == tr("Printing cancelled"))
+        statusBar()->showMessage(error, 5000);
+    else if (!error.isEmpty())
         QMessageBox::critical(this, tr("Error - Feusz"), error);
 }
 
 QString MainWindow::exportPage(const QString& filename) {
+    m_pageView->finishDrawing(); // (the page as the document is)
     const render::DisplayList& list = m_pageView->displayList();
     if (list.pageSize().isEmpty())
         return tr("There is no page to export");
@@ -2508,6 +2544,7 @@ QString MainWindow::copyPageAsImage() {
     // Veusz slotWidgetCopyAsImage(), with PR #842: the page shown as SVG,
     // PNG, a bitmap and EMF on the clipboard, with the export dialog's
     // bitmap options, each made when pasted
+    m_pageView->finishDrawing(); // (the page as the document is)
     const render::DisplayList& list = m_pageView->displayList();
     if (list.pageSize().isEmpty())
         return tr("There is no page to copy");
