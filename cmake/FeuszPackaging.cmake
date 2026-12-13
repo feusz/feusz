@@ -78,6 +78,8 @@ if(WIN32)
     endif()
     set(feusz_dll_dirs_quoted "")
     foreach(dir IN LISTS feusz_dll_dirs)
+        # (forward slashes: backslashes would be escapes in install(CODE))
+        string(REPLACE "\\" "/" dir "${dir}")
         string(APPEND feusz_dll_dirs_quoted " \"${dir}\"")
     endforeach()
     set(feusz_executables "\"$<TARGET_FILE:feusz>\"")
@@ -123,9 +125,12 @@ if(FEUSZ_BUNDLE_PYTHON)
         # the prefix /usr; python::bundledPythonHome() looks in ../lib)
         set(feusz_python_dest "lib/feusz/python")
     endif()
+    # (forward slashes: a Windows path given as -DPython_EXECUTABLE, e.g.
+    # C:\hostedtoolcache\..., would be read as escapes in install(CODE))
+    string(REPLACE "\\" "/" feusz_python_exe "${Python_EXECUTABLE}")
     install(CODE "
         execute_process(
-            COMMAND \"${Python_EXECUTABLE}\" -I
+            COMMAND \"${feusz_python_exe}\" -I
                     \"${PROJECT_SOURCE_DIR}/tools/packaging/bundle_python.py\"
                     \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${feusz_python_dest}\"
                     --python-version ${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}
