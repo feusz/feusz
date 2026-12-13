@@ -118,6 +118,19 @@ What remains is listed below. It is either:
 - **Native Windows and macOS.** CI runs the whole suite there, workers
   and cancellation included, offscreen. Nobody has used the GUI on
   either.
+- **Cancelling in the GUI.** `cancelBackgroundWork` (test_gui_smoke,
+  with Python) checks print, export and a fit from the property editor.
+  - Each draws a page or fits a function that would take about 20 s,
+    and the test clicks the progress dialog's Cancel after 0.8 s.
+  - Print returns "Printing cancelled". Export says "Export cancelled"
+    and writes no file. The fit says "Cancelled: nothing changed" and
+    adds no undo step.
+  - Each stops within about a second on Windows (Debug).
+  - The test clicks the Cancel button itself: `QProgressDialog::cancel()`
+    does not emit `canceled()`, which is what Feusz listens to.
+  - Gap: a Cancel that arrives while export is writing the file still
+    reports "Export cancelled", but the file is written. The cancel
+    flag is checked only before writing starts.
 - **Installed bundles (33df658 #18).** The packaged SVG smoke check ran
   against a local executable, not an installed release bundle.
 
@@ -163,8 +176,9 @@ What remains is listed below. It is either:
 ## Suggested order
 
 1. Push, and confirm the Veusz check passes with `FDR_example` skipped.
-2. Test on Windows: cancelling export, fitting and printing in the GUI.
-   (EMF playback and the OLE round trips are done; see §2.)
+2. ~~Test on Windows: EMF playback, OLE round trips, cancelling export,
+   fitting and printing.~~ Done (see §2). Printing on a real printer and
+   a Release build remain.
 3. ~~Group the document-bound GUI objects in one session object.~~ Done
    (`DocumentSession`, see §1).
 4. ~~Run untrusted Python in a subprocess with an OS memory limit.~~

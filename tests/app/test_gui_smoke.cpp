@@ -88,6 +88,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPdfWriter>
+#include <QProgressDialog>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProcess>
@@ -97,6 +98,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QElapsedTimer>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -708,6 +710,149 @@ private slots:
                 outer << QStringLiteral("%1 \"%2\"").arg(QLatin1String(c->metaObject()->className()),
                                                          c->objectName());
         QVERIFY2(outer.isEmpty(), qPrintable(outer.join(QStringLiteral(", "))));
+    }
+
+    // CODE_REVIEW §2 (cancelling in the GUI): export, printing and a fit
+    // run on a worker with a progress dialog; its Cancel stops them soon,
+    // and nothing is written or changed
+    void cancelBackgroundWork() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("Feusz was built without Python");
+#else
+        // about 20 s of evaluation, as thousands of Python calls, so a
+        // cancel is seen within a fraction of a second
+        const QString slowBody =
+            QStringLiteral("sum(__import__('time').sleep(0.001) or 0 for i in range(20000)) + v");
+        // the progress dialog of the work, cancelled once shown for a while
+        const auto cancelSoon = [](QTimer& timer, bool& cancelled) {
+            cancelled = false;
+            auto since = std::make_shared<QElapsedTimer>();
+            QObject::connect(&timer, &QTimer::timeout, [since, &cancelled] {
+                for (QWidget* widget : QApplication::allWidgets()) {
+                    auto* progress = qobject_cast<QProgressDialog*>(widget);
+                    if (!progress || cancelled)
+                        continue;
+                    if (!since->isValid())
+                        since->start();
+                    else if (since->elapsed() > 800) {
+                        // (its Cancel button, as a user would: cancel()
+                        // itself does not emit canceled())
+                        if (auto* button = progress->findChild<QPushButton*>()) {
+                            button->click();
+                            cancelled = true;
+                        }
+                    }
+                }
+            });
+            timer.start(50);
+        };
+        constexpr qint64 soon = 8000; // ms: well before the work would end
+
+        // export and printing: page 2 is slow, page 1 (the one shown) is not.
+        // (A function plot: evaluated only when its page is drawn, where a
+        // dataset expression is evaluated by the Data pane at once.)
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("slow(v)"), slowBody);
+        // (after the new document's own page)
+        QCOMPARE(int(doc.root()->children().size()), 1);
+        ci.To(QStringLiteral("/"));
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("function"));
+        ci.Set(QStringLiteral("function1/function"), QStringLiteral("slow(x)"));
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        {
+            QTimer timer;
+            bool cancelled = false;
+            cancelSoon(timer, cancelled);
+            QPdfWriter pdf(tmp.filePath(QStringLiteral("printed.pdf")));
+            QElapsedTimer t;
+            t.start();
+            QCOMPARE(w.printPages(pdf, {1}), QStringLiteral("Printing cancelled"));
+            QVERIFY(cancelled);
+            QVERIFY2(t.elapsed() < soon, qPrintable(QString::number(t.elapsed())));
+        }
+        {
+            // (the dialog keeps its choices in the preferences: put back
+            // for the tests after this one)
+            feusz::Preferences& prefs = feusz::Preferences::instance();
+            QVariantMap kept;
+            for (const char* key :
+                 {"export_multipage", "export_format", "export_page", "export_overwrite",
+                  "export_antialias", "export_embed_document", "export_quality",
+                  "export_background", "export_DPI", "dirname_export"})
+                kept.insert(QLatin1String(key), prefs.value(QLatin1String(key)));
+            const auto restore = qScopeGuard([&] {
+                for (auto it = kept.cbegin(); it != kept.cend(); ++it)
+                    prefs.setValue(it.key(), it.value());
+            });
+            w.findChild<QAction*>(QStringLiteral("FileExport"))->trigger();
+            auto* d = w.findChild<feusz::app::ExportDialog*>();
+            QVERIFY(d);
+            const QString out = tmp.filePath(QStringLiteral("exported.pdf"));
+            d->findChild<QLineEdit*>(QStringLiteral("FileName"))->setText(out);
+            d->findChild<QAbstractButton*>(QStringLiteral("PagePages"))->click();
+            d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("2"));
+            QTimer timer;
+            bool cancelled = false;
+            cancelSoon(timer, cancelled);
+            QElapsedTimer t;
+            t.start();
+            QVERIFY(!d->exportPages());
+            QVERIFY(cancelled);
+            QVERIFY2(t.elapsed() < soon, qPrintable(QString::number(t.elapsed())));
+            QCOMPARE(d->status(), QStringLiteral("Export cancelled"));
+            QVERIFY(!QFileInfo::exists(out));
+            d->close();
+        }
+
+        // a fit (from the property editor)
+        QString error;
+        QVERIFY2(feusz::python::initialize(&error), qPrintable(error));
+        feusz::python::installExpressionEvaluator();
+        feusz::render::registerWidgetActions();
+        feusz::Document fitDoc;
+        fitDoc.setTrusted(true);
+        feusz::CommandInterface fci(fitDoc);
+        fci.SetData(QStringLiteral("x"), QVariantList{0, 1, 2, 3, 4});
+        fci.SetData(QStringLiteral("y"), QVariantList{1, 3, 5, 7, 9});
+        fci.AddCustom(QStringLiteral("definition"), QStringLiteral("slow(v)"), slowBody);
+        fci.To(fci.Add(QStringLiteral("page")));
+        fci.To(fci.Add(QStringLiteral("graph")));
+        fci.Add(QStringLiteral("fit"));
+        fci.Set(QStringLiteral("fit1/function"), QStringLiteral("slow(a) + b*x"));
+        fci.Set(QStringLiteral("fit1/fitter"), QStringLiteral("lm"));
+        const int steps = int(fitDoc.undoDescriptions().size());
+        PropertyEditor editor(&fitDoc, PropertyEditor::Mode::Properties);
+        editor.setWidgetPath(QStringLiteral("/page1/graph1/fit1"));
+        QPushButton* fit = nullptr;
+        for (QPushButton* b : editor.findChildren<QPushButton*>())
+            if (b->text() == QStringLiteral("Fit function"))
+                fit = b;
+        QVERIFY(fit);
+        QStringList messages;
+        connect(&editor, &PropertyEditor::errorMessage,
+                [&](const QString& message) { messages << message; });
+        QTimer timer;
+        bool cancelled = false;
+        cancelSoon(timer, cancelled);
+        QElapsedTimer t;
+        t.start();
+        fit->click(); // (the fit starts once the click has been handled)
+        QTRY_VERIFY_WITH_TIMEOUT(!messages.isEmpty() ||
+                                     int(fitDoc.undoDescriptions().size()) != steps,
+                                 30000);
+        QVERIFY(cancelled);
+        QVERIFY2(t.elapsed() < soon, qPrintable(QString::number(t.elapsed())));
+        QCOMPARE(messages, QStringList{QStringLiteral("Cancelled: nothing changed")});
+        QCOMPARE(int(fitDoc.undoDescriptions().size()), steps);
+#endif
     }
 
     // review 9eb892f #12: the fit's button fits on a worker, from a copy of
