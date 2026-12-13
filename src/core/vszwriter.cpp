@@ -7,12 +7,16 @@
 #include "core/expression.h"
 #include "core/linkedfile.h"
 #include "core/pyrepr.h"
+#include "core/readhdf5.h"
 #include "core/setting.h"
 #include "core/widget.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QFileInfo>
+#include <QSaveFile>
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -88,7 +92,7 @@ QString widgetSaveText(const Widget& widget, bool saveAll) {
     return text;
 }
 
-QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData linked) {
+static QString documentHeader(const Document& doc) {
     QString text;
     // Veusz Document._writeFileHeader(); the version comment is informative.
     text += QStringLiteral("# Feusz saved document (version %1, Veusz %2 compatible)\n")
@@ -99,12 +103,25 @@ QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData
     text += QStringLiteral("# Saved at %1\n\n")
                 .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
     text += QStringLiteral("SetCompatLevel(%1)\n").arg(doc.compatLevel());
+    return text;
+}
+
+QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData linked) {
+    QString text = documentHeader(doc);
     text += dataSaveText(doc, saveDir, linked);
     text += widgetSaveText(*doc.root());
     return text;
 }
 
-QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData linked) {
+// Tags form HDF5 path components. For a tag that cannot be a component,
+// keep the affected datasets and TagDatasets call together in the script.
+static bool scriptTag(const QString& tag) {
+    return tag.isEmpty() || tag == QLatin1String(".") || tag.contains(QLatin1Char('/')) ||
+           tag.contains(QChar::Null);
+}
+
+static QString dataScript(const Document& doc, const QString& saveDir, LinkedData linked,
+                          Vszh5Document* h5, bool nativeND) {
     // Veusz Document.saveToFile(): linked files, then datasets sorted by
     // name, dataset tags, then custom definitions.
     QString text;
@@ -119,7 +136,17 @@ QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData lin
                 text += values->saveText(name);
         } else if (!entry.link) {
             const auto* derived = dynamic_cast<const DerivedDataset*>(entry.dataset.get());
-            text += derived ? derived->saveTextIn(doc, name) : entry.dataset->saveText(name);
+            // Veusz writes nD arrays but its HDF5 loader only knows 1d,
+            // 2d, date and text. ImportStringND works in its script.
+            if (derived)
+                text += derived->saveTextIn(doc, name);
+            else if (h5 && !dynamic_cast<const DatasetRange*>(entry.dataset.get()) &&
+                     (nativeND || !dynamic_cast<const DatasetND*>(entry.dataset.get())) &&
+                     name != QLatin1String(".") &&
+                     std::none_of(entry.tags.begin(), entry.tags.end(), scriptTag))
+                h5->datasets[name] = entry.dataset;
+            else
+                text += entry.dataset->saveText(name);
         }
 
     // Statements Feusz does not model are kept verbatim in their
@@ -141,7 +168,10 @@ QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData lin
     std::map<QString, QVariantList> bytag;
     for (const auto& [name, entry] : doc.datasets())
         for (const QString& t : entry.tags)
-            bytag[t] << name;
+            if (h5 && !scriptTag(t))
+                h5->tags[t] << name;
+            else
+                bytag[t] << name;
     for (const auto& [tag, names] : bytag)
         text += QStringLiteral("TagDatasets(%1, %2)\n").arg(pyReprString(tag), pyRepr(names));
 
@@ -151,6 +181,36 @@ QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData lin
 
     text += customsSaveText(doc);
     return text;
+}
+
+QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData linked) {
+    return dataScript(doc, saveDir, linked, nullptr, false);
+}
+
+void saveDocumentFile(const Document& doc, const QString& filename) {
+    const QFileInfo info(filename);
+    const QString ext = info.suffix().toLower();
+    QSaveFile file(filename);
+    auto failed = [&] {
+        return Error(QStringLiteral("Cannot save '%1': %2").arg(filename, file.errorString()));
+    };
+    if (!file.open(QIODevice::WriteOnly))
+        throw failed();
+    if (ext == QLatin1String("fszh5") || ext == QLatin1String("vszh5")) {
+        Vszh5Document h5;
+        h5.veuszVersion = doc.spec().veuszVersion();
+        h5.script = documentHeader(doc);
+        h5.script += dataScript(doc, info.absolutePath(), LinkedData::Linked, &h5,
+                                ext == QLatin1String("fszh5"));
+        h5.script += widgetSaveText(*doc.root());
+        writeVszh5Document(h5, file);
+    } else {
+        const QByteArray bytes = documentSaveText(doc, info.absolutePath()).toUtf8();
+        if (file.write(bytes) != bytes.size())
+            throw failed();
+    }
+    if (!file.commit())
+        throw failed();
 }
 
 QString customsSaveText(const Document& doc) {

@@ -23,7 +23,7 @@ bool isHdf5File(const QString& filename) {
 
 #ifdef FEUSZ_HAVE_HDF5
 
-#include <hdf5.h>
+#include "core/hdf5util.h"
 
 #include <QFile>
 
@@ -40,36 +40,7 @@ namespace feusz {
 
 namespace {
 
-// An HDF5 identifier, closed when it goes.
-class Id {
-public:
-    Id() = default;
-    Id(hid_t id, herr_t (*close)(hid_t)) : m_id(id), m_close(close) {}
-    Id(Id&& o) noexcept : m_id(std::exchange(o.m_id, H5I_INVALID_HID)), m_close(o.m_close) {}
-    Id& operator=(Id&& o) noexcept {
-        if (this != &o) {
-            reset();
-            m_id = std::exchange(o.m_id, H5I_INVALID_HID);
-            m_close = o.m_close;
-        }
-        return *this;
-    }
-    Id(const Id&) = delete;
-    Id& operator=(const Id&) = delete;
-    ~Id() { reset(); }
-
-    void reset() {
-        if (m_id >= 0 && m_close)
-            m_close(m_id);
-        m_id = H5I_INVALID_HID;
-    }
-    hid_t get() const { return m_id; }
-    explicit operator bool() const { return m_id >= 0; }
-
-private:
-    hid_t m_id = H5I_INVALID_HID;
-    herr_t (*m_close)(hid_t) = nullptr;
-};
+using hdf5::Id;
 
 Id typeId(hid_t id) { return Id(id, H5Tclose); }
 
@@ -351,12 +322,7 @@ std::optional<double> pyFloat(const QVariant& v) {
 Id openFile(const QString& filename) {
     // errors are reported as exceptions, not printed by the library
     H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
-    // (HDF5 takes UTF-8 file names on Windows)
-#ifdef Q_OS_WIN
-    const QByteArray path = filename.toUtf8();
-#else
-    const QByteArray path = QFile::encodeName(filename);
-#endif
+    const QByteArray path = hdf5::filePath(filename);
     Id file(H5Fopen(path.constData(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
     if (!file)
         throw Error(QStringLiteral("Cannot open HDF5 file '%1'").arg(filename));

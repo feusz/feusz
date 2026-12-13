@@ -41,6 +41,8 @@ class TestModule(unittest.TestCase):
         self.assertIn("<svg", svg)
         self.assertGreater(svg.count("<path"), 5)
         self.assertEqual(doc._repr_svg_(), svg)
+        with self.assertRaisesRegex(RuntimeError, "DPI"):
+            doc.png(dpi=float("inf"))
         self.assertTrue(doc.png(dpi=30).startswith(b"\x89PNG"))
         with tempfile.TemporaryDirectory() as tmp:
             for ext in ("png", "pdf", "svg", "emf"):
@@ -58,6 +60,23 @@ class TestModule(unittest.TestCase):
             back = feusz.Document(path)
             self.assertEqual(back.Get("/page1/graph1/function1/function"), "x**2")
             self.assertEqual(back.svg().count("<path"), doc.svg().count("<path"))
+
+    def test_hdf5_documents(self):
+        doc = self.make()
+        with tempfile.TemporaryDirectory() as tmp:
+            for ext in (".fszh5", ".vszh5"):
+                path = os.path.join(tmp, "doc" + ext)
+                try:
+                    doc.Save(path)
+                except RuntimeError as exc:
+                    if "without HDF5" in str(exc):
+                        self.skipTest(str(exc))
+                    raise
+                with open(path, "rb") as stream:
+                    self.assertEqual(stream.read(8), b"\x89HDF\r\n\x1a\n")
+                back = feusz.Document(path)
+                self.assertEqual(list(back.GetData("y")[0]), [1, 4, 9])
+                self.assertEqual(back.svg().count("<path"), doc.svg().count("<path"))
 
     def test_export_pages(self):
         doc = self.make()

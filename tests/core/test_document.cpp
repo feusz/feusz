@@ -140,6 +140,7 @@ private slots:
         const QString descr = doc.undoDescription();
         const auto steps = doc.undoDescriptions().size();
         QSignalSpy changed(&doc, &Document::changed);
+        doc.setModified(false);
         doc.applyOperationJoined(
             std::make_unique<OperationDataTag>(QStringLiteral("t"), QStringList{QStringLiteral("a")}));
         QCOMPARE(changed.count(), 1);
@@ -153,6 +154,7 @@ private slots:
         doc.redo();
         QCOMPARE(doc.datasets().at(QStringLiteral("a")).tags, QStringList{QStringLiteral("t")});
         QVERIFY(!doc.canRedo());
+        QVERIFY(doc.isModified());
         // (no step yet: a step of its own)
         Document fresh;
         CommandInterface(fresh).SetData(QStringLiteral("b"), QVariantList{1.0});
@@ -160,6 +162,36 @@ private slots:
         fresh.applyOperationJoined(
             std::make_unique<OperationDataTag>(QStringLiteral("t"), QStringList{QStringLiteral("b")}));
         QCOMPARE(fresh.undoDescriptions().size(), 1);
+    }
+
+    void savedHistoryPosition() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        doc.setModified(false);
+        doc.beginBatch(QStringLiteral("pages"));
+        ci.Add(QStringLiteral("page"));
+        ci.Add(QStringLiteral("page"));
+        doc.endBatch();
+        QVERIFY(doc.isModified());
+        const auto revision = doc.changeset();
+        doc.undo();
+        QVERIFY(!doc.isModified());
+        QVERIFY(doc.changeset() > revision);
+        doc.undo();
+        QVERIFY(doc.isModified());
+        doc.redo();
+        QVERIFY(!doc.isModified());
+        doc.beginBatch(QStringLiteral("cancelled"));
+        ci.Add(QStringLiteral("page"));
+        doc.abortBatch();
+        QVERIFY(!doc.isModified());
+        doc.undo();
+        ci.Add(QStringLiteral("page")); // same depth, different branch
+        QVERIFY(doc.isModified());
+        doc.undo();
+        doc.redo();
+        QVERIFY(doc.isModified());
     }
 
     void undoRedo() {

@@ -206,6 +206,9 @@ NB_MODULE(_core, m) {
             "png",
             [](python::ScriptedDocument& d, int page, double dpi) {
                 const QImage image = render::renderImage(drawn(d.doc, page), dpi, Qt::white, true);
+                if (image.isNull())
+                    throw std::runtime_error("Cannot allocate bitmap (512 MiB limit). "
+                                             "Check the page size and DPI.");
                 QByteArray png;
                 QBuffer buffer(&png);
                 buffer.open(QIODevice::WriteOnly);

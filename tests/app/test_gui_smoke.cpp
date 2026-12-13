@@ -69,6 +69,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QIcon>
@@ -192,6 +193,83 @@ private slots:
         // groups them)
         feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
                                                 QStringLiteral("none"));
+    }
+
+    void hdf5Documents() {
+        if (!feusz::hdf5Supported())
+            QSKIP("Feusz was built without HDF5");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        MainWindow w;
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"), false));
+        for (const auto& ext : {QStringLiteral(".vszh5"), QStringLiteral(".fszh5")}) {
+            const QString path = tmp.filePath(QStringLiteral("plot") + ext);
+            QVERIFY(w.saveFile(path));
+            QVERIFY(feusz::isHdf5File(path));
+            QVERIFY(w.openFile(path, false));
+            QVERIFY(w.document()->dataset(QStringLiteral("x")));
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(path)});
+            QCOMPARE(MainWindow::droppedDocuments(&mime), QStringList{path});
+        }
+        feusz::CommandInterface(*w.document()).SetData(QStringLiteral("extra"), QVariantList{7});
+        auto* save = w.findChild<QAction*>(QStringLiteral("FileSave"));
+        QVERIFY(save);
+        save->trigger();
+        QVERIFY(!w.document()->isModified());
+        QVERIFY(feusz::readVszh5Document(w.fileName()).datasets.contains(QStringLiteral("extra")));
+    }
+
+    void saveAsProtectsExistingFiles() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        MainWindow w;
+        auto* saveAs = w.findChild<QAction*>(QStringLiteral("FileSaveAs"));
+        QVERIFY(saveAs);
+        for (const QString& ext : {QStringLiteral(".fsz"), QStringLiteral(".unsupported")}) {
+            const QString base = tmp.filePath(QStringLiteral("figure"));
+            QFile file(base + ext);
+            const bool existing = ext == QLatin1String(".fsz");
+            if (existing) {
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                file.write("original");
+                file.close();
+            }
+            const QString target = existing ? base : file.fileName();
+            bool warned = false;
+            QTimer timer;
+            connect(&timer, &QTimer::timeout, [&] {
+                auto* modal = QApplication::activeModalWidget();
+                if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+                    warned = true;
+                    box->reject();
+                } else if (auto* dialog = qobject_cast<QFileDialog*>(modal)) {
+                    if (warned) {
+                        dialog->reject();
+                        return;
+                    }
+                    dialog->selectFile(target);
+                    if (auto* edit = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit")))
+                        edit->setText(target);
+                    static_cast<QDialog*>(dialog)->accept();
+                }
+            });
+            timer.start(10);
+            const auto attr = Qt::AA_DontUseNativeDialogs;
+            const bool previous = QApplication::testAttribute(attr);
+            QApplication::setAttribute(attr);
+            saveAs->trigger();
+            QApplication::setAttribute(attr, previous);
+            timer.stop();
+            QVERIFY(warned);
+            QVERIFY(w.fileName().isEmpty());
+            if (existing) {
+                QVERIFY(file.open(QIODevice::ReadOnly));
+                QCOMPARE(file.readAll(), QByteArray("original"));
+            } else {
+                QVERIFY(!file.exists());
+            }
+        }
     }
 
     // (Feusz, for its OLE server) feusz --ole-presentation: before each
@@ -7351,6 +7429,9 @@ private slots:
                  QFileInfo(example).absolutePath() + QStringLiteral("/sin.fsz"));
         QVERIFY(MainWindow::savesInPlace(QStringLiteral("/a/b.FSZ")));
         QVERIFY(!MainWindow::savesInPlace(QStringLiteral("/a/b.vszh5")));
+        QVERIFY(MainWindow::savesInPlace(QStringLiteral("/a/b.FSZH5")));
+        QCOMPARE(MainWindow::suggestedSaveName(QStringLiteral("/a/b.vszh5")),
+                 QStringLiteral("/a/b.fszh5"));
         QCOMPARE(MainWindow::suggestedSaveName(QString()), QStringLiteral("untitled.fsz"));
         const QString shot = qEnvironmentVariable("FEUSZ_SMOKE_SCREENSHOT");
         if (!shot.isEmpty()) {

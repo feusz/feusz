@@ -9,6 +9,7 @@
 #include "core/importplugins.h"
 #include "core/importtree.h"
 
+#include <QIODevice>
 #include <QString>
 #include <QStringList>
 
@@ -50,5 +51,7 @@ struct Vszh5Document {
 // the file is not a Veusz document, is of a newer format, cannot be read,
 // or Feusz was built without HDF5.
 Vszh5Document readVszh5Document(const QString& filename);
+
+void writeVszh5Document(const Vszh5Document& doc, QIODevice& output);
 
 } // namespace feusz

@@ -83,7 +83,7 @@ class Document:
                          backcolor)
 
     def Save(self, filename):
-        """Save the document as a Veusz-compatible command script."""
+        """Save HDF5 for .fszh5 or .vszh5, otherwise a command script."""
         self._doc.save(os.fspath(filename))
 
     def Load(self, filename):

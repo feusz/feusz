@@ -17,7 +17,8 @@ namespace feusz::render {
 
 // A display list as a bitmap at `dpi` (Veusz' default export resolution
 // is 100). The page background is part of the list; elsewhere the image
-// is `background`.
+// is `background`. Invalid dimensions, buffers above 512 MiB and allocation
+// failures return a null image.
 QImage renderImage(const DisplayList& list, double dpi, const QColor& background = Qt::transparent,
                    bool antialias = true);
 

@@ -104,7 +104,7 @@ public:
     // Incremented on every change (Veusz changeset).
     quint64 changeset() const { return m_changeset; }
 
-    bool isModified() const { return m_changeset != m_savedChangeset; }
+    bool isModified() const { return m_savedOffset != 0; }
 
     // Veusz document compatibility level (Document.compatlevel). Level 0
     // reproduces old documents; new documents use maxCompatLevel(). It
@@ -198,7 +198,10 @@ private:
     mutable std::map<QString, Evaluation> m_evaluations;
     mutable quint64 m_evalChangeset = ~quint64(0);
     void clearEvaluations() const { m_evaluations.clear(); }
-    quint64 m_savedChangeset = 0;
+    // Signed steps from the saved state, independent of cache invalidation
+    // and trimming the oldest undo entries. Empty when unreachable.
+    std::optional<qint64> m_savedOffset = 0;
+    void recordEdit(bool joined = false);
 };
 
 } // namespace feusz

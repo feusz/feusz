@@ -2,9 +2,11 @@
 // HDF5 import (Veusz ImportFileHDF5), read with the HDF5 library: Veusz'
 // self-test file, and a file written here with what that one lacks.
 
+#include "core/commandinterface.h"
 #include "core/dataset.h"
 #include "core/dates.h"
 #include "core/document.h"
+#include "core/error.h"
 #include "core/pyrepr.h"
 #include "core/readhdf5.h"
 #include "core/vszreader.h"
@@ -351,6 +353,88 @@ private slots:
         QVERIFY(!r.warnings.isEmpty());
     }
 
+    void documentRoundTrip() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        Document original;
+        const auto loaded = loadDocumentFile(
+            original, QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"));
+        QVERIFY2(loaded.ok, qPrintable(loaded.error));
+        for (const auto& ext : {QStringLiteral(".fszh5"), QStringLiteral(".vszh5")}) {
+            const QString path = tmp.filePath(QStringLiteral("図") + ext);
+            saveDocumentFile(original, path);
+            QVERIFY(isHdf5File(path));
+            const auto h5 = readVszh5Document(path);
+            QVERIFY(h5.datasets.contains(QStringLiteral("x")));
+            QVERIFY(h5.datasets.contains(QStringLiteral("2d")));
+            QVERIFY(h5.datasets.contains(QStringLiteral("date")));
+            QVERIFY(h5.datasets.contains(QStringLiteral("text")));
+            Document back;
+            const auto result = loadDocumentFile(back, path);
+            QVERIFY2(result.ok, qPrintable(result.error));
+            QCOMPARE(widgetSaveText(*back.root()), widgetSaveText(*original.root()));
+            QCOMPARE(dataSaveText(back), dataSaveText(original));
+            QVERIFY(!back.isModified());
+        }
+    }
+
+    void linkedAndFailedSave() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QFile source(tmp.filePath(QStringLiteral("source.dat")));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.write("1 2\n3 4\n");
+        source.close();
+        Document doc;
+        CommandInterface ci(doc);
+        ci.ImportFile(source.fileName(), QStringLiteral("x y"), false, true);
+        const QString path = tmp.filePath(QStringLiteral("linked.fszh5"));
+        saveDocumentFile(doc, path);
+        const auto h5 = readVszh5Document(path);
+        QVERIFY(h5.datasets.empty());
+        QCOMPARE(h5.script.count(QLatin1String("ImportFile(")), 1);
+        QVERIFY(!h5.script.contains(tmp.path()));
+
+        // A failed replacement must leave the last complete document readable.
+        ci.SetDataText(QStringLiteral("invalid"), QVariantList{QString(QChar::Null)});
+        QVERIFY_THROWS_EXCEPTION(Error, saveDocumentFile(doc, path));
+        Document back;
+        const auto loaded = loadDocumentFile(back, path);
+        QVERIFY2(loaded.ok, qPrintable(loaded.error));
+        QVERIFY(!back.dataset(QStringLiteral("invalid")));
+        QVERIFY(back.datasets().at(QStringLiteral("x")).link);
+        QCOMPARE(oneD(back, QStringLiteral("y"))->data(), (Column{2, 4}));
+    }
+
+    void scriptAndArrays() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        Document original;
+        const auto result = loadCommandScript(original, QStringLiteral(
+            "SetData('x', [1,2], symerr=[0.5, 0.25])\n"
+            "SetData('a/`b', [1,2], negerr=[-1,-2], poserr=[3,4])\n"
+            "SetDataRange('r', 3, (1,3), linked=True)\n"
+            "SetDataExpression('e', 'x*2', linked=True)\n"
+            "SetDataText('labels', ['', '日本語'])\n"
+            "SetData('other', [1,2])\n"
+            "TagDatasets('group/subgroup', ['other'])\n"
+            "TagDatasets('α', ['a/`b', 'e'])\n"));
+        QVERIFY2(result.ok, qPrintable(result.error));
+        for (const auto& ext : {QStringLiteral(".FSZH5"), QStringLiteral(".vszh5")}) {
+            const QString path = tmp.filePath(QStringLiteral("arrays") + ext);
+            saveDocumentFile(original, path);
+            const auto h5 = readVszh5Document(path);
+            QVERIFY(h5.datasets.contains(QStringLiteral("a/`b")));
+            QVERIFY(h5.script.contains(QStringLiteral("SetDataExpression")));
+            QVERIFY(h5.script.contains(QStringLiteral("SetDataRange")));
+            QCOMPARE(h5.tags.at(QStringLiteral("α")).size(), 2);
+            Document back;
+            const auto loaded = loadDocumentFile(back, path);
+            QVERIFY2(loaded.ok, qPrintable(loaded.error));
+            QCOMPARE(dataSaveText(back), dataSaveText(original));
+        }
+    }
+
     // Veusz' self-test document saved as HDF5 (Veusz 1.20.1)
     void veuszHdf5Document() {
         const QString path = QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5");
@@ -452,6 +536,17 @@ private slots:
         QCOMPARE(doc.datasets().at(QStringLiteral("n")).tags, QStringList{QStringLiteral("t")});
         QVERIFY(!doc.isModified());
         QVERIFY(!doc.canUndo());
+
+        for (const auto& ext : {QStringLiteral(".fszh5"), QStringLiteral(".vszh5")}) {
+            const QString path = tmp.filePath(QStringLiteral("nd") + ext);
+            saveDocumentFile(doc, path);
+            const auto h5 = readVszh5Document(path);
+            QCOMPARE(h5.datasets.contains(QStringLiteral("n")), ext == QLatin1String(".fszh5"));
+            Document back;
+            const auto loaded = loadDocumentFile(back, path);
+            QVERIFY2(loaded.ok, qPrintable(loaded.error));
+            QCOMPARE(dataSaveText(back), dataSaveText(doc));
+        }
 
         // a newer format, and an HDF5 file that is not a Veusz document
         writeFile(QStringLiteral("new.vszh5"), 2, "Add('page')\n");

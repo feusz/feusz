@@ -1250,6 +1250,19 @@ private slots:
         QCOMPARE(QString::fromLatin1(data).count(sheet), 3);
     }
 
+    void bitmapLimits() {
+        const auto list = sampleList();
+        QVERIFY(renderImage(list, std::numeric_limits<double>::infinity()).isNull());
+        QVERIFY(renderImage(list, -1).isNull());
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString path = tmp.filePath(QStringLiteral("large.png"));
+        ExportOptions options;
+        options.dpi = 10000;
+        QVERIFY(exportList(list, path, options).contains(QStringLiteral("512 MiB")));
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
     void replayPixels() {
         const QImage img = renderImage(sampleList(), 72);
         QCOMPARE(img.size(), QSize(200, 100));
@@ -1368,6 +1381,7 @@ private slots:
 
         QString error;
         const std::vector<int> visible{0, 1, 2, 3};
+        QCOMPARE(*parsePageList(QStringLiteral("1-2147483647"), 5, visible, error), visible);
         QCOMPARE(*parsePageList(QStringLiteral("1-2, 4"), 5, visible, error),
                  (std::vector<int>{0, 1, 3}));
         // (pages hidden or not there are left out, as in Veusz)

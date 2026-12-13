@@ -45,8 +45,11 @@ QString customsFileText(const Document& doc);
 QString styleSheetSaveText(const Document& doc);
 QString styleSheetFileText(const Document& doc);
 
-// Complete document file text. `generator` names the writing program in
-// the header comment.
+// Atomically save a script or an HDF5 document (.fszh5 / .vszh5).
+// Throws Error without replacing the original file on failure.
+void saveDocumentFile(const Document& doc, const QString& filename);
+
+// Complete document file text.
 QString documentSaveText(const Document& doc, const QString& saveDir = {},
                          LinkedData linked = LinkedData::Linked);
 

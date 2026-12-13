@@ -6,7 +6,6 @@
 
 #include "python/module.h"
 #include "core/vszwriter.h"
-#include <QSaveFile>
 
 #include "core/dataset.h"
 #include "core/document.h"
@@ -987,13 +986,7 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
         .def("save",
              [](ScriptedDocument& d, nb::str filename) {
                  // (as the application saves)
-                 const QString name = toQString(filename);
-                 QSaveFile f(name);
-                 if (!f.open(QIODevice::WriteOnly) ||
-                     f.write(documentSaveText(d.doc, QFileInfo(name).absolutePath()).toUtf8()) <
-                         0 ||
-                     !f.commit())
-                     throw Error(QStringLiteral("Cannot save '%1': %2").arg(name, f.errorString()));
+                 saveDocumentFile(d.doc, toQString(filename));
              })
         .def("load", [](ScriptedDocument& d, nb::str filename) {
             // (the caller's own Python asks for it: a program in the file

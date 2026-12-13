@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addPositionalArgument(QStringLiteral("files"),
-                                 QStringLiteral("Documents to open (.fsz, .vsz, .vszh5)."),
+                                 QStringLiteral("Documents to open (.fsz, .fszh5, .vsz, .vszh5)."),
                                  QStringLiteral("[files...]"));
     const QCommandLineOption unsafe(
         QStringLiteral("unsafe-mode"),

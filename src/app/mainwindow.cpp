@@ -12,6 +12,7 @@
 #include "core/preferences.h"
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
+#include "core/readhdf5.h"
 #include "core/widget.h"
 #include "databrowser.h"
 #include "historyview.h"
@@ -81,7 +82,6 @@
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QScrollArea>
 #include <QSet>
 #include <QStackedWidget>
@@ -1227,16 +1227,6 @@ void MainWindow::updateTitle() {
         m_fileReload->setEnabled(!m_filename.isEmpty() && m_doc->isModified());
 }
 
-namespace {
-
-const QString& documentFilter() {
-    static const QString f =
-        QObject::tr("Feusz and Veusz documents (*.fsz *.vsz *.vszh5);;All files (*)");
-    return f;
-}
-
-} // namespace
-
 QStringList MainWindow::droppedDocuments(const QMimeData* mime) {
     QStringList out;
     if (!mime || !mime->hasUrls())
@@ -1246,7 +1236,7 @@ QStringList MainWindow::droppedDocuments(const QMimeData* mime) {
         const QString suffix = QFileInfo(file).suffix().toLower();
         // (Veusz takes .vsz; Feusz opens its own and Veusz' HDF5 ones too)
         if (!file.isEmpty() && (suffix == QLatin1String("vsz") || suffix == QLatin1String("fsz") ||
-                                suffix == QLatin1String("vszh5")))
+                                suffix == QLatin1String("vszh5") || suffix == QLatin1String("fszh5")))
             out << file;
     }
     return out;
@@ -1403,7 +1393,7 @@ void MainWindow::openDialog() {
     const QString fn =
         QFileDialog::getOpenFileName(this, tr("Open document"), m_dirname,
                                      // (plan §7.4: PNG files exported with their document)
-                                     tr("Feusz and Veusz documents (*.fsz *.vsz *.vszh5);;"
+                                     tr("Feusz and Veusz documents (*.fsz *.fszh5 *.vsz *.vszh5);;"
                                         "PNG images holding a document (*.png);;All files (*)"));
     if (fn.isEmpty())
         return;
@@ -1571,12 +1561,11 @@ bool MainWindow::saveOlePlot() {
 }
 
 bool MainWindow::saveFile(const QString& filename) {
-    QSaveFile f(filename);
-    if (!f.open(QIODevice::WriteOnly) ||
-        f.write(documentSaveText(*m_doc, QFileInfo(filename).absolutePath()).toUtf8()) < 0 ||
-        !f.commit()) {
+    try {
+        saveDocumentFile(*m_doc, filename);
+    } catch (const Error& e) {
         QMessageBox::warning(this, tr("Save document"),
-                             tr("Could not save %1:\n%2").arg(filename, f.errorString()));
+                             tr("Could not save %1:\n%2").arg(filename, e.message()));
         return false;
     }
     m_doc->setModified(false);
@@ -1595,7 +1584,8 @@ void MainWindow::setDialogDirectory(const QString& dir) {
 }
 
 bool MainWindow::savesInPlace(const QString& filename) {
-    return !filename.isEmpty() && QFileInfo(filename).suffix().toLower() == QLatin1String("fsz");
+    const QString suffix = QFileInfo(filename).suffix().toLower();
+    return suffix == QLatin1String("fsz") || suffix == QLatin1String("fszh5");
 }
 
 QString MainWindow::suggestedSaveName(const QString& filename) {
@@ -1604,7 +1594,9 @@ QString MainWindow::suggestedSaveName(const QString& filename) {
     if (savesInPlace(filename))
         return filename;
     const QFileInfo fi(filename);
-    return fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".fsz"));
+    const bool h5 = fi.suffix().toLower() == QLatin1String("vszh5");
+    return fi.dir().filePath(fi.completeBaseName() +
+                             (h5 ? QStringLiteral(".fszh5") : QStringLiteral(".fsz")));
 }
 
 bool MainWindow::save() {
@@ -1620,14 +1612,39 @@ bool MainWindow::saveAs() {
     QString suggested = suggestedSaveName(m_filename);
     if (m_filename.isEmpty())
         suggested = QDir(m_dirname).filePath(suggested);
-    QString fn =
-        QFileDialog::getSaveFileName(this, tr("Save document"), suggested, documentFilter());
+    QStringList filters{tr("Feusz document (*.fsz)"), tr("Veusz document (*.vsz)")};
+    QStringList extensions{QStringLiteral("fsz"), QStringLiteral("vsz")};
+    if (hdf5Supported()) {
+        filters << tr("Feusz HDF5 document (*.fszh5)") << tr("Veusz HDF5 document (*.vszh5)");
+        extensions << QStringLiteral("fszh5") << QStringLiteral("vszh5");
+    }
+    const QString initial = QFileInfo(suggested).suffix().toLower();
+    QString selected = filters.value(extensions.indexOf(initial), filters.first());
+    QString fn = QFileDialog::getSaveFileName(
+        this, tr("Save document"), suggested, filters.join(QStringLiteral(";;")), &selected);
     if (fn.isEmpty())
         return false;
-    // (Veusz fileSaveDialog(): the dialog's folder)
     setDialogDirectory(QFileInfo(fn).absolutePath());
-    if (QFileInfo(fn).suffix().isEmpty())
-        fn += QStringLiteral(".fsz");
+    const QString suffix = QFileInfo(fn).suffix().toLower();
+    const QString chosen = extensions.value(filters.indexOf(selected), extensions.first());
+    // A changed filter can leave the suggested suffix in the filename.
+    if (suffix.isEmpty() || (suffix == initial && chosen != initial)) {
+        if (!suffix.isEmpty())
+            fn.chop(suffix.size() + 1);
+        fn += QLatin1Char('.') + chosen;
+        // Confirm the actual destination if it differs from the dialog path.
+        if (QFileInfo::exists(fn) &&
+            QMessageBox::question(this, tr("Save document"),
+                                  tr("%1 already exists. Replace it?").arg(fn),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) !=
+                QMessageBox::Yes)
+            return false;
+    } else if (!extensions.contains(suffix)) {
+        QMessageBox::warning(this, tr("Save document"),
+                             tr("Choose a supported document extension (%1).")
+                                 .arg(extensions.join(QStringLiteral(", "))));
+        return false;
+    }
     return saveFile(fn);
 }
 

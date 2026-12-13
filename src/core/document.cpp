@@ -150,7 +150,7 @@ QVariant Document::applyOperation(std::unique_ptr<Operation> op) {
     m_undo.push_back(std::move(op));
     m_redo.clear();
     trimHistory();
-    markChanged();
+    recordEdit();
     emit historyChanged();
     return result;
 }
@@ -174,7 +174,7 @@ QVariant Document::applyOperationJoined(std::unique_ptr<Operation> op) {
     m_undo.push_back(std::move(joined));
     m_redo.clear();
     trimHistory();
-    markChanged();
+    recordEdit(true);
     emit historyChanged();
     return result;
 }
@@ -194,10 +194,10 @@ void Document::endBatch() {
         emit changeAborted();
         return;
     }
-    markChanged();
     m_undo.push_back(std::move(batch));
     m_redo.clear();
     trimHistory();
+    recordEdit();
     emit historyChanged();
 }
 
@@ -243,6 +243,8 @@ void Document::undo() {
     m_undo.pop_back();
     op->revert(*this);
     m_redo.push_back(std::move(op));
+    if (m_savedOffset)
+        --*m_savedOffset;
     markChanged();
     emit historyChanged();
 }
@@ -261,11 +263,15 @@ void Document::redo() {
         throw;
     }
     m_undo.push_back(std::move(op));
+    if (m_savedOffset)
+        ++*m_savedOffset;
     markChanged();
     emit historyChanged();
 }
 
 void Document::clearHistory() {
+    if (isModified())
+        m_savedOffset.reset();
     m_undo.clear();
     m_redo.clear();
     m_historyTrimmed = false;
@@ -443,12 +449,26 @@ void Document::setCompatLevel(int level) {
         return;
     emit aboutToChange();
     m_compatLevel = level;
+    m_savedOffset.reset();
     markChanged();
 }
 
 void Document::setModified(bool modified) {
-    // A changeset value no real state can have marks "always modified".
-    m_savedChangeset = modified ? ~quint64(0) : m_changeset;
+    if (modified)
+        m_savedOffset.reset();
+    else
+        m_savedOffset = 0;
+}
+
+void Document::recordEdit(bool joined) {
+    // A new branch discards redo states. Joining replaces the current state.
+    if (m_savedOffset) {
+        if (*m_savedOffset < 0 || (joined && *m_savedOffset == 0))
+            m_savedOffset.reset();
+        else if (!joined)
+            ++*m_savedOffset;
+    }
+    markChanged();
 }
 
 void Document::markChanged() {

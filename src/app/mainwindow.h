@@ -52,7 +52,7 @@ public:
     // Open a document file, replacing the current document. Returns
     // false (after telling the user) if it could not be loaded.
     bool openFile(const QString& filename, bool interactive = true);
-    // Write the document to `filename` (.vsz or .fsz). Returns success.
+    // Write the document to `filename` (text or HDF5). Returns success.
     bool saveFile(const QString& filename);
     QString fileName() const { return m_filename; }
     // Veusz Document.isBlank(): the window has no document of its own yet
@@ -122,8 +122,8 @@ public:
     // select the widgets (below `root`, "" for all) of type `type` and/or
     // named `name` ("" for any), added to the selection
     void selectTypeAndName(const QString& type, const QString& name, const QString& root);
-    // Plan §7.1: Save writes only .fsz files in place; for other files
-    // (Veusz' .vsz and .vszh5) it asks, suggesting this .fsz name.
+    // Plan §7.1: Save writes only .fsz and .fszh5 files in place; for other files
+    // (Veusz' .vsz and .vszh5) it asks, suggesting the corresponding Feusz name.
     static bool savesInPlace(const QString& filename);
     static QString suggestedSaveName(const QString& filename);
     // Exports the page shown to `filename` (format by extension); returns

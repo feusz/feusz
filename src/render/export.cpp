@@ -17,14 +17,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace feusz::render {
 
 QImage renderImage(const DisplayList& list, double dpi, const QColor& background, bool antialias) {
+    // Bound the raw ARGB buffer before converting dimensions to integers.
+    constexpr qint64 maxPixels = (qint64(512) << 20) / 4;
     const double scale = dpi / 72.0;
-    const QSize size(std::max(1, int(std::lround(list.pageSize().width() * scale))),
-                     std::max(1, int(std::lround(list.pageSize().height() * scale))));
+    const double width = std::round(list.pageSize().width() * scale);
+    const double height = std::round(list.pageSize().height() * scale);
+    if (!(dpi > 0 && dpi / 0.0254 <= std::numeric_limits<int>::max() &&
+          width >= 0 && width <= maxPixels && height >= 0 && height <= maxPixels))
+        return {};
+    const QSize size(std::max(1, int(width)), std::max(1, int(height)));
+    if (qint64(size.width()) * size.height() > maxPixels)
+        return {};
     QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull())
+        return {};
     const int dpm = int(std::lround(dpi / 0.0254));
     image.setDotsPerMeterX(dpm);
     image.setDotsPerMeterY(dpm);
@@ -122,8 +133,11 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
     QImage image = renderImage(
         list, o.dpi, png && o.background.alpha() == 0 ? QColor(Qt::transparent) : background,
         o.antialias);
+    if (image.isNull())
+        return QStringLiteral("Cannot allocate bitmap (512 MiB limit). Check the page size "
+                              "and DPI, or export as PDF or SVG.");
     if (!png)
-        image = image.convertToFormat(QImage::Format_RGB32);
+        image = std::move(image).convertToFormat(QImage::Format_RGB32);
     QByteArray data;
     QBuffer buffer(&data);
     buffer.open(QIODevice::WriteOnly);
@@ -184,7 +198,7 @@ std::optional<std::vector<int>> parsePageList(const QString& text, int pageCount
             const int from = part.left(dash).toInt(&ok1);
             const int to = part.mid(dash + 1).toInt(&ok2);
             if (ok1 && ok2)
-                for (int pg = from - 1; pg < to; ++pg)
+                for (int pg = from - 1; pg < std::min(to, pageCount); ++pg)
                     if (shown(pg))
                         pages.push_back(pg);
         } else {

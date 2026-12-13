@@ -8,8 +8,8 @@ rewritten from scratch as a **C++20 / Qt 6** application with an
 embedded Python runtime.
 
 > **Status: early development.** The document model, the Veusz-compatible
-> command interface, loading and saving of `.vsz`/`.fsz` documents (and
-> loading of Veusz' HDF5 documents, `.vszh5`), static
+> command interface, loading and saving of text documents
+> (`.fsz`, `.vsz`) and HDF5 documents (`.fszh5`, `.vszh5`), static
 > datasets (numbers with errors, text, dates, ranges, 2D and n-dimensional
 > data), data files linked from text, CSV, 2D, nD, FITS and HDF5 imports, Veusz' import
 > plugins for QDP, Numpy, binary and Gnuplot 2D files, 1D and 2D
@@ -50,6 +50,34 @@ changes as individual contributors.
   UI integrated into the main window. 
 - **3D-rotation by hand** 3D graphs can be grabbed and rotated by drag and drop.
 - **Snapping** Auto alignment of shapes or images when they are moved by hand.
+
+## HDF5 documents
+
+Use **File → Open** or drop a `.fszh5` or `.vszh5` file onto the window.
+In **File → Save As**, choose Feusz HDF5 (`.fszh5`) for editing in Feusz
+or Veusz HDF5 (`.vszh5`) for exchange. **Save** updates `.fszh5` files
+in place. For a document opened from `.vszh5`, it suggests a `.fszh5`
+copy so the original is preserved.
+
+Both formats use the [Veusz HDF5 document layout](https://github.com/veusz/veusz/blob/master/veusz/document/doc.py).
+Static datasets live under `/Veusz/Data`. The document script, including
+widgets, expressions, ranges and linked imports, lives under
+`/Veusz/Document` alongside the dataset tags. Linked imports still need
+their source files. Feusz stores nD arrays directly in `.fszh5` and uses
+`ImportStringND` in the `.vszh5` script for compatibility with the
+[Veusz reader](https://github.com/veusz/veusz/blob/master/veusz/document/loader.py).
+
+The Python API selects the output format by extension. Load only documents
+you trust, since they can contain Python code.
+
+```python
+import feusz
+
+doc = feusz.Document("experiment.vszh5")
+doc.Save("experiment.fszh5")
+doc.Load("experiment.fszh5")
+doc.Save("exchange.vszh5")
+```
 
 ## Building
 
