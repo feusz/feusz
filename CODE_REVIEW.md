@@ -91,8 +91,30 @@ What remains is listed below. It is either:
   - With `QT_QPA_PLATFORM=offscreen`, the Windows Qt finds no fonts, so
     text exported that way is drawn as empty boxes. Check text output
     with the `windows` platform.
-- **OLE round trips.** Not verified. They need `feusz_ole
-  -regserverperuser` from the current build; the owner registers it.
+- **OLE round trips.** *Verified 2026-12-13 in Word and PowerPoint on
+  Windows 11* (Debug build, `feusz_ole` registered per user), driven by
+  COM automation and UI Automation:
+  - **Insert.** Insert Feusz Plot gives a `Feusz.Plot.1` object
+    (425 pt square), drawn in both, and starts Feusz linked to it
+    ("Plot in <document>").
+  - **Edit and save.** Add graph, then Save in Feusz, replaces the
+    container's picture: in Word its EMF grew from 47,772 to 91,688
+    bytes.
+  - **Size.** An object resized to 150% (Word) or 125% (PowerPoint)
+    keeps that size when Feusz saves into it again.
+  - **Container closes first.** Closing the document while Feusz is
+    linked makes Feusz say saves no longer reach it.
+  - **Save and reopen.** The `.docx` and `.pptx` keep the object, its
+    size and its picture. Editing it again opens the saved document,
+    with `graph2`.
+  - **Gap: a misleading message.** Closing the container before the
+    editor has connected makes Feusz say "QLocalSocket::connectToServer:
+    Invalid name". That is how Qt reports a pipe that no longer exists
+    on Windows; a plainer message would say the plot's document was
+    closed.
+  - Not covered: printing on a real printer, a Release build, and
+    PowerPoint's in-place behaviour without a window (`DoVerb` needs a
+    slide view).
 - **Native Windows and macOS.** CI runs the whole suite there, workers
   and cancellation included, offscreen. Nobody has used the GUI on
   either.
@@ -141,8 +163,8 @@ What remains is listed below. It is either:
 ## Suggested order
 
 1. Push, and confirm the Veusz check passes with `FDR_example` skipped.
-2. Test on Windows: OLE round trips, and cancelling export, fitting and
-   printing in the GUI. (EMF playback in Office is done; see §2.)
+2. Test on Windows: cancelling export, fitting and printing in the GUI.
+   (EMF playback and the OLE round trips are done; see §2.)
 3. ~~Group the document-bound GUI objects in one session object.~~ Done
    (`DocumentSession`, see §1).
 4. ~~Run untrusted Python in a subprocess with an OS memory limit.~~
