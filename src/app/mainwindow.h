@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "documentsession.h"
 #include "pageview.h"
 #include "plugindialog.h"
 #include "render/export.h"
@@ -110,7 +111,7 @@ public:
     // Veusz printPages(): pages (counted from 0) printed onto `device`,
     // hidden ones left out; empty on success, else the problem
     QString printPages(QPagedPaintDevice& device, const std::vector<int>& pages);
-    Document* document() const { return m_doc.get(); }
+    Document* document() const { return m_session ? &m_session->document() : nullptr; }
     // path of the widget selected in the tree ("" for none)
     QString selectedWidgetPath() const;
     // Veusz selwidgets: the widgets selected in the tree, the current one
@@ -146,7 +147,7 @@ public:
     // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'
     // datasets, added to `menu` if they use any
     void addShowData(QMenu* menu);
-    DataEditor* dataEditor() const { return m_dataEditor; }
+    DataEditor* dataEditor() const;
     // Veusz slotDataCreate() and recreateDataset(): the dataset creation
     // dialog (one at a time), re-editing `dataset` if given
     void showDataCreateDialog(const QString& dataset = {});
@@ -186,13 +187,9 @@ protected:
 
 private:
     void setDocument(std::unique_ptr<Document> doc);
-    template <class T> T* documentTool(T* tool) {
-        std::erase_if(m_documentTools, [](const auto& widget) { return widget.isNull(); });
-        m_documentTools.emplace_back(tool);
-        return tool;
-    }
-    void closeDocumentTools();
-    std::vector<QPointer<QWidget>> m_documentTools;
+    // the document's session closed: what is bound to it deleted, and
+    // capture sessions (which outlive the dialog starting them) stopped
+    void closeSession();
     void createDocks();
     void createActions();
     // Veusz makeDefaultDoc(): a page holding a "graph", "polar",
@@ -250,18 +247,18 @@ private:
     Widget* insertionParent(const QString& type) const;
     Widget* selectedWidget() const;
 
-    std::unique_ptr<Document> m_doc;
-    std::unique_ptr<CommandInterface> m_ci;
-    WidgetTreeModel* m_treeModel = nullptr;
-    QTreeView* m_tree = nullptr;
-    PropertyEditor* m_properties = nullptr;
-    FormattingTabs* m_formatting = nullptr; // (Veusz FormatDock)
-    DataBrowser* m_data = nullptr;
+    // the document, and the views, docks and dialogs bound to it
+    std::unique_ptr<DocumentSession> m_session;
+    QPointer<WidgetTreeModel> m_treeModel;
+    QPointer<QTreeView> m_tree;
+    QPointer<PropertyEditor> m_properties;
+    QPointer<FormattingTabs> m_formatting; // (Veusz FormatDock)
+    QPointer<DataBrowser> m_data;
     ConsoleWindow* m_console = nullptr; // (builds with Python; kept across documents)
-    PageView* m_pageView = nullptr;
-    QScrollArea* m_pageScroll = nullptr; // holds the page view
-    QStackedWidget* m_modes = nullptr;   // the page or the dataset editor
-    DataEditor* m_dataEditor = nullptr;
+    QPointer<PageView> m_pageView;
+    QPointer<QScrollArea> m_pageScroll; // holds the page view
+    QPointer<QStackedWidget> m_modes;   // the page or the dataset editor
+    QPointer<DataEditor> m_dataEditor;
     bool m_dataMode = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
     QAction* m_modePlot = nullptr;

@@ -1,6 +1,7 @@
 # GUI components as a library so tests can drive them offscreen.
 add_library(feusz_gui STATIC
     mainwindow.h mainwindow.cpp
+    documentsession.h documentsession.cpp
     widgettreemodel.h widgettreemodel.cpp
     propertyeditor.h propertyeditor.cpp
     pageview.h pageview.cpp

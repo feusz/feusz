@@ -645,6 +645,71 @@ private slots:
 #endif
     }
 
+    // CODE_REVIEW §1 (document teardown): every widget made for a document
+    // goes when another document is opened. Whatever the window made
+    // after it was built, and still holds after the switch, was left
+    // bound to the old document: a dialog or dock not made through the
+    // window's DocumentSession.
+    void noWidgetOutlivesItsDocument() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        const QList<QWidget*> built = w.findChildren<QWidget*>();
+        const QSet<QWidget*> chrome(built.begin(), built.end());
+
+        // every tool bound to the document, opened
+        w.showTutorial(); // (in this window: it has no document yet)
+        w.showImportDialog();
+        w.showDataCreateDialog();
+        w.showDataCreate2DDialog();
+        w.showHistogramDialog();
+        w.showFilterDialog();
+        w.showReloadDialog();
+        w.showDataEditor();
+#ifdef FEUSZ_WITH_PYTHON
+        for (const auto& info : feusz::app::PluginDialog::plugins())
+            if (info.hasParameters && !info.fields.empty()) {
+                w.showPluginDialog(info.name);
+                QVERIFY(!w.findChildren<feusz::app::PluginDialog*>().isEmpty());
+                break;
+            }
+#endif
+        for (const char* name : {"DataCapture", "ViewFullScreen"}) {
+            auto* a = w.findChild<QAction*>(QLatin1String(name));
+            QVERIFY2(a, name);
+            a->trigger();
+        }
+        for (QAction* a : w.findChildren<QAction*>())
+            if (a->text() == QStringLiteral("Custom definitions…") ||
+                a->text() == QStringLiteral("Default styles…") ||
+                a->text() == QStringLiteral("&Export..."))
+                a->trigger();
+        for (const auto* type : {"ImportDialog", "DataCreateDialog", "DataCreate2DDialog",
+                                 "HistoDataDialog", "FilterDialog", "ReloadDialog", "CaptureDialog",
+                                 "FullScreenView", "CustomDialog", "StylesheetDialog",
+                                 "ExportDialog", "TutorialDock"}) {
+            bool open = false;
+            for (QWidget* c : w.findChildren<QWidget*>())
+                open = open || QByteArray(c->metaObject()->className()).endsWith(type);
+            QVERIFY2(open, type);
+        }
+        std::vector<QPointer<QWidget>> before;
+        for (QWidget* c : w.findChildren<QWidget*>())
+            before.emplace_back(c);
+
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"), false));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        // (only the outermost of what is left: its children go with it)
+        QStringList outer;
+        for (const QPointer<QWidget>& c : before)
+            if (c && !chrome.contains(c.data()) &&
+                (c->parentWidget() == &w || chrome.contains(c->parentWidget())))
+                outer << QStringLiteral("%1 \"%2\"").arg(QLatin1String(c->metaObject()->className()),
+                                                         c->objectName());
+        QVERIFY2(outer.isEmpty(), qPrintable(outer.join(QStringLiteral(", "))));
+    }
+
     // review 9eb892f #12: the fit's button fits on a worker, from a copy of
     // the document, and sets the results as one step
     void fitButton() {

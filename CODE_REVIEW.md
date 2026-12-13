@@ -30,6 +30,18 @@ What remains is listed below. It is either:
 - Opening another document closes the tools bound to the old one and
   stops the page still being drawn from it
   (`replaceDocumentWithToolsOpen`).
+- One `DocumentSession` (`src/app/documentsession.h`) owns the document,
+  its command interface, and every view, dock and dialog given it.
+  - Dialogs are made by `make<T>()`, which passes the document; docks
+    and the page are bound with `bind()`.
+  - Closing deletes them in reverse order, while the document is still
+    there.
+  - `MainWindow` keeps its views as `QPointer`s, which become null when
+    the session goes.
+  - `noWidgetOutlivesItsDocument` opens every tool, opens another
+    document, and fails on any widget made since the window was built
+    that is still there. A dialog made outside the session fails it,
+    naming the dialog (checked by making `CustomDialog` that way).
 
 **Open, by design for now.**
 - **Python waits.** A worker evaluating Python holds the GIL during each
@@ -37,10 +49,6 @@ What remains is listed below. It is either:
 - **UI-thread work.** The first 150 ms of drawing a page, painting onto
   a printer (Qt printers are not thread-safe), and fits run from Python
   or the console (`Action('fit')`) stay on the UI thread.
-- **Document teardown.** `MainWindow::setDocument()` still deletes the
-  views and docks bound to the document one by one, and modeless dialogs
-  register with `documentTool()`. A test covers this now, but a document
-  session object owning them all would make a missed one impossible.
 
 ## 2. Validation
 
@@ -128,5 +136,6 @@ What remains is listed below. It is either:
 1. Push, and confirm the Veusz check passes with `FDR_example` skipped.
 2. Test on Windows: OLE round trips, and cancelling export, fitting and
    printing in the GUI. (EMF playback in Office is done; see §2.)
-3. Group the document-bound GUI objects in one session object.
+3. ~~Group the document-bound GUI objects in one session object.~~ Done
+   (`DocumentSession`, see §1).
 4. Run untrusted Python in a subprocess with an OS memory limit.

@@ -409,22 +409,23 @@ void MainWindow::createToolbars() {
     ShortcutsDialog::applyShortcuts(this);
 }
 
-void MainWindow::closeDocumentTools() {
+DataEditor* MainWindow::dataEditor() const { return m_dataEditor; }
+
+void MainWindow::closeSession() {
     // Capture sessions can outlive the dialog that started them.
     qDeleteAll(findChildren<CapturingDialog*>());
-    const auto tools = std::exchange(m_documentTools, {});
-    for (const auto& tool : tools)
-        delete tool.data();
+    // (the tools, then the page and the dataset editor, then the docks:
+    // the editor shows what the Data pane chooses, in a panel on a dock.
+    // All go while the document is there: deleting one can move the focus
+    // to an editor, which commits its text when it is deleted in turn.)
+    if (m_session)
+        m_session->close();
 }
 
 MainWindow::~MainWindow() {
-    closeDocumentTools();
-    // The docked windows go while the document is there: deleting one can
-    // move the focus to an editor, which commits its text when it is
-    // deleted in turn. (The dataset editor, which stays a little longer,
-    // is told no more what the Data pane chooses: its panel goes with them.)
-    if (m_dataEditor && m_data)
-        disconnect(m_data, nullptr, m_dataEditor, nullptr);
+    closeSession();
+    // (the console, kept across documents, goes while the document it
+    // is bound to is there)
     for (QDockWidget* d : findChildren<QDockWidget*>()) {
         removeDockWidget(d);
         delete d;
@@ -433,7 +434,7 @@ MainWindow::~MainWindow() {
 
 void MainWindow::createDocks() {
     m_tree = new QTreeView;
-    m_treeModel = new WidgetTreeModel(m_doc.get(), m_tree);
+    m_treeModel = new WidgetTreeModel(document(), m_tree);
     m_tree->setObjectName(QStringLiteral("WidgetTree"));
     m_tree->setModel(m_treeModel);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -476,19 +477,19 @@ void MainWindow::createDocks() {
                 selectWidget(p, QStringLiteral("add"));
     });
 
-    auto* treeDock = new QDockWidget(tr("Editing"), this);
+    auto* treeDock = m_session->bind(new QDockWidget(tr("Editing"), this));
     treeDock->setObjectName(QStringLiteral("EditingDock"));
     treeDock->setWidget(m_tree);
     addDockWidget(Qt::LeftDockWidgetArea, treeDock);
 
-    m_properties = new PropertyEditor(m_doc.get(), PropertyEditor::Mode::Properties);
-    auto* propDock = new QDockWidget(tr("Properties"), this);
+    m_properties = new PropertyEditor(document(), PropertyEditor::Mode::Properties);
+    auto* propDock = m_session->bind(new QDockWidget(tr("Properties"), this));
     propDock->setObjectName(QStringLiteral("PropertiesDock"));
     propDock->setWidget(m_properties);
     addDockWidget(Qt::LeftDockWidgetArea, propDock);
 
-    m_formatting = new FormattingTabs(m_doc.get());
-    auto* fmtDock = new QDockWidget(tr("Formatting"), this);
+    m_formatting = new FormattingTabs(document());
+    auto* fmtDock = m_session->bind(new QDockWidget(tr("Formatting"), this));
     fmtDock->setObjectName(QStringLiteral("FormattingDock"));
     fmtDock->setWidget(m_formatting);
     addDockWidget(Qt::LeftDockWidgetArea, fmtDock);
@@ -508,8 +509,8 @@ void MainWindow::createDocks() {
     connect(m_formatting, &FormattingTabs::errorMessage, this, &MainWindow::showError);
     connect(m_formatting, &FormattingTabs::showDataRequested, this, showData);
 
-    m_data = new DataBrowser(m_doc.get());
-    auto* dataDock = new QDockWidget(tr("Data"), this);
+    m_data = new DataBrowser(document());
+    auto* dataDock = m_session->bind(new QDockWidget(tr("Data"), this));
     dataDock->setObjectName(QStringLiteral("DataDock"));
     dataDock->setWidget(m_data);
     addDockWidget(Qt::RightDockWidgetArea, dataDock);
@@ -521,7 +522,7 @@ void MainWindow::createDocks() {
         // Veusz ReloadData(filenames=...)
         delete findChild<ReloadDialog*>();
         const QSet<QString> set(files.begin(), files.end());
-        auto* d = documentTool(new ReloadDialog(m_doc.get(), this, &set));
+        auto* d = m_session->make<ReloadDialog>(this, &set);
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });
@@ -530,7 +531,7 @@ void MainWindow::createDocks() {
 
     // Feusz (dataset_editor.md E1): the dataset editor, shown in the Data
     // mode; the Data pane chooses its datasets
-    m_dataEditor = new DataEditor(m_doc.get(), m_data);
+    m_dataEditor = new DataEditor(document(), m_data);
     connect(m_dataEditor, &DataEditor::importRequested, this, &MainWindow::showImportDialog);
     connect(m_dataEditor, &DataEditor::createRequested, this, [this] { showDataCreateDialog(); });
     connect(m_dataEditor, &DataEditor::message, this,
@@ -598,9 +599,9 @@ void MainWindow::createDocks() {
     dataDock->setWidget(dataPane);
 
     // the undo history (plan §8.2): hidden at first, by the data
-    auto* historyDock = new QDockWidget(tr("History"), this);
+    auto* historyDock = m_session->bind(new QDockWidget(tr("History"), this));
     historyDock->setObjectName(QStringLiteral("HistoryDock"));
-    historyDock->setWidget(new HistoryView(m_doc.get()));
+    historyDock->setWidget(new HistoryView(document()));
     addDockWidget(Qt::RightDockWidgetArea, historyDock);
     tabifyDockWidget(dataDock, historyDock);
     historyDock->hide();
@@ -608,11 +609,11 @@ void MainWindow::createDocks() {
 #ifdef FEUSZ_WITH_PYTHON
     // Veusz' console window: hidden at first
     if (!m_console) {
-        m_console = new ConsoleWindow(m_doc.get(), this);
+        m_console = new ConsoleWindow(document(), this);
         addDockWidget(Qt::BottomDockWidgetArea, m_console);
         m_console->hide();
     } else {
-        m_console->setDocument(m_doc.get());
+        m_console->setDocument(document());
     }
 #endif
 }
@@ -701,8 +702,8 @@ void MainWindow::createActions() {
         ->setObjectName(QStringLiteral("FileQuit"));
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
-    m_undo = edit->addAction(tr("&Undo"), QKeySequence::Undo, this, [this] { m_doc->undo(); });
-    m_redo = edit->addAction(tr("&Redo"), QKeySequence::Redo, this, [this] { m_doc->redo(); });
+    m_undo = edit->addAction(tr("&Undo"), QKeySequence::Undo, this, [this] { document()->undo(); });
+    m_redo = edit->addAction(tr("&Redo"), QKeySequence::Redo, this, [this] { document()->redo(); });
     m_undo->setObjectName(QStringLiteral("EditUndo"));
     m_redo->setObjectName(QStringLiteral("EditRedo"));
     edit->addSeparator();
@@ -831,7 +832,7 @@ void MainWindow::createActions() {
     QAction* custom = edit->addAction(tr("Custom definitions…"), this, [this] {
         auto* d = findChild<CustomDialog*>();
         if (!d) {
-            d = documentTool(new CustomDialog(m_doc.get(), this));
+            d = m_session->make<CustomDialog>(this);
             d->setAttribute(Qt::WA_DeleteOnClose);
         }
         d->show();
@@ -843,7 +844,7 @@ void MainWindow::createActions() {
     QAction* styles = edit->addAction(tr("Default styles…"), this, [this] {
         auto* d = findChild<StylesheetDialog*>();
         if (!d) {
-            d = documentTool(new StylesheetDialog(m_doc.get(), this));
+            d = m_session->make<StylesheetDialog>(this);
             d->setAttribute(Qt::WA_DeleteOnClose);
         }
         d->show();
@@ -933,7 +934,7 @@ void MainWindow::createActions() {
                 f->close();
                 return;
             }
-            auto* f = documentTool(new FullScreenView(m_doc.get(), m_pageView->pagePath(), this));
+            auto* f = m_session->make<FullScreenView>(m_pageView->pagePath(), this);
             f->showFullScreen();
         });
     fullScreen->setObjectName(QStringLiteral("ViewFullScreen"));
@@ -1036,7 +1037,7 @@ void MainWindow::createActions() {
             open->activateWindow();
             return;
         }
-        auto* d = documentTool(new CaptureDialog(m_doc.get(), this));
+        auto* d = m_session->make<CaptureDialog>(this);
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });
@@ -1117,43 +1118,21 @@ void MainWindow::createActions() {
 void MainWindow::applyUndoLimits() {
     // (the preferences: Feusz' undo history)
     const Preferences& prefs = Preferences::instance();
-    m_doc->setUndoLimit(prefs.value(QStringLiteral("undo_steps")).toInt());
-    m_doc->setUndoMemoryLimit(qint64(prefs.value(QStringLiteral("undo_memory_mb")).toInt()) << 20);
+    document()->setUndoLimit(prefs.value(QStringLiteral("undo_steps")).toInt());
+    document()->setUndoMemoryLimit(qint64(prefs.value(QStringLiteral("undo_memory_mb")).toInt()) << 20);
 }
 
 void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     // (another document is saved into an embedded plot no more)
     closeOleLink();
-    closeDocumentTools();
-    // (the page view and the dataset editor first: the editor shows what
-    // the Data pane chooses, in a panel on a dock)
-    delete m_modes;
-    m_modes = nullptr;
-    m_pageScroll = nullptr;
-    m_dataEditor = nullptr;
-    m_pageView = nullptr;
-    for (QDockWidget* d : findChildren<QDockWidget*>()) {
-        if (d->objectName() == QLatin1String("ConsoleDock"))
-            continue; // (kept: its variables stay)
-        removeDockWidget(d);
-        delete d;
-    }
-    m_tree = nullptr;
-    m_treeModel = nullptr;
-    m_properties = nullptr;
-    m_formatting = nullptr;
-    m_data = nullptr;
-
-    m_ci.reset();
+    closeSession();
     // Keep the old document alive until the console has rebound its runner.
-    auto previousDocument = std::move(m_doc);
-    m_doc = std::move(doc);
+    auto previous = std::exchange(m_session, std::make_unique<DocumentSession>(std::move(doc)));
     applyUndoLimits();
-    m_ci = std::make_unique<CommandInterface>(*m_doc);
-    connect(m_doc.get(), &Document::trustChanged, this, &MainWindow::updateSecurity);
+    connect(document(), &Document::trustChanged, this, &MainWindow::updateSecurity);
     updateSecurity();
 
-    m_pageView = new PageView(m_doc.get());
+    m_pageView = new PageView(document());
     connect(m_pageView, &PageView::renderProblem, this,
             [this](const QString& error) { statusBar()->showMessage(error, 10000); });
     m_pageView->setClickMode(m_clickMode);
@@ -1162,6 +1141,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     m_pageScroll->setFrameShape(QFrame::NoFrame);
     m_pageScroll->setWidgetResizable(true); // (the view's minimum size scrolls)
     m_pageScroll->setWidget(m_pageView);
+    // (bound after the docks below, so deleted before them)
     m_modes = new QStackedWidget(this);
     m_modes->setObjectName(QStringLiteral("Modes"));
     m_modes->addWidget(m_pageScroll);
@@ -1211,10 +1191,11 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     if (m_pickerLabel)
         m_pickerLabel->setText(tr("No point selected"));
     createDocks();
+    m_session->bind(m_modes.data());
     setDataMode(m_dataMode); // (the new panes as the mode wants them)
     m_tree->expandAll();
-    connect(m_doc.get(), &Document::historyChanged, this, &MainWindow::updateActions);
-    connect(m_doc.get(), &Document::changed, this, [this] {
+    connect(document(), &Document::historyChanged, this, &MainWindow::updateActions);
+    connect(document(), &Document::changed, this, [this] {
         updateTitle();
         updateActions();
     });
@@ -1226,10 +1207,10 @@ void MainWindow::updateTitle() {
         : m_filename.isEmpty() ? tr("Untitled")
                                : QFileInfo(m_filename).fileName();
     setWindowTitle(tr("%1[*] - Feusz").arg(name));
-    setWindowModified(m_doc->isModified());
+    setWindowModified(document()->isModified());
     // Veusz slotModifiedDoc(): a saved document with changes to lose
     if (m_fileReload)
-        m_fileReload->setEnabled(!m_filename.isEmpty() && m_doc->isModified());
+        m_fileReload->setEnabled(!m_filename.isEmpty() && document()->isModified());
 }
 
 QStringList MainWindow::droppedDocuments(const QMimeData* mime) {
@@ -1289,7 +1270,7 @@ bool g_unsafeMode = false;
 } // namespace
 
 bool MainWindow::isBlank() const {
-    return m_doc && !m_doc->isModified() && m_filename.isEmpty() && !m_oleLink;
+    return m_session && !document()->isModified() && m_filename.isEmpty() && !m_oleLink;
 }
 
 void MainWindow::setUnsafeMode(bool on) {
@@ -1366,7 +1347,7 @@ bool MainWindow::askRunPython(const QString& filename, const QString& why) {
 
 void MainWindow::updateSecurity() {
 #ifdef FEUSZ_WITH_PYTHON
-    const bool untrusted = m_doc && !m_doc->isTrusted();
+    const bool untrusted = m_session && !document()->isTrusted();
 #else
     const bool untrusted = false; // (nothing is run in this build)
 #endif
@@ -1386,7 +1367,7 @@ void MainWindow::askTrustDocument() {
 }
 
 void MainWindow::trustDocument() {
-    m_doc->setTrusted(true);
+    document()->setTrusted(true);
     // (Veusz plot.actionForceUpdate())
     if (m_pageView)
         m_pageView->refresh();
@@ -1456,7 +1437,7 @@ bool MainWindow::openFile(const QString& filename, bool interactive) {
     if (!Preferences::instance().value(QStringLiteral("dirname_usecwd")).toBool())
         setDialogDirectory(QFileInfo(filename).absolutePath());
     updateTitle();
-    const auto& pages = m_doc->root()->children();
+    const auto& pages = document()->root()->children();
     selectPath(pages.empty() ? QStringLiteral("/") : pages.front()->path());
     updateActions();
     if (interactive && !r.warnings.isEmpty())
@@ -1541,7 +1522,7 @@ bool MainWindow::editOlePlot(const QString& name, const QString& key) {
         },
         Qt::QueuedConnection);
     updateTitle();
-    const auto& pages = m_doc->root()->children();
+    const auto& pages = document()->root()->children();
     selectPath(pages.empty() ? QStringLiteral("/") : pages.front()->path());
     updateActions();
     return true;
@@ -1571,19 +1552,19 @@ bool MainWindow::saveOlePlot() {
     const QString host = m_oleHost.isEmpty() ? tr("its document") : m_oleHost;
     // the document, and its first page as drawn here (the picture shown in
     // the plot's document: plan option A, 2026-12-08)
-    const std::vector<const Widget*> pages = render::pages(*m_doc);
+    const std::vector<const Widget*> pages = render::pages(*document());
     QByteArray emf;
     if (!pages.empty()) {
-        const auto result = render::renderPage(*m_doc, *pages.front());
+        const auto result = render::renderPage(*document(), *pages.front());
         if (!result.error.isEmpty() || (emf = render::writeEmf(result.list)).isEmpty()) {
             QMessageBox::warning(this, tr("Save document"), tr("Could not render the embedded plot."));
             return false;
         }
     }
     const QPointer<ole::EditChannel> link = m_oleLink;
-    const auto revision = m_doc->changeset();
+    const auto revision = document()->changeset();
     const auto reply = hostRequest(this, *link,
-                                   {ole::EditMessage::Save, documentSaveText(*m_doc), emf, 0, {}},
+                                   {ole::EditMessage::Save, documentSaveText(*document()), emf, 0, {}},
                                    60000);
     if (!link || link != m_oleLink || !reply || reply->type != ole::EditMessage::Saved) {
         if (link && link == m_oleLink) {
@@ -1601,11 +1582,11 @@ bool MainWindow::saveOlePlot() {
                              tr("Could not save the plot into %1.\n\n%2").arg(host, reply->note));
         return false;
     }
-    if (revision != m_doc->changeset()) {
+    if (revision != document()->changeset()) {
         statusBar()->showMessage(tr("New changes remain unsaved."), 4000);
         return false;
     }
-    m_doc->setModified(false);
+    document()->setModified(false);
     updateTitle();
     statusBar()->showMessage(tr("Saved into %1").arg(host), 4000);
     return true;
@@ -1613,21 +1594,21 @@ bool MainWindow::saveOlePlot() {
 
 bool MainWindow::saveFile(const QString& filename) {
     try {
-        saveDocumentFile(*m_doc, filename);
+        saveDocumentFile(*document(), filename);
     } catch (const Error& e) {
         QMessageBox::warning(this, tr("Save document"),
                              tr("Could not save %1:\n%2").arg(filename, e.message()));
         return false;
     }
-    m_doc->setModified(false);
+    document()->setModified(false);
     m_filename = QFileInfo(filename).absoluteFilePath();
-    m_doc->setFileName(m_filename);
+    document()->setFileName(m_filename);
     Preferences::instance().addRecentFile(m_filename);
     updateTitle();
     // (a Veusz format keeps what only Feusz has as comments, which Veusz
     // skips: say so)
     const QStringList only =
-        dialectOfFile(filename) == Dialect::Veusz ? feuszOnlyFeatures(*m_doc) : QStringList();
+        dialectOfFile(filename) == Dialect::Veusz ? feuszOnlyFeatures(*document()) : QStringList();
     if (only.isEmpty())
         statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(filename).fileName()), 4000);
     else
@@ -1710,7 +1691,7 @@ bool MainWindow::saveAs() {
 }
 
 bool MainWindow::maybeSave() {
-    if (!m_doc || !m_doc->isModified())
+    if (!m_session || !document()->isModified())
         return true;
     const auto answer = QMessageBox::warning(
         this, tr("Unsaved changes"), tr("The document has been modified. Save the changes?"),
@@ -1727,7 +1708,7 @@ void MainWindow::showImportDialog() {
         emit dialogShown(open);
         return;
     }
-    auto* d = documentTool(new ImportDialog(m_doc.get(), this));
+    auto* d = m_session->make<ImportDialog>(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
     emit dialogShown(d);
@@ -1762,7 +1743,7 @@ TutorialDock* MainWindow::showTutorial() {
         open->raise();
         return open;
     }
-    auto* dock = new TutorialDock(this);
+    auto* dock = m_session->bind(new TutorialDock(this));
     addDockWidget(Qt::RightDockWidgetArea, dock);
     dock->show();
     return dock;
@@ -1773,7 +1754,7 @@ void MainWindow::addShowData(QMenu* menu) {
     // shown side by side in the Data mode
     std::set<QString> used;
     for (const QString& p : m_selectedPaths)
-        used.merge(referencedDatasets(*m_doc, p));
+        used.merge(referencedDatasets(*document(), p));
     if (used.empty())
         return;
     const QStringList names(used.begin(), used.end());
@@ -1833,7 +1814,7 @@ void MainWindow::setDataMode(bool toData) {
 void MainWindow::showDataCreateDialog(const QString& dataset) {
     auto* d = findChild<DataCreateDialog*>();
     if (!d) {
-        d = documentTool(new DataCreateDialog(m_doc.get(), this));
+        d = m_session->make<DataCreateDialog>(this);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1846,7 +1827,7 @@ void MainWindow::showDataCreateDialog(const QString& dataset) {
 void MainWindow::showDataCreate2DDialog(const QString& dataset) {
     auto* d = findChild<DataCreate2DDialog*>();
     if (!d) {
-        d = documentTool(new DataCreate2DDialog(m_doc.get(), this));
+        d = m_session->make<DataCreate2DDialog>(this);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1858,22 +1839,22 @@ void MainWindow::showDataCreate2DDialog(const QString& dataset) {
 
 void MainWindow::recreateDataset(const QString& dataset) {
     // Veusz recreate_register
-    if (DataCreateDialog::canReEdit(*m_doc, dataset))
+    if (DataCreateDialog::canReEdit(*document(), dataset))
         showDataCreateDialog(dataset);
-    else if (DataCreate2DDialog::canReEdit(*m_doc, dataset))
+    else if (DataCreate2DDialog::canReEdit(*document(), dataset))
         showDataCreate2DDialog(dataset);
-    else if (HistoDataDialog::canReEdit(*m_doc, dataset))
+    else if (HistoDataDialog::canReEdit(*document(), dataset))
         showHistogramDialog(dataset);
-    else if (FilterDialog::canReEdit(*m_doc, dataset))
+    else if (FilterDialog::canReEdit(*document(), dataset))
         showFilterDialog(dataset);
-    else if (const QString plugin = PluginDialog::pluginOf(*m_doc, dataset); !plugin.isEmpty())
+    else if (const QString plugin = PluginDialog::pluginOf(*document(), dataset); !plugin.isEmpty())
         showPluginDialog(plugin, dataset);
 }
 
 void MainWindow::showReloadDialog() {
     // Veusz slotDataReload(): a new dialog, which reloads at once
     delete findChild<ReloadDialog*>();
-    auto* d = documentTool(new ReloadDialog(m_doc.get(), this));
+    auto* d = m_session->make<ReloadDialog>(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
     d->raise();
@@ -1932,7 +1913,7 @@ void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,
         QVariantMap fields;
         if (kind == PluginDialog::Kind::Tools)
             fields.insert(QStringLiteral("currentwidget"), currentWidget());
-        const QString status = PluginDialog::run(this, *m_doc, plugin, fields, kind);
+        const QString status = PluginDialog::run(this, *document(), plugin, fields, kind);
         if (!status.isEmpty())
             statusBar()->showMessage(status, 3000);
         return;
@@ -1943,7 +1924,7 @@ void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,
         d = nullptr;
     }
     if (!d) {
-        d = documentTool(new PluginDialog(m_doc.get(), *info, this, kind, currentWidget));
+        d = m_session->make<PluginDialog>(*info, this, kind, currentWidget);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1956,7 +1937,7 @@ void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,
 void MainWindow::showFilterDialog(const QString& dataset) {
     auto* d = findChild<FilterDialog*>();
     if (!d) {
-        d = documentTool(new FilterDialog(m_doc.get(), this));
+        d = m_session->make<FilterDialog>(this);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1969,7 +1950,7 @@ void MainWindow::showFilterDialog(const QString& dataset) {
 void MainWindow::showHistogramDialog(const QString& dataset) {
     auto* d = findChild<HistoDataDialog*>();
     if (!d) {
-        d = documentTool(new HistoDataDialog(m_doc.get(), this));
+        d = m_session->make<HistoDataDialog>(this);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -1990,23 +1971,23 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::newDocument(const QString& mode) {
     setDocument(std::make_unique<Document>());
     // (Veusz makeDefaultDoc(): the user's own new document is trusted)
-    m_doc->setTrusted(true);
+    document()->setTrusted(true);
     // Veusz makeDefaultDoc(): newest compatibility level, then a page
     // containing a graph of the kind asked for.
-    m_doc->setCompatLevel(-1);
-    m_ci->To(m_ci->Add(QStringLiteral("page")));
+    document()->setCompatLevel(-1);
+    m_session->commands().To(m_session->commands().Add(QStringLiteral("page")));
     if (mode == QLatin1String("graph3d")) {
-        m_ci->To(m_ci->Add(QStringLiteral("scene3d")));
-        m_ci->Add(QStringLiteral("graph3d"));
+        m_session->commands().To(m_session->commands().Add(QStringLiteral("scene3d")));
+        m_session->commands().Add(QStringLiteral("graph3d"));
     } else {
-        m_ci->Add(mode);
+        m_session->commands().Add(mode);
     }
-    m_ci->To(QStringLiteral("/"));
+    m_session->commands().To(QStringLiteral("/"));
     // Veusz setupDefaultDoc(): the color theme and the files chosen in
     // the preferences (their commands run as literal calls only)
     auto& prefs = Preferences::instance();
     try {
-        m_ci->Set(QStringLiteral("/colorTheme"), prefs.value(QStringLiteral("colortheme_default")));
+        m_session->commands().Set(QStringLiteral("/colorTheme"), prefs.value(QStringLiteral("colortheme_default")));
     } catch (const Error&) {
     }
     const struct {
@@ -2021,17 +2002,17 @@ void MainWindow::newDocument(const QString& mode) {
         if (filename.isEmpty())
             continue;
         try {
-            runCommandsOnDocument(*m_doc, readTextFile(filename), f.descr);
+            runCommandsOnDocument(*document(), readTextFile(filename), f.descr);
         } catch (const Error& e) {
             QMessageBox::warning(this, tr("Error - Feusz"), f.problem.arg(filename, e.message()));
         }
     }
-    m_doc->clearHistory();
-    m_doc->setModified(false);
+    document()->clearHistory();
+    document()->setModified(false);
     m_filename.clear();
     updateTitle();
     // Veusz doInitialWidgetSelect(): two levels down the first children
-    const Widget* w = m_doc->root();
+    const Widget* w = document()->root();
     for (int i = 0; i < 2 && !w->children().empty(); ++i)
         w = w->children().front().get();
     selectPath(w->path());
@@ -2080,7 +2061,7 @@ std::vector<Widget*> MainWindow::selectedWidgets() const {
         for (const auto& c : w->children())
             walk(c.get());
     };
-    walk(m_doc->root());
+    walk(document()->root());
     return out;
 }
 
@@ -2107,7 +2088,7 @@ void MainWindow::selectWidget(const QString& path, const QString& mode) {
 
 void MainWindow::selectTypeAndName(const QString& type, const QString& name, const QString& root) {
     // Veusz _selectWidgetsTypeAndOrName()
-    Widget* top = root.isEmpty() ? m_doc->root() : m_doc->resolveWidget(nullptr, root);
+    Widget* top = root.isEmpty() ? document()->root() : document()->resolveWidget(nullptr, root);
     std::function<void(Widget*)> walk = [&](Widget* w) {
         if ((type.isEmpty() || w->typeName() == type) && (name.isEmpty() || w->name() == name))
             m_tree->selectionModel()->select(m_treeModel->indexForPath(w->path()),
@@ -2136,7 +2117,7 @@ void MainWindow::updateSelectMenu(QMenu* menu) {
     menu->addAction(tr("Siblings of '%1' with type '%2'").arg(name, type), this,
                     [this, path = w->path(), type] {
                         // Veusz _selectWidgetSiblings()
-                        const Widget* me = m_doc->resolveWidget(nullptr, path);
+                        const Widget* me = document()->resolveWidget(nullptr, path);
                         if (!me->parent())
                             return;
                         for (const auto& c : me->parent()->children())
@@ -2159,7 +2140,7 @@ void MainWindow::updateSelectMenu(QMenu* menu) {
 
 Widget* MainWindow::insertionParent(const QString& type) const {
     for (Widget* w = selectedWidget(); w; w = w->parent())
-        if (m_doc->spec().isAllowedParent(type, w->typeName()))
+        if (document()->spec().isAllowedParent(type, w->typeName()))
             return w;
     return nullptr;
 }
@@ -2170,8 +2151,8 @@ void MainWindow::insertWidget(const QString& type) {
         return;
     try {
         const QString parentPath = parent->path();
-        m_ci->To(parentPath);
-        selectPath(joinPath(parentPath, m_ci->Add(type)));
+        m_session->commands().To(parentPath);
+        selectPath(joinPath(parentPath, m_session->commands().Add(type)));
     } catch (const Error& e) {
         showError(e.message());
     }
@@ -2215,7 +2196,7 @@ void MainWindow::copySelected() {
     // a bitmap: each made when pasted, as by Copy as Image).
     QMimeData* mime = nullptr;
     QString note;
-    if (const auto excerpt = render::excerptDocument(*m_doc, widgets)) {
+    if (const auto excerpt = render::excerptDocument(*document(), widgets)) {
         const render::ExportOptions options = clipboardImageOptions();
         const render::DisplayList list =
             render::renderPage(*excerpt, *render::pages(*excerpt).front()).list;
@@ -2266,7 +2247,7 @@ void MainWindow::pasteWidgets() {
     if (!w || text.isEmpty())
         return;
     try {
-        const QStringList paths = feusz::pasteWidgets(*m_doc, w->path(), text);
+        const QStringList paths = feusz::pasteWidgets(*document(), w->path(), text);
         if (!paths.isEmpty())
             selectPath(paths.first());
     } catch (const Error& e) {
@@ -2289,12 +2270,12 @@ void MainWindow::reorderSelected(bool front) {
     auto op =
         std::make_unique<OperationMultiple>(front ? tr("bring to front") : tr("send to back"));
     for (const auto& [index, path] : items) {
-        const Widget* parent = m_doc->resolveWidget(nullptr, path)->parent();
+        const Widget* parent = document()->resolveWidget(nullptr, path)->parent();
         op->add(std::make_unique<OperationWidgetMove>(
             path, parent->path(), front ? 0 : int(parent->children().size()) - 1));
     }
     try {
-        m_doc->applyOperation(std::move(op));
+        document()->applyOperation(std::move(op));
     } catch (const Error& e) {
         showError(e.message());
     }
@@ -2305,11 +2286,11 @@ void MainWindow::moveSelected(int direction) {
     const Widget* w = selectedWidget();
     if (!w || w->isRoot())
         return;
-    std::unique_ptr<Operation> op = moveUpDownOperation(*m_doc, *w, direction);
+    std::unique_ptr<Operation> op = moveUpDownOperation(*document(), *w, direction);
     if (!op)
         return;
     try {
-        selectPath(m_doc->applyOperation(std::move(op)).toString());
+        selectPath(document()->applyOperation(std::move(op)).toString());
     } catch (const Error& e) {
         showError(e.message());
     }
@@ -2325,7 +2306,7 @@ void MainWindow::setSelectedHidden(bool hidden) {
     if (op->isEmpty())
         return;
     try {
-        m_doc->applyOperation(std::move(op));
+        document()->applyOperation(std::move(op));
     } catch (const Error& e) {
         showError(e.message());
     }
@@ -2350,12 +2331,12 @@ void MainWindow::deleteSelected() {
             outer << p;
     try {
         if (outer.size() == 1) {
-            m_ci->Remove(outer.front());
+            m_session->commands().Remove(outer.front());
         } else {
             auto op = std::make_unique<OperationMultiple>(tr("delete widgets"));
             for (const QString& p : outer)
                 op->add(std::make_unique<OperationWidgetDelete>(p));
-            m_doc->applyOperation(std::move(op));
+            document()->applyOperation(std::move(op));
         }
         m_selectedPaths.clear();
         selectPath(parentPath);
@@ -2376,7 +2357,7 @@ void MainWindow::renameSelected() {
         return;
     const QString parentPath = w->parent()->path();
     try {
-        m_ci->Rename(path, name);
+        m_session->commands().Rename(path, name);
         selectPath(joinPath(parentPath, name));
     } catch (const Error& e) {
         showError(e.message());
@@ -2417,8 +2398,8 @@ void MainWindow::onSelectionChanged() {
     const Widget* page = w;
     while (page && page->typeName() != QLatin1String("page"))
         page = page->parent();
-    if (!page && !m_doc->root()->children().empty())
-        page = m_doc->root()->children().front().get();
+    if (!page && !document()->root()->children().empty())
+        page = document()->root()->children().front().get();
     m_pageView->setPagePath(page ? page->path() : QString());
     m_pageView->setSelectedPath(path);
     m_pageView->setSelectedPaths(paths);
@@ -2429,7 +2410,7 @@ void MainWindow::onSelectionChanged() {
 QString MainWindow::printPages(QPagedPaintDevice& device, const std::vector<int>& pages) {
     // Veusz printPages(): hidden pages are not printed
     std::vector<const Widget*> all;
-    for (const auto& c : m_doc->root()->children())
+    for (const auto& c : document()->root()->children())
         if (c->typeName() == QLatin1String("page"))
             all.push_back(c.get());
     std::vector<int> shown;
@@ -2449,7 +2430,7 @@ QString MainWindow::printPages(QPagedPaintDevice& device, const std::vector<int>
     QStringList paths;
     for (const auto& [page, list] : drawn)
         paths << all[size_t(page)]->path();
-    const std::shared_ptr<const Document> copy = m_doc->snapshot();
+    const std::shared_ptr<const Document> copy = document()->snapshot();
     QString error;
     const bool finished = runInBackground(
         this, tr("Printing…"), int(drawn.size()),
@@ -2485,7 +2466,7 @@ void MainWindow::printDialog() {
     const QStringList pages = pagePaths();
     bool anyVisible = false;
     for (const QString& p : pages) {
-        const Setting* hide = m_doc->findSetting(p + QStringLiteral("/hide"));
+        const Setting* hide = document()->findSetting(p + QStringLiteral("/hide"));
         anyVisible = anyVisible || !(hide && hide->value().toBool());
     }
     if (!anyVisible) {
@@ -2536,7 +2517,7 @@ render::ExportOptions MainWindow::clipboardImageOptions() const {
     options.dpi = prefs.value(QStringLiteral("export_DPI")).toInt();
     options.antialias = prefs.value(QStringLiteral("export_antialias")).toBool();
     options.background =
-        render::DocColors(*m_doc).get(prefs.value(QStringLiteral("export_background")).toString());
+        render::DocColors(*document()).get(prefs.value(QStringLiteral("export_background")).toString());
     return options;
 }
 
@@ -2552,7 +2533,7 @@ QString MainWindow::copyPageAsImage() {
     // (plan §7.5 stage 2) with the page, pasted into Feusz as widgets
     QString widgets;
     try {
-        widgets = widgetsMimeText({m_doc->resolveWidget(nullptr, m_pageView->pagePath())});
+        widgets = widgetsMimeText({document()->resolveWidget(nullptr, m_pageView->pagePath())});
     } catch (const Error&) {
     }
     registerEmfClipboardFormat();
@@ -2567,18 +2548,18 @@ void MainWindow::exportDialog() {
         open->activateWindow();
         return;
     }
-    auto* d = documentTool(new ExportDialog(m_doc.get(), m_filename, shownPage(), this));
+    auto* d = m_session->make<ExportDialog>(m_filename, shownPage(), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
 }
 
 void MainWindow::updateActions() {
-    if (!m_undo || !m_hide || !m_doc || !m_tree)
+    if (!m_undo || !m_hide || !m_session || !m_tree)
         return;
-    m_undo->setEnabled(m_doc->canUndo());
-    m_undo->setText(m_doc->canUndo() ? tr("&Undo %1").arg(m_doc->undoDescription()) : tr("&Undo"));
-    m_redo->setEnabled(m_doc->canRedo());
-    m_redo->setText(m_doc->canRedo() ? tr("&Redo %1").arg(m_doc->redoDescription()) : tr("&Redo"));
+    m_undo->setEnabled(document()->canUndo());
+    m_undo->setText(document()->canUndo() ? tr("&Undo %1").arg(document()->undoDescription()) : tr("&Undo"));
+    m_redo->setEnabled(document()->canRedo());
+    m_redo->setText(document()->canRedo() ? tr("&Redo %1").arg(document()->redoDescription()) : tr("&Redo"));
     const Widget* w = selectedWidget();
     // Veusz _enableCorrectButtons()
     const std::vector<Widget*> selected = selectedWidgets();
@@ -2598,7 +2579,7 @@ void MainWindow::updateActions() {
     m_hide->setEnabled(anyShown);
     m_paste->setEnabled(
         !m_dataMode && w &&
-        isWidgetMimePastable(*m_doc, const_cast<Widget*>(w), clipboardWidgetText(false)));
+        isWidgetMimePastable(*document(), const_cast<Widget*>(w), clipboardWidgetText(false)));
     for (QAction* a : m_insertActions)
         a->setEnabled(!m_dataMode && insertionParent(a->data().toString()) != nullptr);
     // Veusz PlotWindow.updatePageToolbar()
@@ -2613,7 +2594,7 @@ void MainWindow::updateActions() {
 
 QStringList MainWindow::pagePaths() const {
     QStringList out;
-    for (const auto& c : m_doc->root()->children())
+    for (const auto& c : document()->root()->children())
         if (c->typeName() == QLatin1String("page"))
             out << c->path();
     return out;
