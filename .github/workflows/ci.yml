@@ -31,7 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
-            libfontconfig1-dev libfreetype-dev
+            libfontconfig1-dev libfreetype-dev ninja-build
 
       # D10: track the latest stable Qt 6 release. On Windows, aqtinstall 3.3.0 (the
       # newest release) cannot read Qt's repository from Qt 6.11 on, which keeps
@@ -54,46 +54,44 @@ jobs:
       - name: Install numpy
         run: python -m pip install numpy
 
-      # HDF5 (Veusz' HDF5 import) comes from vcpkg at the baseline that
-      # vcpkg.json pins; CMake installs it when configuring, and the built
-      # packages are cached between runs.
-      - name: Set up vcpkg
-        shell: bash
-        run: |
-          baseline=$(python -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
-          temp=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
-          git clone --quiet https://github.com/microsoft/vcpkg.git "$temp/vcpkg"
-          git -C "$temp/vcpkg" checkout --quiet "$baseline"
-          if [ "$RUNNER_OS" = Windows ]; then
-            cmd //c "$(cygpath -w "$temp/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
-          else
-            "$temp/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          fi
-          mkdir -p "$temp/vcpkg-cache"
-          echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
-          echo "VCPKG_DEFAULT_BINARY_CACHE=$temp/vcpkg-cache" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-vcpkg
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
+      # Ninja on every OS (cl.exe from the developer prompt on Windows; on
+      # Linux from apt above), so
+      # the build can keep going past the first error, and ccache between runs
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
         with:
-          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json') }}
+          key: ci-${{ matrix.os }}
+          max-size: 1G
 
       - name: Configure
         run: >
-          cmake -S . -B build
+          cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
           -DFEUSZ_WARNINGS_AS_ERRORS=ON
           -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
 
+      # -k 0: report every file that fails to compile in one run, not only
+      # the first (a new compiler's warnings are often in several files)
       - name: Build
-        run: cmake --build build --config Release --parallel
+        shell: bash
+        run: cmake --build build --parallel -- -k 0
 
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build --output-on-failure --parallel 4
 
   spec-tool:
     name: spec extractor (syntax)

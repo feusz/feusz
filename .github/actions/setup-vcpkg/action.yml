@@ -1,0 +1,33 @@
+name: Set up vcpkg
+description: >
+  vcpkg at the baseline vcpkg.json pins, with its binary cache kept between
+  runs; sets VCPKG_ROOT for CMake's toolchain file. HDF5 (Veusz' HDF5
+  import) comes from it; CMake installs it when configuring.
+inputs:
+  cache-prefix:
+    description: Prefix of the cache key (jobs whose packages differ use their own)
+    default: vcpkg
+runs:
+  using: composite
+  steps:
+    - name: Clone and bootstrap vcpkg
+      shell: bash
+      run: |
+        baseline=$(python -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+        temp=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
+        git clone --quiet https://github.com/microsoft/vcpkg.git "$temp/vcpkg"
+        git -C "$temp/vcpkg" checkout --quiet "$baseline"
+        if [ "$RUNNER_OS" = Windows ]; then
+          cmd //c "$(cygpath -w "$temp/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
+        else
+          "$temp/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+        fi
+        mkdir -p "$temp/vcpkg-cache"
+        echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
+        echo "VCPKG_DEFAULT_BINARY_CACHE=$temp/vcpkg-cache" >> "$GITHUB_ENV"
+
+    - name: Cache vcpkg packages
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+        key: ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json') }}

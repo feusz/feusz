@@ -48,7 +48,6 @@ target_link_libraries(feusz_core PUBLIC Qt6::Core)
 
 # Veusz' HDF5 import (h5py there) uses the HDF5 C library: HDF5's own CMake
 # package (as vcpkg installs it, see vcpkg.json), else CMake's FindHDF5
-# (e.g. a system package)
 # (e.g. a system package). Feusz::hdf5 is the library, for the tests too.
 if(FEUSZ_WITH_HDF5)
     add_library(feusz_hdf5 INTERFACE)

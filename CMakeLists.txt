@@ -10,6 +10,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# Feusz uses no C++20 modules: skip CMake's module scan (an extra compiler
+# run per source with Ninja, which compiler caches cannot reuse)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(FEUSZ_BUILD_APP "Build the Qt Widgets application" ON)
 option(FEUSZ_BUILD_TESTS "Build the unit tests" ON)

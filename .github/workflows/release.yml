@@ -8,15 +8,20 @@ name: Release
 # it. Not yet: signing (Authenticode, Developer ID and notarisation; their
 # secrets go in an environment), a Windows installer, macOS on Intel.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
-  pull_request:
-    paths:
+  # (also on pushes to main that touch packaging: the owner pushes to main
+  # directly, so pull_request alone would never run it)
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: &packaging
       - 'cmake/FeuszPackaging.cmake'
       - 'tools/packaging/**'
       - 'packaging/**'
       - '.github/workflows/release.yml'
+      - '.github/actions/setup-vcpkg/**'
+  pull_request:
+    paths: *packaging
 
 permissions:
   contents: read
@@ -82,27 +87,7 @@ jobs:
       - name: Install numpy
         run: python -m pip install numpy
 
-      - name: Set up vcpkg
-        shell: bash
-        run: |
-          baseline=$(python -c "import json; print(json.load(open('vcpkg.json'))['builtin-baseline'])")
-          temp=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
-          git clone --quiet https://github.com/microsoft/vcpkg.git "$temp/vcpkg"
-          git -C "$temp/vcpkg" checkout --quiet "$baseline"
-          if [ "$RUNNER_OS" = Windows ]; then
-            cmd //c "$(cygpath -w "$temp/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
-          else
-            "$temp/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          fi
-          mkdir -p "$temp/vcpkg-cache"
-          echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
-          echo "VCPKG_DEFAULT_BINARY_CACHE=$temp/vcpkg-cache" >> "$GITHUB_ENV"
-
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json') }}
+      - uses: ./.github/actions/setup-vcpkg
 
       - name: Configure
         shell: bash
