@@ -21,8 +21,32 @@ namespace feusz::render {
 // --------------------------------------------------------------------------
 // Fonts and metrics
 
+namespace {
+
+// The family to ask Qt for. macOS has no fonts named by the generic names
+// fontconfig knows (Veusz' default "Serif", from Linux): Qt then searches
+// every font's other names, slowly, and warns of it on stderr ("Populating
+// font family aliases took ... ms"), before falling back to the family
+// its style hint gives, which is used directly here.
+QString platformFamily(const QString& family) {
+#ifdef Q_OS_MACOS
+    static const QHash<QString, QString> generic{
+        {QStringLiteral("serif"), QStringLiteral("Times New Roman")},
+        {QStringLiteral("sans"), QStringLiteral("Helvetica")},
+        {QStringLiteral("sans serif"), QStringLiteral("Helvetica")},
+        {QStringLiteral("sans-serif"), QStringLiteral("Helvetica")},
+        {QStringLiteral("monospace"), QStringLiteral("Courier New")},
+    };
+    return generic.value(family.toLower(), family);
+#else
+    return family;
+#endif
+}
+
+} // namespace
+
 QFont toQFont(const Font& f) {
-    QFont font(f.family);
+    QFont font(platformFamily(f.family));
     font.setPointSizeF(f.size);
     font.setBold(f.bold);
     font.setItalic(f.italic);

@@ -15,6 +15,7 @@
 #include <QtGui/QPixmap>
 #include <QtGui/QPolygonF>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -66,6 +67,13 @@ Mat3 makeScreenMFixed(double x1, double y1, double x2, double y2, double scale) 
 
 template <class T> T clip(const T& val, const T& minval, const T& maxval) {
     return std::min(std::max(val, minval), maxval);
+}
+
+// a colour component of 0-1 as 0-255. Not a number (the lighting of a
+// line of no length, whose direction is undefined) is 0: int() of it is
+// undefined behaviour, which gave 0 on x86 and ARM.
+int colorByte(double v) {
+    return std::isnan(v) ? 0 : clip(int(v * 255), 0, 255);
 }
 
 unsigned init_fragments_size = 512;
@@ -318,8 +326,7 @@ void Scene::calcLightingTriangle(Fragment& frag) {
         b += delta * light.b;
     }
 
-    frag.calccolor = qRgba(clip(int(r * 255), 0, 255), clip(int(g * 255), 0, 255),
-                           clip(int(b * 255), 0, 255), clip(int(a * 255), 0, 255));
+    frag.calccolor = qRgba(colorByte(r), colorByte(g), colorByte(b), colorByte(a));
     frag.usecalccolor = 1;
 }
 
@@ -358,8 +365,7 @@ void Scene::calcLightingLine(Fragment& frag) {
         b += delta * light.b;
     }
 
-    frag.calccolor = qRgba(clip(int(r * 255), 0, 255), clip(int(g * 255), 0, 255),
-                           clip(int(b * 255), 0, 255), clip(int(a * 255), 0, 255));
+    frag.calccolor = qRgba(colorByte(r), colorByte(g), colorByte(b), colorByte(a));
     frag.usecalccolor = 1;
 }
 
@@ -402,7 +408,10 @@ void Scene::renderPainters(const Camera& cam) {
     for (unsigned i = 0; i < fragments.size(); ++i)
         draworder.push_back(i);
 
-    std::sort(draworder.begin(), draworder.end(), [this](unsigned i, unsigned j) {
+    // (stable: fragments at the same depth, about half of them in a
+    // typical scene, keep their order, rather than one that differs
+    // between standard libraries and so between platforms)
+    std::stable_sort(draworder.begin(), draworder.end(), [this](unsigned i, unsigned j) {
         return fragments[i].maxDepth() > fragments[j].maxDepth();
     });
 }

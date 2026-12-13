@@ -243,7 +243,7 @@ double fragZ(const Fragment& f) {
 
 struct FragZCompare {
     FragZCompare(const FragmentVector& _v) : v(_v) {}
-    bool operator()(unsigned a, unsigned b) { return fragZ(v[a]) < fragZ(v[b]); }
+    bool operator()(unsigned a, unsigned b) const { return fragZ(v[a]) < fragZ(v[b]); }
     const FragmentVector& v;
 };
 
@@ -407,7 +407,9 @@ IdxVector BSPBuilder::getFragmentIdxs(const FragmentVector& fragvec) const {
             temp.insert(temp.end(), frag_idxs.begin() + rec.minfragidxidx,
                         frag_idxs.begin() + (rec.minfragidxidx + rec.nfrags));
 
-            std::sort(temp.begin(), temp.end(), FragZCompare(fragvec));
+            // (stable: the order of images at the same Z does not depend
+            // on the standard library)
+            std::stable_sort(temp.begin(), temp.end(), FragZCompare(fragvec));
 
             for (int type = Fragment::FR_TRIANGLE; type <= Fragment::FR_PATH; ++type) {
                 for (unsigned i : temp)

@@ -18,6 +18,13 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 # position-independent. A Qt that asks for it (the official builds) makes
 # its users so already; a distribution's Qt may not.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# No fused multiply-adds: Clang (macOS) contracts a*b+c into one rounding
+# by default, GCC in ISO C++ mode and MSVC do not, so the last bits of
+# results, which decide e.g. into how many pieces 3D lines are cut, would
+# differ between platforms (and from Veusz)
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
 
 option(FEUSZ_BUILD_APP "Build the Qt Widgets application" ON)
 option(FEUSZ_BUILD_TESTS "Build the unit tests" ON)

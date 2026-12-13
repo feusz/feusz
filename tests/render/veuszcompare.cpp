@@ -439,12 +439,20 @@ std::vector<Unit> listUnits(const DisplayList& list) {
                         out[first + i].altPoints = std::move(alt[i].points);
             }
             // lines about as short as the precision of Veusz' output
-            // (0.1px) may round away in it
+            // (0.1px) may round away in it; triangles with no area (the
+            // corners of 3D surfaces), whose colour, lit by their normal,
+            // is only rounding error, as is whether they are drawn at all
             for (size_t i = first; i < out.size(); ++i) {
                 const Unit& u = out[i];
-                out[i].optional = u.kind == Unit::Stroke && u.points.size() == 2 &&
-                                  std::hypot(u.points[0].x() - u.points[1].x(),
-                                             u.points[0].y() - u.points[1].y()) <= 0.1 * kPxToPt;
+                const auto& q = u.points;
+                const bool shortLine =
+                    u.kind == Unit::Stroke && q.size() == 2 &&
+                    std::hypot(q[0].x() - q[1].x(), q[0].y() - q[1].y()) <= 0.1 * kPxToPt;
+                const bool flatTriangle =
+                    q.size() == 3 && std::abs((q[1].x() - q[0].x()) * (q[2].y() - q[0].y()) -
+                                              (q[2].x() - q[0].x()) * (q[1].y() - q[0].y())) <
+                                         1e-9;
+                out[i].optional = shortLine || flatTriangle;
             }
         } else if (const auto* t = std::get_if<TextItem>(&item)) {
             Unit u;
@@ -582,6 +590,41 @@ bool matches(const Unit& f, const Unit& v, double tol) {
     return true;
 }
 
+// A straight line covered by Veusz lines of its colour and width along
+// it: the same line divided elsewhere. (3D lines are cut into pieces of at
+// most a fixed length; for the many lines a whole number of pieces long,
+// whether there is one piece more is decided by rounding, which differs
+// between platforms.)
+bool coveredAlongLine(const Unit& f, const std::vector<Unit>& veusz, double tol) {
+    if (f.kind != Unit::Stroke || f.points.size() != 2)
+        return false;
+    const QPointF a = f.points[0], b = f.points[1];
+    std::vector<const Unit*> along;
+    for (const Unit& v : veusz)
+        if (v.kind == Unit::Stroke && v.points.size() == 2 && sameColor(f.color, v.color) &&
+            std::abs(f.width - v.width) <= 0.085 && lineDistance(v.points[0], a, b) <= tol &&
+            lineDistance(v.points[1], a, b) <= tol)
+            along.push_back(&v);
+    if (along.empty())
+        return false;
+    // every point along it on one of them
+    constexpr int kSamples = 16;
+    for (int k = 0; k <= kSamples; ++k) {
+        const QPointF p = a + (b - a) * (double(k) / kSamples);
+        const bool on = std::any_of(along.begin(), along.end(), [&](const Unit* v) {
+            const QPointF d = v->points[1] - v->points[0];
+            const double len2 = QPointF::dotProduct(d, d);
+            const double t =
+                len2 < 1e-12 ? 0 : QPointF::dotProduct(p - v->points[0], d) / len2;
+            const QPointF nearest = v->points[0] + d * std::clamp(t, 0.0, 1.0);
+            return std::hypot(p.x() - nearest.x(), p.y() - nearest.y()) <= tol;
+        });
+        if (!on)
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 Comparison compareUnits(const std::vector<Unit>& feusz, const std::vector<Unit>& veusz,
@@ -634,7 +677,7 @@ Comparison compareUnits(const std::vector<Unit>& feusz, const std::vector<Unit>&
                 return m->kind == f.kind && m->color == f.color && m->width == f.width &&
                        m->points == f.points;
             });
-        if (repeat || f.optional)
+        if (repeat || f.optional || coveredAlongLine(f, veusz, tolerance))
             --c.feuszUnits;
         else
             c.unmatched << f.describe();

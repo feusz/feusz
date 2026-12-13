@@ -140,7 +140,9 @@ QImage drawnPart(const DisplayList& list, const QRectF& rect) {
 // The share of pixels that may differ. Qt's FreeType engine (Linux) puts
 // glyphs at whole pixels, so text in the excerpt, whose edges are not whole
 // pixels of the page, can lie a pixel away from where it is on the page.
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+// Core Text (macOS) does not quite place them the same either: 0.13% of a
+// grid's graph differed on CI (Qt 6.12).
+#if defined(Q_OS_WIN)
 constexpr double kDiffering = 0.001;
 #else
 constexpr double kDiffering = 0.004;
