@@ -400,8 +400,12 @@ CaptureDialog::CaptureDialog(Document* doc, QWidget* parent) : QDialog(parent), 
     descriptorLabel->setBuddy(m_descriptor);
     descriptorRow->addWidget(descriptorLabel);
     descriptorRow->addWidget(m_descriptor);
+    // Veusz CaptureDialog: how to write the descriptor, under it
+    auto* descriptorHelp = new QLabel(m_descriptor->toolTip(), this);
+    descriptorHelp->setWordWrap(true);
     auto* l = new QVBoxLayout(this);
     l->addLayout(descriptorRow);
+    l->addWidget(descriptorHelp);
     l->addWidget(methodBox);
     l->addWidget(stopBox);
     l->addLayout(og);

@@ -6194,6 +6194,27 @@ private slots:
         }
         QVERIFY(!d2.loadFrom(file).isEmpty());
         QVERIFY(other.customs(Kind::Definition).empty());
+
+        // Veusz recentButton: the files last used here, those gone left
+        // out; one chosen is loaded
+        const QString saved = tmp.filePath(QStringLiteral("r.vsz"));
+        QCOMPARE(d.saveTo(saved), QString());
+        feusz::Preferences& prefs = feusz::Preferences::instance();
+        const QString gone = tmp.filePath(QStringLiteral("gone.vsz"));
+        prefs.setValue(QStringLiteral("customdialog_recent"), QStringList{gone, saved, saved});
+        feusz::Document third;
+        feusz::app::CustomDialog d3(&third);
+        auto* recent = d3.findChild<QPushButton*>(QStringLiteral("RecentFiles"));
+        QVERIFY(recent && recent->isEnabled());
+        QCOMPARE(prefs.value(QStringLiteral("customdialog_recent")).toStringList(),
+                 QStringList{saved});
+        QCOMPARE(recent->menu()->actions().size(), 1);
+        QCOMPARE(recent->menu()->actions()[0]->text(), QStringLiteral("r.vsz"));
+        recent->menu()->actions()[0]->trigger();
+        QCOMPARE(third.customs(Kind::Definition), doc.customs(Kind::Definition));
+        prefs.reset(QStringLiteral("customdialog_recent"));
+        feusz::app::CustomDialog d4(&third);
+        QVERIFY(!d4.findChild<QPushButton*>(QStringLiteral("RecentFiles"))->isEnabled());
     }
 
     // Veusz DataCreateDialog: ranges (linked or as values), parametric

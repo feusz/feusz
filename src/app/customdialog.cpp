@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "customdialog.h"
 
+#include "recentfilesbutton.h"
+
 #include "core/document.h"
 #include "core/error.h"
 #include "core/linkedfile.h"
@@ -265,7 +267,8 @@ CustomDialog::CustomDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
     save->setToolTip(tr("Save definitions to a vsz script file"));
     auto* load = new QPushButton(tr("Load…"), this);
     load->setToolTip(tr("Load definitions from a vsz script file"));
-    connect(save, &QPushButton::clicked, this, [this] {
+    auto* recent = new RecentFilesButton(QStringLiteral("customdialog_recent"), this);
+    connect(save, &QPushButton::clicked, this, [this, recent] {
         const QString f = QFileDialog::getSaveFileName(this, tr("Save custom definitions"), {},
                                                        tr("Veusz document (*.vsz)"));
         if (f.isEmpty())
@@ -273,8 +276,10 @@ CustomDialog::CustomDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
         if (const QString e = saveTo(f); !e.isEmpty())
             QMessageBox::critical(this, tr("Error - Feusz"),
                                   tr("Unable to save '%1'\n\n%2").arg(f, e));
+        else
+            recent->addFile(f);
     });
-    connect(load, &QPushButton::clicked, this, [this] {
+    connect(load, &QPushButton::clicked, this, [this, recent] {
         const QString f = QFileDialog::getOpenFileName(this, tr("Load custom definitions"), {},
                                                        tr("Veusz document (*.vsz)"));
         if (f.isEmpty())
@@ -282,12 +287,23 @@ CustomDialog::CustomDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
         if (const QString e = loadFrom(f); !e.isEmpty())
             QMessageBox::critical(this, tr("Error - Feusz"),
                                   tr("Unable to load '%1'\n\n%2").arg(f, e));
+        else
+            recent->addFile(f);
+    });
+    // Veusz recentButton: the files last saved or loaded here
+    connect(recent, &RecentFilesButton::fileChosen, this, [this, recent](const QString& f) {
+        if (const QString e = loadFrom(f); !e.isEmpty())
+            QMessageBox::critical(this, tr("Error - Feusz"),
+                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
+        else
+            recent->addFile(f);
     });
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
     auto* bottom = new QHBoxLayout;
     bottom->addWidget(save);
     bottom->addWidget(load);
+    bottom->addWidget(recent);
     bottom->addStretch();
     bottom->addWidget(buttons);
 

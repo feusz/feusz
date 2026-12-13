@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "stylesheetdialog.h"
 
+#include "recentfilesbutton.h"
+
 #include "core/document.h"
 #include "core/error.h"
 #include "core/linkedfile.h"
@@ -8,6 +10,7 @@
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
 #include "core/widget.h"
+#include "icons.h"
 #include "propertyeditor.h"
 #include "translation.h"
 
@@ -43,6 +46,9 @@ StylesheetDialog::StylesheetDialog(Document* doc, QWidget* parent) : QDialog(par
             auto* item = new QListWidgetItem(
                 g->usertext().isEmpty() ? g->name() : specText(g->usertext()), m_styles);
             item->setData(Qt::UserRole, g->name());
+            // Veusz StylesheetDialog: each with its group's icon
+            if (!g->pixmap().isEmpty())
+                item->setIcon(icon(g->pixmap()));
         }
     }
 
@@ -69,7 +75,8 @@ StylesheetDialog::StylesheetDialog(Document* doc, QWidget* parent) : QDialog(par
     save->setToolTip(tr("Save stylesheet to a file"));
     auto* load = new QPushButton(tr("Load…"), this);
     load->setToolTip(tr("Load stylesheet from a file"));
-    connect(save, &QPushButton::clicked, this, [this] {
+    auto* recent = new RecentFilesButton(QStringLiteral("stylesheetdialog_recent"), this);
+    connect(save, &QPushButton::clicked, this, [this, recent] {
         const QString f = QFileDialog::getSaveFileName(this, tr("Save stylesheet"), {},
                                                        tr("Veusz stylesheet (*.vst)"));
         if (f.isEmpty())
@@ -77,8 +84,10 @@ StylesheetDialog::StylesheetDialog(Document* doc, QWidget* parent) : QDialog(par
         if (const QString e = saveTo(f); !e.isEmpty())
             QMessageBox::critical(this, tr("Error - Feusz"),
                                   tr("Unable to save '%1'\n\n%2").arg(f, e));
+        else
+            recent->addFile(f);
     });
-    connect(load, &QPushButton::clicked, this, [this] {
+    connect(load, &QPushButton::clicked, this, [this, recent] {
         const QString f = QFileDialog::getOpenFileName(this, tr("Load stylesheet"), {},
                                                        tr("Veusz stylesheet (*.vst)"));
         if (f.isEmpty())
@@ -86,6 +95,16 @@ StylesheetDialog::StylesheetDialog(Document* doc, QWidget* parent) : QDialog(par
         if (const QString e = loadFrom(f); !e.isEmpty())
             QMessageBox::critical(this, tr("Error - Feusz"),
                                   tr("Unable to load '%1'\n\n%2").arg(f, e));
+        else
+            recent->addFile(f);
+    });
+    // Veusz recentButton: the files last saved or loaded here
+    connect(recent, &RecentFilesButton::fileChosen, this, [this, recent](const QString& f) {
+        if (const QString e = loadFrom(f); !e.isEmpty())
+            QMessageBox::critical(this, tr("Error - Feusz"),
+                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
+        else
+            recent->addFile(f);
     });
     // (Veusz: the close button is not a default, it would take the
     // enter key from the editors)
@@ -95,6 +114,7 @@ StylesheetDialog::StylesheetDialog(Document* doc, QWidget* parent) : QDialog(par
     auto* bottom = new QHBoxLayout;
     bottom->addWidget(save);
     bottom->addWidget(load);
+    bottom->addWidget(recent);
     bottom->addStretch();
     bottom->addWidget(buttons);
 

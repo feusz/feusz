@@ -614,7 +614,6 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
                        sp.maxval.isValid() ? sp.maxval.toInt() : 1000000000);
         spin->setValue(text.toInt());
         spin->setKeyboardTracking(false); // (typed numbers count when done)
-        spin->setFrame(false);
         connect(spin, &QSpinBox::valueChanged, this,
                 [this, path](int v) { commit(path, QString::number(v)); });
         return spin;
@@ -725,7 +724,6 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
     }
 
     auto* edit = new QLineEdit(text);
-    edit->setFrame(false);
     connect(edit, &QLineEdit::editingFinished, this, [this, path, edit] {
         if (edit->isModified())
             commit(path, edit->text());
@@ -770,7 +768,6 @@ QWidget* PropertyEditor::sliderEditor(const QString& path, const SettingSpec& sp
         slider->setValue(int(std::lround(value / scale)));
     layout->addWidget(slider, 2);
     auto* edit = new QLineEdit(text);
-    edit->setFrame(false);
     layout->addWidget(edit, 1);
     // Veusz movedPosition(): the position times the scale
     connect(slider, &QSlider::valueChanged, this,
@@ -1003,7 +1000,6 @@ QWidget* PropertyEditor::stringEditor(const QString& path, const SettingSpec& sp
                                       const QString& text) {
     // Veusz controls String: the text, and a button for a larger editor
     auto* edit = new QLineEdit(text);
-    edit->setFrame(false);
     edit->setReadOnly(sp.readonly);
     // (PR #840: Ctrl+B, I and U format the text here too)
     edit->installEventFilter(this);
@@ -1130,7 +1126,6 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
             control = combo;
         } else {
             auto* edit = new QLineEdit(shown[row]);
-            edit->setFrame(false);
             connect(edit, &QLineEdit::editingFinished, this, [set, shown, row, edit] {
                 if (!edit->isModified())
                     return;
@@ -1204,7 +1199,6 @@ QWidget* PropertyEditor::filenameEditor(const QString& path, const SettingSpec& 
     // and a button to browse for one
     auto* cell = new QWidget;
     auto* edit = new QLineEdit(text);
-    edit->setFrame(false);
     edit->setReadOnly(sp.readonly);
     auto* completer = new QCompleter(edit);
     auto* files = new QFileSystemModel(completer);
@@ -1255,10 +1249,11 @@ QWidget* PropertyEditor::multiLineEditor(const QString& path, const QString& tex
     edit->setPlainText(text);
     edit->setWordWrapMode(wrap ? QTextOption::WordWrap : QTextOption::NoWrap);
     edit->setTabChangesFocus(true);
-    edit->setFrameShape(QFrame::NoFrame);
+    // (with its frame, as Veusz: an empty one showed nothing at all)
     auto fit = [this, edit] {
         const QMargins m = edit->contentsMargins();
-        const double h = edit->document()->size().height() + m.top() + m.bottom();
+        const double h = edit->document()->size().height() + m.top() + m.bottom() +
+                         2 * edit->frameWidth();
         const int height = int(std::clamp(h, double(edit->fontMetrics().height() + 8), 2048.0));
         if (edit->minimumHeight() == height && edit->maximumHeight() == height)
             return;

@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -397,6 +398,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
     sl->addLayout(dirRow, 1);
     tabs->addTab(external, tr("External"));
     tabs->addTab(security, tr("Security"));
+    // (wide enough for every tab, without the scroll arrows)
+    tabs->setMinimumWidth(tabs->tabBar()->sizeHint().width() + 4);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
