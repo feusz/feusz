@@ -435,12 +435,17 @@ private slots:
                  feusz::render::writeEmf(feusz::render::renderPage(*w.document(), *page).list));
 #ifdef FEUSZ_WITH_PYTHON
         // (the expressions are evaluated: drawn otherwise without them)
-        feusz::ExpressionEvaluator* evaluator = feusz::expressionEvaluator();
-        feusz::setExpressionEvaluator(nullptr);
-        const QByteArray unevaluated =
-            feusz::render::writeEmf(feusz::render::renderPage(*w.document(), *page).list);
-        feusz::setExpressionEvaluator(evaluator);
-        QVERIFY(evaluator);
+        QVERIFY(feusz::expressionEvaluator());
+        QByteArray unevaluated;
+        {
+            // (no evaluator on this thread only: the page view's worker
+            // keeps the process's)
+            const feusz::EvaluatorScope none(nullptr);
+            QVERIFY(!feusz::expressionEvaluator());
+            unevaluated =
+                feusz::render::writeEmf(feusz::render::renderPage(*w.document(), *page).list);
+        }
+        QVERIFY(feusz::expressionEvaluator());
         QVERIFY(drawn != unevaluated);
 #endif
         // not taken: the user is told why
@@ -582,6 +587,62 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         for (QPushButton* b : editor.findChildren<QPushButton*>())
             QVERIFY(b->text() != QStringLiteral("Zero margins"));
+    }
+
+    // 33df658 #17: opening another document in the window closes the tools
+    // bound to the old one (modeless dialogs, docks) and stops the page
+    // being drawn from it, before the old document goes
+    void replaceDocumentWithToolsOpen() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document* old = w.document();
+        feusz::CommandInterface ci(*old);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("xy"));
+#ifdef FEUSZ_WITH_PYTHON
+        // (a page that takes a while: still being drawn when replaced)
+        old->setTrusted(true);
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("slow(v)"),
+                     QStringLiteral("__import__('time').sleep(1) or v"));
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("slow(x)"), {}, {}, {}, true);
+        ci.Set(QStringLiteral("xy1/yData"), QStringLiteral("e"));
+#endif
+        const auto trigger = [&](const QString& text) {
+            for (QAction* a : w.findChildren<QAction*>())
+                if (a->text() == text) {
+                    a->trigger();
+                    return true;
+                }
+            return false;
+        };
+        QVERIFY(trigger(QStringLiteral("Custom definitions…")));
+        QVERIFY(trigger(QStringLiteral("&Export...")));
+        QVERIFY(!w.findChildren<feusz::app::CustomDialog*>().isEmpty());
+        QVERIFY(!w.findChildren<feusz::app::ExportDialog*>().isEmpty());
+        auto* view = w.findChild<PageView*>();
+        QVERIFY(view);
+        PageView::setRenderWait(0);
+        view->refresh();
+        const bool drawing = view->isDrawing();
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"), false));
+        PageView::setRenderWait(-1);
+        QVERIFY(w.document() != old);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(w.findChildren<feusz::app::CustomDialog*>().isEmpty());
+        QVERIFY(w.findChildren<feusz::app::ExportDialog*>().isEmpty());
+        // the page of the new document is drawn (by a new view)
+        auto* newView = w.findChild<PageView*>();
+        QVERIFY(newView);
+        QTRY_VERIFY_WITH_TIMEOUT(!newView->isDrawing(), 10000);
+        QVERIFY(!newView->displayList().isEmpty());
+#ifdef FEUSZ_WITH_PYTHON
+        QVERIFY(drawing);
+#else
+        Q_UNUSED(drawing);
+#endif
     }
 
     // review 9eb892f #12: the fit's button fits on a worker, from a copy of

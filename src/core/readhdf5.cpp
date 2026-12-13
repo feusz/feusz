@@ -332,8 +332,7 @@ std::optional<double> pyFloat(const QVariant& v) {
 
 // An HDF5 file, opened to read
 Id openFile(const QString& filename) {
-    // errors are reported as exceptions, not printed by the library
-    H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
+    hdf5::quietErrors();
     const QByteArray path = hdf5::filePath(filename);
     Id file(H5Fopen(path.constData(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
     if (!file)

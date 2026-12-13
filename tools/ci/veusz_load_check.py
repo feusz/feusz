@@ -26,6 +26,16 @@ def feusz_only_document(feusz):
     d.Set('implicit1/function', 'x**2+y**2-4')
     return d
 
+def annotate(name, why, text):
+    """On GitHub Actions, an error annotation (readable without the logs)."""
+    if not os.environ.get('GITHUB_ACTIONS'):
+        return
+    tail = text.strip()[-1500:]
+    # (workflow commands: %, CR and LF escaped)
+    message = ('Veusz could not export %s (%s):\n%s' % (name, why, tail)).replace(
+        '%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    print('::error title=Veusz load check::' + message, flush=True)
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -63,20 +73,32 @@ def main():
     failures = []
     for path in saved:
         out = path[:-4] + '.png'
+        why = ''
         try:
             r = subprocess.run(shlex.split(args.veusz) + ['--export=' + out, path], env=env,
                                capture_output=True, timeout=args.timeout,
                                cwd=os.path.dirname(path))
             text = (r.stdout + r.stderr).decode('utf-8', 'replace')
-            ok = (r.returncode == 0 and os.path.exists(out) and
-                  'Traceback' not in text and 'Error' not in text)
+            if r.returncode != 0:
+                why = 'exit code %d' % r.returncode
+            elif not os.path.exists(out):
+                why = 'no output file'
+            elif 'Traceback' in text or 'Error' in text:
+                why = 'an error in its output'
         except subprocess.TimeoutExpired:
-            ok, text = False, 'no result after %g s' % args.timeout
-        print('%s %s' % ('ok  ' if ok else 'FAIL', os.path.basename(path)))
-        if not ok:
+            why, text = 'no result after %g s' % args.timeout, ''
+        except OSError as e:  # (the command not found, ...)
+            why, text = 'cannot run %r: %s' % (args.veusz, e), ''
+        print('%s %s' % ('FAIL' if why else 'ok  ', os.path.basename(path)))
+        if why:
             failures.append(os.path.basename(path))
             print(text[-3000:])
+            if len(failures) <= 5:  # (GitHub shows 10 a step)
+                annotate(os.path.basename(path), why, text)
     print('%d documents, %d failed' % (len(saved), len(failures)))
+    if failures:
+        annotate('%d of %d documents' % (len(failures), len(saved)), 'see the log',
+                 ', '.join(failures))
     sys.exit(1 if failures else 0)
 
 if __name__ == '__main__':

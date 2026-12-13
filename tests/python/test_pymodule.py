@@ -321,6 +321,93 @@ def _has_infix_qt():
     return any(name.startswith(("Qt6Core_", "libQt6Core_")) for name in os.listdir(folder))
 
 
+class TestResourceFailures(unittest.TestCase):
+    """33df658 #13: when the system refuses disk space or memory, saving and
+    exporting fail with an error, the file saved before is kept whole and
+    nothing partial is left. Each case runs in a child Python with a
+    resource limit (Linux: RLIMIT_FSIZE stands for a full disk, RLIMIT_AS
+    for memory that cannot be had)."""
+
+    DISK = """
+import os, resource, signal, sys
+import feusz
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # (writes then fail: EFBIG)
+folder = sys.argv[1]
+d = feusz.Document()
+d.SetData('x', [i * 0.1 for i in range(200000)])
+d.Add('page'); d.To('page1'); d.Add('graph'); d.To('graph1')
+d.Add('xy', xData='x', yData='x', marker='none')
+for ext in ('fsz', 'vsz', 'fszh5', 'vszh5'):
+    path = os.path.join(folder, 'doc.' + ext)
+    with open(path, 'wb') as f:
+        f.write(b'the earlier save')
+resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024, 64 * 1024))
+for ext in ('fsz', 'vsz', 'fszh5', 'vszh5'):
+    path = os.path.join(folder, 'doc.' + ext)
+    try:
+        d.Save(path)
+        print('saved', ext)
+    except Exception as e:
+        print('refused', ext)
+    with open(path, 'rb') as f:
+        print('kept' if f.read() == b'the earlier save' else 'lost', ext)
+for ext in ('svg', 'pdf', 'png'):
+    try:
+        d.Export(os.path.join(folder, 'out.' + ext), dpi=600)
+        print('exported', ext)
+    except Exception as e:
+        print('refused', ext)
+print('files', sorted(os.listdir(folder)))
+"""
+
+    MEMORY = """
+import resource, sys, os
+import feusz
+d = feusz.Document()
+d.Add('page'); d.To('page1'); d.Add('graph')
+# (about 400 MB of bitmap: under Feusz' 512 MiB limit, over what is left)
+soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+with open('/proc/self/status') as f:
+    vm = next(int(l.split()[1]) * 1024 for l in f if l.startswith('VmSize:'))
+resource.setrlimit(resource.RLIMIT_AS, (vm + (200 << 20), hard))
+path = os.path.join(sys.argv[1], 'big.png')
+try:
+    d.Export(path, dpi=1700)
+    print('exported')
+except Exception as e:
+    print('refused', type(e).__name__)
+print('file' if os.path.exists(path) else 'nofile')
+"""
+
+    def run_child(self, script):
+        import subprocess
+        folder = tempfile.mkdtemp()
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        r = subprocess.run([sys.executable, "-c", script, folder], env=env,
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        # (errors are Python's exceptions: HDF5 prints nothing of its own)
+        self.assertNotIn("HDF5-DIAG", r.stderr)
+        return r.stdout.split("\n")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "resource limits as on Linux")
+    def test_disk_full(self):
+        out = self.run_child(self.DISK)
+        for ext in ("fsz", "vsz", "fszh5", "vszh5"):
+            self.assertIn("refused " + ext, out)
+            self.assertIn("kept " + ext, out)
+        for ext in ("svg", "pdf", "png"):
+            self.assertIn("refused " + ext, out)
+        # nothing partial or temporary left: only the earlier saves
+        self.assertIn("files ['doc.fsz', 'doc.fszh5', 'doc.vsz', 'doc.vszh5']", out)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "resource limits as on Linux")
+    def test_memory_refused(self):
+        out = self.run_child(self.MEMORY)
+        self.assertTrue(any(line.startswith("refused") for line in out), out)
+        self.assertIn("nofile", out)
+
+
 class TestBesidePyQt(unittest.TestCase):
     """Plan §5.4: Feusz and PyQt in one Python. Its Qt has a library infix
     (owner's decision), so the two Qts never meet; only a wheel built with

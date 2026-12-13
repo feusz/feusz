@@ -190,8 +190,24 @@ public:
     }
 };
 
+// The evaluator of the process, set once as Feusz starts (Python's).
 void setExpressionEvaluator(ExpressionEvaluator* evaluator);
+// The evaluator for this thread: an EvaluatorScope's, else the process's
 ExpressionEvaluator* expressionEvaluator();
+
+// (Feusz) Another evaluator (or none: nullptr) for the work of this thread
+// while it lives, leaving the process's and other threads' as they are
+class EvaluatorScope {
+public:
+    explicit EvaluatorScope(ExpressionEvaluator* evaluator);
+    ~EvaluatorScope();
+    EvaluatorScope(const EvaluatorScope&) = delete;
+    EvaluatorScope& operator=(const EvaluatorScope&) = delete;
+
+private:
+    bool m_wasOverridden;
+    ExpressionEvaluator* m_previous;
+};
 
 // (Feusz, review 9eb892f #12) Cancelling the work of a thread: while a
 // CancelScope lives, rendering and expression evaluation on its thread

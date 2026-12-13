@@ -37,6 +37,10 @@ private:
     herr_t (*m_close)(hid_t) = nullptr;
 };
 
+// Errors reported as exceptions, not printed by the library (its error
+// stack on stderr), on this thread
+inline void quietErrors() { H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr); }
+
 inline QByteArray filePath(const QString& filename) {
 #ifdef Q_OS_WIN
     return filename.toUtf8();

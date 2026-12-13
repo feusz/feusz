@@ -103,8 +103,9 @@ jobs:
         uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: veusz
-          create-args: veusz=4.2.1
-          channels: conda-forge
+          create-args: >-
+            veusz=4.2.1
+            -c conda-forge
           init-shell: none
           cache-environment: true
       - name: Veusz loads Feusz' .vsz files (Linux)
@@ -114,7 +115,7 @@ jobs:
           PYTHONPATH: build/python
         run: >
           python tools/ci/veusz_load_check.py
-          --veusz "micromamba run -n veusz veusz"
+          --veusz "${MAMBA_EXE:-micromamba} run -n veusz veusz"
 
       # Diagnostics: when a test fails, every unit Feusz and Veusz drew for
       # the 3D examples, and the comparison of all examples, to compare with

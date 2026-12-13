@@ -169,6 +169,7 @@ void writeVszh5Document(const Vszh5Document& doc, QIODevice& output) {
         throw Error(dir.errorString());
     QFile source(dir.filePath(QStringLiteral("document.h5")));
     const QByteArray path = hdf5::filePath(source.fileName());
+    hdf5::quietErrors(); // (a full disk is an error to report, not to print)
     Id file(H5Fcreate(path.constData(), H5F_ACC_EXCL, H5P_DEFAULT, H5P_DEFAULT), H5Fclose);
     check(bool(file));
     writeContents(file.get(), doc);

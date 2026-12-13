@@ -13,15 +13,29 @@
 namespace feusz {
 
 namespace {
-ExpressionEvaluator* g_evaluator = nullptr;
-}
+// (atomic: workers read it while drawing; review 9eb892f #12)
+std::atomic<ExpressionEvaluator*> g_evaluator{nullptr};
+// EvaluatorScope's, on this thread
+thread_local bool g_overridden = false;
+thread_local ExpressionEvaluator* g_override = nullptr;
+} // namespace
 
 void setExpressionEvaluator(ExpressionEvaluator* evaluator) { g_evaluator = evaluator; }
+
+EvaluatorScope::EvaluatorScope(ExpressionEvaluator* evaluator)
+    : m_wasOverridden(g_overridden), m_previous(g_override) {
+    g_overridden = true;
+    g_override = evaluator;
+}
+EvaluatorScope::~EvaluatorScope() {
+    g_overridden = m_wasOverridden;
+    g_override = m_previous;
+}
 
 void ExpressionEvaluator::toolsPlugin(Document&, const QString& name, const QVariantMap&) {
     throw Error(QStringLiteral("Cannot find tools plugin '%1'").arg(name));
 }
-ExpressionEvaluator* expressionEvaluator() { return g_evaluator; }
+ExpressionEvaluator* expressionEvaluator() { return g_overridden ? g_override : g_evaluator.load(); }
 
 namespace {
 thread_local const std::atomic<bool>* g_cancel = nullptr;
