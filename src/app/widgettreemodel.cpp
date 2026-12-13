@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "widgettreemodel.h"
 
+#include "icons.h"
+
 #include "core/clipboard.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -76,7 +78,12 @@ int WidgetTreeModel::columnCount(const QModelIndex&) const {
 
 QVariant WidgetTreeModel::data(const QModelIndex& index, int role) const {
     const Widget* w = widgetAt(index);
-    if (!w || role != Qt::DisplayRole)
+    if (!w)
+        return {};
+    // Veusz WidgetTreeModel.data(): the widget type's icon by its name
+    if (role == Qt::DecorationRole && index.column() == 0)
+        return icon(QStringLiteral("button_") + w->typeName());
+    if (role != Qt::DisplayRole)
         return {};
     if (index.column() == 0)
         return w->isRoot() ? tr("Document") : w->name();

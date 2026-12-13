@@ -647,6 +647,70 @@ private slots:
 #endif
     }
 
+    // The panes keep their sizes when the Data mode is left (Ctrl+E twice)
+    // and when another document is opened; the docks are the window's, the
+    // same ones throughout. (Deleting them with each document crashed
+    // Feusz when a maximized window's saved layout still pointed at them.)
+    void dockSizesKept() {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree = w.findChild<QDockWidget*>(QStringLiteral("EditingDock"));
+        auto* props = w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"));
+        auto* fmt = w.findChild<QDockWidget*>(QStringLiteral("FormattingDock"));
+        QVERIFY(tree && props && fmt);
+        w.resizeDocks({tree, props}, {150, 420}, Qt::Vertical);
+        w.resizeDocks({props}, {380}, Qt::Horizontal);
+        QTest::qWait(50);
+        const auto sizes = [&] {
+            return QList<QSize>{tree->size(), props->size(), fmt->size()};
+        };
+        const QList<QSize> before = sizes();
+        QCOMPARE(before[1].height() > before[0].height(), true);
+
+        QAction* edit = w.findChild<QAction*>(QStringLiteral("DataEdit"));
+        edit->trigger();
+        QTest::qWait(50);
+        QVERIFY(props->isHidden());
+        edit->trigger();
+        QTest::qWait(50);
+        QVERIFY(!props->isHidden());
+        QCOMPARE(sizes(), before);
+
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"), false));
+        QTest::qWait(50);
+        QCOMPARE(w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock")), props);
+        QCOMPARE(w.findChildren<QDockWidget*>(QStringLiteral("PropertiesDock")).size(), 1);
+        QCOMPARE(sizes(), before);
+    }
+
+    // The panes as in Veusz: the widgets' icons in the tree; no blank
+    // strip left of a group's tab; names never drawn over the types when
+    // the tree is narrow (it scrolls sideways instead)
+    void paneDetails() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_GOLDEN_DIR "/coloredpoints.vsz"), false));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = qobject_cast<feusz::app::WidgetTreeModel*>(tree->model());
+        QVERIFY(model);
+        const QModelIndex xy = model->indexForPath(QStringLiteral("/page1/graph1/xy1"));
+        QVERIFY(xy.isValid());
+        QVERIFY(!model->data(xy, Qt::DecorationRole).value<QIcon>().isNull());
+        QVERIFY(!tree->header()->stretchLastSection());
+        // (xy1 is three levels down)
+        QVERIFY(tree->header()->minimumSectionSize() > tree->indentation() * 3);
+
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        auto* fmt = w.findChild<feusz::app::FormattingTabs*>();
+        QVERIFY(fmt && fmt->count() > 1);
+        fmt->setCurrentIndex(1);
+        QVERIFY(fmt->currentEditor());
+        QVERIFY(!fmt->currentEditor()->rootIsDecorated());
+    }
+
     // CODE_REVIEW §1 (document teardown): every widget made for a document
     // goes when another document is opened. Whatever the window made
     // after it was built, and still holds after the switch, was left
@@ -7802,7 +7866,14 @@ private slots:
         action(&w, QStringLiteral("Zoom to page"))->trigger();
         QCOMPARE(view->minimumSize(), QSize(0, 0));
         QTRY_VERIFY(!scroll->verticalScrollBar()->isVisible());
-        QVERIFY(qAbs(view->zoomFactor() - fitted) < 1e-9);
+        // (fitted to the page again. The panes keep the widths they were
+        // given, and the window may lay them out again by a few pixels
+        // while the page was large, so the space for it may differ a
+        // little from the first fit's.)
+        QVERIFY2(qAbs(view->zoomFactor() - fitted) < fitted * 0.02,
+                 qPrintable(QStringLiteral("%1 against %2").arg(view->zoomFactor()).arg(fitted)));
+        const QRectF page = view->pageRect();
+        QVERIFY(QRectF(view->rect()).contains(page));
     }
 
     // clicking the page selects the widget drawn there (Veusz

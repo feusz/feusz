@@ -7,7 +7,9 @@
 #include "render/export.h"
 
 #include <QMainWindow>
+#include <QHash>
 #include <QPointer>
+#include <QSize>
 #include <QUrl>
 
 #include <memory>
@@ -261,6 +263,7 @@ private:
     QPointer<DataEditor> m_dataEditor;
     bool m_dataMode = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
+    QHash<QString, QSize> m_plotDockSizes; // (their sizes then)
     QAction* m_modePlot = nullptr;
     QAction* m_modeData = nullptr;
     QLabel* m_zoomLabel = nullptr;

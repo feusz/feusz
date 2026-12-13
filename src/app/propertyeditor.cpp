@@ -228,7 +228,6 @@ void PropertyEditor::setTab(const QStringList& paths, const QString& group) {
     m_widgetPath = paths.value(0);
     m_group = group;
     m_tabbed = true;
-    setRootIsDecorated(!group.isEmpty());
     rebuild();
 }
 
@@ -301,7 +300,6 @@ void PropertyEditor::rebuild() {
         addActions(*w);
     if (m_tabbed)
         addTitle(*w, *top);
-    bool grouped = false;
     Setting* hide = nullptr;
     for (const auto& node : top->children()) {
         if (node->isGroup()) {
@@ -310,10 +308,8 @@ void PropertyEditor::rebuild() {
                 continue;
             if (isGroupedSettings(g)) {
                 // (Veusz: among the properties, as one row to open)
-                if (m_mode == Mode::Properties) {
+                if (m_mode == Mode::Properties)
                     addGroupedSetting(nullptr, g);
-                    grouped = true;
-                }
             } else if (m_tabbed) {
                 // (a group in a tab's group; Main has none, they have tabs)
                 if (!m_group.isEmpty())
@@ -344,8 +340,15 @@ void PropertyEditor::rebuild() {
     }
     if (hide)
         addSetting(nullptr, hide);
-    if (m_mode == Mode::Properties)
-        setRootIsDecorated(grouped);
+    // (room for the arrows only if a row opens: else a blank strip at
+    // the left, as in a group's tab with no groups inside)
+    bool opens = false;
+    for (int i = 0; i < topLevelItemCount() && !opens; ++i) {
+        const QTreeWidgetItem* item = topLevelItem(i);
+        opens = item->childCount() > 0 ||
+                item->childIndicatorPolicy() == QTreeWidgetItem::ShowIndicator;
+    }
+    setRootIsDecorated(opens);
     if (verticalScrollBar())
         verticalScrollBar()->setValue(scroll);
 }

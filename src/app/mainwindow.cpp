@@ -91,6 +91,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyle>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QToolBar>
@@ -437,7 +438,10 @@ void MainWindow::createDocks() {
     m_treeModel = new WidgetTreeModel(document(), m_tree);
     m_tree->setObjectName(QStringLiteral("WidgetTree"));
     m_tree->setModel(m_treeModel);
+    // Veusz WidgetTreeView: the name stretches, the type keeps its width
+    m_tree->header()->setStretchLastSection(false);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_tree->header()->setSectionResizeMode(1, QHeaderView::Custom);
     m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     // Veusz WidgetTreeView: widgets dragged to move them, with Ctrl to
     // copy them
@@ -468,7 +472,26 @@ void MainWindow::createDocks() {
             &MainWindow::onSelectionChanged);
     // Keep the selection across model resets. The selection is tracked
     // by path: model indexes may point at widgets an undo just deleted.
-    connect(m_treeModel, &QAbstractItemModel::modelReset, this, [this] {
+    // (Feusz) the names at least as wide as the deepest row's indent, its
+    // icon and a few letters: narrower, Qt draws them over the types; the
+    // tree scrolls sideways instead
+    const auto fitNames = [this] {
+        int depth = 0;
+        const std::function<void(const QModelIndex&, int)> walk = [&](const QModelIndex& i,
+                                                                      int d) {
+            depth = std::max(depth, d);
+            for (int r = 0; r < m_treeModel->rowCount(i); ++r)
+                walk(m_treeModel->index(r, 0, i), d + 1);
+        };
+        walk(QModelIndex(), 0);
+        const int icon = m_tree->style()->pixelMetric(QStyle::PM_SmallIconSize);
+        m_tree->header()->setMinimumSectionSize(
+            m_tree->indentation() * depth + icon +
+            m_tree->fontMetrics().horizontalAdvance(QStringLiteral("graph")));
+    };
+    fitNames();
+    connect(m_treeModel, &QAbstractItemModel::modelReset, this, [this, fitNames] {
+        fitNames();
         m_tree->expandAll();
         const QStringList others = m_selectedPaths;
         selectPath(m_selectedPath);
@@ -477,22 +500,30 @@ void MainWindow::createDocks() {
                 selectWidget(p, QStringLiteral("add"));
     });
 
-    auto* treeDock = m_session->bind(new QDockWidget(tr("Editing"), this));
-    treeDock->setObjectName(QStringLiteral("EditingDock"));
-    treeDock->setWidget(m_tree);
-    addDockWidget(Qt::LeftDockWidgetArea, treeDock);
+    // (the docks themselves are the window's, made once: only what they
+    // show is the document's. Deleting them with a document lost their
+    // sizes, and crashed Feusz when a window restored maximized still had
+    // its saved layout, with pointers to them, waiting to be applied.)
+    bool made = false;
+    const auto dockFor = [&](const char* name, const QString& title, Qt::DockWidgetArea area,
+                             QWidget* contents) {
+        auto* dock = findChild<QDockWidget*>(QLatin1String(name), Qt::FindDirectChildrenOnly);
+        if (!dock) {
+            dock = new QDockWidget(title, this);
+            dock->setObjectName(QLatin1String(name));
+            addDockWidget(area, dock);
+            made = true;
+        }
+        dock->setWidget(m_session->bind(contents));
+        return dock;
+    };
+    dockFor("EditingDock", tr("Editing"), Qt::LeftDockWidgetArea, m_tree);
 
     m_properties = new PropertyEditor(document(), PropertyEditor::Mode::Properties);
-    auto* propDock = m_session->bind(new QDockWidget(tr("Properties"), this));
-    propDock->setObjectName(QStringLiteral("PropertiesDock"));
-    propDock->setWidget(m_properties);
-    addDockWidget(Qt::LeftDockWidgetArea, propDock);
+    dockFor("PropertiesDock", tr("Properties"), Qt::LeftDockWidgetArea, m_properties);
 
     m_formatting = new FormattingTabs(document());
-    auto* fmtDock = m_session->bind(new QDockWidget(tr("Formatting"), this));
-    fmtDock->setObjectName(QStringLiteral("FormattingDock"));
-    fmtDock->setWidget(m_formatting);
-    addDockWidget(Qt::LeftDockWidgetArea, fmtDock);
+    dockFor("FormattingDock", tr("Formatting"), Qt::LeftDockWidgetArea, m_formatting);
 
     // Feusz (dataset_editor.md §4): a dataset setting's "→"
     const auto showData = [this](const QStringList& names) {
@@ -510,10 +541,6 @@ void MainWindow::createDocks() {
     connect(m_formatting, &FormattingTabs::showDataRequested, this, showData);
 
     m_data = new DataBrowser(document());
-    auto* dataDock = m_session->bind(new QDockWidget(tr("Data"), this));
-    dataDock->setObjectName(QStringLiteral("DataDock"));
-    dataDock->setWidget(m_data);
-    addDockWidget(Qt::RightDockWidgetArea, dataDock);
     connect(m_data, &DataBrowser::errorMessage, this, &MainWindow::showError);
     connect(m_data, &DataBrowser::message, this,
             [this](const QString& msg) { statusBar()->showMessage(msg, 8000); });
@@ -596,15 +623,16 @@ void MainWindow::createDocks() {
     dataLayout->setSpacing(0);
     dataLayout->addWidget(m_data, 1);
     dataLayout->addWidget(m_dataEditor->panel());
-    dataDock->setWidget(dataPane);
+    QDockWidget* dataDock = dockFor("DataDock", tr("Data"), Qt::RightDockWidgetArea, dataPane);
 
     // the undo history (plan §8.2): hidden at first, by the data
-    auto* historyDock = m_session->bind(new QDockWidget(tr("History"), this));
-    historyDock->setObjectName(QStringLiteral("HistoryDock"));
-    historyDock->setWidget(new HistoryView(document()));
-    addDockWidget(Qt::RightDockWidgetArea, historyDock);
-    tabifyDockWidget(dataDock, historyDock);
-    historyDock->hide();
+    made = false;
+    QDockWidget* historyDock =
+        dockFor("HistoryDock", tr("History"), Qt::RightDockWidgetArea, new HistoryView(document()));
+    if (made) {
+        tabifyDockWidget(dataDock, historyDock);
+        historyDock->hide();
+    }
 
 #ifdef FEUSZ_WITH_PYTHON
     // Veusz' console window: hidden at first
@@ -1141,11 +1169,14 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     m_pageScroll->setFrameShape(QFrame::NoFrame);
     m_pageScroll->setWidgetResizable(true); // (the view's minimum size scrolls)
     m_pageScroll->setWidget(m_pageView);
-    // (bound after the docks below, so deleted before them)
-    m_modes = new QStackedWidget(this);
-    m_modes->setObjectName(QStringLiteral("Modes"));
+    // (the window's, made once, as the docks: a new one each time made
+    // the window lay the docks out again, to suit its size)
+    if (!m_modes) {
+        m_modes = new QStackedWidget(this);
+        m_modes->setObjectName(QStringLiteral("Modes"));
+        setCentralWidget(m_modes);
+    }
     m_modes->addWidget(m_pageScroll);
-    setCentralWidget(m_modes);
     connect(m_pageView, &PageView::zoomChanged, this, [this](double zoom) {
         m_zoomLabel->setText(zoom > 0 ? tr("Zoom %1%").arg(qRound(zoom * 100)) : QString());
     });
@@ -1191,7 +1222,9 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     if (m_pickerLabel)
         m_pickerLabel->setText(tr("No point selected"));
     createDocks();
-    m_session->bind(m_modes.data());
+    // (bound after the docks' contents, so deleted before them)
+    m_session->bind(m_pageScroll.data());
+    m_session->bind(m_dataEditor.data());
     setDataMode(m_dataMode); // (the new panes as the mode wants them)
     m_tree->expandAll();
     connect(document(), &Document::historyChanged, this, &MainWindow::updateActions);
@@ -1788,15 +1821,34 @@ void MainWindow::setDataMode(bool toData) {
         if (!w)
             continue;
         if (toData) {
-            if (changed && !w->isHidden())
+            if (changed && !w->isHidden()) {
                 m_plotShown << QLatin1String(n);
+                if (qobject_cast<QDockWidget*>(w))
+                    m_plotDockSizes.insert(QLatin1String(n), w->size());
+            }
             w->hide();
         } else if (changed && m_plotShown.contains(QLatin1String(n))) {
             w->show();
         }
     }
-    if (!toData && changed)
+    if (!toData && changed) {
         m_plotShown.clear();
+        // (the panes hidden together lose their sizes: put back)
+        QList<QDockWidget*> docks;
+        QList<int> heights, widths;
+        for (auto it = m_plotDockSizes.cbegin(); it != m_plotDockSizes.cend(); ++it)
+            if (auto* d = findChild<QDockWidget*>(it.key(), Qt::FindDirectChildrenOnly);
+                d && !d->isHidden() && !d->isFloating()) {
+                docks << d;
+                heights << it.value().height();
+                widths << it.value().width();
+            }
+        if (!docks.isEmpty()) {
+            resizeDocks(docks, heights, Qt::Vertical);
+            resizeDocks(docks, widths, Qt::Horizontal);
+        }
+        m_plotDockSizes.clear();
+    }
     if (toData)
         if (auto* d = findChild<QDockWidget*>(QStringLiteral("DataDock")))
             d->show(); // (it chooses what the editor shows)
