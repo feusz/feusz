@@ -675,24 +675,36 @@ std::shared_ptr<const Dataset> numpyDataset(const NpyArray& a, bool errorsin2d) 
     return std::make_shared<DatasetND>(a.shape, a.values);
 }
 
+// the little-endian unsigned integer of sizeof(T) bytes at `at` in `b`,
+// which the caller has checked holds them. (Byte by byte: GCC's
+// -Warray-bounds cannot see that check and warns that qFromLittleEndian()
+// reads past the 1-byte buffer an empty QByteArray points to.)
+template <typename T>
+T littleEndianAt(const QByteArray& b, qsizetype at) {
+    T v = 0;
+    for (qsizetype i = qsizetype(sizeof(T)) - 1; i >= 0; --i)
+        v = T(v << 8) | T(uchar(b.at(at + i)));
+    return v;
+}
+
 // the members of a ZIP file (stored or deflated)
 std::map<QString, QByteArray> zipMembers(const QByteArray& zip) {
     auto u16 = [&](qsizetype at) {
         if (at < 0 || at + 2 > zip.size())
             throw Error(QStringLiteral("File is not in NPZ format"));
-        return qsizetype(qFromLittleEndian<quint16>(zip.constData() + at));
+        return qsizetype(littleEndianAt<quint16>(zip, at));
     };
     auto u32 = [&](qsizetype at) {
         if (at < 0 || at + 4 > zip.size())
             throw Error(QStringLiteral("File is not in NPZ format"));
-        return qsizetype(qFromLittleEndian<quint32>(zip.constData() + at));
+        return qsizetype(littleEndianAt<quint32>(zip, at));
     };
     // (ZIP64 values: offsets and sizes within the file, or at most
     // `limit`)
     auto u64 = [&](qsizetype at, quint64 limit = 0) {
         if (at < 0 || at + 8 > zip.size())
             throw Error(QStringLiteral("File is not in NPZ format"));
-        const quint64 v = qFromLittleEndian<quint64>(zip.constData() + at);
+        const quint64 v = littleEndianAt<quint64>(zip, at);
         if (v > std::max(limit, quint64(zip.size())))
             throw Error(QStringLiteral("File is not in NPZ format"));
         return qsizetype(v);

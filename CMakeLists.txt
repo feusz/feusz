@@ -13,6 +13,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Feusz uses no C++20 modules: skip CMake's module scan (an extra compiler
 # run per source with Ninja, which compiler caches cannot reuse)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+# The static libraries (feusz_core, feusz_render, ...) are linked into the
+# Python extension module, a shared object, so on Linux they must be
+# position-independent. A Qt that asks for it (the official builds) makes
+# its users so already; a distribution's Qt may not.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(FEUSZ_BUILD_APP "Build the Qt Widgets application" ON)
 option(FEUSZ_BUILD_TESTS "Build the unit tests" ON)
@@ -42,10 +47,11 @@ function(feusz_set_warnings target)
         endif()
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
-        # GCC 13 warns of any reference-returning call given a temporary,
+        # GCC warns of any reference-returning call given a temporary,
         # such as group(w, QStringLiteral("Border")), which returns a part
-        # of `w` (GCC bug 107532; GCC 14 narrows the warning).
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+        # of `w` (GCC bug 107532). GCC 14 narrows the warning, but GCC 15
+        # still gives it for every group() call in src/render.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(${target} PRIVATE -Wno-dangling-reference)
         endif()
         if(FEUSZ_WARNINGS_AS_ERRORS)

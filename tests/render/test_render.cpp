@@ -1627,11 +1627,15 @@ private slots:
         QCOMPARE(pts.size(), size_t(3));
 
         // labels from a date dataset: ISO text (Veusz
-        // formatValsWithDatatypeToText()), as are a text label's
+        // formatValsWithDatatypeToText()), as are a text label's. (A page
+        // wide enough that both axis labels fit whatever the serif font:
+        // at 10cm whether the second one overlaps the first, and is left
+        // out, depends on the font's widths.)
         Document dates;
         QVERIFY(
             loadCommandScript(
-                dates, graph + QStringLiteral("To('/')\nImportString('when(date)', '''\n"
+                dates, graph + QStringLiteral("To('/')\nSet('width', '30cm')\n"
+                                              "ImportString('when(date)', '''\n"
                                               "2010-03-04T05:06:07\n2011-01-01\n''')\n"
                                               "To('/page1/graph1')\n"
                                               "Add('xy', name='p', autoadd=False)\nTo('p')\n"
@@ -1642,9 +1646,10 @@ private slots:
                 .ok);
         const RenderResult page3 = renderPage(dates, *pages(dates)[0]);
         QCOMPARE(page3.skippedTypes, QStringList{});
-        // (the first also on the axis, labelled by the points)
+        // (both also on the axis, labelled by the points; the first in
+        // the text label too)
         QCOMPARE(textsOf(page3, {"2010-03-04T05:06:07"}).size(), size_t(3));
-        QCOMPARE(textsOf(page3, {"2011-01-01T00:00:00"}).size(), size_t(1));
+        QCOMPARE(textsOf(page3, {"2011-01-01T00:00:00"}).size(), size_t(2));
     }
 
     // shapes: rectangles and ellipses of fractions of the graph's size,
