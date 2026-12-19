@@ -144,7 +144,7 @@ issue,title,url,status,muse_v3,note
 401,Feature Request: Check-Box in front of Name of widget in 'Edit Window' to show/hide the widget.,https://github.com/veusz/veusz/issues/401,fixed,R1,Fixed: check boxes in the Editing tree show and hide widgets
 402,Multiple lines from the same source at the same time?,https://github.com/veusz/veusz/issues/402,open,R3,plot many columns at once
 403,Feature Request: WCS for 1D data sets,https://github.com/veusz/veusz/issues/403,open,R1,FITS WCS for 1D
-405,Italic font on y axis goes wrong,https://github.com/veusz/veusz/issues/405,open (not verified),R2,Rotated italic text in PNG not checked
+405,Italic font on y axis goes wrong,https://github.com/veusz/veusz/issues/405,resolved,R2,Checked on Windows: an italic letter on the turned y label slants along the text in PNG
 406,How to plot markers on top of axes?,https://github.com/veusz/veusz/issues/406,open,R1,=355
 407,Exporting graphics into Vector formats changes the plots,https://github.com/veusz/veusz/issues/407,resolved,R2,Vector formats are written from the same display list (not reproduced)
 410,Suggestion for a more user friendly GUI ,https://github.com/veusz/veusz/issues/410,resolved,R1,"The tutorial's text scrolls above its buttons, which stay shown at the dock's least height"
@@ -161,7 +161,7 @@ issue,title,url,status,muse_v3,note
 431,Renaming Data Sets,https://github.com/veusz/veusz/issues/431,resolved,R2,rename datasets updates references
 432,Change the order of curves,https://github.com/veusz/veusz/issues/432,open,R3,feusz.embed has no command to move a widget
 434,How to show key (legend) for scaled markers,https://github.com/veusz/veusz/issues/434,open,R3,key for marker size
-435,bold font not working,https://github.com/veusz/veusz/issues/435,open (not verified),R2,Bold axis labels not checked on macOS
+435,bold font not working,https://github.com/veusz/veusz/issues/435,resolved,R2,"Checked on Windows: Label/bold and \textbf give bold axis labels (as Veusz, \textbf in bold text turns it off); macOS not checked"
 441,Autoscale hangs the program,https://github.com/veusz/veusz/issues/441,not relevant,R2,Veusz' Python autoscale code is not used
 442,3d plot left-handed,https://github.com/veusz/veusz/issues/442,open,R2,3D handedness
 443,"The definition in ""Custom definitions"" moves to the current mouse position after changes that takes processing time",https://github.com/veusz/veusz/issues/443,not relevant,R2,Feusz' custom definitions dialog is its own code
@@ -183,7 +183,7 @@ issue,title,url,status,muse_v3,note
 469,(Major) ticks are not displayed correctly,https://github.com/veusz/veusz/issues/469,resolved,R2,axis MajorTicks/step
 474,step-like fill-error style for step lines,https://github.com/veusz/veusz/issues/474,open,R1,step-shaped error fills
 475,The 'PyQt5' distribution was not found and is required by veusz,https://github.com/veusz/veusz/issues/475,not relevant,U2,PyQt
-476,Cambria Math Font doesn't work with text on axis labels,https://github.com/veusz/veusz/issues/476,open (not verified),R2,Cambria Math not checked
+476,Cambria Math Font doesn't work with text on axis labels,https://github.com/veusz/veusz/issues/476,resolved,R2,"Checked on Windows: Cambria Math labels are drawn (as Veusz, the font's space after an italic letter is narrow)"
 477,symbols cropped in key?,https://github.com/veusz/veusz/issues/477,open (not verified),R2,Not checked (needs the file)
 478,Selecting a range of data in bar chart or box plot,https://github.com/veusz/veusz/issues/478,resolved,R2,Checked: a sliced dataset draws in bar and box plots
 480, Importing external Python functions ,https://github.com/veusz/veusz/issues/480,resolved,R3,Trusted documents can import modules
@@ -205,7 +205,7 @@ issue,title,url,status,muse_v3,note
 504,Suggestion: add a way of controling absolute text-symbol distance in plot keys,https://github.com/veusz/veusz/issues/504,open,R1,key text-symbol distance
 506,Suggestion: use latex2mathml module,https://github.com/veusz/veusz/issues/506,open,R1,latex2mathml
 510,Suggestion: Coefficient of determination R²,https://github.com/veusz/veusz/issues/510,resolved,U5,FitStatistics().rsquared
-511,Boldface problem,https://github.com/veusz/veusz/issues/511,open (not verified),R2,=435
+511,Boldface problem,https://github.com/veusz/veusz/issues/511,resolved,R2,=435: bold works on Windows
 512,Bug: The axis function does not match linked axis until some user event occurs,https://github.com/veusz/veusz/issues/512,resolved,R2,Checked with the reporter's document: the linked axis-function matches its axis on the first draw (axes are ranged before drawing)
 513,Two Suggestions: Automatically move to next line is dataset editor and auto negative values for negative error,https://github.com/veusz/veusz/issues/513,resolved,R1,Enter moves down in the data editor; negative errors still need '-'
 514,Feature request: Batch import files,https://github.com/veusz/veusz/issues/514,open,R1,batch import

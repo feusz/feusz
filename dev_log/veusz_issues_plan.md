@@ -141,7 +141,7 @@ the same request, and so are #403 and #802.
 The triage CSV's status column says which issues are done: "fixed" for
 those changed in Feusz (each with a test, most in
 `tests/python/test_veusz_issues.py`), "resolved" for those found working
-on a closer look. Now: 39 fixed, 97 resolved, 166 open, 13 open (not
+on a closer look. Now: 39 fixed, 101 resolved, 166 open, 9 open (not
 verified), 91 not relevant.
 
 - Step 1 (reproduced bugs): done, except #126 and #540 (Veusz reads
@@ -157,7 +157,8 @@ verified), 91 not relevant.
   #839 check boxes and tabs given edges, #667 the tutorial's note, #491
   resolved as the icons have white outlines), except #837 and #836
   (macOS). The tutorial (#313, #396, #399, #410) checked by walking it
-  in test_gui_smoke; #807's Fill Below tab now flashes.
+  in test_gui_smoke; #807's Fill Below tab now flashes. Fonts (#405,
+  #435, #476, #511) checked on Windows against Veusz: resolved.
 - Step 4 (unverified): #338, #496, #640 and #669 reproduced and fixed;
   #69, #423, #512, #525, #529, #572, #578, #787 and #811 resolved; #497 is a feature (z-order of shared
   axes).
