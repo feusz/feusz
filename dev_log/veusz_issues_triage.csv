@@ -336,7 +336,7 @@ issue,title,url,status,muse_v3,note
 724,Line length depends on Line width ,https://github.com/veusz/veusz/issues/724,fixed,R2,"Fixed: xy PlotLine/cap (square as Veusz, flat, round)"
 725,"Descriptor for Exporting 2-D data into veusz with asymmetric errors, while skipping few error bar values with 'nan'.",https://github.com/veusz/veusz/issues/725,not relevant,R3,question
 726,Help：with different colors above and below the x-axis based on the sign of the y-values?,https://github.com/veusz/veusz/issues/726,open,R3,fill colour by sign
-731,Constants are not evaluated without parentheses or operators,https://github.com/veusz/veusz/issues/731,open,R2,Reproduced: a constant alone is refused in an axis bound
+731,Constants are not evaluated without parentheses or operators,https://github.com/veusz/veusz/issues/731,fixed,R2,"Fixed: float settings' text is evaluated when not a number (a constant alone too), as Veusz Float.fromUIText"
 733,"Plot key (legend) ""reverse order"" button does not reverse the order (it does nothing)",https://github.com/veusz/veusz/issues/733,resolved,R2,Checked: orderswap reverses the key
 734,Gatekeeper workaround for MacOS is not correct for 15 Sequoia,https://github.com/veusz/veusz/issues/734,open,U5,macOS Gatekeeper (unsigned)
 735,New documentation about covariance ellipses,https://github.com/veusz/veusz/issues/735,open,R3,covariance ellipse docs
@@ -352,7 +352,7 @@ issue,title,url,status,muse_v3,note
 762,CSV Import Issue,https://github.com/veusz/veusz/issues/762,not relevant,R2,no info (Veusz 4.1 CSV)
 764,Access to file tags from Plugin function getDatasets,https://github.com/veusz/veusz/issues/764,open,R1,plugin API tags
 765,property selection for colormap sequence,https://github.com/veusz/veusz/issues/765,open,R1,colormap sequence for chosen colour setting
-767,Expressions in axis min or max not working??,https://github.com/veusz/veusz/issues/767,open,R2,Axis bounds take no expressions
+767,Expressions in axis min or max not working??,https://github.com/veusz/veusz/issues/767,fixed,R2,"Fixed with #731: the expression is evaluated when entered, stored as its value"
 769,How to create 3D data surface Plot from csv file?   How to create Datasets after import csv files?,https://github.com/veusz/veusz/issues/769,not relevant,R3,question
 770,Export PDF page format chsnged in 4.1,https://github.com/veusz/veusz/issues/770,resolved,U6,=658
 771,Help with FITS import functions,https://github.com/veusz/veusz/issues/771,not relevant,R3,question FITS

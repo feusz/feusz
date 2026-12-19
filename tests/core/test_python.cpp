@@ -477,6 +477,27 @@ private slots:
                                                      QStringLiteral("m"), QStringLiteral("1")));
     }
 
+    // Veusz Float.fromUIText(): text not a number is evaluated, so a
+    // constant alone works (Veusz #731, #767)
+    void floatSettingExpressions() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.AddCustom(QStringLiteral("constant"), QStringLiteral("xmax"), QStringLiteral("5"));
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        Widget* x = doc.resolveWidget(ci.currentWidget(), QStringLiteral("x"));
+        const Setting* mx = x->settings().setting(QStringLiteral("max"));
+        QCOMPARE(mx->fromUIText(QStringLiteral("xmax")).toDouble(), 5.0);
+        QCOMPARE(mx->fromUIText(QStringLiteral(" xmax*2 ")).toDouble(), 10.0);
+        QCOMPARE(mx->fromUIText(QStringLiteral("pi")).toDouble(), M_PI);
+        QCOMPARE(mx->fromUIText(QStringLiteral("Auto")), QVariant(QStringLiteral("Auto")));
+        QVERIFY_THROWS_EXCEPTION(Error, mx->fromUIText(QStringLiteral("nothing_defined")));
+        QVERIFY_THROWS_EXCEPTION(Error, mx->fromUIText(QStringLiteral("1/0")));
+        const Setting* scale = x->settings().setting(QStringLiteral("datascale"));
+        QVERIFY(scale);
+        QCOMPARE(scale->fromUIText(QStringLiteral("xmax/2")).toDouble(), 2.5);
+    }
+
     // plan §6: expressions of untrusted documents only compute
     void untrusted() {
         QCOMPARE(untrustedError(QStringLiteral("sqrt(abs(x)) + sum(x)*pi")), QStringLiteral("evaluated"));

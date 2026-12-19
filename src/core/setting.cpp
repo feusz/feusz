@@ -4,6 +4,7 @@
 #include "core/dates.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/pyrepr.h"
 #include "core/widget.h"
 
@@ -435,6 +436,32 @@ QString joinFloats(const QVariantList& items) {
     return parts.join(QStringLiteral(", "));
 }
 
+// Veusz Float.fromUIText(): a number, else (Veusz safeEvalHelper()) the
+// text evaluated in the document's context, e.g. a constant defined
+// there (Veusz #731, #767: Feusz took numbers only)
+double uiFloat(const Setting& setting, const SettingSpec& sp, const QString& text) {
+    try {
+        return parseFloat(sp, text);
+    } catch (const Error&) {
+        ExpressionEvaluator* ev = expressionEvaluator();
+        const Widget* w = setting.widget();
+        const Document* doc = w ? w->document() : nullptr;
+        if (!ev || !doc || text.trimmed().isEmpty())
+            throw;
+        QStringList log;
+        Column out;
+        try {
+            out = ev->evaluateFunction(*doc, text.trimmed(), QStringLiteral("_feusz_unused"),
+                                       Column{0.0}, log);
+        } catch (const Error&) {
+            throw Error(QStringLiteral("'%1' is not a number (setting '%2')").arg(text, sp.name));
+        }
+        if (out.size() != 1 || !std::isfinite(out[0]))
+            throw Error(QStringLiteral("'%1' is not a number (setting '%2')").arg(text, sp.name));
+        return out[0];
+    }
+}
+
 } // namespace
 
 QString Setting::toUIText() const {
@@ -492,13 +519,13 @@ QVariant Setting::fromUIText(const QString& text) const {
         return normalize(i);
     }
     if (cls == QLatin1String("Float") || cls == QLatin1String("FloatSlider"))
-        return normalize(parseFloat(sp, text));
+        return normalize(uiFloat(*this, sp, text));
     if (cls == QLatin1String("FloatOrAuto") || cls == QLatin1String("AxisBound")) {
         if (text.trimmed().toLower() == QLatin1String("auto"))
             return QStringLiteral("Auto");
         if (cls == QLatin1String("AxisBound") && isDateTime(text.trimmed()))
             return normalize(text.trimmed());
-        return normalize(parseFloat(sp, text));
+        return normalize(uiFloat(*this, sp, text));
     }
     if (cls == QLatin1String("FloatList")) {
         QVariantList out;
