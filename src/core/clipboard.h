@@ -78,6 +78,13 @@ inline constexpr char kDataMimeType[] = "text/x-vnd.veusz-data-1";
 QString datasetsMimeText(const Document& doc, const QStringList& names);
 QString datasetsPlainText(const Document& doc, const QStringList& names);
 
+// (Feusz, Veusz #622) the 1D, text and date datasets `names` as CSV, side
+// by side: a header of their names ("+-", "+" and "-" columns for
+// errors, "(text)" and "(date)" types, as the CSV import reads them), then
+// their values in full precision, a shorter column's rows left empty.
+// Datasets of other kinds are left out.
+QString datasetsCsv(const Document& doc, const QStringList& names);
+
 // Veusz OperationDataPaste ("paste data"): the datasets made by `text`
 // (datamime text) added to `doc`, a name taken getting "_2", "_3", ...
 // Returns the names given. The text is read with the command reader,

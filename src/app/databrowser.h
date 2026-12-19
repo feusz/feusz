@@ -97,6 +97,7 @@ private:
 
     Document* m_doc;
     QTreeWidget* m_view;
+    class NameColumnFit* m_nameFit = nullptr; // (Veusz #430)
     QPushButton* m_groupButton;
     QLineEdit* m_filter;
     QString m_grouping;

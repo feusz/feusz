@@ -2,6 +2,7 @@
 #include "clipboard.h"
 
 #include "dataset.h"
+#include "dates.h"
 #include "datasetedit.h"
 #include "document.h"
 #include "error.h"
@@ -12,7 +13,11 @@
 #include "vszwriter.h"
 #include "widget.h"
 
+#include <QRegularExpression>
+
 #include <algorithm>
+#include <cmath>
+#include <functional>
 
 namespace feusz {
 
@@ -321,6 +326,66 @@ QString datasetsPlainText(const Document& doc, const QStringList& names) {
         }
     }
     return out.join(QLatin1Char('\n'));
+}
+
+QString datasetsCsv(const Document& doc, const QStringList& names) {
+    const auto quote = [](const QString& v) {
+        static const QRegularExpression special(QStringLiteral("[\",\r\n]"));
+        return v.contains(special) || v != v.trimmed()
+                   ? QLatin1Char('"') + QString(v).replace(QLatin1Char('"'), QLatin1String("\"\""))
+                         + QLatin1Char('"')
+                   : v;
+    };
+    const auto number = [](double v) {
+        return std::isfinite(v) ? pyReprFloat(v) : QStringLiteral("nan");
+    };
+    QStringList header;
+    std::vector<std::shared_ptr<const Dataset>> keep;
+    std::vector<std::function<QString(qsizetype)>> cells;
+    std::vector<qsizetype> sizes;
+    const auto add = [&](const QString& head, qsizetype size, std::function<QString(qsizetype)> f) {
+        header << quote(head);
+        sizes.push_back(size);
+        cells.push_back(std::move(f));
+    };
+    for (const QString& n : names) {
+        const auto ds = doc.evaluated(n);
+        if (const auto* d1 = dynamic_cast<const Dataset1D*>(ds.get())) {
+            const Column& data = d1->data();
+            add(n, qsizetype(data.size()), [&data, number](qsizetype i) { return number(data[size_t(i)]); });
+            for (const auto& [suffix, col] : {std::pair{"+-", &d1->serr()}, std::pair{"+", &d1->perr()},
+                                              std::pair{"-", &d1->nerr()}})
+                if (*col) {
+                    const Column& c = **col;
+                    add(QLatin1String(suffix), qsizetype(c.size()),
+                        [&c, number](qsizetype i) { return number(c[size_t(i)]); });
+                }
+        } else if (const auto* t = dynamic_cast<const DatasetText*>(ds.get())) {
+            const QStringList& data = t->data();
+            add(n + QStringLiteral("(text)"), data.size(),
+                [&data, quote](qsizetype i) { return quote(data[i]); });
+        } else if (const auto* d = dynamic_cast<const DatasetDateTime*>(ds.get())) {
+            const Column& data = d->data();
+            add(n + QStringLiteral("(date)"), qsizetype(data.size()), [&data](qsizetype i) {
+                const double v = data[size_t(i)];
+                return std::isfinite(v) ? dateFloatToString(v) : QString();
+            });
+        } else {
+            continue;
+        }
+        keep.push_back(ds); // (alive while its columns are read)
+    }
+    if (header.isEmpty())
+        return {};
+    QString out = header.join(QLatin1Char(',')) + QLatin1Char('\n');
+    const qsizetype rows = *std::max_element(sizes.begin(), sizes.end());
+    for (qsizetype row = 0; row < rows; ++row) {
+        QStringList line;
+        for (size_t c = 0; c < cells.size(); ++c)
+            line << (row < sizes[c] ? cells[c](row) : QString());
+        out += line.join(QLatin1Char(',')) + QLatin1Char('\n');
+    }
+    return out;
 }
 
 QStringList pasteDatasets(Document& doc, const QString& text) {

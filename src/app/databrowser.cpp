@@ -15,10 +15,12 @@
 #include "core/widget.h"
 #include "dataeditor.h"
 #include "icons.h"
+#include "namecolumnfit.h"
 
 #include <QAction>
 #include <QActionGroup>
 #include <QClipboard>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -33,6 +35,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -261,8 +264,12 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
     m_view->setRootIsDecorated(false);
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSortingEnabled(false);
-    m_view->header()->setSectionResizeMode(Name, QHeaderView::Stretch);
-    for (int c = Dims; c < ColumnCount; ++c)
+    // (Feusz, Veusz #430) the names as wide as the user drags them, else
+    // as they need, the view scrolling sideways for long names; the tags
+    // have what is left
+    m_nameFit = new NameColumnFit(m_view);
+    m_view->header()->setStretchLastSection(true);
+    for (int c = Dims; c < Tags; ++c)
         m_view->header()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
 
     auto* del = new QAction(tr("&Delete"), m_view);
@@ -508,6 +515,7 @@ void DataBrowser::rebuild() {
         }
     if (current)
         m_view->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
+    m_nameFit->fit();
     // (after the blocker: datasets deleted while selected)
     QMetaObject::invokeMethod(this, &DataBrowser::emitSelected, Qt::QueuedConnection);
 }
@@ -646,6 +654,23 @@ QMenu* DataBrowser::createContextMenu() {
             apply(std::make_unique<OperationDataTag>(tag, names));
     });
     menu->addAction(tr("Copy"), this, &DataBrowser::copySelected);
+    // (Feusz) the datasets written to a CSV file (Veusz #622)
+    menu->addAction(tr("Export as CSV…"), this, [this, names] {
+        const QString csv = datasetsCsv(*m_doc, names);
+        if (csv.isEmpty()) {
+            emit errorMessage(tr("Only 1D, text and date datasets can be exported as CSV"));
+            return;
+        }
+        const QString fn = QFileDialog::getSaveFileName(
+            this, tr("Export datasets"), names.size() == 1 ? names.front() + QStringLiteral(".csv")
+                                                           : QStringLiteral("datasets.csv"),
+            tr("CSV files (*.csv);;All files (*)"));
+        if (fn.isEmpty())
+            return;
+        QSaveFile f(fn);
+        if (!f.open(QIODevice::WriteOnly) || f.write(csv.toUtf8()) < 0 || !f.commit())
+            emit errorMessage(tr("Could not write %1: %2").arg(fn, f.errorString()));
+    })->setObjectName(QStringLiteral("DataExportCsv"));
 
     // the settings it could be used in
     if (names.size() == 1) {

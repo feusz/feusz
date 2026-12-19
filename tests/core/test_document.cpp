@@ -8,7 +8,9 @@
 #include "core/vszwriter.h"
 #include "core/widget.h"
 
+#include <QFile>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace feusz;
@@ -559,6 +561,30 @@ private slots:
         const QStringList names{QStringLiteral("a"), QStringLiteral("r"), QStringLiteral("t")};
         QCOMPARE(datasetsPlainText(doc, names),
                  QStringLiteral("1\t0.1\n2.5\t0.2\n\n0\n0.5\n1\n\nx\ny\n"));
+        // (Feusz, Veusz #622) as CSV, read back by the CSV import
+        ci.SetData(QStringLiteral("e"), QVariantList{1.0 / 3, 2.0}, QVariantList{0.5, 0.25});
+        ci.SetDataText(QStringLiteral("q"), QStringList{QStringLiteral("a, \"b\""), QString()});
+        QCOMPARE(datasetsCsv(doc, {QStringLiteral("e"), QStringLiteral("t"), QStringLiteral("r")}),
+                 QStringLiteral("e,+-,t(text),r\n0.3333333333333333,0.5,x,0.0\n2.0,0.25,y,0.5\n,,,1.0\n"));
+        {
+            QTemporaryDir dir;
+            const QString csvFile = dir.filePath(QStringLiteral("out.csv"));
+            QFile f(csvFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(datasetsCsv(doc, {QStringLiteral("e"), QStringLiteral("q")}).toUtf8());
+            f.close();
+            Document back;
+            CommandInterface bci(back);
+            bci.ImportFileCSV(csvFile, {});
+            QCOMPARE(back.evaluated(QStringLiteral("e"))->size(), 2);
+            const auto* e = dynamic_cast<const Dataset1D*>(back.evaluated(QStringLiteral("e")).get());
+            QVERIFY(e && e->serr());
+            QCOMPARE(e->data()[0], 1.0 / 3);
+            QCOMPARE((*e->serr())[1], 0.25);
+            const auto* q = dynamic_cast<const DatasetText*>(back.evaluated(QStringLiteral("q")).get());
+            QVERIFY(q);
+            QCOMPARE(q->data().front(), QStringLiteral("a, \"b\""));
+        }
         const QString mime = datasetsMimeText(doc, names);
         // (the range as its values)
         QVERIFY(!mime.contains(QLatin1String("SetDataRange")));

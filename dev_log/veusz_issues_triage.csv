@@ -157,7 +157,7 @@ issue,title,url,status,muse_v3,note
 423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,open (not verified),R2,Axis bounds are validated (no Python error path); not checked with the file
 426,Feature Request: Set marker style by value,https://github.com/veusz/veusz/issues/426,resolved,R1,partial: per-point markers dataset (no per-category key)
 427,data import,https://github.com/veusz/veusz/issues/427,fixed,R2,Fixed: a second column of the same header is name_2
-430,Feature Request: Make Column Widths Adjustable,https://github.com/veusz/veusz/issues/430,open,R1,Pane columns stretch or fit contents and cannot be dragged
+430,Feature Request: Make Column Widths Adjustable,https://github.com/veusz/veusz/issues/430,fixed,R1,Fixed: name columns of the Editing tree and Data pane can be dragged; sideways scrolling
 431,Renaming Data Sets,https://github.com/veusz/veusz/issues/431,resolved,R2,rename datasets updates references
 432,Change the order of curves,https://github.com/veusz/veusz/issues/432,open,R3,feusz.embed has no command to move a widget
 434,How to show key (legend) for scaled markers,https://github.com/veusz/veusz/issues/434,open,R3,key for marker size
@@ -273,7 +273,7 @@ issue,title,url,status,muse_v3,note
 614,External plugin: name 'datasetplugin' is not defined,https://github.com/veusz/veusz/issues/614,open,R2,plugins from files (=34)
 617,The default length of colorbar is not suit for image,https://github.com/veusz/veusz/issues/617,open,R1,colour bar default length
 620,Virustotal EXE Malware detection,https://github.com/veusz/veusz/issues/620,not relevant,R3,antivirus
-622,export data,https://github.com/veusz/veusz/issues/622,open,R1,"Datasets cannot be written to a file (only copied as CSV, Markdown or LaTeX)"
+622,export data,https://github.com/veusz/veusz/issues/622,fixed,R1,"Fixed: Data pane > Export as CSV, read back by the CSV import"
 624,Suggestion: absolute size of svg images,https://github.com/veusz/veusz/issues/624,open,R1,SVG at natural size
 625,Suggestion: Keyboard Shortcuts,https://github.com/veusz/veusz/issues/625,resolved,U5,editable shortcuts
 626,UI scaling too big on HiDPI screen,https://github.com/veusz/veusz/issues/626,resolved,U5,Qt 6 high-DPI scaling

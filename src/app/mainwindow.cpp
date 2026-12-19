@@ -18,6 +18,7 @@
 #include "core/widget.h"
 #include "databrowser.h"
 #include "historyview.h"
+#include "namecolumnfit.h"
 #include "translation.h"
 #ifdef FEUSZ_WITH_PYTHON
 #include "consolewindow.h"
@@ -439,10 +440,12 @@ void MainWindow::createDocks() {
     m_treeModel = new WidgetTreeModel(document(), m_tree);
     m_tree->setObjectName(QStringLiteral("WidgetTree"));
     m_tree->setModel(m_treeModel);
-    // Veusz WidgetTreeView: the name stretches, the type keeps its width
+    // (Feusz, Veusz #430) the names as wide as the user drags them, else
+    // as they need; the types have what is left (Veusz: the names stretch
+    // and neither can be dragged)
     m_tree->header()->setStretchLastSection(false);
-    m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_tree->header()->setSectionResizeMode(1, QHeaderView::Custom);
+    m_treeNameFit = new NameColumnFit(m_tree);
+    m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     // Veusz WidgetTreeView: widgets dragged to move them, with Ctrl to
     // copy them
@@ -486,14 +489,17 @@ void MainWindow::createDocks() {
         };
         walk(QModelIndex(), 0);
         const int icon = m_tree->style()->pixelMetric(QStyle::PM_SmallIconSize);
-        m_tree->header()->setMinimumSectionSize(
-            m_tree->indentation() * depth + icon +
-            m_tree->fontMetrics().horizontalAdvance(QStringLiteral("graph")));
+        m_treeNameFit->quietly([&] {
+            m_tree->header()->setMinimumSectionSize(
+                m_tree->indentation() * depth + icon +
+                m_tree->fontMetrics().horizontalAdvance(QStringLiteral("graph")));
+        });
     };
     fitNames();
     connect(m_treeModel, &QAbstractItemModel::modelReset, this, [this, fitNames] {
         fitNames();
         m_tree->expandAll();
+        m_treeNameFit->fit();
         const QStringList others = m_selectedPaths;
         selectPath(m_selectedPath);
         for (const QString& p : others)
@@ -1234,6 +1240,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     m_session->bind(m_dataEditor.data());
     setDataMode(m_dataMode); // (the new panes as the mode wants them)
     m_tree->expandAll();
+    m_treeNameFit->fit();
     connect(document(), &Document::historyChanged, this, &MainWindow::updateActions);
     connect(document(), &Document::changed, this, [this] {
         updateTitle();

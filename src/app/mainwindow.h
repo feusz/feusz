@@ -43,6 +43,7 @@ class ConsoleWindow;
 class DataBrowser;
 class DataEditor;
 class FormattingTabs;
+class NameColumnFit;
 class PropertyEditor;
 class TutorialDock;
 class WidgetTreeModel;
@@ -269,6 +270,7 @@ private:
     bool m_dataMode = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
     QHash<QString, QSize> m_plotDockSizes; // (their sizes then)
+    NameColumnFit* m_treeNameFit = nullptr; // (Veusz #430)
     QByteArray m_defaultLayout; // (the docks and toolbars as first made)
     QAction* m_modePlot = nullptr;
     QAction* m_modeData = nullptr;

@@ -754,6 +754,13 @@ private slots:
                      .value<Qt::CheckState>(),
                  Qt::Checked);
         QVERIFY(!tree->header()->stretchLastSection());
+        // (Veusz #430) the names' width dragged by the user is kept
+        QCOMPARE(tree->header()->sectionResizeMode(0), QHeaderView::Interactive);
+        QVERIFY(tree->columnWidth(0) >= tree->header()->minimumSectionSize());
+        const int dragged = tree->columnWidth(0) + 77;
+        tree->header()->resizeSection(0, dragged);
+        w.findChild<QAction*>(QStringLiteral("EditRedo"))->trigger();
+        QCOMPARE(tree->columnWidth(0), dragged);
         // (xy1 is three levels down)
         QVERIFY(tree->header()->minimumSectionSize() > tree->indentation() * 3);
 
@@ -3822,7 +3829,8 @@ private slots:
         QCOMPARE(texts(menu.get()),
                  QStringList({QStringLiteral("Edit data"), QStringLiteral("Rename"),
                               QStringLiteral("Delete"), QStringLiteral("Tags"),
-                              QStringLiteral("Copy"), QStringLiteral("Use as")}));
+                              QStringLiteral("Copy"), QStringLiteral("Export as CSV…"),
+                              QStringLiteral("Use as")}));
         QSignalSpy editData(browser, &DataBrowser::editDataRequested);
         find(menu.get(), QStringLiteral("Edit data"))->trigger();
         QCOMPARE(editData.size(), 1);
