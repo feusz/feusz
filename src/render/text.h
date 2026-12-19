@@ -113,6 +113,11 @@ public:
     RotatedRect tightBounds();
     // Draws the text; returns bounds()
     std::array<double, 4> render(DisplayList& out);
+    // (Feusz, Veusz #496) the lines of a text of several aligned along
+    // its own direction as the whole is on the page, also when turned by
+    // a multiple of 90 degrees (Veusz aligns them by alignH alone, so a
+    // vertical axis' label has them flush right)
+    void alignLinesAlongText();
 
 private:
     struct Size {
@@ -124,6 +129,7 @@ private:
     Font m_font;
     QColor m_color;
     int m_alignH, m_alignV;
+    int m_lineAlign; // (how the lines are aligned: alignH, unless changed)
     double m_angle;
     bool m_fullHeight;
     double m_x, m_y, m_xi, m_yi;

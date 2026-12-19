@@ -239,5 +239,23 @@ class TestVeuszIssues(unittest.TestCase):
             self.assertGreater(b[0], frame[0])
             self.assertLess(b[1], frame[1])
 
+    def test_496_multiline_vertical_axis_label_centred(self):
+        # the same two lines on both axes: centred alike, the shorter one
+        # starting as far along from the longer one's start
+        doc = graph()
+        doc.Set("x/label", "AB\\\\ABCDEFGH")
+        doc.Set("y/label", "AB\\\\ABCDEFGH")
+        svg = self.svg(doc)
+        found = {}
+        for x, y, turned, text in re.findall(
+                r'<text x="([\d.]+)" y="([\d.]+)"( transform="rotate)?[^>]*>(AB|ABCDEFGH)</text>',
+                svg):
+            found[(bool(turned), text)] = (float(x), float(y))
+        self.assertEqual(len(found), 4, svg)
+        along_x = found[(False, "AB")][0] - found[(False, "ABCDEFGH")][0]
+        along_y = found[(True, "ABCDEFGH")][1] - found[(True, "AB")][1]
+        self.assertGreater(along_x, 1)
+        self.assertAlmostEqual(along_y, along_x, delta=0.5)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

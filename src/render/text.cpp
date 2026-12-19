@@ -698,6 +698,7 @@ TextRenderer::TextRenderer(const Context& ctx, const Font& font, const QColor& c
                            double y, const QString& text, int alignH, int alignV, double angle,
                            bool useFullHeight)
     : m_ctx(ctx), m_font(font), m_color(color), m_alignH(alignH), m_alignV(alignV),
+      m_lineAlign(alignH),
       m_angle(angle), m_fullHeight(useFullHeight), m_x(x), m_y(y), m_xi(x), m_yi(y) {
     // MathML is not drawn yet (Veusz _MmlRenderer, with qtmml): nothing,
     // rather than the markup
@@ -741,7 +742,7 @@ TextRenderer::TextRenderer(TextRenderer&&) noexcept = default;
 TextRenderer::Size TextRenderer::measure() {
     const TextMetrics& m = m_ctx.metrics();
     State st{m_ctx, m, m_font, m_color};
-    st.alignH = m_alignH;
+    st.alignH = m_lineAlign;
     st.draw = false;
     double height, dy = 0;
     if (m_fullHeight) {
@@ -849,12 +850,25 @@ RotatedRect TextRenderer::tightBounds() {
             m_angle * std::numbers::pi / 180.0};
 }
 
+void TextRenderer::alignLinesAlongText() {
+    // (the text's direction on the page: right, down, left or up)
+    const int quarter = int(std::lround(m_angle / 90.0));
+    if (std::abs(m_angle - quarter * 90.0) > 1e-9)
+        return;
+    switch (((quarter % 4) + 4) % 4) {
+    case 0: m_lineAlign = m_alignH; break;
+    case 1: m_lineAlign = -m_alignV; break;
+    case 2: m_lineAlign = -m_alignH; break;
+    default: m_lineAlign = m_alignV; break;
+    }
+}
+
 std::array<double, 4> TextRenderer::render(DisplayList& out) {
     const auto b = bounds();
     // drawn at the origin, then moved (and rotated) into place
     DisplayList local(out.pageSize());
     State st{m_ctx, m_ctx.metrics(), m_font, m_color};
-    st.alignH = m_alignH;
+    st.alignH = m_lineAlign;
     st.out = &local;
     feusz::render::renderPart(*m_tree, st);
     QTransform t;

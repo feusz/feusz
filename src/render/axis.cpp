@@ -1159,6 +1159,7 @@ void Axis::draw(DisplayList& out, const QRectF& bounds, const std::optional<QRec
                 }
             }
             TextRenderer r(m_ctx, font, m_ctx.textColor(lab), x, y, label, ax, ay, angle, true);
+            r.alignLinesAlongText(); // (Veusz #496)
             if (outer)
                 r.ensureInBox(outer->left(), outer->right(), outer->top(), outer->bottom());
             texts.push_front(std::move(r));

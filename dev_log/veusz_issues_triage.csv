@@ -196,8 +196,8 @@ issue,title,url,status,muse_v3,note
 493,Warning when loading data linked to plugin,https://github.com/veusz/veusz/issues/493,not relevant,R2,Plugins are not loaded from files yet
 494,background and border formatting for the Page widget ,https://github.com/veusz/veusz/issues/494,resolved,R1,The page has Background settings
 495,suggestion: change rotation center of axis labels,https://github.com/veusz/veusz/issues/495,open,R1,axis label rotation anchor (=128)
-496,centre text in multiline axis labels on both axes,https://github.com/veusz/veusz/issues/496,open (not verified),R2,Multi-line vertical axis label alignment not checked
-497,Bug: the common axis is always shown at the top,https://github.com/veusz/veusz/issues/497,open (not verified),R2,Drawing order of shared axes not checked
+496,centre text in multiline axis labels on both axes,https://github.com/veusz/veusz/issues/496,fixed,R2,"Fixed: the lines of a vertical axis' label are centred along it, as on a horizontal axis"
+497,Bug: the common axis is always shown at the top,https://github.com/veusz/veusz/issues/497,open,R2,"Axes from outside the graph (shared) are drawn after its children, as in Veusz: no z-order for them"
 498,"suggestion: SETTING() argument relative paths, option to evaluate argument if it is an expression",https://github.com/veusz/veusz/issues/498,open,R1,SETTING() relative paths
 499,Suggestion: Add pre-compiled binary package for Apple Silicon,https://github.com/veusz/veusz/issues/499,resolved,R1,macOS Apple silicon package
 500,Question: colorbar to fill bars?,https://github.com/veusz/veusz/issues/500,open,R3,colour-map fill for bars
@@ -240,7 +240,7 @@ issue,title,url,status,muse_v3,note
 568,Document width and height from default style ineffective,https://github.com/veusz/veusz/issues/568,resolved,R2,Checked: a StyleSheet page width applies to new pages
 570,Ellipsis button next to x- and y- data disappeared (Mac),https://github.com/veusz/veusz/issues/570,not relevant,R2,Feusz' property editor is its own code
 571,SVG file not displayed,https://github.com/veusz/veusz/issues/571,open,R2,=65
-572,[Minor Bug] Auto-mirrored axes breaking visual stacking order ,https://github.com/veusz/veusz/issues/572,open (not verified),R2,Drawing order with mirrored axes not checked
+572,[Minor Bug] Auto-mirrored axes breaking visual stacking order ,https://github.com/veusz/veusz/issues/572,resolved,R2,"The auto mirror is drawn with its axis, in the children's order (as Veusz 4.2.1), so a key after it covers it"
 574,nc_cntr: longjmp causes uninitialized stack frame,https://github.com/veusz/veusz/issues/574,not relevant,U2,nc_cntr (Feusz own contour tracer)
 576,"[FR] If label is a single %{{...}}% expression returning a list, then its elements should be plotted separately according to X and Y positions",https://github.com/veusz/veusz/issues/576,open,R1,label expression returning list
 577,"KeyError on opening file, Error name is a dataset name",https://github.com/veusz/veusz/issues/577,resolved,R2,Checked: names with # and ? save and load
