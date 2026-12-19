@@ -5,8 +5,11 @@
 
 #include <QApplication>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QPalette>
+#include <QProxyStyle>
 #include <QStyle>
+#include <QStyleOption>
 #include <QStyleFactory>
 #include <QStyleHints>
 
@@ -35,6 +38,11 @@ QColor defaultUiColor(const QString& name) {
         return QColor(Qt::blue);
     const QColor highlight = QGuiApplication::palette().color(QPalette::Highlight);
     return name == QLatin1String("cntrlcorner") ? highlight.lighter(150) : highlight;
+}
+
+bool darkScheme() {
+    const QPalette pal = QGuiApplication::palette();
+    return pal.color(QPalette::Window).lightness() < pal.color(QPalette::WindowText).lightness();
 }
 
 QColor uiColor(const QString& name) {
@@ -95,6 +103,43 @@ const std::vector<RoleColors>* palette(const QString& name) {
     return nullptr;
 }
 
+// (Feusz, Veusz #839) Fusion with the edges of check boxes and tabs
+// drawn light on a dark palette: Fusion draws them darker than the
+// window, unseen there
+class DarkSchemeStyle final : public QProxyStyle {
+public:
+    DarkSchemeStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("fusion"))) {}
+
+    void drawPrimitive(PrimitiveElement pe, const QStyleOption* opt, QPainter* p,
+                       const QWidget* w) const override {
+        QProxyStyle::drawPrimitive(pe, opt, p, w);
+        if ((pe == PE_IndicatorCheckBox || pe == PE_IndicatorItemViewItemCheck) && darkScheme())
+            edge(p, opt->rect.adjusted(0, 0, -1, -1), opt->palette, 150);
+    }
+
+    void drawControl(ControlElement ce, const QStyleOption* opt, QPainter* p,
+                     const QWidget* w) const override {
+        QProxyStyle::drawControl(ce, opt, p, w);
+        if (ce == CE_TabBarTabShape && darkScheme()) {
+            const bool selected = opt->state & State_Selected;
+            edge(p, opt->rect.adjusted(1, 1, -2, selected ? 0 : -1), opt->palette,
+                 selected ? 130 : 70);
+        }
+    }
+
+private:
+    static void edge(QPainter* p, const QRect& r, const QPalette& pal, int alpha) {
+        QColor c = pal.color(QPalette::WindowText);
+        c.setAlpha(alpha);
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing, false);
+        p->setPen(c);
+        p->setBrush(Qt::NoBrush);
+        p->drawRect(r);
+        p->restore();
+    }
+};
+
 } // namespace
 
 void applyColorScheme() {
@@ -118,7 +163,7 @@ void applyColorScheme() {
             pal.setColor(QPalette::Active, role, QColor(QLatin1String(r.active)));
             pal.setColor(QPalette::Inactive, role, QColor(QLatin1String(r.inactive)));
         }
-        QApplication::setStyle(QStyleFactory::create(QStringLiteral("fusion")));
+        QApplication::setStyle(new DarkSchemeStyle);
         QApplication::setPalette(pal);
     } else {
         if (QApplication::style()->name() != startStyle)

@@ -93,6 +93,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -6103,12 +6104,26 @@ private slots:
                  QStringLiteral("breeze-dark"));
         feusz::app::applyColorScheme();
         QCOMPARE(QApplication::palette().color(QPalette::Window), QColor(0x2a, 0x2e, 0x32));
-        QCOMPARE(QApplication::style()->name().toLower(), QStringLiteral("fusion"));
+        {
+            // (Fusion, with light edges on check boxes and tabs: Veusz #839)
+            auto* proxy = qobject_cast<QProxyStyle*>(QApplication::style());
+            QVERIFY(proxy);
+            QCOMPARE(proxy->baseStyle()->name().toLower(), QStringLiteral("fusion"));
+        }
         // (the page white on a dark base: Veusz LightBase)
         QCOMPARE(feusz::app::uiColor(QStringLiteral("page")), QColor(Qt::white));
+        QVERIFY(feusz::app::darkScheme());
+        {
+            // (Veusz #667) the tutorial's note dark too
+            MainWindow w;
+            auto* dock = new feusz::app::TutorialDock(&w);
+            QVERIFY(dock->styleSheet().contains(QLatin1String("#3a3720")));
+            delete dock;
+        }
         prefs.setValue(QStringLiteral("color_scheme"), QStringLiteral("default"));
         feusz::app::applyColorScheme();
         QCOMPARE(QApplication::palette().color(QPalette::Window), startWindow);
+        QVERIFY(!feusz::app::darkScheme());
     }
 
     // the undo history's limits are preferences, applied to the document

@@ -15,6 +15,10 @@ namespace feusz::app {
 // cntrlline and cntrlcorner (the controls of the widget selected)
 QColor uiColor(const QString& name);
 QColor defaultUiColor(const QString& name);
+
+// (Feusz) whether the application's colours are a dark scheme: its window
+// colour darker than its text
+bool darkScheme();
 // the names, in Veusz' order
 const std::vector<QString>& uiColorNames();
 

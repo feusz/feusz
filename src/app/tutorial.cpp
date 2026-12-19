@@ -11,6 +11,7 @@
 #include "importdialog.h"
 #include "mainwindow.h"
 #include "propertyeditor.h"
+#include "uicolors.h"
 
 #include <QAction>
 #include <QCoreApplication>
@@ -546,13 +547,22 @@ TutorialDock::TutorialDock(MainWindow* window) : QDockWidget(window), m_window(w
     setMinimumHeight(300);
     setWindowTitle(tr("Tutorial - Feusz"));
     setObjectName(QStringLiteral("TutorialDock"));
-    setStyleSheet(QStringLiteral("background: lightyellow; color: black;"));
+    // (Feusz, Veusz #667) Veusz' yellow note, or a dark one in a dark
+    // scheme; on the text only, the scroll bars and buttons left the
+    // style's own
+    const bool dark = darkScheme();
+    setStyleSheet(dark ? QStringLiteral("QTextEdit { background: #3a3720; color: #f0f0e0; }")
+                       : QStringLiteral("QTextEdit { background: lightyellow; color: black; }"));
 
     auto* layout = new QVBoxLayout;
     auto* doc = new QTextDocument(this);
-    doc->setDefaultStyleSheet(QStringLiteral("p.usercmd { color: blue; } "
-                                             "h1 { font-size: x-large; color: darkblue; } "
-                                             "code { color: green;} "));
+    doc->setDefaultStyleSheet(
+        dark ? QStringLiteral("p.usercmd { color: #8cb4ff; } "
+                              "h1 { font-size: x-large; color: #a8c8ff; } "
+                              "code { color: #8fdc8f;} ")
+             : QStringLiteral("p.usercmd { color: blue; } "
+                              "h1 { font-size: x-large; color: darkblue; } "
+                              "code { color: green;} "));
     m_text = new QTextEdit;
     m_text->setReadOnly(true);
     m_text->setDocument(doc);

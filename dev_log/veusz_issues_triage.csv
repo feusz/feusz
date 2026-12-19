@@ -192,7 +192,7 @@ issue,title,url,status,muse_v3,note
 487,range of plotting a fitted curve,https://github.com/veusz/veusz/issues/487,not relevant,R1,Fit 'min'/'max' and 'fitRange' settings exist (question)
 489,Accessing datasets properties (mostly name) from ToolsPlugin __init__,https://github.com/veusz/veusz/issues/489,open,R1,tools plugin dataset access
 490,Suggest the feature of advanced axis break configuration.,https://github.com/veusz/veusz/issues/490,open,R1,broken axis advanced
-491,Icons are not visible with dark themes,https://github.com/veusz/veusz/issues/491,open,U5,Icons are not adjusted for dark schemes
+491,Icons are not visible with dark themes,https://github.com/veusz/veusz/issues/491,resolved,U5,Checked on Breeze dark: Veusz' icons have white outlines and read on a dark background (turning their greys over made several worse)
 493,Warning when loading data linked to plugin,https://github.com/veusz/veusz/issues/493,not relevant,R2,Plugins are not loaded from files yet
 494,background and border formatting for the Page widget ,https://github.com/veusz/veusz/issues/494,resolved,R1,The page has Background settings
 495,suggestion: change rotation center of axis labels,https://github.com/veusz/veusz/issues/495,open,R1,axis label rotation anchor (=128)
@@ -297,7 +297,7 @@ issue,title,url,status,muse_v3,note
 664,The `loadPlugins` function may result in incorrect string encoding.,https://github.com/veusz/veusz/issues/664,open,R2,plugin file encoding (plugins from files)
 665,Not importing files,https://github.com/veusz/veusz/issues/665,open (not verified),R2,macOS only
 666,"""Import Data"" window sent to back after browsing for data",https://github.com/veusz/veusz/issues/666,open (not verified),R2,macOS only
-667,"dock ""tutorial"" is not native",https://github.com/veusz/veusz/issues/667,open (not verified),U2,Tutorial dock in a dark scheme not checked
+667,"dock ""tutorial"" is not native",https://github.com/veusz/veusz/issues/667,fixed,U2,Fixed: the tutorial's note takes dark colours in a dark scheme, and its colours are on the text only (scroll bars and buttons in the application's style)
 668,Is it possible to refer to the graph name as `$GRAPHNAME` in the GUI?,https://github.com/veusz/veusz/issues/668,open,R1,$GRAPHNAME
 669,Cropped Bars in Bar charts with only one group,https://github.com/veusz/veusz/issues/669,fixed,R2,"Fixed: a single group of bars is as wide as the plotting area, not the graph's box with margins (Veusz draws it cropped too)"
 672,install_veusz_on_windows_x64,https://github.com/veusz/veusz/issues/672,not relevant,U2,Win7 install
@@ -399,7 +399,7 @@ issue,title,url,status,muse_v3,note
 836,Can't close non-document windows with Command-W,https://github.com/veusz/veusz/issues/836,open (not verified),U5,macOS only
 837,Closing the sole document window quits Vuesz,https://github.com/veusz/veusz/issues/837,open,U5,Closing the last window quits (no macOS behaviour)
 838,Re-opening an open file creates a copy,https://github.com/veusz/veusz/issues/838,fixed,U5,Fixed: opening an open document shows its window
-839,Low contrast check boxes and tabs,https://github.com/veusz/veusz/issues/839,open (not verified),U5,Dark scheme contrast not checked
+839,Low contrast check boxes and tabs,https://github.com/veusz/veusz/issues/839,fixed,U5,Fixed: in the Breeze dark scheme (Fusion) check boxes and tabs get light edges; Fusion drew them darker than the window
 843,Axis direction not saved/read correctly in VSZ file,https://github.com/veusz/veusz/issues/843,resolved,R2,Checked: axis directions survive saving
 844,Allow removing textLength XML attribute on SVG export,https://github.com/veusz/veusz/issues/844,resolved,U6,The SVG writer writes no textLength
 845,safe-eval sandbox escape gives arbitrary file write (and code execution) when opening a document (.vsz),https://github.com/veusz/veusz/issues/845,resolved,U6,partial: untrusted documents limited (CODE_REVIEW accepted risk)
