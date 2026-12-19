@@ -259,7 +259,7 @@ issue,title,url,status,muse_v3,note
 592,ModuleNotFound: `sipbuild` dependency ,https://github.com/veusz/veusz/issues/592,not relevant,U2,sipbuild
 593,Disappearing error bars,https://github.com/veusz/veusz/issues/593,open,R2,Reproduced: Y+1 as xy data loses the error bars (X+1 keeps them)
 594,How to switch to dark theme ?,https://github.com/veusz/veusz/issues/594,resolved,U5,=300
-597,Using SETTING to set the same color doesn't work in VEUSZ GUI,https://github.com/veusz/veusz/issues/597,open,R2,Colour settings take no expressions
+597,Using SETTING to set the same color doesn't work in VEUSZ GUI,https://github.com/veusz/veusz/issues/597,fixed,R2,Fixed: a colour setting's %{{ expr }}% is expanded when drawn (SETTING(...) gives another widget's colour)
 598,Sometimes clicking on Line shape messes up expressions,https://github.com/veusz/veusz/issues/598,not relevant,R2,Dragging is Feusz' own code
 601,Add option to display only every 2nd or 3rd or 4th tick label,https://github.com/veusz/veusz/issues/601,open,R1,label every nth tick (=452)
 603,Veusz not starting,https://github.com/veusz/veusz/issues/603,not relevant,U1,no info

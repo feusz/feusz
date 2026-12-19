@@ -318,6 +318,13 @@ QColor Context::textColor(const SettingsGroup& text) const {
     return color(settingString(text, QStringLiteral("color"), QStringLiteral("foreground")));
 }
 
+QColor Context::expressionColor(const QString& name) const {
+    const QString text = expandTextExpressions(m_doc, name).trimmed();
+    // (no expressions within expressions)
+    return text.contains(QLatin1String("%{{")) ? m_colors.get(QStringLiteral("foreground"))
+                                               : color(text);
+}
+
 double Context::distance(const QString& text, double fallback) const {
     return distanceToPt(text, maxdim()).value_or(fallback);
 }

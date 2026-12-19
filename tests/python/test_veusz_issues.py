@@ -183,5 +183,19 @@ class TestVeuszIssues(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             doc.Set("x/MajorTicks/manualTicks", ["soon"])
 
+    def test_597_color_from_setting(self):
+        doc = graph()
+        doc.SetData("x", [1, 2])
+        doc.Add("xy")
+        doc.Set("xy1/color", "#123456")
+        doc.Set("xy1/hide", True)  # (only the label in its colour)
+        doc.Add("label")
+        doc.Set("label1/label", "hello")
+        self.assertNotIn("#123456", self.svg(doc))
+        doc.Set("label1/Text/color", "%{{SETTING('/page1/graph1/xy1/color')}}%")
+        self.assertIn("#123456", self.svg(doc))
+        doc.Set("label1/Text/color", "%{{'red'}}%")
+        self.assertIn("#ff0000", self.svg(doc))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

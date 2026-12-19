@@ -92,11 +92,16 @@ public:
     double distance(const QString& text, double fallback = 0) const;
     // The value of a distance setting of a group, in points.
     double distance(const SettingsGroup& group, const QString& name) const;
-    // "auto" is the automatic colour of the widget being drawn
+    // "auto" is the automatic colour of the widget being drawn. (Feusz,
+    // Veusz #597) "%{{ expr }}%" is the colour named by the expression's
+    // text, as in labels, e.g. SETTING('/page1/graph1/xy1/color').
     QColor color(const QString& name) const {
+        if (name.contains(QLatin1String("%{{")))
+            return expressionColor(name);
         return m_colors.get(name.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0 ? m_auto
                                                                                           : name);
     }
+    QColor expressionColor(const QString& name) const;
     // Veusz Widget.autoColor(): the colour "auto" stands for
     void setAutoColor(const QString& name) { m_auto = name; }
 
