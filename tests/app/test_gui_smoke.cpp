@@ -747,6 +747,36 @@ private slots:
                      QStringLiteral("r"));
     }
 
+    // Veusz #119: a document changed by another program is offered for
+    // reloading; saving it here is not such a change
+    void changedOnDisk() {
+        QTemporaryDir tmp;
+        const QString path = tmp.filePath(QStringLiteral("doc.vsz"));
+        const auto write = [&](const QByteArray& text) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        write("Add('page', name='first')\n");
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(path, false));
+        auto* notice = w.findChild<QToolButton*>(QStringLiteral("ChangedOnDisk"));
+        QVERIFY(notice && notice->isHidden());
+        QVERIFY(w.saveFile(path));
+        QTest::qWait(600);
+        QVERIFY(notice->isHidden());
+
+        QTest::qWait(1100); // (a new modification time)
+        write("Add('page', name='second')\n");
+        QTRY_VERIFY_WITH_TIMEOUT(!notice->isHidden(), 5000);
+        QVERIFY(notice->text().contains(QLatin1String("doc.vsz")));
+        notice->click();
+        QVERIFY(notice->isHidden());
+        QCOMPARE(w.document()->root()->children().front()->name(), QStringLiteral("second"));
+    }
+
     // Veusz #654: View > Windows > Reset layout docks the panes again
     void resetLayout() {
         MainWindow w;
@@ -5856,6 +5886,27 @@ private slots:
         QVERIFY(name->text().endsWith(QLatin1String(".emf")));
         QVERIFY(d->exportPages());
         QVERIFY(exists("p_second.emf"));
+        // (Veusz #113) other formats at the same time
+        auto* also = d->findChild<QToolButton*>(QStringLiteral("AlsoFormats"));
+        QVERIFY(also && also->menu());
+        QCOMPARE(also->text(), QStringLiteral("None"));
+        const auto alsoAction = [&](const char* ext) -> QAction* {
+            for (QAction* a : also->menu()->actions())
+                if (a->data().toString() == QLatin1String(ext))
+                    return a;
+            return nullptr;
+        };
+        QVERIFY(!alsoAction("emf")->isEnabled()); // (the one chosen)
+        alsoAction("svg")->setChecked(true);
+        alsoAction("pdf")->setChecked(true);
+        QCOMPARE(also->text(), QStringLiteral("PDF, SVG"));
+        QFile::remove(tmp.filePath(QStringLiteral("p_second.emf")));
+        QVERIFY(d->exportPages());
+        QCOMPARE(d->status(), QStringLiteral("Exported 1 page(s)"));
+        QVERIFY(exists("p_second.emf") && exists("p_second.svg") && exists("p_second.pdf"));
+        QCOMPARE(prefs.value(QStringLiteral("export_also")).toString(), QStringLiteral("pdf,svg"));
+        alsoAction("svg")->setChecked(false);
+        alsoAction("pdf")->setChecked(false);
         click("FormatPNG");
 
         // kept for next time
@@ -5866,7 +5917,7 @@ private slots:
         for (const char* k :
              {"export_format", "export_page", "export_multipage", "export_overwrite", "export_DPI",
               "dirname_export", "dirname_export_location", "export_template_single",
-              "export_embed_document"})
+              "export_embed_document", "export_also"})
             prefs.reset(QLatin1String(k));
     }
 

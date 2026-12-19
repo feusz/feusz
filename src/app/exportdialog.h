@@ -17,6 +17,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
+class QToolButton;
 
 namespace feusz {
 class Document;
@@ -56,6 +57,9 @@ private:
     int m_multiFile = -1; // (Veusz _oldsinglemulti: unknown at first)
     QLineEdit* m_filename;
     QButtonGroup* m_formatGroup;
+    QToolButton* m_also; // (Feusz, Veusz #113) the formats also written
+    QStringList alsoFormats() const;
+    void updateAlso();
     QButtonGroup* m_pageGroup;
     QLineEdit* m_pageList;
     QCheckBox* m_multiPage;

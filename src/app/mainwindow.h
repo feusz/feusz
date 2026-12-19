@@ -8,6 +8,7 @@
 
 #include <QMainWindow>
 #include <QByteArray>
+#include <QDateTime>
 #include <QHash>
 #include <QPointer>
 #include <QSize>
@@ -17,6 +18,7 @@
 #include <vector>
 
 class QAction;
+class QFileSystemWatcher;
 class QLabel;
 class QMenu;
 class QMimeData;
@@ -271,6 +273,15 @@ private:
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
     QHash<QString, QSize> m_plotDockSizes; // (their sizes then)
     NameColumnFit* m_treeNameFit = nullptr; // (Veusz #430)
+    // (Feusz, Veusz #119) the document's file watched for changes made
+    // elsewhere, and as it was when last read or written here
+    QFileSystemWatcher* m_fileWatcher = nullptr;
+    QString m_watchedFile;
+    QDateTime m_fileStamp;
+    qint64 m_fileStampSize = -1;
+    QToolButton* m_changedOnDisk = nullptr;
+    void watchFile(bool restamp);
+    void fileChangedOnDisk(const QString& path);
     QByteArray m_defaultLayout; // (the docks and toolbars as first made)
     QAction* m_modePlot = nullptr;
     QAction* m_modeData = nullptr;

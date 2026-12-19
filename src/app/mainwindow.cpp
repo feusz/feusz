@@ -72,6 +72,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QHeaderView>
 #include <QImage>
 #include <QInputDialog>
@@ -1023,6 +1024,24 @@ void MainWindow::createActions() {
     connect(m_securityLabel, &QToolButton::clicked, this, &MainWindow::askTrustDocument);
     statusBar()->addPermanentWidget(m_securityLabel);
     m_securityLabel->hide();
+    // (Feusz, Veusz #119) the file changed elsewhere: clicked to read it
+    // again
+    m_changedOnDisk = new QToolButton(this);
+    m_changedOnDisk->setObjectName(QStringLiteral("ChangedOnDisk"));
+    m_changedOnDisk->setAutoRaise(true);
+    m_changedOnDisk->setToolTip(tr("The document's file was changed by another program. "
+                                   "Click to reload it."));
+    connect(m_changedOnDisk, &QToolButton::clicked, this, [this] {
+        if (!document()->isModified() && QFileInfo::exists(m_filename))
+            openFile(m_filename); // (nothing to lose)
+        else
+            reloadFile();
+    });
+    statusBar()->addPermanentWidget(m_changedOnDisk);
+    m_changedOnDisk->hide();
+    m_fileWatcher = new QFileSystemWatcher(this);
+    connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this,
+            &MainWindow::fileChangedOnDisk);
 
     QMenu* insert = menuBar()->addMenu(tr("&Insert"));
     for (const InsertGroup& g : insertGroups()) {
@@ -1248,6 +1267,47 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     });
 }
 
+void MainWindow::watchFile(bool restamp) {
+    if (!m_fileWatcher)
+        return;
+    if (m_watchedFile != m_filename) {
+        if (!m_watchedFile.isEmpty())
+            m_fileWatcher->removePath(m_watchedFile);
+        m_watchedFile = m_filename;
+        restamp = true;
+        m_changedOnDisk->hide();
+    }
+    if (m_watchedFile.isEmpty())
+        return;
+    // (editors often write a new file in its place: watched again)
+    if (!m_fileWatcher->files().contains(m_watchedFile) && QFileInfo::exists(m_watchedFile))
+        m_fileWatcher->addPath(m_watchedFile);
+    if (restamp) {
+        const QFileInfo info(m_watchedFile);
+        m_fileStamp = info.lastModified();
+        m_fileStampSize = info.exists() ? info.size() : -1;
+        m_changedOnDisk->hide();
+    }
+}
+
+void MainWindow::fileChangedOnDisk(const QString& path) {
+    if (path != m_watchedFile)
+        return;
+    // (a little later: the other program may still be writing)
+    QTimer::singleShot(200, this, [this, path] {
+        if (path != m_watchedFile)
+            return;
+        watchFile(false);
+        const QFileInfo info(path);
+        if (info.exists() && info.lastModified() == m_fileStamp && info.size() == m_fileStampSize)
+            return; // (as written here)
+        m_changedOnDisk->setText(info.exists() ? tr("%1 changed on disk: reload").arg(info.fileName())
+                                               : tr("%1 was deleted").arg(info.fileName()));
+        m_changedOnDisk->setEnabled(info.exists());
+        m_changedOnDisk->show();
+    });
+}
+
 void MainWindow::updateTitle() {
     const QString name =
         m_oleLink ? (m_oleHost.isEmpty() ? tr("Embedded plot") : tr("Plot in %1").arg(m_oleHost))
@@ -1257,6 +1317,7 @@ void MainWindow::updateTitle() {
     // (Feusz) the file's path, for macOS' menu of its folders on the
     // title (Veusz #834)
     setWindowFilePath(m_oleLink ? QString() : m_filename);
+    watchFile(false);
     setWindowModified(document()->isModified());
     // Veusz slotModifiedDoc(): a saved document with changes to lose
     if (m_fileReload)
@@ -1507,6 +1568,10 @@ bool MainWindow::openFile(const QString& filename, bool interactive) {
         doc->setTrusted(true);
     setDocument(std::move(doc));
     m_filename = QFileInfo(filename).absoluteFilePath();
+    // (read again: stamped again)
+    if (m_fileWatcher && !m_watchedFile.isEmpty())
+        m_fileWatcher->removePath(m_watchedFile);
+    m_watchedFile.clear();
     if (fromImage)
         m_filename.clear();
     else
@@ -1684,6 +1749,7 @@ bool MainWindow::saveFile(const QString& filename) {
     document()->setFileName(m_filename);
     Preferences::instance().addRecentFile(m_filename);
     updateTitle();
+    watchFile(true); // (the file as written here)
     // (a Veusz format keeps what only Feusz has as comments, which Veusz
     // skips: say so)
     const QStringList only =

@@ -105,6 +105,8 @@ const std::vector<Key>& keys() {
         {"export_overwrite", QMetaType::Bool, false},
         // (Feusz, plan §7.4) PNG files exported with the document in them
         {"export_embed_document", QMetaType::Bool, false},
+        // (Feusz, Veusz #113) the formats also written with the one chosen
+        {"export_also", QMetaType::QString, QString()},
         {"export_antialias", QMetaType::Bool, true},
         {"export_quality", QMetaType::Int, 85, 0, 0, 100},
         {"export_DPI", QMetaType::Int, 100, 0, 10, 10000},

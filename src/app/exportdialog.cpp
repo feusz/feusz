@@ -11,6 +11,7 @@
 #include "render/renderer.h"
 #include "render/style.h"
 
+#include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -26,6 +27,7 @@
 #include <QIntValidator>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
@@ -33,6 +35,7 @@
 #include <QRegularExpressionValidator>
 #include <QSpinBox>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <atomic>
@@ -190,6 +193,30 @@ ExportDialog::ExportDialog(Document* doc, const QString& docFilename, int curren
         else
             fl->addWidget(r, 0, vcol++);
     }
+    // (Feusz, Veusz #113) other formats written at the same time, the
+    // file names differing only in their extensions
+    m_also = new QToolButton(formatBox);
+    m_also->setObjectName(QStringLiteral("AlsoFormats"));
+    m_also->setPopupMode(QToolButton::InstantPopup);
+    m_also->setToolTip(tr("Formats also exported, to files of the same names with their "
+                          "extensions"));
+    auto* alsoMenu = new QMenu(m_also);
+    const QStringList also = pref("export_also").split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const Format& f : kFormats) {
+        if (!writable.contains(QLatin1String(f.ext)))
+            continue;
+        QAction* a = alsoMenu->addAction(QString(tr(f.text)).remove(QLatin1Char('&')));
+        a->setCheckable(true);
+        a->setData(QLatin1String(f.ext));
+        a->setChecked(also.contains(QLatin1String(f.ext)));
+        connect(a, &QAction::toggled, this, [this] {
+            prefs().setValue(QStringLiteral("export_also"), alsoFormats().join(QLatin1Char(',')));
+            updateAlso();
+        });
+    }
+    m_also->setMenu(alsoMenu);
+    fl->addWidget(new QLabel(tr("Also"), formatBox), 2, 0);
+    fl->addWidget(m_also, 2, 1, 1, std::max(vcol, bcol) - 1, Qt::AlignLeft);
 
     // options
     auto* optionsBox = new QGroupBox(tr("Options"), this);
@@ -321,6 +348,7 @@ void ExportDialog::formatChosen(const QString& format) {
     for (QWidget* w : std::initializer_list<QWidget*>{m_quality, m_qualityLabel})
         w->setVisible(format == QLatin1String("jpg"));
     m_embed->setVisible(format == QLatin1String("png"));
+    updateAlso();
     updateSingleMulti();
     // the extension follows the format
     QString name = m_filename->text();
@@ -328,6 +356,25 @@ void ExportDialog::formatChosen(const QString& format) {
     if (!info.suffix().isEmpty())
         name.chop(info.suffix().size() + 1);
     m_filename->setText(name + QLatin1Char('.') + format);
+}
+
+QStringList ExportDialog::alsoFormats() const {
+    QStringList out;
+    for (const QAction* a : m_also->menu()->actions())
+        if (a->isChecked() && a->isEnabled())
+            out << a->data().toString();
+    return out;
+}
+
+void ExportDialog::updateAlso() {
+    // (the format chosen is not also written)
+    for (QAction* a : m_also->menu()->actions())
+        a->setEnabled(a->data().toString() != m_format);
+    QStringList names;
+    for (const QAction* a : m_also->menu()->actions())
+        if (a->isChecked() && a->isEnabled())
+            names << a->text();
+    m_also->setText(names.isEmpty() ? tr("None") : names.join(QStringLiteral(", ")));
 }
 
 void ExportDialog::pagesChosen(const QString& pages) {
@@ -462,14 +509,29 @@ bool ExportDialog::exportPages() {
     if (dpiOk && dpi >= 10 && dpi <= 10000)
         p.setValue(QStringLiteral("export_DPI"), dpi);
 
+    // (Veusz #113) the other formats wanted; one file of several pages
+    // is a PDF only
+    const QStringList also = alsoFormats();
+    const bool severalInOne = !isMultiFile() && chosen.size() > 1;
+    if (severalInOne)
+        for (const QString& f : also)
+            if (f != QLatin1String("pdf")) {
+                showMessage(tr("Error: only PDF files have several pages; %1 cannot also be "
+                               "exported")
+                                .arg(f.toUpper()));
+                return false;
+            }
+
     render::ExportOptions options;
     options.dpi = p.value(QStringLiteral("export_DPI")).toInt();
     options.quality = m_quality->value();
     options.antialias = m_antialias->isChecked();
     options.background = render::DocColors(*m_doc).get(m_backgroundName);
     options.title = m_docname;
-    if (m_embed->isChecked() && m_format == QLatin1String("png"))
-        options.document = documentSaveText(*m_doc, QFileInfo(filename).absolutePath());
+    // (PNG files only, in whichever role)
+    QString embedded;
+    if (m_embed->isChecked() && (m_format == QLatin1String("png") || also.contains(QLatin1String("png"))))
+        embedded = documentSaveText(*m_doc, QFileInfo(filename).absolutePath());
 
     // a file a page, or the pages in one
     std::vector<std::pair<QString, std::vector<int>>> outputs;
@@ -481,11 +543,30 @@ bool ExportDialog::exportPages() {
     } else {
         outputs.emplace_back(render::exportFileName(filename, 0, QString(), tr("none")), chosen);
     }
+    // the same, in the other formats
+    const auto withExtension = [](const QString& name, const QString& ext) {
+        const QFileInfo info(name);
+        QString out = name;
+        if (!info.suffix().isEmpty())
+            out.chop(info.suffix().size() + 1);
+        return out + QLatin1Char('.') + ext;
+    };
     // (the files that may be written, asked here, before the work)
-    std::vector<std::pair<QString, std::vector<int>>> todo;
-    for (auto& output : outputs)
-        if (mayWrite(output.first))
-            todo.push_back(std::move(output));
+    struct Todo {
+        QStringList files;
+        std::vector<int> pages;
+    };
+    std::vector<Todo> todo;
+    for (auto& [name, which] : outputs) {
+        QStringList files;
+        if (mayWrite(name))
+            files << name;
+        for (const QString& f : also)
+            if (const QString other = withExtension(name, f); mayWrite(other))
+                files << other;
+        if (!files.isEmpty())
+            todo.push_back({files, std::move(which)});
+    }
 
     // Review 9eb892f #12: the pages are drawn and written on a worker,
     // from a copy of the document, so the window stays responsive and
@@ -502,15 +583,15 @@ bool ExportDialog::exportPages() {
     for (const Widget* page : pages)
         pagePaths << page->path();
     int total = 0;
-    for (const auto& output : todo)
-        total += int(output.second.size());
+    for (const Todo& output : todo)
+        total += int(output.pages.size());
 
     outcome.cancelled = !runInBackground(
         this, tr("Exporting…"), total,
         [&](const std::atomic<bool>& cancel, std::atomic<int>& drawn) {
             render::RenderOptions renderOptions;
             renderOptions.cancel = &cancel;
-            for (const auto& [name, which] : todo) {
+            for (const auto& [files, which] : todo) {
                 std::vector<render::DisplayList> lists;
                 lists.reserve(which.size());
                 for (int pg : which) {
@@ -532,11 +613,16 @@ bool ExportDialog::exportPages() {
                 std::vector<const render::DisplayList*> pointers;
                 for (const render::DisplayList& list : lists)
                     pointers.push_back(&list);
-                if (QString error = render::exportLists(pointers, name, options);
-                    !error.isEmpty()) {
-                    outcome.exportError = std::move(error);
-                    outcome.failedFile = name;
-                    return;
+                for (const QString& name : files) {
+                    render::ExportOptions o = options;
+                    if (QFileInfo(name).suffix().toLower() == QLatin1String("png"))
+                        o.document = embedded;
+                    if (QString error = render::exportLists(pointers, name, o);
+                        !error.isEmpty()) {
+                        outcome.exportError = std::move(error);
+                        outcome.failedFile = name;
+                        return;
+                    }
                 }
                 outcome.count += int(which.size());
             }

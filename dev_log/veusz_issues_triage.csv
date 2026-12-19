@@ -25,9 +25,9 @@ issue,title,url,status,muse_v3,note
 97,RFE: Complex numbers,https://github.com/veusz/veusz/issues/97,open,R1,complex datasets
 98,Indicate number of steps in tutorial,https://github.com/veusz/veusz/issues/98,fixed,U2,Fixed: the tutorial shows Step n of N
 106,How to join/align axes for a perfect corner?,https://github.com/veusz/veusz/issues/106,open,R3,axes corner join with thick lines
-113,[enhancement],https://github.com/veusz/veusz/issues/113,open,R1,export several formats at once
+113,[enhancement],https://github.com/veusz/veusz/issues/113,fixed,R1,Fixed: Export dialog > Also: other formats written at the same time
 117,feature request: floating bar,https://github.com/veusz/veusz/issues/117,open,R1,floating bars
-119,feature request: figure display and reload of changes,https://github.com/veusz/veusz/issues/119,open,R1,auto-reload changed document/script
+119,feature request: figure display and reload of changes,https://github.com/veusz/veusz/issues/119,fixed,R1,Fixed (part 1): the status bar offers to reload a document changed on disk
 122,Veusz SIP API version conflicting with qtmml in version 1.23.1 (ok in version 1.23),https://github.com/veusz/veusz/issues/122,not relevant,U2,sip
 126,"None, NaN in data files",https://github.com/veusz/veusz/issues/126,open,R2,Reproduced: 'None' in the first row makes the column text
 128,Define anchor for rotated labels,https://github.com/veusz/veusz/issues/128,open,R1,rotated tick label anchor
@@ -113,7 +113,7 @@ issue,title,url,status,muse_v3,note
 342,individual markers?,https://github.com/veusz/veusz/issues/342,resolved,R1,xy markers dataset
 343,Import custom Markers,https://github.com/veusz/veusz/issues/343,open,R1,custom markers
 346,can we define local variables within a widget in veusz?,https://github.com/veusz/veusz/issues/346,open,R1,local variables per widget
-347,suggestion: in-situ refresh of GUI display,https://github.com/veusz/veusz/issues/347,open,R1,auto reload when file changes (=#119)
+347,suggestion: in-situ refresh of GUI display,https://github.com/veusz/veusz/issues/347,fixed,R1,Fixed with #119
 348,Two separate keys in one graph,https://github.com/veusz/veusz/issues/348,open,R3,two keys with subsets
 349,Feature request/idea: Import of zarr,https://github.com/veusz/veusz/issues/349,open,R1,zarr
 350,"different parts of axis-broken in datetime mode have different frequency of ticks, although the scale of each part is same",https://github.com/veusz/veusz/issues/350,open,R2,Broken date axes are ported unchanged
