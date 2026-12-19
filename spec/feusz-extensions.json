@@ -1336,6 +1336,31 @@
      }
     ]
    }
+  ],
+  "XYPlotLine": [
+   {
+    "after": "style",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "cap",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "square",
+      "usertext": "Cap style",
+      "descr": "The line's ends: square reaches half the line's width past the first and last points (as Veusz), flat stops at them, round is rounded (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "square",
+       "flat",
+       "round"
+      ],
+      "uitext": "square"
+     }
+    ]
+   }
   ]
  }
 }

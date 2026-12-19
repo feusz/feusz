@@ -147,5 +147,30 @@ class TestVeuszIssues(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             doc.Set("x/min", "yesterday")
 
+    def test_724_plot_line_caps(self):
+        doc = graph()
+        doc.SetData("x", [0.5, 0.5])
+        doc.SetData("y", [0.75, 1.25])
+        doc.Add("xy")
+        doc.Set("xy1/marker", "none")
+        doc.Set("xy1/PlotLine/width", "12pt")
+        self.assertEqual(doc.Get("xy1/PlotLine/cap"), "square")  # (Veusz')
+        self.assertIn('stroke-width="12" stroke-linecap="square"', self.svg(doc))
+        doc.Set("xy1/PlotLine/cap", "flat")
+        self.assertIn('stroke-width="12" stroke-linecap="butt"', self.svg(doc))
+        doc.Set("xy1/PlotLine/cap", "round")
+        self.assertIn('stroke-width="12" stroke-linecap="round"', self.svg(doc))
+        with self.assertRaises(RuntimeError):
+            doc.Set("xy1/PlotLine/cap", "pointed")
+
+    def test_82_line_widget_ends(self):
+        # (resolved: a line widget's line stops at its ends, as in Veusz)
+        doc = feusz.Document()
+        doc.Add("page")
+        doc.To("page1")
+        doc.Add("line")
+        doc.Set("line1/Line/width", "10pt")
+        self.assertIn('stroke-linecap="butt"', self.svg(doc))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

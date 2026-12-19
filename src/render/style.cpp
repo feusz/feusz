@@ -352,8 +352,15 @@ std::optional<Stroke> Context::stroke(const SettingsGroup& line, bool ignoreHide
     QColor c = color(settingString(line, QStringLiteral("color"), QStringLiteral("foreground")));
     if (transparency > 0)
         c.setAlphaF((100 - transparency) / 100.0);
-    return makeStroke(c, distance(line, QStringLiteral("width")),
-                      settingString(line, QStringLiteral("style"), QStringLiteral("solid")));
+    Stroke s = makeStroke(c, distance(line, QStringLiteral("width")),
+                          settingString(line, QStringLiteral("style"), QStringLiteral("solid")));
+    // (Feusz, Veusz #724) the ends' style, where the group has one
+    const QString cap = settingString(line, QStringLiteral("cap"), QStringLiteral("square"));
+    if (cap == QLatin1String("flat"))
+        s.cap = Cap::Flat;
+    else if (cap == QLatin1String("round"))
+        s.cap = Cap::Round;
+    return s;
 }
 
 namespace {
