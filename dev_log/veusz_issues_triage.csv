@@ -73,11 +73,11 @@ issue,title,url,status,muse_v3,note
 275,Controlling the gap between/among columns in key,https://github.com/veusz/veusz/issues/275,open,R1,key column gap
 276,adding fill customarily,https://github.com/veusz/veusz/issues/276,resolved,R1,partial: xy FillBelow/FillAbove toData (fill between curves)
 279,Export to a folder without permission gives no error,https://github.com/veusz/veusz/issues/279,resolved,R2,Checked: export to a missing folder raises 'Cannot write ...'
-283,About stacked bar chart,https://github.com/veusz/veusz/issues/283,open,R2,"Stacked bars are drawn from zero, back to front (barplot.cpp drawStacked)"
+283,About stacked bar chart,https://github.com/veusz/veusz/issues/283,fixed,R2,"Fixed: translucent, patterned or unfilled stacks start each bar on the one below"
 284,alignign text boxes,https://github.com/veusz/veusz/issues/284,resolved,U5,"Edit>Arrange align/distribute, arrow-key move"
 285,(feature request) broken axis that has segments with independently linear and logarithmic scale,https://github.com/veusz/veusz/issues/285,open,R1,broken axis mixed lin/log
 287,(Feature request) Veusz wrapper for matplotlib or gnuplot and so on,https://github.com/veusz/veusz/issues/287,open,R1,matplotlib-like wrapper API
-288,Hiding the tick labels (digits) on the 3d axis hides the label of this axis,https://github.com/veusz/veusz/issues/288,open,R2,Reproduced in code: axis3d.cpp addLabels() returns before the axis label when tick labels are hidden
+288,Hiding the tick labels (digits) on the 3d axis hides the label of this axis,https://github.com/veusz/veusz/issues/288,fixed,R2,Fixed: the axis label stays
 289,Smith Chart in Veusz??,https://github.com/veusz/veusz/issues/289,open,R1,Smith chart
 290,Fit function slope,https://github.com/veusz/veusz/issues/290,open,R1,fit slope/derivative reporting
 291,"Build fails on FreeBSD: sip: Unable to find file ""QtCore/QtCoremod.sip""",https://github.com/veusz/veusz/issues/291,not relevant,U2,sip
@@ -172,7 +172,7 @@ issue,title,url,status,muse_v3,note
 448,Curved Lines / Arrows,https://github.com/veusz/veusz/issues/448,open,R1,curved arrows
 451,Values with nan errors are not plotted,https://github.com/veusz/veusz/issues/451,resolved,R2,Checked: a point with a NaN error is drawn
 452,Every nth ticklabel,https://github.com/veusz/veusz/issues/452,open,R1,label every nth major tick
-453,Filling of upper stack in bar plot goes to bottom,https://github.com/veusz/veusz/issues/453,open,R2,=283
+453,Filling of upper stack in bar plot goes to bottom,https://github.com/veusz/veusz/issues/453,fixed,R2,Fixed with #283
 456,It would be great to have currency number format.,https://github.com/veusz/veusz/issues/456,open,R1,currency format
 457,Installing the `veusz` package fails,https://github.com/veusz/veusz/issues/457,resolved,U5,wheel
 460,More LaTeX in LaTeX mode,https://github.com/veusz/veusz/issues/460,open,R1,math mode $...$
@@ -375,7 +375,7 @@ issue,title,url,status,muse_v3,note
 801,Veusz 4.2. crash on MacOS Tahoe 26.1,https://github.com/veusz/veusz/issues/801,open (not verified),R2,macOS only
 802,Feature request : 1D FITS file imports to use WCS (as per 2D),https://github.com/veusz/veusz/issues/802,open,R1,FITS WCS 1D (=403)
 803,Future request for numerical label format options.,https://github.com/veusz/veusz/issues/803,open,R1,centred-dot exponent
-804,LaTeX symbols: \phi in Veusz yields equivalent of \varphi in LaTeX,https://github.com/veusz/veusz/issues/804,open,R2,"\phi gives U+03C6, the same as \varphi (textsymbols.inc)"
+804,LaTeX symbols: \phi in Veusz yields equivalent of \varphi in LaTeX,https://github.com/veusz/veusz/issues/804,fixed,R2,Fixed: \phi is U+03D5 (Feusz differs from Veusz)
 805,Feature Request: Drawing Curves,https://github.com/veusz/veusz/issues/805,open,R1,Bezier curve shapes
 807,Veusz Update Requests,https://github.com/veusz/veusz/issues/807,open (not verified),R1,Tutorial highlight not checked
 808,Memory leak when reloading data imported with “Binary Import” plugin,https://github.com/veusz/veusz/issues/808,not relevant,R2,Veusz binary plugin leak (native reader)
@@ -404,4 +404,4 @@ issue,title,url,status,muse_v3,note
 844,Allow removing textLength XML attribute on SVG export,https://github.com/veusz/veusz/issues/844,resolved,U6,The SVG writer writes no textLength
 845,safe-eval sandbox escape gives arbitrary file write (and code execution) when opening a document (.vsz),https://github.com/veusz/veusz/issues/845,resolved,U6,partial: untrusted documents limited (CODE_REVIEW accepted risk)
 846,Missing Data At Top of Columns Is Not Converted to NaNs With Cells Deleted,https://github.com/veusz/veusz/issues/846,open,R2,Reproduced: blanks at the top of a column shift the values up
-848,Radian labelling of Polar Coordinates are incorrect !,https://github.com/veusz/veusz/issues/848,open,R2,"Reproduced in code: nonorth.cpp strips every leading '1', so 11π/6 shows as π/6"
+848,Radian labelling of Polar Coordinates are incorrect !,https://github.com/veusz/veusz/issues/848,fixed,R2,Fixed: only a coefficient of 1 is dropped

@@ -369,19 +369,24 @@ private:
 
     // Veusz calcStackedPoints(): the running totals (negative values
     // stack down from zero, positive up)
-    std::pair<std::vector<Vec>, std::vector<Vec>> stacked(const std::vector<Values>& dsvals) {
+    // (and in `bases`, where each bar starts: the total below it)
+    std::pair<std::vector<Vec>, std::vector<Vec>> stacked(const std::vector<Values>& dsvals,
+                                                          std::vector<Vec>* bases = nullptr) {
         const size_t n = dsvals.front().data.size();
         Vec lastneg(n, 0.0), lastpos(n, 0.0);
         std::vector<Vec> vals, coords;
         for (const Values& d : dsvals) {
-            Vec now(n);
+            Vec now(n), base(n);
             for (size_t i = 0; i < n; ++i) {
                 const double v = i < d.data.size() ? d.data[i] : 0.0;
-                now[i] = v < 0 ? lastneg[i] + v : lastpos[i] + v;
+                base[i] = v < 0 ? lastneg[i] : lastpos[i];
+                now[i] = base[i] + v;
                 lastneg[i] = std::min(lastneg[i], now[i]);
                 lastpos[i] = std::max(lastpos[i], now[i]);
             }
             coords.push_back(m_vaxis->dataToPlotter(now));
+            if (bases)
+                bases->push_back(m_vaxis->dataToPlotter(base));
             vals.push_back(std::move(now));
         }
         return {vals, coords};
@@ -390,8 +395,21 @@ private:
     // Veusz barDrawStacked(): the datasets on top of each other
     void drawStacked(const Vec& posns, double maxwidth, const std::vector<Values>& dsvals) {
         const double barwidth = maxwidth * settingNumber(m_s, QStringLiteral("barfill"), 0.75);
-        const auto [vals, coords] = stacked(dsvals);
-        const Vec zero = m_vaxis->dataToPlotter(Vec(posns.size(), 0.0));
+        // Veusz draws each bar from zero, the top ones first, so that a
+        // translucent, patterned or unfilled bar shows the bars above it
+        // through (Veusz #283, #453). Feusz then draws each from the bar
+        // below it; opaque stacks it draws as Veusz, which looks the same.
+        std::vector<Vec> bases;
+        const auto [vals, coords] = stacked(dsvals, &bases);
+        bool opaque = true;
+        for (size_t k = 0; k < coords.size(); ++k) {
+            const BrushStyle b = brush(int(k));
+            opaque = opaque && !b.hide && b.style == QLatin1String("solid") &&
+                     b.transparency == 0 && m_ctx.color(b.color).alpha() == 255;
+        }
+        if (opaque)
+            for (Vec& base : bases)
+                base = m_vaxis->dataToPlotter(Vec(posns.size(), 0.0));
         Vec posns1(posns), posns2(posns);
         for (size_t i = 0; i < posns.size(); ++i) {
             posns1[i] = posns[i] - barwidth * 0.5;
@@ -399,9 +417,9 @@ private:
         }
         for (size_t k = coords.size(); k-- > 0;) {
             if (m_horz)
-                plotBars(int(k), zero, posns1, coords[k], posns2);
+                plotBars(int(k), bases[k], posns1, coords[k], posns2);
             else
-                plotBars(int(k), posns1, zero, posns2, coords[k]);
+                plotBars(int(k), posns1, bases[k], posns2, coords[k]);
         }
         for (size_t k = 0; k < vals.size(); ++k)
             errorBars(posns, barwidth, vals[k], dsvals[k]);

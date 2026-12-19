@@ -4309,6 +4309,8 @@ private slots:
             const int allowance = name == QLatin1String("3d_surface")
                                       ? std::min(4, c.missingCollapsedTriangles)
                                 : name == QLatin1String("contour_labels") ? 8
+                                // Veusz' "π/6" for 11π/6 (Veusz #848)
+                                : name == QLatin1String("polar_units") ? 1
                                 : name == QLatin1String("mathml") ? 122 : 0;
 #ifdef FEUSZ_WITH_PYTHON
             if (!extra && !dataMissing && hdf5Supported() && c.veuszUnits - c.matched > allowance)
@@ -4319,7 +4321,10 @@ private slots:
 #else
             Q_UNUSED(allowance);
 #endif
-            if (!c.unmatched.isEmpty() && !labelsMoved && !dataMissing && !extra)
+            const bool radiansFixed =
+                name == QLatin1String("polar_units") && c.unmatched.size() == 1 &&
+                c.unmatched.first().startsWith(QStringLiteral("text '11&#960;/6'"));
+            if (!c.unmatched.isEmpty() && !labelsMoved && !radiansFixed && !dataMissing && !extra)
                 problems << name + QStringLiteral(": ") + c.unmatched.first();
             if (verbose) {
                 qInfo("%s: %d/%d Veusz units drawn, %d Feusz units unmatched", qPrintable(name),

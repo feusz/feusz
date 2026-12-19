@@ -403,8 +403,9 @@ void Axis3D::addLabels(DrawTarget& target, ObjectContainer* cont,
                        const std::vector<std::pair<Point, Point>>& linecoords,
                        const SettingsGroup& ticklabelsprop, const Vec& tickfracs,
                        const Vec& tickvals) {
-    if (settingBool(ticklabelsprop, QStringLiteral("hide")))
-        return;
+    // (Veusz returns here, losing the axis label with the tick labels:
+    // Veusz #288; Feusz keeps the axis label)
+    const bool hideTicks = settingBool(ticklabelsprop, QStringLiteral("hide"));
     // make strings for labels
     QString fmt = settingString(ticklabelsprop, QStringLiteral("format"), QStringLiteral("Auto"));
     if (fmt.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0)
@@ -430,7 +431,11 @@ void Axis3D::addLabels(DrawTarget& target, ObjectContainer* cont,
 
     // this is to get the z ordering of the ends of axes correct
     // where two axes join together
-    ValVector tf = tickfracs;
+    ValVector tf = hideTicks ? ValVector() : ValVector(tickfracs);
+    if (hideTicks)
+        ticklabels.clear();
+    if (hideTicks && axislabel.isEmpty())
+        return;
     for (double& f : tf) {
         if (f == 0.)
             f = 0.00001;

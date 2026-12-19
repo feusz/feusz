@@ -312,12 +312,13 @@ public:
                 if (num == 0) {
                     labels << QStringLiteral("0");
                 } else {
-                    QString txt = QStringLiteral("%1π/%2").arg(num).arg(den);
-                    if (txt.endsWith(QLatin1String("/1")))
-                        txt.chop(2);
-                    // (Python lstrip('1'): every leading 1)
-                    while (txt.startsWith(QLatin1Char('1')))
-                        txt.remove(0, 1);
+                    // (Veusz strips every leading '1' with lstrip('1'),
+                    // which makes 11π/6 "π/6": Veusz #848; Feusz drops
+                    // only a coefficient of 1)
+                    QString txt = num == 1 ? QStringLiteral("π")
+                                           : QStringLiteral("%1π").arg(num);
+                    if (den != 1)
+                        txt += QStringLiteral("/%1").arg(den);
                     labels << txt;
                 }
             } else if (u == QLatin1String("fractions")) {

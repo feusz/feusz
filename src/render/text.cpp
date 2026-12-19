@@ -198,6 +198,9 @@ const QHash<QString, QString>& symbols() {
         QHash<QString, QString> t;
         for (const Entry& e : entries)
             t.insert(QString::fromUtf16(e.name), QString::fromUtf16(e.text));
+        // (Feusz) \phi as LaTeX draws it, the stroked phi U+03D5; Veusz
+        // gives U+03C6, the looped form that is LaTeX's \varphi (Veusz #804)
+        t.insert(QStringLiteral("\\phi"), QStringLiteral("\u03d5"));
         return t;
     }();
     return table;
