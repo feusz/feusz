@@ -43,7 +43,7 @@ issue,title,url,status,muse_v3,note
 169,"""Hand"" tool to move an plot widgets around by translating axes ranges",https://github.com/veusz/veusz/issues/169,open,R1,hand tool moving axes via plotter
 170,statusbar/picker data is not informative for datetime or data with small relative range,https://github.com/veusz/veusz/issues/170,fixed,R2,Fixed: status bar shows date axes' values as dates; picker already did
 175,feature request :\drac or \displaystyle tex command support,https://github.com/veusz/veusz/issues/175,open,R1,\dfrac \displaystyle
-181,negative offsets for axis labels,https://github.com/veusz/veusz/issues/181,open,R1,negative axis label offset
+181,negative offsets for axis labels,https://github.com/veusz/veusz/issues/181,resolved,R1,Label/offset and TickLabels/offset take negative distances (as Veusz 4.2.1); ticks turn outward with outerticks
 182,Feature Request: Automatic update Veusz,https://github.com/veusz/veusz/issues/182,resolved,R1,update check at startup
 183,New Feature - arrow on plot line for data,https://github.com/veusz/veusz/issues/183,open,R1,arrows on xy line
 186,Cannot delete several rows in data editor,https://github.com/veusz/veusz/issues/186,resolved,R2,The data editor deletes all selected rows (removeRows with a count)
@@ -330,7 +330,7 @@ issue,title,url,status,muse_v3,note
 716,Feature Request: Support Selecting Multiple Fonts for Text,https://github.com/veusz/veusz/issues/716,open,R1,font fallback list
 717,Add a function to ajust indices quickly ,https://github.com/veusz/veusz/issues/717,open,R1,start/end/step indices for xy
 718,Assigning special color to a value in contour plot,https://github.com/veusz/veusz/issues/718,open,R1,colour map with fixed value colours
-720,Add negative offset for labels and ticks,https://github.com/veusz/veusz/issues/720,open,R1,negative offsets (=181)
+720,Add negative offset for labels and ticks,https://github.com/veusz/veusz/issues/720,resolved,R1,Label/offset and TickLabels/offset take negative distances (as Veusz 4.2.1); ticks turn outward with outerticks
 722, starting veusz in macOS Sequoia 15.0.1,https://github.com/veusz/veusz/issues/722,open,U5,signed/notarised macOS package (Feusz unsigned)
 723,Graph,https://github.com/veusz/veusz/issues/723,not relevant,U1,empty
 724,Line length depends on Line width ,https://github.com/veusz/veusz/issues/724,fixed,R2,"Fixed: xy PlotLine/cap (square as Veusz, flat, round)"
