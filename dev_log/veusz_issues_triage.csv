@@ -1,0 +1,407 @@
+issue,title,url,status,muse_v3,note
+19,Use pyast for 2d world coordinate plotting,https://github.com/veusz/veusz/issues/19,open,R1,WCS/RA-Dec
+24,tick labels clipped in PDF output,https://github.com/veusz/veusz/issues/24,not relevant,R2,"Content beyond the page edge is cut in every format, as in Veusz (by design)"
+29,Plot key outside of graph,https://github.com/veusz/veusz/issues/29,open,R1,key outside graph
+34,ENH: dynamic plug-in reloading,https://github.com/veusz/veusz/issues/34,open,R1,plugin reload (Feusz loads no plugin files yet)
+40,Max and Min values in datetime mode,https://github.com/veusz/veusz/issues/40,open,R2,"Reproduced: Set('x/min','1996-08-01') is refused (AxisBound takes numbers only)"
+42,Native file dialogues or support for wildcards,https://github.com/veusz/veusz/issues/42,resolved,R1,"Feusz uses the native file dialogs, which filter by typed wildcards"
+45,Marker tool,https://github.com/veusz/veusz/issues/45,open,R1,marker/annotation tool
+48,Build failure on MacOS X 10.8,https://github.com/veusz/veusz/issues/48,not relevant,U2,build
+54,error: [Errno 57] Socket is not connected,https://github.com/veusz/veusz/issues/54,not relevant,U2,embed socket
+65,svg imagefile appears blank in veusz,https://github.com/veusz/veusz/issues/65,open,R2,"Pictures are drawn by QtSvg, which cannot draw some SVG (as Veusz)"
+66,Request: font rendering of greek symbols,https://github.com/veusz/veusz/issues/66,open,R1,greek symbols math font
+67,Errors when creating 1D/2D dataset after deleting 2D/1D dataset with same name,https://github.com/veusz/veusz/issues/67,resolved,R2,SetData2D then SetData with the same name replaces it cleanly
+69,2D datasets are flipped up-down when showed in editor,https://github.com/veusz/veusz/issues/69,open (not verified),U1,Not reproduced: 2D orientation in the Data mode editor not checked
+73,RFE: suppress ticks,https://github.com/veusz/veusz/issues/73,open,R1,suppress individual ticks
+75,Minor ticks are not depends from major ticks. Not possible to divide axis on 45 between 0 and 90,https://github.com/veusz/veusz/issues/75,resolved,R1,axis MajorTicks/step + MinorTicks/divisions
+80,Shape objects are anchored at center point,https://github.com/veusz/veusz/issues/80,resolved,R1,"Resizing keeps the opposite corner (pageview.cpp, PowerPoint-style handles)"
+81,RFE: explicit z-order (or decoupling of shapes from plots),https://github.com/veusz/veusz/issues/81,open,R1,z-order across graphs
+82,Line shapes extend beyond specified end points due to thickness,https://github.com/veusz/veusz/issues/82,open,R2,"Line caps are square (style.cpp), so lines reach half their width past the ends"
+84,"axis grid lines ""on top"" option moves grid lines above key - not useful",https://github.com/veusz/veusz/issues/84,open,R2,grid on top also above key
+85,"Not intuitive predicted restrictions and RFE of ""Create Dataset"" interface",https://github.com/veusz/veusz/issues/85,open,R1,create dataset dialog/units RFE bundle
+89,Moving overage filter wheighted by error bars ignores exact data (i.e. with error = 0),https://github.com/veusz/veusz/issues/89,open,R2,"Veusz' dataset plugins run unchanged in Feusz, so the plugin behaves the same"
+90,vsz document saved with another name has corrupted paths of imported files,https://github.com/veusz/veusz/issues/90,resolved,R2,Checked: Save As in the same folder writes ImportFile('data.txt') (relative)
+91,axis-broken widget Break pairs field doesn't accept ISO8601 datecodes,https://github.com/veusz/veusz/issues/91,open,R2,"Break pairs are plain numbers, as in Veusz"
+97,RFE: Complex numbers,https://github.com/veusz/veusz/issues/97,open,R1,complex datasets
+98,Indicate number of steps in tutorial,https://github.com/veusz/veusz/issues/98,open,U2,The tutorial shows no step count (tutorial.cpp)
+106,How to join/align axes for a perfect corner?,https://github.com/veusz/veusz/issues/106,open,R3,axes corner join with thick lines
+113,[enhancement],https://github.com/veusz/veusz/issues/113,open,R1,export several formats at once
+117,feature request: floating bar,https://github.com/veusz/veusz/issues/117,open,R1,floating bars
+119,feature request: figure display and reload of changes,https://github.com/veusz/veusz/issues/119,open,R1,auto-reload changed document/script
+122,Veusz SIP API version conflicting with qtmml in version 1.23.1 (ok in version 1.23),https://github.com/veusz/veusz/issues/122,not relevant,U2,sip
+126,"None, NaN in data files",https://github.com/veusz/veusz/issues/126,open,R2,Reproduced: 'None' in the first row makes the column text
+128,Define anchor for rotated labels,https://github.com/veusz/veusz/issues/128,open,R1,rotated tick label anchor
+135,Feature Request: Error bands for fits,https://github.com/veusz/veusz/issues/135,resolved,U5,fit Band (confidence/prediction)
+137,Extensible Dataset Attributes,https://github.com/veusz/veusz/issues/137,open,R1,dataset attributes
+138,Measurement units for datasets,https://github.com/veusz/veusz/issues/138,open,R1,units
+139,Dataset label attribute for automatic curve key generation,https://github.com/veusz/veusz/issues/139,open,R1,dataset label for key
+146,Feature request: import of Origin projects using liborigin2,https://github.com/veusz/veusz/issues/146,open,R1,Origin import
+147,EMF export crash on Windoes 10,https://github.com/veusz/veusz/issues/147,not relevant,R2,Veusz EMF exporter crash (Feusz own EMF writer)
+153,Fields in toolsplugin,https://github.com/veusz/veusz/issues/153,open,R3,tools plugin field docs
+167,"Proposal: Inline documentation for settings, fields, and features in general",https://github.com/veusz/veusz/issues/167,open,R1,inline settings docs
+168,Highlight plot widgets,https://github.com/veusz/veusz/issues/168,open,R1,"Selected plotters get no highlight on the page (only shapes, axes and keys have controls)"
+169,"""Hand"" tool to move an plot widgets around by translating axes ranges",https://github.com/veusz/veusz/issues/169,open,R1,hand tool moving axes via plotter
+170,statusbar/picker data is not informative for datetime or data with small relative range,https://github.com/veusz/veusz/issues/170,open,R2,"Picker: fixed (dates as ISO, picker_sig_figs). Status bar: still '%#.4g' with dates as numbers (pageview.cpp axisValuesText)"
+175,feature request :\drac or \displaystyle tex command support,https://github.com/veusz/veusz/issues/175,open,R1,\dfrac \displaystyle
+181,negative offsets for axis labels,https://github.com/veusz/veusz/issues/181,open,R1,negative axis label offset
+182,Feature Request: Automatic update Veusz,https://github.com/veusz/veusz/issues/182,resolved,R1,update check at startup
+183,New Feature - arrow on plot line for data,https://github.com/veusz/veusz/issues/183,open,R1,arrows on xy line
+186,Cannot delete several rows in data editor,https://github.com/veusz/veusz/issues/186,resolved,R2,The data editor deletes all selected rows (removeRows with a count)
+193,Grouping?,https://github.com/veusz/veusz/issues/193,open,R1,grouping widgets
+195,feature request: 2D data title row/column create and edit ,https://github.com/veusz/veusz/issues/195,open,R1,2D row/col title editing
+199,feature request: waterfall plots,https://github.com/veusz/veusz/issues/199,open,R1,waterfall
+200,"Feature Request: Monitor folder, automatically import data",https://github.com/veusz/veusz/issues/200,open,R1,folder monitor import
+201,Veusz can not open saved diagrams (the .vsz file) if moved to another folder.,https://github.com/veusz/veusz/issues/201,resolved,R2,Checked: a moved document finds its data beside it (relative paths)
+203,Data Capture/Data Import,https://github.com/veusz/veusz/issues/203,open,R1,capture with CSV options
+204,Feature Request: Contours in legends,https://github.com/veusz/veusz/issues/204,open,R1,Contours have no key text setting
+208,Date Manual ticks,https://github.com/veusz/veusz/issues/208,open,R3,"Manual ticks are numbers only, as in Veusz"
+222,Possibility of Latex like typesetting in Veusz using MathJax and QWebView?,https://github.com/veusz/veusz/issues/222,open,R1,MathJax
+223,Veusz.embed functions sometimes hangs (not returns),https://github.com/veusz/veusz/issues/223,not relevant,R2,embed hang
+225,choose multiple datasets for dataset operations at once,https://github.com/veusz/veusz/issues/225,open,R1,multiple datasets select in operations
+230,how to ensure aspect ratio in contour plot,https://github.com/veusz/veusz/issues/230,resolved,R1,Graph 'aspect' setting exists
+233,unexpected behavior with simple barplot,https://github.com/veusz/veusz/issues/233,resolved,U4,Checked: bars draw with empty Positions
+236,comparing and plotting minimum,https://github.com/veusz/veusz/issues/236,resolved,U3,existing expressions
+237,how to close a veusz.embedded object correctly?,https://github.com/veusz/veusz/issues/237,not relevant,R2,embed processes
+249,maximized Veusz (Win) does not span desktop correctly when menu bar is not in default position,https://github.com/veusz/veusz/issues/249,open (not verified),R2,Window geometry with a left taskbar not checked (Windows)
+260,"Feature Request: get rid of _bad_ restrictions to use python and numpy functions, make simpler the use of numpy.genfromtxt()",https://github.com/veusz/veusz/issues/260,resolved,R1,Trusted documents lift the expression limits (Trust...)
+264,Failed to execute script pyi_rth_pkgres,https://github.com/veusz/veusz/issues/264,not relevant,U2,pyinstaller
+265,"How do you add multivariable tuple style labels for X-Y plots? i.e. (x, y) e.g. (2, 4.213)",https://github.com/veusz/veusz/issues/265,open,R3,xy labels with two values (question)
+270,3D bar plot,https://github.com/veusz/veusz/issues/270,open,R1,3D bar
+272,"misuse of the term ""widget""",https://github.com/veusz/veusz/issues/272,not relevant,R3,terminology
+273,Suggestion: option to save all text as outlines,https://github.com/veusz/veusz/issues/273,open,R1,text as outlines
+274,Feature Request: Veusz2tikz,https://github.com/veusz/veusz/issues/274,open,R1,TikZ export
+275,Controlling the gap between/among columns in key,https://github.com/veusz/veusz/issues/275,open,R1,key column gap
+276,adding fill customarily,https://github.com/veusz/veusz/issues/276,resolved,R1,partial: xy FillBelow/FillAbove toData (fill between curves)
+279,Export to a folder without permission gives no error,https://github.com/veusz/veusz/issues/279,resolved,R2,Checked: export to a missing folder raises 'Cannot write ...'
+283,About stacked bar chart,https://github.com/veusz/veusz/issues/283,open,R2,"Stacked bars are drawn from zero, back to front (barplot.cpp drawStacked)"
+284,alignign text boxes,https://github.com/veusz/veusz/issues/284,resolved,U5,"Edit>Arrange align/distribute, arrow-key move"
+285,(feature request) broken axis that has segments with independently linear and logarithmic scale,https://github.com/veusz/veusz/issues/285,open,R1,broken axis mixed lin/log
+287,(Feature request) Veusz wrapper for matplotlib or gnuplot and so on,https://github.com/veusz/veusz/issues/287,open,R1,matplotlib-like wrapper API
+288,Hiding the tick labels (digits) on the 3d axis hides the label of this axis,https://github.com/veusz/veusz/issues/288,open,R2,Reproduced in code: axis3d.cpp addLabels() returns before the axis label when tick labels are hidden
+289,Smith Chart in Veusz??,https://github.com/veusz/veusz/issues/289,open,R1,Smith chart
+290,Fit function slope,https://github.com/veusz/veusz/issues/290,open,R1,fit slope/derivative reporting
+291,"Build fails on FreeBSD: sip: Unable to find file ""QtCore/QtCoremod.sip""",https://github.com/veusz/veusz/issues/291,not relevant,U2,sip
+292,veusz 3.0.1 gnu/linux (Import Error Qt_5.9 not found),https://github.com/veusz/veusz/issues/292,not relevant,U2,Qt build
+293,run in place veusz (2.2.2) lost all 'pages' after crash,https://github.com/veusz/veusz/issues/293,not relevant,R2,no info (pages lost after crash)
+295,Unnecessary lines in 3d volume plot,https://github.com/veusz/veusz/issues/295,open,R2,"The 3D volume plot is Veusz' engine, ported"
+296,(Feature request) Provide some fit functions,https://github.com/veusz/veusz/issues/296,open,R1,preset fit functions
+299,Suggestion,https://github.com/veusz/veusz/issues/299,open,R1,The title shows only the file name; no setWindowFilePath
+300,Dark Mode for MacOS / Windows,https://github.com/veusz/veusz/issues/300,resolved,U5,"Colour schemes: system dark, Breeze dark (uicolors.cpp)"
+303,hdf5 attributes aren't imported,https://github.com/veusz/veusz/issues/303,open,R1,HDF5 attributes
+305,Suggestion: internal spreadsheet,https://github.com/veusz/veusz/issues/305,resolved,R1,data editor spreadsheet in the document
+306,Can I use comma as separator of thousands on axis numbers?,https://github.com/veusz/veusz/issues/306,open,R1,No thousands separator in number formats
+308,curve fitting equation notation,https://github.com/veusz/veusz/issues/308,not relevant,R3,question
+309,Suggestion: Violin plot,https://github.com/veusz/veusz/issues/309,open,R1,violin
+312,"sip: Unable to find file ""QtCore/QtCoremod.sip""",https://github.com/veusz/veusz/issues/312,not relevant,U2,sip build
+313,Previous import settings can break tutorial,https://github.com/veusz/veusz/issues/313,open (not verified),U2,Tutorial ported from Veusz; import step not checked
+314,Starting embedded hangs,https://github.com/veusz/veusz/issues/314,not relevant,R2,embed hang
+317,Transparency problem - transparent data,https://github.com/veusz/veusz/issues/317,open,R2,Image transparency is ported unchanged
+318,Calc & Excel Prugins Missing,https://github.com/veusz/veusz/issues/318,not relevant,R3,wiki links
+319,Veusz 3D Plot issues.,https://github.com/veusz/veusz/issues/319,resolved,R1,rotation by mouse (Z vertical convention remains Veusz's)
+321,Suggestion: feather dataframe format,https://github.com/veusz/veusz/issues/321,open,R1,Feather
+325,3D spectra plots not contours,https://github.com/veusz/veusz/issues/325,open,R1,3D waterfall
+328,Bug: export svg of bar graphs,https://github.com/veusz/veusz/issues/328,resolved,R2,SVG is written from the same display list as the screen (not reproduced)
+329,Put greek letters as tick labels,https://github.com/veusz/veusz/issues/329,not relevant,R3,question (greek tick labels)
+330,CSV import problems,https://github.com/veusz/veusz/issues/330,not relevant,R3,question
+331,csv blank values,https://github.com/veusz/veusz/issues/331,open,R2,Reproduced: blanks at the top of a column are dropped despite blanksaredata
+333,if export very big image then part of image is blank,https://github.com/veusz/veusz/issues/333,resolved,R2,Checked: a 35433-pixel-wide PNG is drawn to the edge
+337,Label position on plots,https://github.com/veusz/veusz/issues/337,open,R1,per-point label position
+338,Bug: copy label shows first value not Label,https://github.com/veusz/veusz/issues/338,open (not verified),R2,Paste position and label of a pasted label not checked
+339,Import color palette,https://github.com/veusz/veusz/issues/339,not relevant,R3,question (color palette wiki)
+340,Position of rectangle with 'Position mode' axes,https://github.com/veusz/veusz/issues/340,resolved,R3,sizeMode axes for rect
+341,Suggestion to File->Open Recent,https://github.com/veusz/veusz/issues/341,resolved,R1,Save adds the file to Open Recent (mainwindow.cpp)
+342,individual markers?,https://github.com/veusz/veusz/issues/342,resolved,R1,xy markers dataset
+343,Import custom Markers,https://github.com/veusz/veusz/issues/343,open,R1,custom markers
+346,can we define local variables within a widget in veusz?,https://github.com/veusz/veusz/issues/346,open,R1,local variables per widget
+347,suggestion: in-situ refresh of GUI display,https://github.com/veusz/veusz/issues/347,open,R1,auto reload when file changes (=#119)
+348,Two separate keys in one graph,https://github.com/veusz/veusz/issues/348,open,R3,two keys with subsets
+349,Feature request/idea: Import of zarr,https://github.com/veusz/veusz/issues/349,open,R1,zarr
+350,"different parts of axis-broken in datetime mode have different frequency of ticks, although the scale of each part is same",https://github.com/veusz/veusz/issues/350,open,R2,Broken date axes are ported unchanged
+351,Windows Wheels?,https://github.com/veusz/veusz/issues/351,resolved,U5,Windows wheel
+352,Feature: polar diagram with min/max values for the angles,https://github.com/veusz/veusz/issues/352,open,R1,polar angle range
+355,Data points on the axis,https://github.com/veusz/veusz/issues/355,open,R1,xy has no setting to draw beyond the axes (no clip option)
+359,chemical reaction energy level diagrams,https://github.com/veusz/veusz/issues/359,open,R1,energy level diagram
+361,Surface graph problem,https://github.com/veusz/veusz/issues/361,not relevant,R3,question
+362,Use of datasets in functions,https://github.com/veusz/veusz/issues/362,open,R3,"Reproduced: function widgets cannot use datasets (ic + sl*x fails, as in Veusz)"
+364,Not possible to label X-Axis on Bar Chart,https://github.com/veusz/veusz/issues/364,resolved,R2,Checked: bar labels show on a label-mode axis
+368,Reciprocal axes,https://github.com/veusz/veusz/issues/368,resolved,R1,axis-function draws reciprocal scales
+370,some modifications to brokenaxes widget (and axis widget),https://github.com/veusz/veusz/issues/370,open,R1,broken axis styles/ticks per segment
+376,Feature suggestion: ANOVA/t-test bar plots,https://github.com/veusz/veusz/issues/376,open,R1,significance bars
+377,Feature suggestion: Import data with same headers,https://github.com/veusz/veusz/issues/377,not relevant,R2,Prefix and suffix in the import dialog keep same-named columns apart
+381,Feature Suggestion: Integration into QGIS?,https://github.com/veusz/veusz/issues/381,not relevant,U1,no info
+382,Text Labels shifted in bitmap export,https://github.com/veusz/veusz/issues/382,resolved,R2,Bitmaps are drawn from the same display list as the screen (not reproduced)
+383,Feature suggestion: xy chart - add checkbox to hide points outside defined color range,https://github.com/veusz/veusz/issues/383,open,R1,hide points outside colour range
+384,Add additional parameters to Read Data Points tool,https://github.com/veusz/veusz/issues/384,open,R1,picker extra fields
+386,file exported with emf format can not be opened by editor or image viewer,https://github.com/veusz/veusz/issues/386,resolved,R2,own EMF writer checked in Word/PowerPoint
+387,labels for 3dpoint graphs,https://github.com/veusz/veusz/issues/387,open,R1,3D point labels
+389,Ubuntu ppa installation issue,https://github.com/veusz/veusz/issues/389,not relevant,R2,ppa
+392,Inclusion of Qt Textedit in field.py with possible benefits as small editor,https://github.com/veusz/veusz/issues/392,open,R1,text editor field
+395,Copy graph to clipboard,https://github.com/veusz/veusz/issues/395,resolved,U5,Edit>Copy / Copy as Image
+396,Tutorial hangs,https://github.com/veusz/veusz/issues/396,open (not verified),U2,Tutorial step not checked
+397,Feature Request: Automatic Axis legends and default value of 'Key Text',https://github.com/veusz/veusz/issues/397,open,R1,auto axis label/key text from column
+398,Feature Request: support for tecplot style zones,https://github.com/veusz/veusz/issues/398,open,R1,tecplot zones
+399,tutorial bug on mac,https://github.com/veusz/veusz/issues/399,open (not verified),U2,Tutorial step not checked
+401,Feature Request: Check-Box in front of Name of widget in 'Edit Window' to show/hide the widget.,https://github.com/veusz/veusz/issues/401,open,R1,show/hide checkbox in tree
+402,Multiple lines from the same source at the same time?,https://github.com/veusz/veusz/issues/402,open,R3,plot many columns at once
+403,Feature Request: WCS for 1D data sets,https://github.com/veusz/veusz/issues/403,open,R1,FITS WCS for 1D
+405,Italic font on y axis goes wrong,https://github.com/veusz/veusz/issues/405,open (not verified),R2,Rotated italic text in PNG not checked
+406,How to plot markers on top of axes?,https://github.com/veusz/veusz/issues/406,open,R1,=355
+407,Exporting graphics into Vector formats changes the plots,https://github.com/veusz/veusz/issues/407,resolved,R2,Vector formats are written from the same display list (not reproduced)
+410,Suggestion for a more user friendly GUI ,https://github.com/veusz/veusz/issues/410,open (not verified),R1,Tutorial window size not checked
+411,Suggestion: calculations for bins,https://github.com/veusz/veusz/issues/411,open,R1,bin aggregations
+415,Crash and bug reporter didn’t work,https://github.com/veusz/veusz/issues/415,not relevant,R2,Veusz traceback
+416,Feature Request: Alternate styles for broken axes. ,https://github.com/veusz/veusz/issues/416,open,R1,broken-axis symbol styles
+419,Different major date ticks on different computers,https://github.com/veusz/veusz/issues/419,not relevant,R2,"Different results on two computers, no file to reproduce"
+420,Feature suggestion: Grouping of variables in 'Properties' window ,https://github.com/veusz/veusz/issues/420,open,R1,Dataset lists in the property editor are not grouped
+422,"Question: Font-management, Latex",https://github.com/veusz/veusz/issues/422,not relevant,R3,question LaTeX
+423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,open (not verified),R2,Axis bounds are validated (no Python error path); not checked with the file
+426,Feature Request: Set marker style by value,https://github.com/veusz/veusz/issues/426,resolved,R1,partial: per-point markers dataset (no per-category key)
+427,data import,https://github.com/veusz/veusz/issues/427,open,R2,Reproduced: columns with the same header collapse to one dataset
+430,Feature Request: Make Column Widths Adjustable,https://github.com/veusz/veusz/issues/430,open,R1,Pane columns stretch or fit contents and cannot be dragged
+431,Renaming Data Sets,https://github.com/veusz/veusz/issues/431,resolved,R2,rename datasets updates references
+432,Change the order of curves,https://github.com/veusz/veusz/issues/432,open,R3,feusz.embed has no command to move a widget
+434,How to show key (legend) for scaled markers,https://github.com/veusz/veusz/issues/434,open,R3,key for marker size
+435,bold font not working,https://github.com/veusz/veusz/issues/435,open (not verified),R2,Bold axis labels not checked on macOS
+441,Autoscale hangs the program,https://github.com/veusz/veusz/issues/441,not relevant,R2,Veusz' Python autoscale code is not used
+442,3d plot left-handed,https://github.com/veusz/veusz/issues/442,open,R2,3D handedness
+443,"The definition in ""Custom definitions"" moves to the current mouse position after changes that takes processing time",https://github.com/veusz/veusz/issues/443,not relevant,R2,Feusz' custom definitions dialog is its own code
+444,vector/label plots without xy plots have strange and different behavior after file reloading,https://github.com/veusz/veusz/issues/444,open (not verified),R2,Not checked (needs the attached file)
+445,How to perform data reduction for flight data analysis,https://github.com/veusz/veusz/issues/445,not relevant,R3,question
+446,"when import data with nan, the line breaks ",https://github.com/veusz/veusz/issues/446,open,R2,connect line over NaN
+447,Precision of console output,https://github.com/veusz/veusz/issues/447,not relevant,R1,The console prints numpy's own repr
+448,Curved Lines / Arrows,https://github.com/veusz/veusz/issues/448,open,R1,curved arrows
+451,Values with nan errors are not plotted,https://github.com/veusz/veusz/issues/451,resolved,R2,Checked: a point with a NaN error is drawn
+452,Every nth ticklabel,https://github.com/veusz/veusz/issues/452,open,R1,label every nth major tick
+453,Filling of upper stack in bar plot goes to bottom,https://github.com/veusz/veusz/issues/453,open,R2,=283
+456,It would be great to have currency number format.,https://github.com/veusz/veusz/issues/456,open,R1,currency format
+457,Installing the `veusz` package fails,https://github.com/veusz/veusz/issues/457,resolved,U5,wheel
+460,More LaTeX in LaTeX mode,https://github.com/veusz/veusz/issues/460,open,R1,math mode $...$
+463,How to handle comments in input files?,https://github.com/veusz/veusz/issues/463,resolved,R1,Checked: comment lines are skipped
+465,example for the gallery,https://github.com/veusz/veusz/issues/465,not relevant,R3,gallery
+467,3D Volume Plotting from FITS files,https://github.com/veusz/veusz/issues/467,open,R3,3D volume from FITS cube
+468,Objects jump around when moving with mouse,https://github.com/veusz/veusz/issues/468,not relevant,R2,Dragging and snapping are Feusz' own code
+469,(Major) ticks are not displayed correctly,https://github.com/veusz/veusz/issues/469,resolved,R2,axis MajorTicks/step
+474,step-like fill-error style for step lines,https://github.com/veusz/veusz/issues/474,open,R1,step-shaped error fills
+475,The 'PyQt5' distribution was not found and is required by veusz,https://github.com/veusz/veusz/issues/475,not relevant,U2,PyQt
+476,Cambria Math Font doesn't work with text on axis labels,https://github.com/veusz/veusz/issues/476,open (not verified),R2,Cambria Math not checked
+477,symbols cropped in key?,https://github.com/veusz/veusz/issues/477,open (not verified),R2,Not checked (needs the file)
+478,Selecting a range of data in bar chart or box plot,https://github.com/veusz/veusz/issues/478,resolved,R2,Checked: a sliced dataset draws in bar and box plots
+480, Importing external Python functions ,https://github.com/veusz/veusz/issues/480,resolved,R3,Trusted documents can import modules
+481,Not an Issue but a suggestion: pie charts,https://github.com/veusz/veusz/issues/481,open,R1,pie charts
+486,"how to understand ""row scaling"" in multiple plot layout?",https://github.com/veusz/veusz/issues/486,not relevant,R3,question
+487,range of plotting a fitted curve,https://github.com/veusz/veusz/issues/487,not relevant,R1,Fit 'min'/'max' and 'fitRange' settings exist (question)
+489,Accessing datasets properties (mostly name) from ToolsPlugin __init__,https://github.com/veusz/veusz/issues/489,open,R1,tools plugin dataset access
+490,Suggest the feature of advanced axis break configuration.,https://github.com/veusz/veusz/issues/490,open,R1,broken axis advanced
+491,Icons are not visible with dark themes,https://github.com/veusz/veusz/issues/491,open,U5,Icons are not adjusted for dark schemes
+493,Warning when loading data linked to plugin,https://github.com/veusz/veusz/issues/493,not relevant,R2,Plugins are not loaded from files yet
+494,background and border formatting for the Page widget ,https://github.com/veusz/veusz/issues/494,resolved,R1,The page has Background settings
+495,suggestion: change rotation center of axis labels,https://github.com/veusz/veusz/issues/495,open,R1,axis label rotation anchor (=128)
+496,centre text in multiline axis labels on both axes,https://github.com/veusz/veusz/issues/496,open (not verified),R2,Multi-line vertical axis label alignment not checked
+497,Bug: the common axis is always shown at the top,https://github.com/veusz/veusz/issues/497,open (not verified),R2,Drawing order of shared axes not checked
+498,"suggestion: SETTING() argument relative paths, option to evaluate argument if it is an expression",https://github.com/veusz/veusz/issues/498,open,R1,SETTING() relative paths
+499,Suggestion: Add pre-compiled binary package for Apple Silicon,https://github.com/veusz/veusz/issues/499,resolved,R1,macOS Apple silicon package
+500,Question: colorbar to fill bars?,https://github.com/veusz/veusz/issues/500,open,R3,colour-map fill for bars
+501,How to debug problems starting Veusz on Windows?,https://github.com/veusz/veusz/issues/501,not relevant,R3,Veusz Windows start
+504,Suggestion: add a way of controling absolute text-symbol distance in plot keys,https://github.com/veusz/veusz/issues/504,open,R1,key text-symbol distance
+506,Suggestion: use latex2mathml module,https://github.com/veusz/veusz/issues/506,open,R1,latex2mathml
+510,Suggestion: Coefficient of determination R²,https://github.com/veusz/veusz/issues/510,resolved,U5,FitStatistics().rsquared
+511,Boldface problem,https://github.com/veusz/veusz/issues/511,open (not verified),R2,=435
+512,Bug: The axis function does not match linked axis until some user event occurs,https://github.com/veusz/veusz/issues/512,open (not verified),R2,Not checked
+513,Two Suggestions: Automatically move to next line is dataset editor and auto negative values for negative error,https://github.com/veusz/veusz/issues/513,resolved,R1,Enter moves down in the data editor; negative errors still need '-'
+514,Feature request: Batch import files,https://github.com/veusz/veusz/issues/514,open,R1,batch import
+515,"Feature request: Combine page with grid in one container object, introduce objects references (clones)",https://github.com/veusz/veusz/issues/515,open,R1,clones / page+grid
+516,Feature request: option to not to clip xy beyond its axis,https://github.com/veusz/veusz/issues/516,open,R1,do not clip xy beyond axis
+517,Feature request: Add Keys to Shapes,https://github.com/veusz/veusz/issues/517,open,R1,key entries for shapes
+518,Feature request: Automatically hide legend (`Key`) item if x and y values of `xy` are None or all NaN,https://github.com/veusz/veusz/issues/518,open,R1,auto-hide key for all-NaN
+519,"Bug: ""Auto range"" property of axis-function",https://github.com/veusz/veusz/issues/519,not relevant,R2,The property editor is Feusz' own code
+521,Load() of embedded mode is more limited than opening vsz file normally,https://github.com/veusz/veusz/issues/521,open,R2,Reproduced: BASENAME() is not defined in a document run as a program
+525,Trying to copy details of hatch-filling of bar graph across widgets causes an error.,https://github.com/veusz/veusz/issues/525,open (not verified),R2,Copying fill settings to all bars not checked
+526,Cannot export to EPS in Linux even if a path to Ghostscript is set in the preferences.,https://github.com/veusz/veusz/issues/526,not relevant,U2,EPS
+529,bug: A variable that matches the name of the graph does not allow getting its SETTING,https://github.com/veusz/veusz/issues/529,open (not verified),R2,SETTING() with '(' or '_w' in names not checked
+530,Feature suggestion: Integration,https://github.com/veusz/veusz/issues/530,open,R1,integration tool
+535,"crashed when ""Save as""",https://github.com/veusz/veusz/issues/535,not relevant,R2,flatpak
+537,PyCapsule_GetPointer called with incorrect name,https://github.com/veusz/veusz/issues/537,not relevant,U2,sip
+538,"Feature Request: Ignoring ""inf"" values",https://github.com/veusz/veusz/issues/538,resolved,R1,Infinite values are left out of automatic ranges (README); still not gaps
+539,"Question:How to import data sets with the same file name but different data, and how to import data in numpy form.",https://github.com/veusz/veusz/issues/539,not relevant,R3,question
+540,Problem with datetime detection ,https://github.com/veusz/veusz/issues/540,open,R2,Reproduced: '2000-1-2 7:3:7.228' stays text (Veusz 4.2.1: text too)
+541,Add label data on the plot,https://github.com/veusz/veusz/issues/541,not relevant,R3,question
+543,multiple headers,https://github.com/veusz/veusz/issues/543,open,R1,multiple header rows
+544,APS exponents style for axis labels,https://github.com/veusz/veusz/issues/544,open,R1,APS exponent style
+548,Superscript on Mac does not seem to work,https://github.com/veusz/veusz/issues/548,open (not verified),R2,macOS only
+549,Feature Request: Modify Angles (theta) in Polar Graph,https://github.com/veusz/veusz/issues/549,open,R1,polar angle range (=352)
+550,How Filter datetime,https://github.com/veusz/veusz/issues/550,not relevant,R3,question
+553,Ctrl+PageUp/Down is not working,https://github.com/veusz/veusz/issues/553,resolved,R2,"Move up/down are Ctrl+Shift+PgUp/PgDown, not shared with paging"
+555,Cannot save project,https://github.com/veusz/veusz/issues/555,not relevant,R2,flatpak
+557,Read ecsv format?,https://github.com/veusz/veusz/issues/557,open,R1,ecsv
+560,[FR] Add Julia support,https://github.com/veusz/veusz/issues/560,open,R1,Julia
+561,"[Feature request] Start axis datetime ticks from value rounded to nearest largest unit used in ""Format""",https://github.com/veusz/veusz/issues/561,open,R1,date tick origin
+562,"Separate ""plot key"" font formatting options",https://github.com/veusz/veusz/issues/562,open,R1,key title/entry fonts
+565,Change search directory for PyQt5/bindings/QtCore/QtCore.toml?,https://github.com/veusz/veusz/issues/565,not relevant,U2,PyQt build
+568,Document width and height from default style ineffective,https://github.com/veusz/veusz/issues/568,resolved,R2,Checked: a StyleSheet page width applies to new pages
+570,Ellipsis button next to x- and y- data disappeared (Mac),https://github.com/veusz/veusz/issues/570,not relevant,R2,Feusz' property editor is its own code
+571,SVG file not displayed,https://github.com/veusz/veusz/issues/571,open,R2,=65
+572,[Minor Bug] Auto-mirrored axes breaking visual stacking order ,https://github.com/veusz/veusz/issues/572,open (not verified),R2,Drawing order with mirrored axes not checked
+574,nc_cntr: longjmp causes uninitialized stack frame,https://github.com/veusz/veusz/issues/574,not relevant,U2,nc_cntr (Feusz own contour tracer)
+576,"[FR] If label is a single %{{...}}% expression returning a list, then its elements should be plotted separately according to X and Y positions",https://github.com/veusz/veusz/issues/576,open,R1,label expression returning list
+577,"KeyError on opening file, Error name is a dataset name",https://github.com/veusz/veusz/issues/577,resolved,R2,Checked: names with # and ? save and load
+578,[FR] Do not offer to save the corrupted file when closing without any changes,https://github.com/veusz/veusz/issues/578,open (not verified),R1,Not checked
+579,Need modification to least squares regression?,https://github.com/veusz/veusz/issues/579,open,R1,linear least-squares/polyfit
+580,[FR] Option for covariance ellipse to plot as rotated error bars,https://github.com/veusz/veusz/issues/580,open,R1,covariance ellipse as error bars
+581,Is it possible to export the figure to python code?,https://github.com/veusz/veusz/issues/581,not relevant,R3,.vsz is already Python
+582,Feature Request: insert key for polar plots,https://github.com/veusz/veusz/issues/582,open,R1,"Keys are allowed only in graphs, not polar graphs"
+584,(FR) Peak Locating Functionality,https://github.com/veusz/veusz/issues/584,open,R1,peak finding
+585,NameError: name 'SetCompatLevel' is not defined,https://github.com/veusz/veusz/issues/585,resolved,R2,SetCompatLevel works
+586,"3rd variable on a ternary plot/ Option to change ""Mode"" of ternary plot",https://github.com/veusz/veusz/issues/586,open,R1,ternary third variable
+587,Numbers as text? Importing CSV,https://github.com/veusz/veusz/issues/587,not relevant,R2,question CSV types
+588,(Feature request) Ability to do context menus or toolbars in windows from embedded interface,https://github.com/veusz/veusz/issues/588,open,R1,embed menus/toolbars
+590,(feature request) Mouse rotation scene3d,https://github.com/veusz/veusz/issues/590,resolved,U5,3D mouse rotation
+591,(feature request) 2d contour curves in scene3d component,https://github.com/veusz/veusz/issues/591,open,R1,2D contour/image in scene3d
+592,ModuleNotFound: `sipbuild` dependency ,https://github.com/veusz/veusz/issues/592,not relevant,U2,sipbuild
+593,Disappearing error bars,https://github.com/veusz/veusz/issues/593,open,R2,Reproduced: Y+1 as xy data loses the error bars (X+1 keeps them)
+594,How to switch to dark theme ?,https://github.com/veusz/veusz/issues/594,resolved,U5,=300
+597,Using SETTING to set the same color doesn't work in VEUSZ GUI,https://github.com/veusz/veusz/issues/597,open,R2,Colour settings take no expressions
+598,Sometimes clicking on Line shape messes up expressions,https://github.com/veusz/veusz/issues/598,not relevant,R2,Dragging is Feusz' own code
+601,Add option to display only every 2nd or 3rd or 4th tick label,https://github.com/veusz/veusz/issues/601,open,R1,label every nth tick (=452)
+603,Veusz not starting,https://github.com/veusz/veusz/issues/603,not relevant,U1,no info
+604,Are monetary donations possible?,https://github.com/veusz/veusz/issues/604,not relevant,R3,donations
+606,Bug: Local variable in an expression with a name that matches the name of an existing dataset is replaced with it,https://github.com/veusz/veusz/issues/606,open,R2,"Feusz substitutes dataset names as Veusz does (driver.py _substitute), so lambda arguments are replaced too"
+609,Why not include user interface localization files in this project?,https://github.com/veusz/veusz/issues/609,resolved,U5,translations
+610,Suggestions,https://github.com/veusz/veusz/issues/610,resolved,R1,partial: fit bounds (batch load remains =514)
+611,Add r^2 and 95% confidence curves as linear regression options,https://github.com/veusz/veusz/issues/611,resolved,U5,R2 and bands
+612,Suggestion: integration with Cantor (Jupyter-like interface),https://github.com/veusz/veusz/issues/612,open,R1,Cantor/notebook
+613,Binary fails to run,https://github.com/veusz/veusz/issues/613,not relevant,R2,Veusz binary deps
+614,External plugin: name 'datasetplugin' is not defined,https://github.com/veusz/veusz/issues/614,open,R2,plugins from files (=34)
+617,The default length of colorbar is not suit for image,https://github.com/veusz/veusz/issues/617,open,R1,colour bar default length
+620,Virustotal EXE Malware detection,https://github.com/veusz/veusz/issues/620,not relevant,R3,antivirus
+622,export data,https://github.com/veusz/veusz/issues/622,open,R1,"Datasets cannot be written to a file (only copied as CSV, Markdown or LaTeX)"
+624,Suggestion: absolute size of svg images,https://github.com/veusz/veusz/issues/624,open,R1,SVG at natural size
+625,Suggestion: Keyboard Shortcuts,https://github.com/veusz/veusz/issues/625,resolved,U5,editable shortcuts
+626,UI scaling too big on HiDPI screen,https://github.com/veusz/veusz/issues/626,resolved,U5,Qt 6 high-DPI scaling
+627,"Drop distutils usage, it is deprecated and slated for removal come Python 3.12",https://github.com/veusz/veusz/issues/627,not relevant,U2,distutils
+631,Can veusz add animation?,https://github.com/veusz/veusz/issues/631,open,R1,animation
+634,"Issues for eps, svg, pdf export in macOS",https://github.com/veusz/veusz/issues/634,not relevant,R2,no info
+637,Amazing project! A simple question,https://github.com/veusz/veusz/issues/637,open,R3,parametric surfaces
+640,"Zeroes in ""Symm. errors"" column cannot be overridden with Pos. or Neg. values.",https://github.com/veusz/veusz/issues/640,open (not verified),R2,Data editor error columns not checked
+647,Fitting a function with three variables,https://github.com/veusz/veusz/issues/647,open,U5,Fits have one variable
+649,Static Render for Jupyter plotting,https://github.com/veusz/veusz/issues/649,resolved,U5,feusz.Document._repr_svg_ shows a document in Jupyter
+650,superimposing an arbitrary 3D transparent box on a points3d widget,https://github.com/veusz/veusz/issues/650,open,R1,3D box shape
+651,Is there anyway to plot the streamlines in Veusz?,https://github.com/veusz/veusz/issues/651,open,R1,streamlines
+652,Importing different datasets with same prefix/suffix and different tags,https://github.com/veusz/veusz/issues/652,not relevant,R2,Same prefix and names replace the datasets (expected)
+654,[Question] Resetting the View windows to their default docked positions?,https://github.com/veusz/veusz/issues/654,open,R3,No command to restore the default pane layout
+655,2D Histogram issues,https://github.com/veusz/veusz/issues/655,resolved,R2,Checked: the 2D histogram plugin makes a dataset
+658,Exported pdf figures on windows may have bolder fonts,https://github.com/veusz/veusz/issues/658,resolved,U6,PDF is written by Qt 6's QPdfWriter at the page size (not reproduced)
+659,Invalid Date Regular Expression,https://github.com/veusz/veusz/issues/659,open,R2,Reproduced: 'YYYY-MM-DDThh:mm:ss.sss' is refused; Veusz' syntax needs |T|
+660,Need to plot .h5 file in Veusz tool,https://github.com/veusz/veusz/issues/660,not relevant,U1,no info
+662,issues with batch mode,https://github.com/veusz/veusz/issues/662,not relevant,U2,--listen
+663,Manual major ticks as an addition to default ticks chosen by Veusz.,https://github.com/veusz/veusz/issues/663,open,R1,extra manual ticks
+664,The `loadPlugins` function may result in incorrect string encoding.,https://github.com/veusz/veusz/issues/664,open,R2,plugin file encoding (plugins from files)
+665,Not importing files,https://github.com/veusz/veusz/issues/665,open (not verified),R2,macOS only
+666,"""Import Data"" window sent to back after browsing for data",https://github.com/veusz/veusz/issues/666,open (not verified),R2,macOS only
+667,"dock ""tutorial"" is not native",https://github.com/veusz/veusz/issues/667,open (not verified),U2,Tutorial dock in a dark scheme not checked
+668,Is it possible to refer to the graph name as `$GRAPHNAME` in the GUI?,https://github.com/veusz/veusz/issues/668,open,R1,$GRAPHNAME
+669,Cropped Bars in Bar charts with only one group,https://github.com/veusz/veusz/issues/669,open (not verified),R2,Not checked
+672,install_veusz_on_windows_x64,https://github.com/veusz/veusz/issues/672,not relevant,U2,Win7 install
+673,Uninstallation is not silent,https://github.com/veusz/veusz/issues/673,not relevant,R2,installer
+676,Color loss when exporting pdf,https://github.com/veusz/veusz/issues/676,resolved,U6,=658
+678,Variable definition per page,https://github.com/veusz/veusz/issues/678,open,R1,per-page variables
+679,Wrong label in x-axis and xy plotter used,https://github.com/veusz/veusz/issues/679,resolved,R2,Checked: an xy on a bar chart keeps the label axis
+680,Some error and info while starting veusz.,https://github.com/veusz/veusz/issues/680,not relevant,R3,startup messages
+681,Support for vega lite?,https://github.com/veusz/veusz/issues/681,open,R1,vega-lite
+685,veusz,https://github.com/veusz/veusz/issues/685,not relevant,R3,question
+686,Uneven tick spacing with linked axis,https://github.com/veusz/veusz/issues/686,open,R2,axis-function ticks are ported unchanged
+688,Curve fitting with problem,https://github.com/veusz/veusz/issues/688,not relevant,R2,question fit nan
+690,EMF export when using filled area,https://github.com/veusz/veusz/issues/690,resolved,U6,"own EMF writer, filled areas checked"
+691,Feature request: fill between curves,https://github.com/veusz/veusz/issues/691,resolved,R1,fill to data
+694,Saving is disabled after replacing csv file,https://github.com/veusz/veusz/issues/694,resolved,R2,Save is always enabled
+695,My taskbar on the left side of the screen didn't appear cause i accidentally clicked close on that taskbar. is there any ways to bring it back?,https://github.com/veusz/veusz/issues/695,not relevant,R3,question
+696,Veusz truncating MJD decimal places when reopening a plot,https://github.com/veusz/veusz/issues/696,resolved,R2,Checked: 59999.12345 survives saving
+697,export silently fails on linux,https://github.com/veusz/veusz/issues/697,resolved,U6,=279
+698,Define color of Labels,https://github.com/veusz/veusz/issues/698,open,R1,per-point label colours
+699,Problems learning to use Veusz,https://github.com/veusz/veusz/issues/699,not relevant,R3,question
+701,"Suggestion, Default broken axes",https://github.com/veusz/veusz/issues/701,open,R1,default broken axes
+704,Import .db files?,https://github.com/veusz/veusz/issues/704,open,R1,SQLite import
+705,Problem with opening a newer .vsz file in an older version of veusz,https://github.com/veusz/veusz/issues/705,not relevant,R3,older Veusz
+707,Veusz Excel Addin,https://github.com/veusz/veusz/issues/707,not relevant,R3,Excel add-in
+708,VEUSZ close when Browse button is pressed,https://github.com/veusz/veusz/issues/708,not relevant,R2,"Windows crash in Veusz, no details"
+709,Request for Polar Histograms (Marine Current or Wind Roses) Feature in Veusz,https://github.com/veusz/veusz/issues/709,open,R1,polar histogram / wind rose
+710,Why does the X axis extend beyond the limits?,https://github.com/veusz/veusz/issues/710,not relevant,R3,no info
+712,locally built 3.6.2 fails (windows11),https://github.com/veusz/veusz/issues/712,not relevant,U2,Veusz build
+715,Contour plotting,https://github.com/veusz/veusz/issues/715,not relevant,R3,question
+716,Feature Request: Support Selecting Multiple Fonts for Text,https://github.com/veusz/veusz/issues/716,open,R1,font fallback list
+717,Add a function to ajust indices quickly ,https://github.com/veusz/veusz/issues/717,open,R1,start/end/step indices for xy
+718,Assigning special color to a value in contour plot,https://github.com/veusz/veusz/issues/718,open,R1,colour map with fixed value colours
+720,Add negative offset for labels and ticks,https://github.com/veusz/veusz/issues/720,open,R1,negative offsets (=181)
+722, starting veusz in macOS Sequoia 15.0.1,https://github.com/veusz/veusz/issues/722,open,U5,signed/notarised macOS package (Feusz unsigned)
+723,Graph,https://github.com/veusz/veusz/issues/723,not relevant,U1,empty
+724,Line length depends on Line width ,https://github.com/veusz/veusz/issues/724,open,R2,=82
+725,"Descriptor for Exporting 2-D data into veusz with asymmetric errors, while skipping few error bar values with 'nan'.",https://github.com/veusz/veusz/issues/725,not relevant,R3,question
+726,Help：with different colors above and below the x-axis based on the sign of the y-values?,https://github.com/veusz/veusz/issues/726,open,R3,fill colour by sign
+731,Constants are not evaluated without parentheses or operators,https://github.com/veusz/veusz/issues/731,open,R2,Reproduced: a constant alone is refused in an axis bound
+733,"Plot key (legend) ""reverse order"" button does not reverse the order (it does nothing)",https://github.com/veusz/veusz/issues/733,resolved,R2,Checked: orderswap reverses the key
+734,Gatekeeper workaround for MacOS is not correct for 15 Sequoia,https://github.com/veusz/veusz/issues/734,open,U5,macOS Gatekeeper (unsigned)
+735,New documentation about covariance ellipses,https://github.com/veusz/veusz/issues/735,open,R3,covariance ellipse docs
+736,PDF export condensed,https://github.com/veusz/veusz/issues/736,resolved,U6,=658
+737,[HELP] Plotting a Circle in 3D,https://github.com/veusz/veusz/issues/737,not relevant,R3,question
+741,Problems trying to relearn Veusz,https://github.com/veusz/veusz/issues/741,not relevant,R3,question
+742,Plotting many groups of samples with same variables,https://github.com/veusz/veusz/issues/742,open,R1,plot groups by category (=426)
+743,"Veusz on Apple Silicon Mac - arm64 binary app / compiling tutorial, please.",https://github.com/veusz/veusz/issues/743,resolved,R1,Apple silicon package
+746,plotting in Veusz,https://github.com/veusz/veusz/issues/746,not relevant,R3,question
+755,external python for v4.1,https://github.com/veusz/veusz/issues/755,open,U5,"FEUSZ_PYTHONHOME selects a Python home, but only one built with the same version"
+759,Scroll possibility on X or Y axis,https://github.com/veusz/veusz/issues/759,resolved,R1,drag axes on page to scroll/zoom
+761,How to translate the UI,https://github.com/veusz/veusz/issues/761,resolved,R3,zh_CN and six other translations are included
+762,CSV Import Issue,https://github.com/veusz/veusz/issues/762,not relevant,R2,no info (Veusz 4.1 CSV)
+764,Access to file tags from Plugin function getDatasets,https://github.com/veusz/veusz/issues/764,open,R1,plugin API tags
+765,property selection for colormap sequence,https://github.com/veusz/veusz/issues/765,open,R1,colormap sequence for chosen colour setting
+767,Expressions in axis min or max not working??,https://github.com/veusz/veusz/issues/767,open,R2,Axis bounds take no expressions
+769,How to create 3D data surface Plot from csv file?   How to create Datasets after import csv files?,https://github.com/veusz/veusz/issues/769,not relevant,R3,question
+770,Export PDF page format chsnged in 4.1,https://github.com/veusz/veusz/issues/770,resolved,U6,=658
+771,Help with FITS import functions,https://github.com/veusz/veusz/issues/771,not relevant,R3,question FITS
+772,reading data points on the graph,https://github.com/veusz/veusz/issues/772,resolved,R3,picker_sig_figs preference
+774,cannot run v4.1 under Ubuntu 24.04LTS,https://github.com/veusz/veusz/issues/774,not relevant,U2,Veusz Linux binary
+776,Automatically run commands when opening a Veusz document,https://github.com/veusz/veusz/issues/776,open,R1,run commands on open
+777,Execute python script attached to a veusz document,https://github.com/veusz/veusz/issues/777,open,R1,attached script
+778,[FEATURE?] Tooltips for graph inspection,https://github.com/veusz/veusz/issues/778,open,R1,hover tooltips
+779,Upload Veusz 4 to flathub,https://github.com/veusz/veusz/issues/779,not relevant,U5,flathub
+781,List of issues that can be closed,https://github.com/veusz/veusz/issues/781,not relevant,R3,meta
+784,Is there a support plan for Chord Diagram?,https://github.com/veusz/veusz/issues/784,open,R1,chord diagram
+785,Support for polygon gradient filling and custom intermediate horizontal lines under time series curves,https://github.com/veusz/veusz/issues/785,resolved,R1,partial: gradient fills
+787,"Cannot chang X,Y ranges, when import 2D CSV dataset",https://github.com/veusz/veusz/issues/787,open (not verified),R2,2D CSV import ranges not checked
+791,Support for probability coordinate,https://github.com/veusz/veusz/issues/791,open,R1,probability axis
+792,LaTeX with MathJax?,https://github.com/veusz/veusz/issues/792,open,R1,MathJax (=222)
+794,"Add type-annotation, enable mypy to check it",https://github.com/veusz/veusz/issues/794,not relevant,U2,mypy
+796,Why is `import h5py` inside a try/except block?,https://github.com/veusz/veusz/issues/796,not relevant,U2,h5py
+798,When Opening existing files in 4.2 portable hangs,https://github.com/veusz/veusz/issues/798,not relevant,R2,Veusz vszh5+plugins hang
+800,Polar Plot with Error Bars,https://github.com/veusz/veusz/issues/800,open,R1,polar error bars
+801,Veusz 4.2. crash on MacOS Tahoe 26.1,https://github.com/veusz/veusz/issues/801,open (not verified),R2,macOS only
+802,Feature request : 1D FITS file imports to use WCS (as per 2D),https://github.com/veusz/veusz/issues/802,open,R1,FITS WCS 1D (=403)
+803,Future request for numerical label format options.,https://github.com/veusz/veusz/issues/803,open,R1,centred-dot exponent
+804,LaTeX symbols: \phi in Veusz yields equivalent of \varphi in LaTeX,https://github.com/veusz/veusz/issues/804,open,R2,"\phi gives U+03C6, the same as \varphi (textsymbols.inc)"
+805,Feature Request: Drawing Curves,https://github.com/veusz/veusz/issues/805,open,R1,Bezier curve shapes
+807,Veusz Update Requests,https://github.com/veusz/veusz/issues/807,open (not verified),R1,Tutorial highlight not checked
+808,Memory leak when reloading data imported with “Binary Import” plugin,https://github.com/veusz/veusz/issues/808,not relevant,R2,Veusz binary plugin leak (native reader)
+809,PDFs created on Mac have wrong page size/bounding box,https://github.com/veusz/veusz/issues/809,resolved,U6,=658
+811,Don't understand color bar color results on data points,https://github.com/veusz/veusz/issues/811,open (not verified),R2,Not checked
+812,Veusz 4.2 crash on Mac M4 and macos 26.3.2,https://github.com/veusz/veusz/issues/812,not relevant,R2,no info
+813,removeBOMs() regex causes catastrophic backtracking and indefinite freeze when loading files with long lines,https://github.com/veusz/veusz/issues/813,resolved,R2,Checked: a 12000-value line loads at once
+817,Updated plugin for Excel files,https://github.com/veusz/veusz/issues/817,open,R1,Excel import
+818,UI suggestion : Date-Time value with point reading tool,https://github.com/veusz/veusz/issues/818,open,R1,=170 (status bar)
+820,Feature Request,https://github.com/veusz/veusz/issues/820,open,R1,fit label with function and errors
+822,Bug Report: Window continuously and uncontrollably expands horizontally when opening specific project file,https://github.com/veusz/veusz/issues/822,not relevant,R2,"Veusz layout bug, no file"
+824,"Shapes positions react to axes/relative modes, but widths/heights don't",https://github.com/veusz/veusz/issues/824,resolved,U5,sizeMode
+825,feat: is it possible to create a skill for AI agent?,https://github.com/veusz/veusz/issues/825,open,R1,AI skill/CLI
+827,graphing groups of data points with different symbols,https://github.com/veusz/veusz/issues/827,open,R3,groups by category (=426)
+828,Parquet Support,https://github.com/veusz/veusz/issues/828,open,R1,Parquet
+829,Feature Request: Image format for the “Copy as Image” action,https://github.com/veusz/veusz/issues/829,resolved,R1,"Copy as Image gives PNG, EMF and a bitmap"
+831,Releasing a proper / fully functional MacOS version would be good (ie signing it with Apple).,https://github.com/veusz/veusz/issues/831,open,U5,signed macOS package
+833,Disappearing Export Dialog Box,https://github.com/veusz/veusz/issues/833,open (not verified),U5,macOS only
+834,No Drop-Down Path Menu From Window Title,https://github.com/veusz/veusz/issues/834,open,U5,No setWindowFilePath (macOS path menu)
+835,Can't Save New Documents,https://github.com/veusz/veusz/issues/835,resolved,U5,Save is enabled for a new document
+836,Can't close non-document windows with Command-W,https://github.com/veusz/veusz/issues/836,open (not verified),U5,macOS only
+837,Closing the sole document window quits Vuesz,https://github.com/veusz/veusz/issues/837,open,U5,Closing the last window quits (no macOS behaviour)
+838,Re-opening an open file creates a copy,https://github.com/veusz/veusz/issues/838,open,U5,Opening an open file opens a second window
+839,Low contrast check boxes and tabs,https://github.com/veusz/veusz/issues/839,open (not verified),U5,Dark scheme contrast not checked
+843,Axis direction not saved/read correctly in VSZ file,https://github.com/veusz/veusz/issues/843,resolved,R2,Checked: axis directions survive saving
+844,Allow removing textLength XML attribute on SVG export,https://github.com/veusz/veusz/issues/844,resolved,U6,The SVG writer writes no textLength
+845,safe-eval sandbox escape gives arbitrary file write (and code execution) when opening a document (.vsz),https://github.com/veusz/veusz/issues/845,resolved,U6,partial: untrusted documents limited (CODE_REVIEW accepted risk)
+846,Missing Data At Top of Columns Is Not Converted to NaNs With Cells Deleted,https://github.com/veusz/veusz/issues/846,open,R2,Reproduced: blanks at the top of a column shift the values up
+848,Radian labelling of Polar Coordinates are incorrect !,https://github.com/veusz/veusz/issues/848,open,R2,"Reproduced in code: nonorth.cpp strips every leading '1', so 11π/6 shows as π/6"
