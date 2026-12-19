@@ -215,5 +215,29 @@ class TestVeuszIssues(unittest.TestCase):
         # (a dataset of several values is no constant)
         self.assertEqual(plot("many*x"), plot("undefined_name*x"))
 
+    def test_669_one_group_of_bars_fits(self):
+        doc = feusz.Document()
+        doc.Add("page")
+        doc.To("page1")
+        doc.Set("width", "4cm")
+        doc.Set("height", "6cm")
+        doc.Add("graph")
+        doc.To("graph1")
+        for name, v in (("a", 1), ("b", 2), ("c", 3)):
+            doc.SetData(name, [v])
+        doc.Add("bar")
+        doc.Set("bar1/lengths", ("a", "b", "c"))
+        rects = []
+        for d in re.findall(r'<path d="(M [^"]+ Z)" fill="#', self.svg(doc)):
+            xs = [float(v) for v in re.findall(r"[ML] ([\d.]+) [\d.]+", d)]
+            rects.append((min(xs), max(xs)))
+        frame, bars = rects[0], rects[1:]
+        self.assertEqual(len(bars), 3)
+        widths = {round(b[1] - b[0], 3) for b in bars}
+        self.assertEqual(len(widths), 1)  # (none cropped)
+        for b in bars:
+            self.assertGreater(b[0], frame[0])
+            self.assertLess(b[1], frame[1])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

@@ -217,7 +217,7 @@ issue,title,url,status,muse_v3,note
 521,Load() of embedded mode is more limited than opening vsz file normally,https://github.com/veusz/veusz/issues/521,fixed,R2,"Fixed: FILENAME, BASENAME and ESCAPE in document scripts"
 525,Trying to copy details of hatch-filling of bar graph across widgets causes an error.,https://github.com/veusz/veusz/issues/525,open (not verified),R2,Copying fill settings to all bars not checked
 526,Cannot export to EPS in Linux even if a path to Ghostscript is set in the preferences.,https://github.com/veusz/veusz/issues/526,not relevant,U2,EPS
-529,bug: A variable that matches the name of the graph does not allow getting its SETTING,https://github.com/veusz/veusz/issues/529,open (not verified),R2,SETTING() with '(' or '_w' in names not checked
+529,bug: A variable that matches the name of the graph does not allow getting its SETTING,https://github.com/veusz/veusz/issues/529,resolved,R2,"SETTING() works for widgets named g_w1, g(1) and my_window (checked)"
 530,Feature suggestion: Integration,https://github.com/veusz/veusz/issues/530,open,R1,integration tool
 535,"crashed when ""Save as""",https://github.com/veusz/veusz/issues/535,not relevant,R2,flatpak
 537,PyCapsule_GetPointer called with incorrect name,https://github.com/veusz/veusz/issues/537,not relevant,U2,sip
@@ -299,7 +299,7 @@ issue,title,url,status,muse_v3,note
 666,"""Import Data"" window sent to back after browsing for data",https://github.com/veusz/veusz/issues/666,open (not verified),R2,macOS only
 667,"dock ""tutorial"" is not native",https://github.com/veusz/veusz/issues/667,open (not verified),U2,Tutorial dock in a dark scheme not checked
 668,Is it possible to refer to the graph name as `$GRAPHNAME` in the GUI?,https://github.com/veusz/veusz/issues/668,open,R1,$GRAPHNAME
-669,Cropped Bars in Bar charts with only one group,https://github.com/veusz/veusz/issues/669,open (not verified),R2,Not checked
+669,Cropped Bars in Bar charts with only one group,https://github.com/veusz/veusz/issues/669,fixed,R2,"Fixed: a single group of bars is as wide as the plotting area, not the graph's box with margins (Veusz draws it cropped too)"
 672,install_veusz_on_windows_x64,https://github.com/veusz/veusz/issues/672,not relevant,U2,Win7 install
 673,Uninstallation is not silent,https://github.com/veusz/veusz/issues/673,not relevant,R2,installer
 676,Color loss when exporting pdf,https://github.com/veusz/veusz/issues/676,resolved,U6,=658

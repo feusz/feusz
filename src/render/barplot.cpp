@@ -138,7 +138,11 @@ public:
         const Vec all = m_paxis->dataToPlotter(p);
         double maxwidth;
         if (all.size() <= 1) {
-            maxwidth = m_horz ? m_posn.width() : m_posn.height();
+            // (Feusz, Veusz #669) the axes' plotting area: Veusz takes the
+            // widget's box with the graph's margins, so a single group of
+            // bars is too wide for a small graph, and cropped
+            const QRectF area = m_clip.isValid() ? m_clip : m_posn;
+            maxwidth = m_horz ? area.height() : area.width();
         } else {
             maxwidth = std::numeric_limits<double>::quiet_NaN();
             for (size_t i = 1; i < all.size(); ++i) {
