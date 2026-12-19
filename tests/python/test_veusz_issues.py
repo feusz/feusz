@@ -349,5 +349,17 @@ class TestVeuszIssues(unittest.TestCase):
         doc.Set("xy1/Color/max", 2.0)
         self.assertEqual(self.svg(doc).count("<path"), paths)
 
+    def test_84_grid_on_top_under_key(self):
+        doc = graph()
+        doc.SetData("x", [1.0, 2.0])
+        doc.SetData("y", [1.0, 2.0])
+        doc.Add("xy", xData="x", yData="y", key="data")
+        doc.Add("key")
+        doc.Set("x/GridLines/hide", False)
+        doc.Set("x/GridLines/onTop", True)
+        svg = self.svg(doc)
+        # the key drawn after the (dotted) grid, so over it
+        self.assertGreater(svg.rfind(">data<"), svg.rfind("stroke-dasharray"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

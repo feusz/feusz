@@ -17,7 +17,7 @@ issue,title,url,status,muse_v3,note
 80,Shape objects are anchored at center point,https://github.com/veusz/veusz/issues/80,resolved,R1,"Resizing keeps the opposite corner (pageview.cpp, PowerPoint-style handles)"
 81,RFE: explicit z-order (or decoupling of shapes from plots),https://github.com/veusz/veusz/issues/81,open,R1,z-order across graphs
 82,Line shapes extend beyond specified end points due to thickness,https://github.com/veusz/veusz/issues/82,resolved,R2,"A line widget's line has flat caps, stopping at its ends (as Veusz 4.2.1)"
-84,"axis grid lines ""on top"" option moves grid lines above key - not useful",https://github.com/veusz/veusz/issues/84,open,R2,grid on top also above key
+84,"axis grid lines ""on top"" option moves grid lines above key - not useful",https://github.com/veusz/veusz/issues/84,fixed,R2,Fixed: grid lines on top are drawn over the plots but under the graph's keys
 85,"Not intuitive predicted restrictions and RFE of ""Create Dataset"" interface",https://github.com/veusz/veusz/issues/85,open,R1,create dataset dialog/units RFE bundle
 89,Moving overage filter wheighted by error bars ignores exact data (i.e. with error = 0),https://github.com/veusz/veusz/issues/89,open,R2,"Veusz' dataset plugins run unchanged in Feusz, so the plugin behaves the same"
 90,vsz document saved with another name has corrupted paths of imported files,https://github.com/veusz/veusz/issues/90,resolved,R2,Checked: Save As in the same folder writes ImportFile('data.txt') (relative)

@@ -803,8 +803,24 @@ private:
         numberAutoColors(graph);
         std::set<const Axis*> drawn;
         const auto& children = graph.children();
+        // (Feusz, Veusz #84) grid lines on top are drawn over the plots
+        // but under the keys, which then come after them
+        const bool gridOnTop = std::any_of(axes.begin(), axes.end(), [](const Axis* a) {
+            // (as Axis::drawGrid(): the major lines' onTop for both)
+            const SettingsGroup& s = a->widget().settings();
+            const SettingsGroup* g = s.group(QStringLiteral("GridLines"));
+            const SettingsGroup* m = s.group(QStringLiteral("MinorGridLines"));
+            const bool shown = (g && !settingBool(*g, QStringLiteral("hide"), true)) ||
+                               (m && !settingBool(*m, QStringLiteral("hide"), true));
+            return g && shown && settingBool(*g, QStringLiteral("onTop"));
+        });
+        std::vector<const Widget*> keys;
         for (auto it = children.rbegin(); it != children.rend(); ++it) {
             const Widget& c = **it;
+            if (gridOnTop && c.typeName() == QLatin1String("key")) {
+                keys.push_back(&c);
+                continue;
+            }
             if (isAxisWidget(c)) {
                 if (Axis* a = drawableAxis(c)) {
                     const OwnerScope owner(m_out, c.path());
@@ -821,6 +837,8 @@ private:
             const OwnerScope owner(m_out, a->widget().path());
             a->drawGrid(m_out, b, true);
         }
+        for (const Widget* k : keys)
+            drawOnBrokenAxes(*k, b, outer);
         for (Axis* a : axes) {
             if (!drawn.count(a)) {
                 const OwnerScope owner(m_out, a->widget().path());
