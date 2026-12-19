@@ -146,3 +146,26 @@ The remaining open issues are feature requests. Grouped for later choice:
 
 When choosing, count how many people asked: for example #452 and #601 are
 the same request, and so are #403 and #802.
+
+## Progress (2026-12-20)
+
+The triage CSV's status column says which issues are done: "fixed" for
+those changed in Feusz (each with a test, most in
+`tests/python/test_veusz_issues.py`), "resolved" for those found working
+on a closer look. Now: 36 fixed, 87 resolved, 167 open, 25 open (not
+verified), 91 not relevant.
+
+- Step 1 (reproduced bugs): done, except #126 and #540 (Veusz reads
+  those files the same way), #593 (errors through plotter expressions:
+  needs a design) and #82 (resolved: the line widget has flat caps; the
+  xy line's #724 got a cap setting).
+- Step 2 (settings refusing input): done. Axis bounds, manual ticks and
+  break points take ISO dates (#40, #208, #91); float settings evaluate
+  text that is not a number, as Veusz' Float.fromUIText (#731, #767);
+  colours take `%{{ }}%` (#597); function widgets see datasets of one
+  value (#362).
+- Step 3 (GUI gaps): done, except #299 (path tooltip), #837 and #836
+  (macOS), #491 and #839 (dark schemes).
+- Step 4 (unverified): #338, #496, #640 and #669 reproduced and fixed;
+  #529, #572, #578 and #787 resolved; #497 is a feature (z-order of shared
+  axes).
