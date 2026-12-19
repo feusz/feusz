@@ -130,7 +130,7 @@ issue,title,url,status,muse_v3,note
 377,Feature suggestion: Import data with same headers,https://github.com/veusz/veusz/issues/377,not relevant,R2,Prefix and suffix in the import dialog keep same-named columns apart
 381,Feature Suggestion: Integration into QGIS?,https://github.com/veusz/veusz/issues/381,not relevant,U1,no info
 382,Text Labels shifted in bitmap export,https://github.com/veusz/veusz/issues/382,resolved,R2,Bitmaps are drawn from the same display list as the screen (not reproduced)
-383,Feature suggestion: xy chart - add checkbox to hide points outside defined color range,https://github.com/veusz/veusz/issues/383,open,R1,hide points outside colour range
+383,Feature suggestion: xy chart - add checkbox to hide points outside defined color range,https://github.com/veusz/veusz/issues/383,fixed,R1,"Fixed: xy Color/hideOutside leaves out points whose colour value is outside min to max, as if missing (nanHandling decides the line)"
 384,Add additional parameters to Read Data Points tool,https://github.com/veusz/veusz/issues/384,open,R1,picker extra fields
 386,file exported with emf format can not be opened by editor or image viewer,https://github.com/veusz/veusz/issues/386,resolved,R2,own EMF writer checked in Word/PowerPoint
 387,labels for 3dpoint graphs,https://github.com/veusz/veusz/issues/387,open,R1,3D point labels

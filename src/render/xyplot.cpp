@@ -159,11 +159,22 @@ public:
             n = std::min(n, cv->data.size());
         if (sv)
             n = std::min(n, sv->data.size());
+        // (Feusz, Veusz #383) points of colour values outside the colour
+        // range left out, as if missing
+        std::optional<std::pair<double, double>> colorRange;
+        if (const SettingsGroup* c = m_s.group(QStringLiteral("Color"));
+            c && cv && settingBool(*c, QStringLiteral("hideOutside"))) {
+            const double a = settingNumber(*c, QStringLiteral("min"), 0);
+            const double b = settingNumber(*c, QStringLiteral("max"), 1);
+            colorRange = std::pair(std::min(a, b), std::max(a, b));
+        }
         std::vector<bool> bad(n);
         bool anyBad = false;
         for (size_t i = 0; i < n; ++i) {
             bad[i] = xv->invalid(i) || yv->invalid(i) || (cv && cv->invalid(i)) ||
-                     (sv && sv->invalid(i));
+                     (sv && sv->invalid(i)) ||
+                     (colorRange && !(cv->data[i] >= colorRange->first &&
+                                      cv->data[i] <= colorRange->second));
             anyBad = anyBad || bad[i];
         }
         auto partOf = [](const std::optional<PlotData>& d, auto&& part) -> std::optional<PlotData> {

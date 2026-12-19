@@ -334,5 +334,20 @@ class TestVeuszIssues(unittest.TestCase):
         doc.Set("x/MajorTicks/extraTicks", ["2009-01-04T12:00:00"])
         self.assertEqual(doc.Get("x/MajorTicks/extraTicks"), [3.5 * 86400])
 
+    def test_383_hide_points_outside_colour_range(self):
+        doc = graph()
+        doc.SetData("x", [1.0, 2.0, 3.0])
+        doc.SetData("y", [1.0, 2.0, 3.0])
+        doc.SetData("c", [0.0, 0.5, 2.0])
+        doc.Add("xy", xData="x", yData="y")
+        doc.Set("xy1/Color/points", "c")
+        doc.Set("xy1/PlotLine/hide", True)
+        paths = self.svg(doc).count("<path")
+        doc.Set("xy1/Color/hideOutside", True)
+        # the marker of colour value 2 (the range is 0 to 1) left out
+        self.assertEqual(self.svg(doc).count("<path"), paths - 1)
+        doc.Set("xy1/Color/max", 2.0)
+        self.assertEqual(self.svg(doc).count("<path"), paths)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

@@ -654,6 +654,24 @@
       "uitext": "axes"
      }
     ]
+   },
+   {
+    "after": "Color/max",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "hideOutside",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Hide outside range",
+      "descr": "Points whose colour value is outside minimum to maximum are left out, as if missing (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     }
+    ]
    }
   ],
   "axis": [
