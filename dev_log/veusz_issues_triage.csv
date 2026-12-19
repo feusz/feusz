@@ -165,7 +165,7 @@ issue,title,url,status,muse_v3,note
 441,Autoscale hangs the program,https://github.com/veusz/veusz/issues/441,not relevant,R2,Veusz' Python autoscale code is not used
 442,3d plot left-handed,https://github.com/veusz/veusz/issues/442,open,R2,3D handedness
 443,"The definition in ""Custom definitions"" moves to the current mouse position after changes that takes processing time",https://github.com/veusz/veusz/issues/443,not relevant,R2,Feusz' custom definitions dialog is its own code
-444,vector/label plots without xy plots have strange and different behavior after file reloading,https://github.com/veusz/veusz/issues/444,open (not verified),R2,Not checked (needs the attached file)
+444,vector/label plots without xy plots have strange and different behavior after file reloading,https://github.com/veusz/veusz/issues/444,open (not verified),R2,"Not checked: the attached document (vszh5) needs its expressions run, so it was only opened untrusted"
 445,How to perform data reduction for flight data analysis,https://github.com/veusz/veusz/issues/445,not relevant,R3,question
 446,"when import data with nan, the line breaks ",https://github.com/veusz/veusz/issues/446,open,R2,connect line over NaN
 447,Precision of console output,https://github.com/veusz/veusz/issues/447,not relevant,R1,The console prints numpy's own repr
@@ -257,7 +257,7 @@ issue,title,url,status,muse_v3,note
 590,(feature request) Mouse rotation scene3d,https://github.com/veusz/veusz/issues/590,resolved,U5,3D mouse rotation
 591,(feature request) 2d contour curves in scene3d component,https://github.com/veusz/veusz/issues/591,open,R1,2D contour/image in scene3d
 592,ModuleNotFound: `sipbuild` dependency ,https://github.com/veusz/veusz/issues/592,not relevant,U2,sipbuild
-593,Disappearing error bars,https://github.com/veusz/veusz/issues/593,open,R2,Reproduced: Y+1 as xy data loses the error bars (X+1 keeps them)
+593,Disappearing error bars,https://github.com/veusz/veusz/issues/593,fixed,R2,"Fixed: a plotter's data expression working value by value (arithmetic, functions such as log, filters) carries its datasets' errors (each moved by its errors, in quadrature); others give none, as in Veusz"
 594,How to switch to dark theme ?,https://github.com/veusz/veusz/issues/594,resolved,U5,=300
 597,Using SETTING to set the same color doesn't work in VEUSZ GUI,https://github.com/veusz/veusz/issues/597,fixed,R2,Fixed: a colour setting's %{{ expr }}% is expanded when drawn (SETTING(...) gives another widget's colour)
 598,Sometimes clicking on Line shape messes up expressions,https://github.com/veusz/veusz/issues/598,not relevant,R2,Dragging is Feusz' own code

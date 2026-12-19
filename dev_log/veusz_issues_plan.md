@@ -141,13 +141,14 @@ the same request, and so are #403 and #802.
 The triage CSV's status column says which issues are done: "fixed" for
 those changed in Feusz (each with a test, most in
 `tests/python/test_veusz_issues.py`), "resolved" for those found working
-on a closer look. Now: 39 fixed, 101 resolved, 166 open, 9 open (not
+on a closer look. Now: 40 fixed, 101 resolved, 165 open, 9 open (not
 verified), 91 not relevant.
 
 - Step 1 (reproduced bugs): done, except #126 and #540 (Veusz reads
-  those files the same way), #593 (errors through plotter expressions:
-  needs a design) and #82 (resolved: the line widget has flat caps; the
-  xy line's #724 got a cap setting).
+  those files the same way) and #82 (resolved: the line widget has flat
+  caps; the xy line's #724 got a cap setting). #593: a plotter's data
+  expression that works value by value carries its datasets' errors, which
+  Veusz drops for any expression (Feusz differs here on purpose).
 - Step 2 (settings refusing input): done. Axis bounds, manual ticks and
   break points take ISO dates (#40, #208, #91); float settings evaluate
   text that is not a number, as Veusz' Float.fromUIText (#731, #767);

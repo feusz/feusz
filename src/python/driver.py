@@ -865,8 +865,9 @@ def _context(trusted, imports, definitions):
         entry = _contexts[key] = (ctx, log)
     return entry
 
-def _evaluate(ctx, names, trusted, expr, part, parametric=None):
-    """Evaluate a dataset expression (dataset names replaced by their part)."""
+def _evaluate(ctx, names, trusted, expr, part, parametric=None, ds=None):
+    """Evaluate a dataset expression (dataset names replaced by their part);
+    `ds` gives the datasets' values in place of _dataset."""
     import numpy as N
     newexpr = _substitute(frozenset(names), expr, part)
     allowed = _allowed_names(ctx) | {'_DS_'}
@@ -874,7 +875,7 @@ def _evaluate(ctx, names, trusted, expr, part, parametric=None):
         allowed.add('t')
     code = _compile(newexpr, trusted, allowed)
     env = dict(ctx)
-    env['_DS_'] = _dataset
+    env['_DS_'] = ds or _dataset
     if parametric is not None:
         p = parametric
         if not trusted and p[2] > _MAX_ELEMENTS:
@@ -916,6 +917,110 @@ def _numeric_rows(vals):
         return arr
     raise RuntimeError('Expression has wrong dimensions')
 
+# (Feusz, Veusz #593) functions of one value for each value, through
+# which errors are carried
+_ELEMENTWISE = frozenset((
+    'abs', 'absolute', 'fabs', 'sqrt', 'cbrt', 'square', 'exp', 'exp2', 'expm1',
+    'log', 'log10', 'log2', 'log1p', 'sin', 'cos', 'tan', 'arcsin', 'arccos',
+    'arctan', 'sinh', 'cosh', 'tanh', 'arcsinh', 'arccosh', 'arctanh',
+    'deg2rad', 'rad2deg', 'degrees', 'radians', 'reciprocal', 'power',
+    'arctan2', 'hypot'))
+
+def _error_carriers(expr):
+    """The datasets whose errors carry through a substituted expression
+    working value by value (arithmetic, functions of _ELEMENTWISE, indexing
+    and filters), in order; None for any other expression. Datasets only
+    in an index (a filter) are left out."""
+    try:
+        tree = ast.parse(expr, mode='eval')
+    except SyntaxError:
+        return None
+    found = []
+
+    def ok(node, index):
+        if isinstance(node, ast.Expression):
+            return ok(node.body, index)
+        if isinstance(node, ast.Constant):
+            return True
+        if isinstance(node, ast.Name):
+            return True
+        if isinstance(node, ast.BinOp):
+            return ok(node.left, index) and ok(node.right, index)
+        if isinstance(node, ast.UnaryOp):
+            return ok(node.operand, index)
+        if isinstance(node, ast.Subscript):
+            return ok(node.value, index) and ok(node.slice, True)
+        if isinstance(node, ast.Call):
+            f = node.func
+            fname = (f.id if isinstance(f, ast.Name) else
+                     f.attr if isinstance(f, ast.Attribute) else None)
+            if fname == '_DS_' and isinstance(f, ast.Name):
+                if (len(node.args) == 2 and isinstance(node.args[0], ast.Constant)
+                        and not node.keywords):
+                    if not index and node.args[0].value not in found:
+                        found.append(node.args[0].value)
+                    return True
+                return False
+            if fname in _ELEMENTWISE and not node.keywords:
+                return all(ok(a, index) for a in node.args)
+            return index and all(ok(a, index) for a in node.args)
+        if index and isinstance(node, (ast.Compare, ast.BoolOp, ast.Slice, ast.Tuple)):
+            return all(ok(c, index) for c in ast.iter_child_nodes(node)
+                       if isinstance(c, ast.expr))
+        return False
+
+    return found if ok(tree, False) else None
+
+def _carried_errors(ctx, names, trusted, expr, values):
+    """(Feusz, Veusz #593) The rows (data, serr) or (data, perr, nerr) of
+    an expression's `values` with the errors of the datasets in it carried
+    through, each moved by its errors in turn (in quadrature); None when
+    there are none to carry."""
+    import numpy as N
+    carriers = _error_carriers(_substitute(frozenset(names), expr, 'data'))
+    if not carriers:
+        return None
+    moves = []
+    symmetric = True
+    for name in carriers:
+        parts = {}
+        for part in ('serr', 'perr', 'nerr'):
+            try:
+                parts[part] = N.nan_to_num(N.asarray(_dataset(name, part), N.float64))
+            except Exception:
+                pass
+        if not parts:
+            continue
+        data = N.asarray(_dataset(name, 'data'), N.float64)
+        serr = parts.get('serr', 0.)
+        up = N.sqrt(serr**2 + parts.get('perr', 0.)**2)
+        down = -N.sqrt(serr**2 + parts.get('nerr', 0.)**2)
+        if 'perr' in parts or 'nerr' in parts:
+            symmetric = False
+        moves.append((name, data, up, down))
+    if not moves:
+        return None
+    pos = N.zeros(values.shape)
+    neg = N.zeros(values.shape)
+    sym = N.zeros(values.shape)
+    for name, data, up, down in moves:
+        changed = []
+        for step in (up, down):
+            def ds(n, p, name=name, moved=data + step):
+                return moved.copy() if n == name and p == 'data' else _dataset(n, p)
+            out = N.asarray(_evaluate(ctx, names, trusted, expr, 'data', None, ds), N.float64)
+            if out.shape != values.shape:
+                return None
+            changed.append(out - values)
+        hi = N.maximum(N.maximum(changed[0], changed[1]), 0.)
+        lo = N.minimum(N.minimum(changed[0], changed[1]), 0.)
+        pos += hi**2
+        neg += lo**2
+        sym += ((changed[0] - changed[1]) / 2.)**2
+    if symmetric:
+        return N.array([values, N.sqrt(sym)])
+    return N.array([values, N.sqrt(pos), -N.sqrt(neg)])
+
 def evaluate1d(expr, part, names, imports, definitions, trusted, parametric):
     """Veusz DatasetExpression._evaluatePart(), or with part "dataset"
     Veusz evalDatasetExpression() (a tuple gives error bars). Returns
@@ -927,6 +1032,14 @@ def evaluate1d(expr, part, names, imports, definitions, trusted, parametric):
     try:
         if part == 'dataset':
             out = _numeric_rows(_evaluate(ctx, names, trusted, expr, 'data', None))
+            if out.shape[0] == 1:
+                # (Feusz, Veusz #593) the datasets' errors carried through
+                try:
+                    carried = _carried_errors(ctx, names, trusted, expr, out[0])
+                except Exception:
+                    carried = None
+                if carried is not None:
+                    out = carried
             return (log, False, N.ascontiguousarray(out).tobytes(), None, out.shape[0])
         out = N.array(_evaluate(ctx, names, trusted, expr, part, parametric), N.float64)
         if out.ndim > 1:

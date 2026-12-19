@@ -498,6 +498,62 @@ private slots:
         QCOMPARE(scale->fromUIText(QStringLiteral("xmax/2")).toDouble(), 2.5);
     }
 
+    // (Feusz, Veusz #593) a plotter's data expression carries the errors
+    // of the datasets in it when it works value by value
+    void expressionErrors() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("X"), QVariantList{1, 2, 3}, QVariantList{0.1, 0.1, 0.1});
+        ci.SetData(QStringLiteral("Y"), QVariantList{1, 2, 4}, {}, QVariantList{-0.1, -0.2, -0.3},
+                   QVariantList{0.3, 0.3, 0.3});
+        ci.SetData(QStringLiteral("P"), QVariantList{5, 6, 7});
+        QStringList log;
+        const auto near = [](const Column& c, std::vector<double> want) {
+            if (c.size() != want.size())
+                return false;
+            for (size_t i = 0; i < c.size(); ++i)
+                if (std::abs(c[i] - want[i]) > 1e-9)
+                    return false;
+            return true;
+        };
+        auto eval = [&](const char* e) {
+            return evaluateDataset1D(doc, QString::fromLatin1(e), log);
+        };
+        // shifted: the errors as they were
+        auto d = eval("X+1");
+        QVERIFY(d && d->serr() && near(*d->serr(), {0.1, 0.1, 0.1}));
+        QVERIFY(near(d->data(), {2, 3, 4}));
+        d = eval("Y+1");
+        QVERIFY(d && !d->serr() && d->perr() && d->nerr());
+        QVERIFY(near(*d->perr(), {0.3, 0.3, 0.3}));
+        QVERIFY(near(*d->nerr(), {-0.1, -0.2, -0.3}));
+        // scaled, turned over, in a function of each value
+        d = eval("-2*X");
+        QVERIFY(d && near(*d->serr(), {0.2, 0.2, 0.2}));
+        d = eval("-Y");
+        QVERIFY(near(*d->perr(), {0.1, 0.2, 0.3}) && near(*d->nerr(), {-0.3, -0.3, -0.3}));
+        d = eval("X**2");
+        QVERIFY(near(*d->serr(), {0.2, 0.4, 0.6}));
+        d = eval("log(X)");
+        QVERIFY(d && d->serr() && std::abs((*d->serr())[1] - 0.05) < 1e-3);
+        // two datasets in quadrature; a dataset without errors adds none
+        d = eval("X+P");
+        QVERIFY(near(*d->serr(), {0.1, 0.1, 0.1}));
+        d = eval("X - X");
+        QVERIFY(near(*d->serr(), {0, 0, 0}));
+        // filtered: the filter's own datasets carry nothing
+        d = eval("X[P>5]*10");
+        QVERIFY(d && near(d->data(), {20, 30}) && near(*d->serr(), {1, 1}));
+        // others as in Veusz: no errors
+        for (const char* e : {"cumsum(X)", "X>1", "P+1", "sort(X)"}) {
+            d = eval(e);
+            QVERIFY2(d && !d->serr() && !d->perr() && !d->nerr(), e);
+        }
+        // a tuple still gives its own
+        d = eval("(X, 0.5*X)");
+        QVERIFY(d && near(*d->serr(), {0.5, 1, 1.5}));
+    }
+
     // plan §6: expressions of untrusted documents only compute
     void untrusted() {
         QCOMPARE(untrustedError(QStringLiteral("sqrt(abs(x)) + sum(x)*pi")), QStringLiteral("evaluated"));
