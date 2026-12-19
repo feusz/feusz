@@ -172,5 +172,16 @@ class TestVeuszIssues(unittest.TestCase):
         doc.Set("line1/Line/width", "10pt")
         self.assertIn('stroke-linecap="butt"', self.svg(doc))
 
+    def test_208_91_dates_in_tick_and_break_lists(self):
+        doc = graph()
+        doc.Set("x/mode", "datetime")
+        doc.Set("x/MajorTicks/manualTicks", ["2009-01-02", 0, "2009-01-01T12:00:00"])
+        self.assertEqual(list(doc.Get("x/MajorTicks/manualTicks")), [86400.0, 0.0, 43200.0])
+        doc.Add("axis-broken", name="b")
+        doc.Set("b/breakPoints", ["2009-01-02", "2009-01-03"])
+        self.assertEqual(list(doc.Get("b/breakPoints")), [86400.0, 172800.0])
+        with self.assertRaises(RuntimeError):
+            doc.Set("x/MajorTicks/manualTicks", ["soon"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

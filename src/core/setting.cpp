@@ -39,6 +39,20 @@ QString SettingNode::path() const {
 
 namespace {
 
+// (Feusz, Veusz #208, #91) an ISO date in an axis' manual ticks or break
+// points, as the date's value; Veusz takes numbers only
+std::optional<double> listDate(const SettingSpec& sp, const QVariant& item) {
+    if (sp.name != QLatin1String("manualTicks") && sp.name != QLatin1String("breakPoints"))
+        return std::nullopt;
+    if (item.metaType().id() != QMetaType::QString)
+        return std::nullopt;
+    const QString text = item.toString().trimmed();
+    if (!isDateTime(text))
+        return std::nullopt;
+    const double d = dateStringToDate(text);
+    return std::isfinite(d) ? std::optional<double>(d) : std::nullopt;
+}
+
 // Veusz distre_expr / dispre_expr (setting.py), PCRE extended syntax.
 const char* const kDistanceExpr = R"(^
  [ ]*
@@ -316,6 +330,10 @@ QVariant Setting::normalize(const QVariant& v) const {
             invalid(sp, v);
         QVariantList out;
         for (const QVariant& i : items) {
+            if (const std::optional<double> d = listDate(sp, i)) {
+                out << *d;
+                continue;
+            }
             if (!(isPyInt(i) || isPyFloat(i))) // type(i) in (float, int)
                 invalid(sp, v);
             out << i.toDouble();
@@ -484,8 +502,12 @@ QVariant Setting::fromUIText(const QString& text) const {
     }
     if (cls == QLatin1String("FloatList")) {
         QVariantList out;
-        for (const QString& p : splitList(text))
-            out << parseFloat(sp, p);
+        for (const QString& p : splitList(text)) {
+            if (const std::optional<double> d = listDate(sp, p.trimmed()))
+                out << *d;
+            else
+                out << parseFloat(sp, p);
+        }
         return normalize(out);
     }
     if (cls == QLatin1String("Datasets") || cls == QLatin1String("Strings")) {

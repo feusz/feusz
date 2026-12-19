@@ -21,7 +21,7 @@ issue,title,url,status,muse_v3,note
 85,"Not intuitive predicted restrictions and RFE of ""Create Dataset"" interface",https://github.com/veusz/veusz/issues/85,open,R1,create dataset dialog/units RFE bundle
 89,Moving overage filter wheighted by error bars ignores exact data (i.e. with error = 0),https://github.com/veusz/veusz/issues/89,open,R2,"Veusz' dataset plugins run unchanged in Feusz, so the plugin behaves the same"
 90,vsz document saved with another name has corrupted paths of imported files,https://github.com/veusz/veusz/issues/90,resolved,R2,Checked: Save As in the same folder writes ImportFile('data.txt') (relative)
-91,axis-broken widget Break pairs field doesn't accept ISO8601 datecodes,https://github.com/veusz/veusz/issues/91,open,R2,"Break pairs are plain numbers, as in Veusz"
+91,axis-broken widget Break pairs field doesn't accept ISO8601 datecodes,https://github.com/veusz/veusz/issues/91,fixed,R2,Fixed: break points take ISO dates
 97,RFE: Complex numbers,https://github.com/veusz/veusz/issues/97,open,R1,complex datasets
 98,Indicate number of steps in tutorial,https://github.com/veusz/veusz/issues/98,fixed,U2,Fixed: the tutorial shows Step n of N
 106,How to join/align axes for a perfect corner?,https://github.com/veusz/veusz/issues/106,open,R3,axes corner join with thick lines
@@ -54,7 +54,7 @@ issue,title,url,status,muse_v3,note
 201,Veusz can not open saved diagrams (the .vsz file) if moved to another folder.,https://github.com/veusz/veusz/issues/201,resolved,R2,Checked: a moved document finds its data beside it (relative paths)
 203,Data Capture/Data Import,https://github.com/veusz/veusz/issues/203,open,R1,capture with CSV options
 204,Feature Request: Contours in legends,https://github.com/veusz/veusz/issues/204,open,R1,Contours have no key text setting
-208,Date Manual ticks,https://github.com/veusz/veusz/issues/208,open,R3,"Manual ticks are numbers only, as in Veusz"
+208,Date Manual ticks,https://github.com/veusz/veusz/issues/208,fixed,R3,Fixed: manual ticks take ISO dates
 222,Possibility of Latex like typesetting in Veusz using MathJax and QWebView?,https://github.com/veusz/veusz/issues/222,open,R1,MathJax
 223,Veusz.embed functions sometimes hangs (not returns),https://github.com/veusz/veusz/issues/223,not relevant,R2,embed hang
 225,choose multiple datasets for dataset operations at once,https://github.com/veusz/veusz/issues/225,open,R1,multiple datasets select in operations

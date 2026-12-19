@@ -320,6 +320,12 @@ private slots:
         QCOMPARE(mn->fromUIText(QStringLiteral("auto")), QVariant(QStringLiteral("Auto")));
         QCOMPARE(mn->fromUIText(QStringLiteral("1e-3")).toDouble(), 1e-3);
         QVERIFY_THROWS_EXCEPTION(Error, mn->fromUIText(QStringLiteral("abc")));
+        // (Feusz, Veusz #40, #208) dates on date axes
+        QCOMPARE(mn->fromUIText(QStringLiteral(" 2009-01-02 ")).toDouble(), 86400.0);
+        Setting* ticks = x->settings().findSetting(QStringLiteral("MajorTicks/manualTicks"));
+        QVERIFY(ticks);
+        QCOMPARE(ticks->fromUIText(QStringLiteral("2009-01-02, 1.5")),
+                 QVariant(QVariantList{86400.0, 1.5}));
 
         // Veusz DatasetExtended.fromUIText(): numbers make a list, even one
         ci.To(QStringLiteral("/page1"));
