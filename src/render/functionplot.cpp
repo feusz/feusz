@@ -62,9 +62,15 @@ std::optional<Vec> evaluate(const Document& doc, const Widget& f, const Vec& poi
             if (const Setting* v = f.settings().setting(QStringLiteral("values")))
                 for (const auto& [name, value] : v->value().toMap().asKeyValueRange())
                     constants.emplace_back(name, value.toDouble());
-        Vec out = evaluator->evaluateFunction(
-            doc, settingString(f.settings(), QStringLiteral("function"), QStringLiteral("x")),
-            variableOf(f), points, log, constants);
+        const QString expr =
+            settingString(f.settings(), QStringLiteral("function"), QStringLiteral("x"));
+        // (Veusz #362) datasets of one value, unless a parameter is so named
+        for (auto& c : scalarDatasetConstants(doc, expr))
+            if (std::none_of(constants.begin(), constants.end(),
+                             [&](const auto& k) { return k.first == c.first; }) &&
+                c.first != variableOf(f))
+                constants.push_back(std::move(c));
+        Vec out = evaluator->evaluateFunction(doc, expr, variableOf(f), points, log, constants);
         if (out.size() != points.size())
             return std::nullopt;
         return out;

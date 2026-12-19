@@ -122,7 +122,7 @@ issue,title,url,status,muse_v3,note
 355,Data points on the axis,https://github.com/veusz/veusz/issues/355,open,R1,xy has no setting to draw beyond the axes (no clip option)
 359,chemical reaction energy level diagrams,https://github.com/veusz/veusz/issues/359,open,R1,energy level diagram
 361,Surface graph problem,https://github.com/veusz/veusz/issues/361,not relevant,R3,question
-362,Use of datasets in functions,https://github.com/veusz/veusz/issues/362,open,R3,"Reproduced: function widgets cannot use datasets (ic + sl*x fails, as in Veusz)"
+362,Use of datasets in functions,https://github.com/veusz/veusz/issues/362,fixed,R3,Fixed: function widgets use 1D datasets of one value named in their expressions as constants
 364,Not possible to label X-Axis on Bar Chart,https://github.com/veusz/veusz/issues/364,resolved,R2,Checked: bar labels show on a label-mode axis
 368,Reciprocal axes,https://github.com/veusz/veusz/issues/368,resolved,R1,axis-function draws reciprocal scales
 370,some modifications to brokenaxes widget (and axis widget),https://github.com/veusz/veusz/issues/370,open,R1,broken axis styles/ticks per segment

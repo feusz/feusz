@@ -6,6 +6,7 @@
 #include "core/pyrepr.h"
 
 #include <QRegularExpression>
+#include <QSet>
 
 #include <cmath>
 #include <limits>
@@ -52,6 +53,24 @@ bool cancelRequested() { return g_cancel && g_cancel->load(std::memory_order_rel
 bool isIdentifier(const QString& s) {
     static const QRegularExpression re(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*$"));
     return re.match(s).hasMatch();
+}
+
+std::vector<std::pair<QString, double>> scalarDatasetConstants(const Document& doc,
+                                                               const QString& expr) {
+    std::vector<std::pair<QString, double>> out;
+    static const QRegularExpression word(QStringLiteral("[A-Za-z_][A-Za-z0-9_]*"));
+    QSet<QString> seen;
+    for (auto it = word.globalMatch(expr); it.hasNext();) {
+        const QString name = it.next().captured(0);
+        if (seen.contains(name) || !doc.datasets().count(name))
+            continue;
+        seen.insert(name);
+        const auto ds = doc.evaluated(name);
+        const auto* d1 = dynamic_cast<const Dataset1D*>(ds.get());
+        if (d1 && d1->data().size() == 1)
+            out.emplace_back(name, d1->data()[0]);
+    }
+    return out;
 }
 
 std::optional<Column> evaluateExpression1D(const Document& doc, const QString& expr,

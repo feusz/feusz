@@ -42,6 +42,13 @@ public:
 // Veusz utils.id_re: a Python identifier (a name, not an expression)
 bool isIdentifier(const QString& s);
 
+// (Feusz, Veusz #362) the 1D numeric datasets of one value that `expr`
+// names, as constants for ExpressionEvaluator::evaluateFunction(): a
+// function widget's expression may use them (Veusz' functions see no
+// datasets). Only names that are identifiers.
+std::vector<std::pair<QString, double>> scalarDatasetConstants(const Document& doc,
+                                                               const QString& expr);
+
 // Veusz evalDatasetExpression(doc, expr).data for 1D numeric data: a
 // dataset name gives its values, an identifier that is not a dataset
 // gives nothing, anything else is evaluated. Problems go to `log`.

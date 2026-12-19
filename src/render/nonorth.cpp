@@ -885,9 +885,11 @@ QString drawFunction(const Context& ctx, DisplayList& out, const NonOrthGraph& g
     Vec vals;
     try {
         QStringList log;
-        vals = evaluator->evaluateFunction(
-            ctx.document(), settingString(s, QStringLiteral("function"), QStringLiteral("a")),
-            variable, invals, log);
+        const QString expr = settingString(s, QStringLiteral("function"), QStringLiteral("a"));
+        // (Veusz #362) datasets of one value
+        auto constants = scalarDatasetConstants(ctx.document(), expr);
+        std::erase_if(constants, [&](const auto& c) { return c.first == variable; });
+        vals = evaluator->evaluateFunction(ctx.document(), expr, variable, invals, log, constants);
     } catch (const Error&) {
         vals.clear();
     }

@@ -197,5 +197,23 @@ class TestVeuszIssues(unittest.TestCase):
         doc.Set("label1/Text/color", "%{{'red'}}%")
         self.assertIn("#ff0000", self.svg(doc))
 
+    def test_362_datasets_in_functions(self):
+        def plot(function):
+            doc = graph()
+            doc.SetData("ic", [0.25])
+            doc.SetData("sl", [0.5])
+            doc.SetData("many", [1, 2])
+            doc.Set("x/min", 0.0)
+            doc.Set("x/max", 1.0)
+            doc.Set("y/min", 0.0)
+            doc.Set("y/max", 1.0)
+            doc.Add("function")
+            doc.Set("function1/function", function)
+            return self.svg(doc)
+        self.assertEqual(plot("ic + sl*x"), plot("0.25 + 0.5*x"))
+        self.assertNotEqual(plot("ic + sl*x"), plot("0.25 + 0.6*x"))
+        # (a dataset of several values is no constant)
+        self.assertEqual(plot("many*x"), plot("undefined_name*x"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
