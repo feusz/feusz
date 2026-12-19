@@ -64,7 +64,8 @@ int columnCount(const Dataset& ds);
 // OperationDatasetAddColumn: zeros) or a row at the end (row == size)
 // if needed. Error values are stored as Feusz stores them when reading
 // a file (positive, or negative for negative errors), where Veusz keeps
-// them as typed until the document is reloaded.
+// them as typed until the document is reloaded. (Feusz, Veusz #640) An
+// error column edited to only zeros (or NaN) is taken away.
 struct CellEdit {
     int column;
     qsizetype row;

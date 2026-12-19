@@ -102,7 +102,7 @@ QString cellText(const QVariant& v) {
     return v.metaType().id() == QMetaType::Double ? pyReprFloat(v.toDouble()) : v.toString();
 }
 
-std::optional<QVariant> uiValue(const Dataset& ds, const QVariant& value);
+std::optional<QVariant> uiValue(const Dataset& ds, const QVariant& value, int column = 0);
 
 } // namespace
 
@@ -137,7 +137,7 @@ public:
                 return false;
             m_edits[cell.name].push_back({column, gridRow(*grid, row), *number});
         } else {
-            const auto converted = uiValue(*ds, value);
+            const auto converted = uiValue(*ds, value, cell.column);
             if (!converted || cell.column < 0)
                 return false;
             m_edits[cell.name].push_back({cell.column, row, *converted});
@@ -281,7 +281,12 @@ QString columnLabel(const Dataset& ds, int column) {
 }
 
 // Veusz uiConvertToDataItem(): the value typed for a cell of `ds`
-std::optional<QVariant> uiValue(const Dataset& ds, const QVariant& value) {
+std::optional<QVariant> uiValue(const Dataset& ds, const QVariant& value, int column) {
+    // (Feusz, Veusz #640) an error cleared: no error there, 0; a column of
+    // no errors is taken away (datasetedit::withValues())
+    if (column >= 1 && column <= 3 && dynamic_cast<const Dataset1D*>(&ds) &&
+        value.metaType().id() == QMetaType::QString && value.toString().trimmed().isEmpty())
+        return 0.0;
     if (dynamic_cast<const DatasetText*>(&ds))
         return value.toString();
     if (dynamic_cast<const DatasetDateTime*>(&ds))
@@ -333,7 +338,7 @@ public:
         const auto ds = stored(m_name);
         if (!index.isValid() || role != Qt::EditRole || !ds || !editable(m_name))
             return false;
-        const auto v = uiValue(*ds, value);
+        const auto v = uiValue(*ds, value, index.column());
         if (!v)
             return false;
         try {
@@ -447,7 +452,7 @@ public:
         auto ds = stored(c.name);
         if (!ds || !editable(c.name))
             return false;
-        const auto v = uiValue(*ds, value);
+        const auto v = uiValue(*ds, value, c.column);
         if (!v)
             return false;
         try {

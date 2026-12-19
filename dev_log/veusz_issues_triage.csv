@@ -281,7 +281,7 @@ issue,title,url,status,muse_v3,note
 631,Can veusz add animation?,https://github.com/veusz/veusz/issues/631,open,R1,animation
 634,"Issues for eps, svg, pdf export in macOS",https://github.com/veusz/veusz/issues/634,not relevant,R2,no info
 637,Amazing project! A simple question,https://github.com/veusz/veusz/issues/637,open,R3,parametric surfaces
-640,"Zeroes in ""Symm. errors"" column cannot be overridden with Pos. or Neg. values.",https://github.com/veusz/veusz/issues/640,open (not verified),R2,Data editor error columns not checked
+640,"Zeroes in ""Symm. errors"" column cannot be overridden with Pos. or Neg. values.",https://github.com/veusz/veusz/issues/640,fixed,R2,"Fixed: a cleared error cell is 0, and an error column edited to all zeros is removed"
 647,Fitting a function with three variables,https://github.com/veusz/veusz/issues/647,open,U5,Fits have one variable
 649,Static Render for Jupyter plotting,https://github.com/veusz/veusz/issues/649,resolved,U5,feusz.Document._repr_svg_ shows a document in Jupyter
 650,superimposing an arbitrary 3D transparent box on a points3d widget,https://github.com/veusz/veusz/issues/650,open,R1,3D box shape

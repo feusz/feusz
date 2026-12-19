@@ -281,6 +281,14 @@ std::shared_ptr<const Dataset> withValues(const Dataset& ds, const std::vector<C
             v = -std::abs(v);
         (*col)[size_t(row)] = v;
     }
+    // (Feusz, Veusz #640) an error column edited to no errors at all is
+    // taken away: one made by a value typed by mistake, then cleared
+    for (const auto& e : edits)
+        if (e.column >= 1 && e.column <= 3)
+            if (auto& col = c[size_t(e.column)];
+                col && std::all_of(col->begin(), col->end(),
+                                   [](double v) { return v == 0 || std::isnan(v); }))
+                col.reset();
     return fromColumns(std::move(c));
 }
 

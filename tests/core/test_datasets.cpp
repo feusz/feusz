@@ -334,6 +334,15 @@ private slots:
         QCOMPARE(one("x")->data(), (Column{1, 0, 0}));
         QVERIFY_THROWS_EXCEPTION(Error, withValue(*entry("x").dataset, 0, 4, 1.0));
         QVERIFY_THROWS_EXCEPTION(Error, withValue(*entry("x").dataset, 4, 0, 1.0));
+        // (Veusz #640) a symmetric error typed by mistake, then cleared:
+        // the column goes; the negative errors stay
+        doc.applyOperation(std::make_unique<OperationDatasetEdit>(
+            QStringLiteral("x"), withValue(*entry("x").dataset, 1, 0, 0.3), QStringLiteral("e")));
+        QCOMPARE(*one("x")->serr(), (Column{0.3, 0, 0}));
+        doc.applyOperation(std::make_unique<OperationDatasetEdit>(
+            QStringLiteral("x"), withValue(*entry("x").dataset, 1, 0, 0.0), QStringLiteral("e")));
+        QVERIFY(!one("x")->serr());
+        QVERIFY(one("x")->nerr());
 
         // text and date/time datasets
         ci.SetDataText(QStringLiteral("t"), QStringList{QStringLiteral("a")});
