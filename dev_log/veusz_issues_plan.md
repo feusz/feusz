@@ -1,15 +1,11 @@
 # Veusz' open issues in Feusz: triage and plan
 
-On 2026-12-20, every open issue of Veusz (406, from GitHub's API; #847
-has closed since Muse's v3 list) was checked against Feusz at 3c59cd0.
-Muse's classification (`project_feusz/muse`, v3) judged them against the
-plan. This one judges them against the code: by reproducing them with
+On 2026-12-20, every open issue of Veusz was checked against Feusz at 3c59cd0.
+This one judges them against the code: by reproducing them with
 `import feusz` (Debug build), by reading the code, and for some by running
-Veusz 4.2.1's document layer beside Feusz. Comments on the issues were not
-read.
+Veusz 4.2.1's document layer beside Feusz.
 
-`veusz_issues_triage.csv` has one row for each issue: its status here,
-Muse's subcategory, and what was found.
+`veusz_issues_triage.csv` has one row for each issue: its status here and what was found.
 
 | Status | Issues | Meaning |
 |---|---|---|
@@ -22,13 +18,6 @@ Muse's subcategory, and what was found.
 others marked "not reproduced") rests on how Feusz is built: one display
 list drawn to the screen and to every format, with Qt 6's QPdfWriter at the
 page size. The original files were not tried.
-
-Compared with Muse: Muse put 29 issues in U5 (done in Feusz by the plan).
-Of those, #722, #734 and #831 (signed macOS packages) and #491 (icons on
-dark schemes) are still open. Of the macOS window issues #833 to #838, #835 is resolved, #834,
-#837 and #838 are open, and #833 and #836 are not verified, nor is #839
-(dark scheme contrast). #647 (fits with several variables) is open: fits still have one
-variable.
 
 ## Bugs reproduced in Feusz
 
