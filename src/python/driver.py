@@ -83,6 +83,11 @@ def run(text, filename, commands):
     env['os_path_dirname'] = os.path.dirname
     env['veusz_markercodes'] = _MARKER_CODES
     env['ENVIRON'] = dict(os.environ)
+    # (Veusz' document scripts run in its evaluation context, which has
+    # these; Feusz' lacked them: Veusz #521)
+    env['FILENAME'] = lambda: _latex_escape(filename)
+    env['BASENAME'] = lambda: _latex_escape(os.path.basename(filename))
+    env['ESCAPE'] = _latex_escape
     _add_commands(env, commands)
     env['__file__'] = filename
     try:
@@ -118,8 +123,86 @@ _function_re = re.compile(r"""
 (?: [ ]* ,? [ ]* \*\*[A-Za-z_][A-Za-z0-9_]* )? # **kwargs
 )\)$                           # endargs""", re.VERBOSE)
 
+_BOUND_NODES = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+def _dataset_part(bit, names, thispart):
+    """(name, part) of the dataset a name refers to, or None."""
+    part = thispart
+    bitbits = bit.split('_')
+    if len(bitbits) > 1:
+        if bitbits[-1] in _PARTS:
+            part = bitbits.pop(-1)
+        bit = '_'.join(bitbits)
+    return (bit, part) if bit in names else None
+
+def _substitute_scoped(names, expression, thispart):
+    """(Feusz) _substitute() for expressions with lambdas or
+    comprehensions: their own variables are not datasets (Veusz replaces
+    them by datasets of the same name: Veusz #606). None if the
+    expression does not parse."""
+    quoted = []
+
+    def unquote(m):
+        quoted.append(m.group(0)[1:-1])
+        return '_FEUSZ_BQ_%i_' % (len(quoted) - 1)
+
+    try:
+        tree = ast.parse(re.sub(r'`.*?`', unquote, expression), mode='eval')
+    except SyntaxError:
+        return None
+    if not any(isinstance(n, _BOUND_NODES) for n in ast.walk(tree)):
+        return None
+
+    def ds(name, part):
+        return ast.Call(func=ast.Name(id='_DS_', ctx=ast.Load()),
+                        args=[ast.Constant(name), ast.Constant(part)], keywords=[])
+
+    class Replace(ast.NodeTransformer):
+        def __init__(self):
+            self.bound = []
+
+        def scoped(self, node, bound):
+            self.bound.append(set(bound))
+            node = self.generic_visit(node)
+            self.bound.pop()
+            return node
+
+        def visit_Lambda(self, node):
+            a = node.args
+            args = a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]
+            # (defaults are outside the lambda's scope)
+            a.defaults = [self.visit(d) for d in a.defaults]
+            a.kw_defaults = [self.visit(d) if d else d for d in a.kw_defaults]
+            self.bound.append({x.arg for x in args})
+            node.body = self.visit(node.body)
+            self.bound.pop()
+            return node
+
+        def visit_comp(self, node):
+            targets = {n.id for g in node.generators for n in ast.walk(g.target)
+                       if isinstance(n, ast.Name)}
+            # (the first iterable is outside the comprehension's scope)
+            node.generators[0].iter = self.visit(node.generators[0].iter)
+            return self.scoped(node, targets)
+
+        visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_comp
+
+        def visit_Name(self, node):
+            m = re.fullmatch(r'_FEUSZ_BQ_([0-9]+)_', node.id)
+            if m:
+                return ds(quoted[int(m.group(1))], thispart)
+            if not isinstance(node.ctx, ast.Load) or any(node.id in b for b in self.bound):
+                return node
+            found = _dataset_part(node.id, names, thispart)
+            return ds(*found) if found else node
+
+    return ast.unparse(ast.fix_missing_locations(Replace().visit(tree)))
+
 def _substitute(names, expression, thispart):
     """Veusz substituteDatasets(): dataset names become _DS_(name, part)."""
+    scoped = _substitute_scoped(names, expression, thispart)
+    if scoped is not None:
+        return scoped
     bits = _split_re.split(expression)
     for i, bit in enumerate(bits):
         part = thispart

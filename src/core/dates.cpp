@@ -161,6 +161,10 @@ QRegularExpression dateFormatToRegex(const QString& format) {
                 p += QLatin1Char('\\');
             p += c;
         }
+        // (Feusz) "ss.sss": seconds with their fraction, which "ss"
+        // matches already; Veusz makes a second "ss" group of it, an
+        // invalid expression (Veusz #659)
+        p.replace(QRegularExpression(QStringLiteral(R"(ss\\\.s+)")), QStringLiteral("ss"));
         for (const Map& m : maps)
             replaceFirst(p, QLatin1String(m.search), QString(m.placeholder));
         for (const Map& m : maps)

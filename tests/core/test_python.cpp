@@ -503,6 +503,19 @@ private slots:
         doc.setTrusted(true);
         ci.SetDataExpression(QStringLiteral("t"), QStringLiteral("g(array([1, 2]))"), {}, {}, {}, true);
         QCOMPARE(valuesOf(doc, QStringLiteral("t")), (Column{3}));
+
+        // Veusz #606: a lambda's or a comprehension's variable named as a
+        // dataset is that variable, not the dataset; elsewhere it is
+        ci.SetDataExpression(QStringLiteral("x"), QStringLiteral("999"), {}, {}, {}, true);
+        ci.SetDataExpression(QStringLiteral("b"), QStringLiteral("(lambda x: x)(1)"), {}, {}, {},
+                             true);
+        QCOMPARE(valuesOf(doc, QStringLiteral("b")), (Column{1}));
+        ci.SetDataExpression(QStringLiteral("c"), QStringLiteral("[x + 1 for x in x]"), {}, {},
+                             {}, true);
+        QCOMPARE(valuesOf(doc, QStringLiteral("c")), (Column{1000}));
+        ci.SetDataExpression(QStringLiteral("d"), QStringLiteral("(lambda q: q + x)(1)"), {}, {},
+                             {}, true);
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{1000}));
     }
 
     // review 9eb892f #1: an untrusted document cannot compute for ever or

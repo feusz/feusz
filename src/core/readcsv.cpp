@@ -297,7 +297,20 @@ private:
         return {dtype, m_p.prefix + name + m_p.suffix};
     }
 
-    void setNameAndType(int colnum, const QString& colname, QString coltype) {
+    void setNameAndType(int colnum, const QString& name, QString coltype) {
+        // (Veusz gives columns with the same header one dataset, mixing
+        // their values: Veusz #427. Feusz names a second one name_2, but a
+        // header naming its own column again, as in files of repeated
+        // blocks, still continues it.)
+        QString colname = name;
+        for (int n = 2;; ++n) {
+            bool taken = false;
+            for (auto it = m_colnames.cbegin(); it != m_colnames.cend(); ++it)
+                taken = taken || (it.key() != colnum && it.value() == colname);
+            if (!taken)
+                break;
+            colname = QStringLiteral("%1_%2").arg(name).arg(n);
+        }
         while (size_t(colnum) >= m_coltypes.size())
             m_coltypes.emplace_back();
         if (m_nametypes.contains(colname))
@@ -371,9 +384,17 @@ private:
 
     void handleVal(int colnum, const QString& col) {
         if (!m_colnames.contains(colnum)) {
-            if (pyStrip(col).isEmpty())
-                return;
-            newValueInBlankColumn(colnum, col);
+            if (pyStrip(col).isEmpty()) {
+                // (Veusz skips blanks before a column's first value even
+                // when they are data, which moves the column's values up:
+                // Veusz #331, #846. Without headers the column is named
+                // now, so that its blanks count.)
+                if (!(m_p.blanksAreData && m_p.headerMode == QLatin1String("none")))
+                    return;
+                setNameAndType(colnum, generateName(colnum), QStringLiteral("unknown"));
+            } else {
+                newValueInBlankColumn(colnum, col);
+            }
         }
         if (m_colignore.value(colnum) > 0) {
             --m_colignore[colnum];

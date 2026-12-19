@@ -94,5 +94,47 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertLess(max(top), max(bottom))
         self.assertIn(round(max(top), 2), {round(y, 2) for y in bottom})
 
+    def csv(self, text, **options):
+        path = self.path("data.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        doc = graph()
+        doc.ImportFileCSV(path, **options)
+        return {name: doc.GetData(name)[0] for name in doc.GetDatasets()}
+
+    def test_331_leading_blanks_without_headers(self):
+        data = self.csv("0;;10\n1;;11\n2;1;12\n3;;13\n4;2;14\n", delimiter=";",
+                        headermode="none", blanksaredata=True)
+        self.assertEqual(len(data["col2"]), 5)
+        self.assertEqual([v for v in data["col2"] if v == v], [1.0, 2.0])
+        self.assertTrue(all(v != v for v in list(data["col2"])[:2]))
+        # (without blanks as data, blanks are left out, as in Veusz)
+        data = self.csv("0;;10\n2;1;12\n", delimiter=";", headermode="none")
+        self.assertEqual(list(data["col2"]), [1.0])
+
+    def test_427_same_headers(self):
+        data = self.csv("m,li,li\n1,2,3\n4,5,6\n")
+        self.assertEqual(list(data["li"]), [2.0, 5.0])
+        self.assertEqual(list(data["li_2"]), [3.0, 6.0])
+        # a header repeated for a column of its own continues it
+        data = self.csv("a,b\n1,2\na,b\n3,4\n")
+        self.assertEqual(sorted(data), ["a", "b"])
+        self.assertEqual(list(data["a"]), [1.0, 3.0])
+
+    def test_659_seconds_with_fraction(self):
+        doc = graph()
+        path = self.path("dates.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("t,y\n2021-08-18T15:55:40.445,1\n")
+        doc.ImportFileCSV(path, dateformat="YYYY-MM-DDThh:mm:ss.sss")
+        # (a date dataset gives its values alone, as Veusz)
+        self.assertAlmostEqual(float(doc.GetData("t")[0]) % 60, 40.445, places=3)
+
+    def test_521_basename_in_documents(self):
+        path = self.path("named.vsz")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("SetDataText('b', [BASENAME()])\n")
+        self.assertEqual(list(feusz.Document(path).GetData("b")), ["named.vsz"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

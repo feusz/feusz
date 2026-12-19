@@ -103,7 +103,7 @@ issue,title,url,status,muse_v3,note
 328,Bug: export svg of bar graphs,https://github.com/veusz/veusz/issues/328,resolved,R2,SVG is written from the same display list as the screen (not reproduced)
 329,Put greek letters as tick labels,https://github.com/veusz/veusz/issues/329,not relevant,R3,question (greek tick labels)
 330,CSV import problems,https://github.com/veusz/veusz/issues/330,not relevant,R3,question
-331,csv blank values,https://github.com/veusz/veusz/issues/331,open,R2,Reproduced: blanks at the top of a column are dropped despite blanksaredata
+331,csv blank values,https://github.com/veusz/veusz/issues/331,fixed,R2,"Fixed: without headers, leading blanks that are data count"
 333,if export very big image then part of image is blank,https://github.com/veusz/veusz/issues/333,resolved,R2,Checked: a 35433-pixel-wide PNG is drawn to the edge
 337,Label position on plots,https://github.com/veusz/veusz/issues/337,open,R1,per-point label position
 338,Bug: copy label shows first value not Label,https://github.com/veusz/veusz/issues/338,open (not verified),R2,Paste position and label of a pasted label not checked
@@ -156,7 +156,7 @@ issue,title,url,status,muse_v3,note
 422,"Question: Font-management, Latex",https://github.com/veusz/veusz/issues/422,not relevant,R3,question LaTeX
 423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,open (not verified),R2,Axis bounds are validated (no Python error path); not checked with the file
 426,Feature Request: Set marker style by value,https://github.com/veusz/veusz/issues/426,resolved,R1,partial: per-point markers dataset (no per-category key)
-427,data import,https://github.com/veusz/veusz/issues/427,open,R2,Reproduced: columns with the same header collapse to one dataset
+427,data import,https://github.com/veusz/veusz/issues/427,fixed,R2,Fixed: a second column of the same header is name_2
 430,Feature Request: Make Column Widths Adjustable,https://github.com/veusz/veusz/issues/430,open,R1,Pane columns stretch or fit contents and cannot be dragged
 431,Renaming Data Sets,https://github.com/veusz/veusz/issues/431,resolved,R2,rename datasets updates references
 432,Change the order of curves,https://github.com/veusz/veusz/issues/432,open,R3,feusz.embed has no command to move a widget
@@ -214,7 +214,7 @@ issue,title,url,status,muse_v3,note
 517,Feature request: Add Keys to Shapes,https://github.com/veusz/veusz/issues/517,open,R1,key entries for shapes
 518,Feature request: Automatically hide legend (`Key`) item if x and y values of `xy` are None or all NaN,https://github.com/veusz/veusz/issues/518,open,R1,auto-hide key for all-NaN
 519,"Bug: ""Auto range"" property of axis-function",https://github.com/veusz/veusz/issues/519,not relevant,R2,The property editor is Feusz' own code
-521,Load() of embedded mode is more limited than opening vsz file normally,https://github.com/veusz/veusz/issues/521,open,R2,Reproduced: BASENAME() is not defined in a document run as a program
+521,Load() of embedded mode is more limited than opening vsz file normally,https://github.com/veusz/veusz/issues/521,fixed,R2,"Fixed: FILENAME, BASENAME and ESCAPE in document scripts"
 525,Trying to copy details of hatch-filling of bar graph across widgets causes an error.,https://github.com/veusz/veusz/issues/525,open (not verified),R2,Copying fill settings to all bars not checked
 526,Cannot export to EPS in Linux even if a path to Ghostscript is set in the preferences.,https://github.com/veusz/veusz/issues/526,not relevant,U2,EPS
 529,bug: A variable that matches the name of the graph does not allow getting its SETTING,https://github.com/veusz/veusz/issues/529,open (not verified),R2,SETTING() with '(' or '_w' in names not checked
@@ -264,7 +264,7 @@ issue,title,url,status,muse_v3,note
 601,Add option to display only every 2nd or 3rd or 4th tick label,https://github.com/veusz/veusz/issues/601,open,R1,label every nth tick (=452)
 603,Veusz not starting,https://github.com/veusz/veusz/issues/603,not relevant,U1,no info
 604,Are monetary donations possible?,https://github.com/veusz/veusz/issues/604,not relevant,R3,donations
-606,Bug: Local variable in an expression with a name that matches the name of an existing dataset is replaced with it,https://github.com/veusz/veusz/issues/606,open,R2,"Feusz substitutes dataset names as Veusz does (driver.py _substitute), so lambda arguments are replaced too"
+606,Bug: Local variable in an expression with a name that matches the name of an existing dataset is replaced with it,https://github.com/veusz/veusz/issues/606,fixed,R2,Fixed: lambda and comprehension variables are not substituted
 609,Why not include user interface localization files in this project?,https://github.com/veusz/veusz/issues/609,resolved,U5,translations
 610,Suggestions,https://github.com/veusz/veusz/issues/610,resolved,R1,partial: fit bounds (batch load remains =514)
 611,Add r^2 and 95% confidence curves as linear regression options,https://github.com/veusz/veusz/issues/611,resolved,U5,R2 and bands
@@ -290,7 +290,7 @@ issue,title,url,status,muse_v3,note
 654,[Question] Resetting the View windows to their default docked positions?,https://github.com/veusz/veusz/issues/654,open,R3,No command to restore the default pane layout
 655,2D Histogram issues,https://github.com/veusz/veusz/issues/655,resolved,R2,Checked: the 2D histogram plugin makes a dataset
 658,Exported pdf figures on windows may have bolder fonts,https://github.com/veusz/veusz/issues/658,resolved,U6,PDF is written by Qt 6's QPdfWriter at the page size (not reproduced)
-659,Invalid Date Regular Expression,https://github.com/veusz/veusz/issues/659,open,R2,Reproduced: 'YYYY-MM-DDThh:mm:ss.sss' is refused; Veusz' syntax needs |T|
+659,Invalid Date Regular Expression,https://github.com/veusz/veusz/issues/659,fixed,R2,Fixed: ss.sss reads seconds with their fraction
 660,Need to plot .h5 file in Veusz tool,https://github.com/veusz/veusz/issues/660,not relevant,U1,no info
 662,issues with batch mode,https://github.com/veusz/veusz/issues/662,not relevant,U2,--listen
 663,Manual major ticks as an addition to default ticks chosen by Veusz.,https://github.com/veusz/veusz/issues/663,open,R1,extra manual ticks
@@ -403,5 +403,5 @@ issue,title,url,status,muse_v3,note
 843,Axis direction not saved/read correctly in VSZ file,https://github.com/veusz/veusz/issues/843,resolved,R2,Checked: axis directions survive saving
 844,Allow removing textLength XML attribute on SVG export,https://github.com/veusz/veusz/issues/844,resolved,U6,The SVG writer writes no textLength
 845,safe-eval sandbox escape gives arbitrary file write (and code execution) when opening a document (.vsz),https://github.com/veusz/veusz/issues/845,resolved,U6,partial: untrusted documents limited (CODE_REVIEW accepted risk)
-846,Missing Data At Top of Columns Is Not Converted to NaNs With Cells Deleted,https://github.com/veusz/veusz/issues/846,open,R2,Reproduced: blanks at the top of a column shift the values up
+846,Missing Data At Top of Columns Is Not Converted to NaNs With Cells Deleted,https://github.com/veusz/veusz/issues/846,fixed,R2,Works with 'blanks as data'; without headers fixed with #331
 848,Radian labelling of Polar Coordinates are incorrect !,https://github.com/veusz/veusz/issues/848,fixed,R2,Fixed: only a coefficient of 1 is dropped
