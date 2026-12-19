@@ -117,8 +117,26 @@ QString formatEngineering(double num, const QString& args, QChar dp) {
     return out;
 }
 
-// Veusz localeFormat() for one C format of a float
-QString standardFormat(double num, const QString& args, QChar type, QChar dp) {
+// (Feusz, Veusz #306) `text` with the digits before its decimal point
+// grouped in threes by `sep`
+QString groupThousands(const QString& text, QChar sep) {
+    qsizetype i = 0;
+    while (i < text.size() && !text.at(i).isDigit())
+        ++i;
+    qsizetype j = i;
+    while (j < text.size() && text.at(j).isDigit())
+        ++j;
+    QString out = text;
+    for (qsizetype k = j - 3; k > i; k -= 3)
+        out.insert(k, sep);
+    return out;
+}
+
+// Veusz localeFormat() for one C format of a float; (Feusz) the flag '
+// groups thousands, as POSIX printf
+QString standardFormat(double num, QString args, QChar type, QChar dp) {
+    const bool grouped = args.contains(QLatin1Char('\''));
+    args.remove(QLatin1Char('\''));
     const char t = char(type.toLatin1());
     QString out;
     switch (t) {
@@ -158,13 +176,15 @@ QString standardFormat(double num, const QString& args, QChar type, QChar dp) {
     out.replace(QLatin1Char('-'), kMinus);
     if (QStringLiteral("eEfFgG").contains(type))
         out.replace(QLatin1Char('.'), dp);
+    if (grouped && t != 'r' && t != 's')
+        out = groupThousands(out, dp == QLatin1Char(',') ? QLatin1Char('.') : QLatin1Char(','));
     return out;
 }
 
 } // namespace
 
 QString formatNumber(double num, const QString& format, QChar dp) {
-    static const QRegularExpression re(QStringLiteral(R"(%([-0-9.+# ]*)(VDVS|VD.|V.|[A-Za-z%]))"));
+    static const QRegularExpression re(QStringLiteral(R"(%([-0-9.+# ']*)(VDVS|VD.|V.|[A-Za-z%]))"));
     QString rest = format;
     QString out;
     while (!rest.isEmpty()) {

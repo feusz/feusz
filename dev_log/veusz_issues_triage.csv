@@ -89,7 +89,7 @@ issue,title,url,status,muse_v3,note
 300,Dark Mode for MacOS / Windows,https://github.com/veusz/veusz/issues/300,resolved,U5,"Colour schemes: system dark, Breeze dark (uicolors.cpp)"
 303,hdf5 attributes aren't imported,https://github.com/veusz/veusz/issues/303,open,R1,HDF5 attributes
 305,Suggestion: internal spreadsheet,https://github.com/veusz/veusz/issues/305,resolved,R1,data editor spreadsheet in the document
-306,Can I use comma as separator of thousands on axis numbers?,https://github.com/veusz/veusz/issues/306,open,R1,No thousands separator in number formats
+306,Can I use comma as separator of thousands on axis numbers?,https://github.com/veusz/veusz/issues/306,fixed,R1,"Fixed: the printf flag ' groups thousands (%'.0f gives 1,200; with a decimal comma, 1.200)"
 308,curve fitting equation notation,https://github.com/veusz/veusz/issues/308,not relevant,R3,question
 309,Suggestion: Violin plot,https://github.com/veusz/veusz/issues/309,open,R1,violin
 312,"sip: Unable to find file ""QtCore/QtCoremod.sip""",https://github.com/veusz/veusz/issues/312,not relevant,U2,sip build
@@ -167,13 +167,13 @@ issue,title,url,status,muse_v3,note
 443,"The definition in ""Custom definitions"" moves to the current mouse position after changes that takes processing time",https://github.com/veusz/veusz/issues/443,not relevant,R2,Feusz' custom definitions dialog is its own code
 444,vector/label plots without xy plots have strange and different behavior after file reloading,https://github.com/veusz/veusz/issues/444,open (not verified),R2,"Not checked: the attached document (vszh5) needs its expressions run, so it was only opened untrusted"
 445,How to perform data reduction for flight data analysis,https://github.com/veusz/veusz/issues/445,not relevant,R3,question
-446,"when import data with nan, the line breaks ",https://github.com/veusz/veusz/issues/446,open,R2,connect line over NaN
+446,"when import data with nan, the line breaks ",https://github.com/veusz/veusz/issues/446,resolved,R2,xy nanHandling = ignore joins the line over NaN values (as Veusz 4.2.1)
 447,Precision of console output,https://github.com/veusz/veusz/issues/447,not relevant,R1,The console prints numpy's own repr
 448,Curved Lines / Arrows,https://github.com/veusz/veusz/issues/448,open,R1,curved arrows
 451,Values with nan errors are not plotted,https://github.com/veusz/veusz/issues/451,resolved,R2,Checked: a point with a NaN error is drawn
 452,Every nth ticklabel,https://github.com/veusz/veusz/issues/452,fixed,R1,Fixed: TickLabels/every labels only every nth major tick (counted from zero; by powers on log axes)
 453,Filling of upper stack in bar plot goes to bottom,https://github.com/veusz/veusz/issues/453,fixed,R2,Fixed with #283
-456,It would be great to have currency number format.,https://github.com/veusz/veusz/issues/456,open,R1,currency format
+456,It would be great to have currency number format.,https://github.com/veusz/veusz/issues/456,fixed,R1,"Fixed: text around a format and the flag ' give currency, e.g. $%'.2f"
 457,Installing the `veusz` package fails,https://github.com/veusz/veusz/issues/457,resolved,U5,wheel
 460,More LaTeX in LaTeX mode,https://github.com/veusz/veusz/issues/460,open,R1,math mode $...$
 463,How to handle comments in input files?,https://github.com/veusz/veusz/issues/463,resolved,R1,Checked: comment lines are skipped

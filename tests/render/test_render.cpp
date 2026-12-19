@@ -4080,6 +4080,14 @@ private slots:
         QCOMPARE(formatNumber(0.5, QStringLiteral("%g"), QLatin1Char(',')), QStringLiteral("0,5"));
         QCOMPARE(formatNumber(7.9, QStringLiteral("%d%%")), QStringLiteral("7%"));
         QCOMPARE(formatNumber(1, QStringLiteral("%x")), QStringLiteral("FormatError"));
+        // (Feusz, Veusz #306) thousands grouped by the flag '
+        QCOMPARE(formatNumber(1234567.891, QStringLiteral("%'.2f")), QStringLiteral("1,234,567.89"));
+        QCOMPARE(formatNumber(-1200, QStringLiteral("%'d")), minus + QStringLiteral("1,200"));
+        QCOMPARE(formatNumber(999, QStringLiteral("%'d")), QStringLiteral("999"));
+        QCOMPARE(formatNumber(123456, QStringLiteral("$%'.0f")), QStringLiteral("$123,456"));
+        QCOMPARE(formatNumber(1234.5, QStringLiteral("%'.1f"), QLatin1Char(',')),
+                 QStringLiteral("1.234,5"));
+        QCOMPARE(formatNumber(1.5e9, QStringLiteral("%'g")), QStringLiteral("1.5e+09"));
     }
 
     void hatching() {
