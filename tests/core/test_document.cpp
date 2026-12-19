@@ -505,6 +505,12 @@ private slots:
         QCOMPARE(g->children().size(), size_t(2));
         doc.redo();
         QCOMPARE(g->children().size(), size_t(3));
+        // (Veusz #338) the xy pasted at the axis is just after it, in the
+        // graph; the graph after the graph holding the axis, in the page
+        QCOMPARE(g->childIndex(g->child(QStringLiteral("xy1"))),
+                 g->childIndex(g->child(QStringLiteral("x"))) + 1);
+        const Widget* page = doc.resolveWidget(nullptr, QStringLiteral("/page1"));
+        QCOMPARE(page->childIndex(page->child(QStringLiteral("graph2"))), 1);
 
         // only literal calls: nothing is run, nothing changes
         const QString undoBefore = doc.undoDescription();

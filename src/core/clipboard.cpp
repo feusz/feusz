@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 
 namespace feusz {
 
@@ -130,6 +131,10 @@ QStringList pasteWidgets(Document& doc, const QString& parentPath, const QString
         Widget* parent = doc.resolveWidget(nullptr, parentPath);
         ScriptRunner runner(doc, ScriptRunner::Live{});
         int line = p->firstBodyLine;
+        // (Feusz, Veusz #338) widgets going up to an ancestor of `parent`:
+        // just after the branch holding it (the copied widget), not at
+        // the ancestor's end
+        std::map<const Widget*, int> after;
         for (size_t i = 0; i < p->widgets.size(); ++i) {
             const MimeWidget& mw = p->widgets[i];
             if (!doc.spec().widgetType(mw.type))
@@ -142,9 +147,22 @@ QStringList pasteWidgets(Document& doc, const QString& parentPath, const QString
                                        ? newNames[qsizetype(i)]
                                        : mw.name;
             const QString name = thisParent->child(wanted) ? QString() : wanted;
+            int at = index;
+            if (at < 0 && thisParent != parent) {
+                auto it = after.find(thisParent);
+                if (it == after.end()) {
+                    const Widget* branch = parent;
+                    while (branch && branch->parent() != thisParent)
+                        branch = branch->parent();
+                    if (branch)
+                        it = after.emplace(thisParent, thisParent->childIndex(branch) + 1).first;
+                }
+                if (it != after.end())
+                    at = it->second++;
+            }
             const QString added =
                 doc.applyOperation(std::make_unique<OperationWidgetAdd>(thisParent->path(), mw.type,
-                                                                        name, false, index))
+                                                                        name, false, at))
                     .toString();
             const QString path = thisParent->child(added)->path();
             created << path;

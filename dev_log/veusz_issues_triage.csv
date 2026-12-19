@@ -106,7 +106,7 @@ issue,title,url,status,muse_v3,note
 331,csv blank values,https://github.com/veusz/veusz/issues/331,fixed,R2,"Fixed: without headers, leading blanks that are data count"
 333,if export very big image then part of image is blank,https://github.com/veusz/veusz/issues/333,resolved,R2,Checked: a 35433-pixel-wide PNG is drawn to the edge
 337,Label position on plots,https://github.com/veusz/veusz/issues/337,open,R1,per-point label position
-338,Bug: copy label shows first value not Label,https://github.com/veusz/veusz/issues/338,open (not verified),R2,Paste position and label of a pasted label not checked
+338,Bug: copy label shows first value not Label,https://github.com/veusz/veusz/issues/338,fixed,R2,Fixed: pasted widgets go just after the copied one's branch (the label text part not reproduced)
 339,Import color palette,https://github.com/veusz/veusz/issues/339,not relevant,R3,question (color palette wiki)
 340,Position of rectangle with 'Position mode' axes,https://github.com/veusz/veusz/issues/340,resolved,R3,sizeMode axes for rect
 341,Suggestion to File->Open Recent,https://github.com/veusz/veusz/issues/341,resolved,R1,Save adds the file to Open Recent (mainwindow.cpp)
@@ -244,7 +244,7 @@ issue,title,url,status,muse_v3,note
 574,nc_cntr: longjmp causes uninitialized stack frame,https://github.com/veusz/veusz/issues/574,not relevant,U2,nc_cntr (Feusz own contour tracer)
 576,"[FR] If label is a single %{{...}}% expression returning a list, then its elements should be plotted separately according to X and Y positions",https://github.com/veusz/veusz/issues/576,open,R1,label expression returning list
 577,"KeyError on opening file, Error name is a dataset name",https://github.com/veusz/veusz/issues/577,resolved,R2,Checked: names with # and ? save and load
-578,[FR] Do not offer to save the corrupted file when closing without any changes,https://github.com/veusz/veusz/issues/578,open (not verified),R1,Not checked
+578,[FR] Do not offer to save the corrupted file when closing without any changes,https://github.com/veusz/veusz/issues/578,resolved,R1,"A document that fails to load is not opened (the window keeps its document, unmodified), so there is nothing half-run to save"
 579,Need modification to least squares regression?,https://github.com/veusz/veusz/issues/579,open,R1,linear least-squares/polyfit
 580,[FR] Option for covariance ellipse to plot as rotated error bars,https://github.com/veusz/veusz/issues/580,open,R1,covariance ellipse as error bars
 581,Is it possible to export the figure to python code?,https://github.com/veusz/veusz/issues/581,not relevant,R3,.vsz is already Python
@@ -365,7 +365,7 @@ issue,title,url,status,muse_v3,note
 781,List of issues that can be closed,https://github.com/veusz/veusz/issues/781,not relevant,R3,meta
 784,Is there a support plan for Chord Diagram?,https://github.com/veusz/veusz/issues/784,open,R1,chord diagram
 785,Support for polygon gradient filling and custom intermediate horizontal lines under time series curves,https://github.com/veusz/veusz/issues/785,resolved,R1,partial: gradient fills
-787,"Cannot chang X,Y ranges, when import 2D CSV dataset",https://github.com/veusz/veusz/issues/787,open (not verified),R2,2D CSV import ranges not checked
+787,"Cannot chang X,Y ranges, when import 2D CSV dataset",https://github.com/veusz/veusz/issues/787,resolved,R2,The 2D import's range boxes are disabled only while 'grid at edge' takes the ranges from the file; reset unchecks it
 791,Support for probability coordinate,https://github.com/veusz/veusz/issues/791,open,R1,probability axis
 792,LaTeX with MathJax?,https://github.com/veusz/veusz/issues/792,open,R1,MathJax (=222)
 794,"Add type-annotation, enable mypy to check it",https://github.com/veusz/veusz/issues/794,not relevant,U2,mypy

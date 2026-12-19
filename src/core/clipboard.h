@@ -60,7 +60,9 @@ std::unique_ptr<Operation> dropMoveOperation(const Document& doc, const QStringL
 
 // Veusz OperationWidgetPaste: the widgets of `text` added under `parent`
 // (or the nearest ancestor that can hold each), named as copied unless
-// that name is taken, at `index` if not -1 (later ones after it). One
+// that name is taken, at `index` if not -1 (later ones after it); else
+// (Feusz, Veusz #338) in an ancestor, just after the branch holding
+// `parent`, and at the end of `parent` itself. One
 // undoable step ("paste widget"), or part of the batch being made.
 // `newNames` (Veusz newnames) name the widgets instead, where given and
 // free. Returns the paths of the new widgets. Throws feusz::Error (the
