@@ -631,6 +631,29 @@
       "uitext": ""
      }
     ]
+   },
+   {
+    "after": "nanHandling",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "clip",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "axes",
+      "usertext": "Clip",
+      "descr": "What is cut at the axes: everything (axes, as Veusz), all but the markers of points inside them (points), or nothing (none) (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "axes",
+       "points",
+       "none"
+      ],
+      "uitext": "axes"
+     }
+    ]
    }
   ],
   "axis": [

@@ -277,5 +277,47 @@ class TestVeuszIssues(unittest.TestCase):
         # (10^4 as 10 and a raised 4)
         self.assertEqual(texts(self.svg(doc)), ["1", "100", "10", "4"])
 
+    def test_355_406_516_clip(self):
+        # a point on the axis, one inside and one beyond, joined by a line
+        # (room around the graph: 3cm of a 15cm page each side)
+        doc = graph()
+        doc.Set("leftMargin", "3cm")
+        doc.Set("rightMargin", "3cm")
+        doc.SetData("x", [0.0, 0.5, 2.0])
+        doc.SetData("y", [0.5, 0.5, 0.5])
+        for a in ("x", "y"):
+            doc.Set(a + "/min", 0.0)
+            doc.Set(a + "/max", 1.0)
+        doc.Add("xy", xData="x", yData="y", markerSize="10pt")
+        png = self.path("clip.png")
+
+        def ink(mode):
+            doc.Set("xy1/clip", mode)
+            doc.Export(png, dpi=72, antialias=False)
+            from PIL import Image
+            im = Image.open(png).convert("RGB")
+            w, h = im.size
+            # (pixels of ink left of the graph, and right of it)
+            left = right = 0
+            for yy in range(h):
+                for xx in range(w):
+                    if max(im.getpixel((xx, yy))) < 200:
+                        if xx < w * 0.19:
+                            left += 1
+                        elif xx > w * 0.81:
+                            right += 1
+            return left, right
+
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("needs Pillow")
+        axes, points, none = ink("axes"), ink("points"), ink("none")
+        # the marker on the axis drawn whole: more of it outside the axes
+        self.assertGreater(points[0], axes[0])
+        # the point beyond the axes still not drawn, nor its line
+        self.assertEqual(points[1], axes[1])
+        self.assertGreater(none[1], axes[1])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

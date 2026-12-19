@@ -144,6 +144,11 @@ public:
             setPickable(*pick, *xs, *ys, xv->data, yv->data);
         m_clip = QRectF(QPointF(std::min(m_xa->parr1(), m_xa->parr2()), std::min(m_ya->parr1(), m_ya->parr2())),
                         QPointF(std::max(m_xa->parr1(), m_xa->parr2()), std::max(m_ya->parr1(), m_ya->parr2())));
+        // (Feusz, Veusz #355, #406, #516) cut at the axes (Veusz), all but
+        // the markers of points inside them, or nothing
+        m_clipMode = settingString(m_s, QStringLiteral("clip"), QStringLiteral("axes"));
+        if (m_clipMode == QLatin1String("none"))
+            m_clip = QRectF(-32767, -32767, 65534, 65534);
         QPainterPath clipPath;
         clipPath.addRect(m_clip);
         m_out.beginClip(clipPath);
@@ -605,6 +610,24 @@ private:
     void drawMarkers(const Vec& x, const Vec& y, const Vec* cvals = nullptr,
                      const Vec* sizes = nullptr) {
         const int thin = std::max(1, int(settingNumber(m_s, QStringLiteral("thinfactor"), 1)));
+        if (m_clipMode == QLatin1String("points")) {
+            // the markers whole, of points inside the axes (plotMarkers
+            // takes those up to a marker's size outside its box)
+            QRectF inside = m_clip;
+            if (const auto shape = markerShape(
+                    settingString(m_s, QStringLiteral("marker"), QStringLiteral("circle")),
+                    m_ctx.distance(m_s, QStringLiteral("markerSize")), 0)) {
+                const QRectF box = shape->path.boundingRect();
+                inside.adjust(-box.left(), -box.top(), -box.bottom(), -box.right());
+            }
+            m_out.endClip();
+            drawPointMarkers(m_ctx, m_out, m_w, x, y, cvals, sizes, inside, thin,
+                             m_markerNames.isEmpty() ? nullptr : &m_markerNames);
+            QPainterPath clipPath;
+            clipPath.addRect(m_clip);
+            m_out.beginClip(clipPath);
+            return;
+        }
         drawPointMarkers(m_ctx, m_out, m_w, x, y, cvals, sizes, m_clip, thin,
                          m_markerNames.isEmpty() ? nullptr : &m_markerNames);
     }
@@ -617,6 +640,7 @@ private:
     Axis* m_ya;
     QRectF m_posn;
     QRectF m_clip;
+    QString m_clipMode = QStringLiteral("axes");
     std::vector<size_t> m_rows; // the rows of the part being drawn
     QStringList m_allMarkers;   // (Feusz) the markers setting, for every row
     QStringList m_markerNames;  // ... for the rows of the part

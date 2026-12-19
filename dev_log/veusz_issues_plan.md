@@ -141,7 +141,7 @@ the same request, and so are #403 and #802.
 The triage CSV's status column says which issues are done: "fixed" for
 those changed in Feusz (each with a test, most in
 `tests/python/test_veusz_issues.py`), "resolved" for those found working
-on a closer look. Now: 40 fixed, 101 resolved, 165 open, 9 open (not
+on a closer look. Now: 45 fixed, 101 resolved, 160 open, 9 open (not
 verified), 91 not relevant.
 
 - Step 1 (reproduced bugs): done, except #126 and #540 (Veusz reads
@@ -163,3 +163,6 @@ verified), 91 not relevant.
 - Step 4 (unverified): #338, #496, #640 and #669 reproduced and fixed;
   #69, #423, #512, #525, #529, #572, #578, #787 and #811 resolved; #497 is a feature (z-order of shared
   axes).
+- Step 5 (features), begun with requests made more than once: every nth
+  tick label (#452, #601: TickLabels/every) and xy clipping (#355, #406,
+  #516: clip = axes, points or none).

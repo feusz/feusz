@@ -119,7 +119,7 @@ issue,title,url,status,muse_v3,note
 350,"different parts of axis-broken in datetime mode have different frequency of ticks, although the scale of each part is same",https://github.com/veusz/veusz/issues/350,open,R2,Broken date axes are ported unchanged
 351,Windows Wheels?,https://github.com/veusz/veusz/issues/351,resolved,U5,Windows wheel
 352,Feature: polar diagram with min/max values for the angles,https://github.com/veusz/veusz/issues/352,open,R1,polar angle range
-355,Data points on the axis,https://github.com/veusz/veusz/issues/355,open,R1,xy has no setting to draw beyond the axes (no clip option)
+355,Data points on the axis,https://github.com/veusz/veusz/issues/355,fixed,R1,"Fixed: xy clip = points draws the markers of points inside the axes whole (lines, fills and error bars still cut)"
 359,chemical reaction energy level diagrams,https://github.com/veusz/veusz/issues/359,open,R1,energy level diagram
 361,Surface graph problem,https://github.com/veusz/veusz/issues/361,not relevant,R3,question
 362,Use of datasets in functions,https://github.com/veusz/veusz/issues/362,fixed,R3,Fixed: function widgets use 1D datasets of one value named in their expressions as constants
@@ -145,7 +145,7 @@ issue,title,url,status,muse_v3,note
 402,Multiple lines from the same source at the same time?,https://github.com/veusz/veusz/issues/402,open,R3,plot many columns at once
 403,Feature Request: WCS for 1D data sets,https://github.com/veusz/veusz/issues/403,open,R1,FITS WCS for 1D
 405,Italic font on y axis goes wrong,https://github.com/veusz/veusz/issues/405,resolved,R2,Checked on Windows: an italic letter on the turned y label slants along the text in PNG
-406,How to plot markers on top of axes?,https://github.com/veusz/veusz/issues/406,open,R1,=355
+406,How to plot markers on top of axes?,https://github.com/veusz/veusz/issues/406,fixed,R1,Fixed: =355 (xy clip = points); a plotter after the axes in the list is drawn over them
 407,Exporting graphics into Vector formats changes the plots,https://github.com/veusz/veusz/issues/407,resolved,R2,Vector formats are written from the same display list (not reproduced)
 410,Suggestion for a more user friendly GUI ,https://github.com/veusz/veusz/issues/410,resolved,R1,"The tutorial's text scrolls above its buttons, which stay shown at the dock's least height"
 411,Suggestion: calculations for bins,https://github.com/veusz/veusz/issues/411,open,R1,bin aggregations
@@ -210,7 +210,7 @@ issue,title,url,status,muse_v3,note
 513,Two Suggestions: Automatically move to next line is dataset editor and auto negative values for negative error,https://github.com/veusz/veusz/issues/513,resolved,R1,Enter moves down in the data editor; negative errors still need '-'
 514,Feature request: Batch import files,https://github.com/veusz/veusz/issues/514,open,R1,batch import
 515,"Feature request: Combine page with grid in one container object, introduce objects references (clones)",https://github.com/veusz/veusz/issues/515,open,R1,clones / page+grid
-516,Feature request: option to not to clip xy beyond its axis,https://github.com/veusz/veusz/issues/516,open,R1,do not clip xy beyond axis
+516,Feature request: option to not to clip xy beyond its axis,https://github.com/veusz/veusz/issues/516,fixed,R1,Fixed: xy clip = none draws beyond the axes
 517,Feature request: Add Keys to Shapes,https://github.com/veusz/veusz/issues/517,open,R1,key entries for shapes
 518,Feature request: Automatically hide legend (`Key`) item if x and y values of `xy` are None or all NaN,https://github.com/veusz/veusz/issues/518,open,R1,auto-hide key for all-NaN
 519,"Bug: ""Auto range"" property of axis-function",https://github.com/veusz/veusz/issues/519,not relevant,R2,The property editor is Feusz' own code
