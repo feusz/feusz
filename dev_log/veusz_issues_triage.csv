@@ -171,7 +171,7 @@ issue,title,url,status,muse_v3,note
 447,Precision of console output,https://github.com/veusz/veusz/issues/447,not relevant,R1,The console prints numpy's own repr
 448,Curved Lines / Arrows,https://github.com/veusz/veusz/issues/448,open,R1,curved arrows
 451,Values with nan errors are not plotted,https://github.com/veusz/veusz/issues/451,resolved,R2,Checked: a point with a NaN error is drawn
-452,Every nth ticklabel,https://github.com/veusz/veusz/issues/452,open,R1,label every nth major tick
+452,Every nth ticklabel,https://github.com/veusz/veusz/issues/452,fixed,R1,Fixed: TickLabels/every labels only every nth major tick (counted from zero; by powers on log axes)
 453,Filling of upper stack in bar plot goes to bottom,https://github.com/veusz/veusz/issues/453,fixed,R2,Fixed with #283
 456,It would be great to have currency number format.,https://github.com/veusz/veusz/issues/456,open,R1,currency format
 457,Installing the `veusz` package fails,https://github.com/veusz/veusz/issues/457,resolved,U5,wheel
@@ -261,7 +261,7 @@ issue,title,url,status,muse_v3,note
 594,How to switch to dark theme ?,https://github.com/veusz/veusz/issues/594,resolved,U5,=300
 597,Using SETTING to set the same color doesn't work in VEUSZ GUI,https://github.com/veusz/veusz/issues/597,fixed,R2,Fixed: a colour setting's %{{ expr }}% is expanded when drawn (SETTING(...) gives another widget's colour)
 598,Sometimes clicking on Line shape messes up expressions,https://github.com/veusz/veusz/issues/598,not relevant,R2,Dragging is Feusz' own code
-601,Add option to display only every 2nd or 3rd or 4th tick label,https://github.com/veusz/veusz/issues/601,open,R1,label every nth tick (=452)
+601,Add option to display only every 2nd or 3rd or 4th tick label,https://github.com/veusz/veusz/issues/601,fixed,R1,Fixed: =452 (TickLabels/every)
 603,Veusz not starting,https://github.com/veusz/veusz/issues/603,not relevant,U1,no info
 604,Are monetary donations possible?,https://github.com/veusz/veusz/issues/604,not relevant,R3,donations
 606,Bug: Local variable in an expression with a name that matches the name of an existing dataset is replaced with it,https://github.com/veusz/veusz/issues/606,fixed,R2,Fixed: lambda and comprehension variables are not substituted

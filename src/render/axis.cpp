@@ -19,6 +19,7 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <optional>
 
 namespace feusz::render {
 
@@ -209,6 +210,36 @@ bool monotonic(const Vec& v) {
         neg = neg && d <= 0.;
     }
     return pos != neg;
+}
+
+// (Feusz, Veusz #452, #601) which of the major tick values `v` are
+// labelled when only every nth is: evenly spaced values by their number
+// of steps from zero, values of a constant ratio (log axes) by their
+// powers of it, others by their place
+std::vector<bool> everyNth(const std::vector<double>& v, int n) {
+    std::vector<bool> out(v.size(), true);
+    if (n <= 1 || v.size() < 2)
+        return out;
+    const auto even = [&](const std::function<double(double)>& f) -> std::optional<double> {
+        const double step = f(v[1]) - f(v[0]);
+        if (!std::isfinite(step) || step == 0.)
+            return std::nullopt;
+        for (size_t i = 1; i + 1 < v.size(); ++i)
+            if (std::abs((f(v[i + 1]) - f(v[i])) - step) > 1e-6 * std::abs(step))
+                return std::nullopt;
+        return step;
+    };
+    std::function<double(double)> f = [](double x) { return x; };
+    std::optional<double> step = even(f);
+    if (!step && std::all_of(v.begin(), v.end(), [](double x) { return x > 0.; })) {
+        f = [](double x) { return std::log(x); };
+        step = even(f);
+    }
+    for (size_t i = 0; i < v.size(); ++i) {
+        const long long k = step ? std::llround(f(v[i]) / *step) : (long long)i;
+        out[i] = ((k % n) + n) % n == 0;
+    }
+    return out;
 }
 
 } // namespace
@@ -1063,9 +1094,14 @@ void Axis::draw(DisplayList& out, const QRectF& bounds, const std::optional<QRec
                     if (std::isfinite(coord) && m_range[0] <= coord && coord <= m_range[1])
                         ticklabels.emplace_back(toPlotter(coord), text);
             } else {
+                // (Feusz, Veusz #452, #601) only every nth tick labelled
+                const int every = std::max(1, int(settingNumber(tl, QStringLiteral("every"), 1)));
+                const std::vector<bool> shown = everyNth(majorVals, every);
                 for (size_t i = 0; i < coords.size(); ++i)
-                    ticklabels.emplace_back(coords[i], formatNumber(majorVals[i] * scale, format,
-                                                                    m_ctx.decimalPoint()));
+                    if (shown[i])
+                        ticklabels.emplace_back(coords[i], formatNumber(majorVals[i] * scale,
+                                                                        format,
+                                                                        m_ctx.decimalPoint()));
             }
             for (const auto& [parlposn, text] : ticklabels) {
                 const double x = m_horizontal ? parlposn : perpposn;

@@ -257,5 +257,25 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertGreater(along_x, 1)
         self.assertAlmostEqual(along_y, along_x, delta=0.5)
 
+    def test_452_601_label_every_nth_tick(self):
+        doc = graph()
+        doc.Set("x/min", 0.0)
+        doc.Set("x/max", 10.0)
+        doc.Set("y/TickLabels/hide", True)
+        every = texts(self.svg(doc))
+        self.assertEqual(every, ["0", "2", "4", "6", "8", "10"])
+        doc.Set("x/TickLabels/every", 2)
+        self.assertEqual(texts(self.svg(doc)), ["0", "4", "8"])
+        # counted from zero, wherever the axis starts
+        doc.Set("x/min", 2.0)
+        self.assertEqual(texts(self.svg(doc)), ["4", "8"])
+        # a log axis by powers
+        doc.Set("x/log", True)
+        doc.Set("x/min", 1.0)
+        doc.Set("x/max", 1e4)
+        doc.Set("x/TickLabels/format", "%Vg")
+        # (10^4 as 10 and a raised 4)
+        self.assertEqual(texts(self.svg(doc)), ["1", "100", "10", "4"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

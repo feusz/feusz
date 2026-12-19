@@ -700,6 +700,26 @@
       "uitext": "0"
      }
     ]
+   },
+   {
+    "after": "TickLabels/format",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "every",
+      "class": "Int",
+      "typename": "int",
+      "default": 1,
+      "usertext": "Label every",
+      "descr": "Label only every nth major tick, counted from zero on linear axes and from 1 on log axes (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "minval": 1,
+      "maxval": 1000,
+      "uitext": "1"
+     }
+    ]
    }
   ],
   "fit": [
@@ -1058,6 +1078,72 @@
        "reversed"
       ],
       "uitext": "datasets"
+     }
+    ]
+   }
+  ],
+  "axis-broken": [
+   {
+    "after": "TickLabels/format",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "every",
+      "class": "Int",
+      "typename": "int",
+      "default": 1,
+      "usertext": "Label every",
+      "descr": "Label only every nth major tick, counted from zero on linear axes and from 1 on log axes (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "minval": 1,
+      "maxval": 1000,
+      "uitext": "1"
+     }
+    ]
+   }
+  ],
+  "axis-function": [
+   {
+    "after": "TickLabels/format",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "every",
+      "class": "Int",
+      "typename": "int",
+      "default": 1,
+      "usertext": "Label every",
+      "descr": "Label only every nth major tick, counted from zero on linear axes and from 1 on log axes (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "minval": 1,
+      "maxval": 1000,
+      "uitext": "1"
+     }
+    ]
+   }
+  ],
+  "colorbar": [
+   {
+    "after": "TickLabels/format",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "every",
+      "class": "Int",
+      "typename": "int",
+      "default": 1,
+      "usertext": "Label every",
+      "descr": "Label only every nth major tick, counted from zero on linear axes and from 1 on log axes (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "minval": 1,
+      "maxval": 1000,
+      "uitext": "1"
      }
     ]
    }
