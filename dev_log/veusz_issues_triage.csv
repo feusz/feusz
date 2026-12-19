@@ -215,7 +215,7 @@ issue,title,url,status,muse_v3,note
 518,Feature request: Automatically hide legend (`Key`) item if x and y values of `xy` are None or all NaN,https://github.com/veusz/veusz/issues/518,open,R1,auto-hide key for all-NaN
 519,"Bug: ""Auto range"" property of axis-function",https://github.com/veusz/veusz/issues/519,not relevant,R2,The property editor is Feusz' own code
 521,Load() of embedded mode is more limited than opening vsz file normally,https://github.com/veusz/veusz/issues/521,fixed,R2,"Fixed: FILENAME, BASENAME and ESCAPE in document scripts"
-525,Trying to copy details of hatch-filling of bar graph across widgets causes an error.,https://github.com/veusz/veusz/issues/525,open (not verified),R2,Copying fill settings to all bars not checked
+525,Trying to copy details of hatch-filling of bar graph across widgets causes an error.,https://github.com/veusz/veusz/issues/525,resolved,R2,A bar's fills are one setting (no temporary brush settings): Copy to copies the whole list
 526,Cannot export to EPS in Linux even if a path to Ghostscript is set in the preferences.,https://github.com/veusz/veusz/issues/526,not relevant,U2,EPS
 529,bug: A variable that matches the name of the graph does not allow getting its SETTING,https://github.com/veusz/veusz/issues/529,resolved,R2,"SETTING() works for widgets named g_w1, g(1) and my_window (checked)"
 530,Feature suggestion: Integration,https://github.com/veusz/veusz/issues/530,open,R1,integration tool
