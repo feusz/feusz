@@ -743,6 +743,37 @@
       "uitext": "1"
      }
     ]
+   },
+   {
+    "after": "MajorTicks/manualTicks",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "extraTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Extra ticks",
+      "descr": "Major ticks added to those chosen (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "suppressTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Suppressed ticks",
+      "descr": "Major ticks chosen at these values are left out (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
    }
   ],
   "fit": [
@@ -1125,6 +1156,37 @@
       "uitext": "1"
      }
     ]
+   },
+   {
+    "after": "MajorTicks/manualTicks",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "extraTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Extra ticks",
+      "descr": "Major ticks added to those chosen (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "suppressTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Suppressed ticks",
+      "descr": "Major ticks chosen at these values are left out (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
    }
   ],
   "axis-function": [
@@ -1147,6 +1209,37 @@
       "uitext": "1"
      }
     ]
+   },
+   {
+    "after": "MajorTicks/manualTicks",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "extraTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Extra ticks",
+      "descr": "Major ticks added to those chosen (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "suppressTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Suppressed ticks",
+      "descr": "Major ticks chosen at these values are left out (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
    }
   ],
   "colorbar": [
@@ -1167,6 +1260,37 @@
       "minval": 1,
       "maxval": 1000,
       "uitext": "1"
+     }
+    ]
+   },
+   {
+    "after": "MajorTicks/manualTicks",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "extraTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Extra ticks",
+      "descr": "Major ticks added to those chosen (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "suppressTicks",
+      "class": "FloatList",
+      "typename": "float-list",
+      "default": [],
+      "usertext": "Suppressed ticks",
+      "descr": "Major ticks chosen at these values are left out (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
      }
     ]
    }

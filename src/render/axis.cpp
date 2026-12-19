@@ -687,6 +687,24 @@ void Axis::computeTicks(bool allowAuto) {
     };
     manual(major, m_major);
     manual(minor, m_minor);
+
+    // (Feusz, Veusz #663, #73) major ticks added to those chosen, and some
+    // of them left out
+    const std::vector<double> extra = floatList(major, QStringLiteral("extraTicks"));
+    const std::vector<double> suppress = floatList(major, QStringLiteral("suppressTicks"));
+    if (!extra.empty() || !suppress.empty()) {
+        const double tol = 1e-9 * std::max(std::abs(m_range[1] - m_range[0]),
+                                           std::max(std::abs(m_range[0]), std::abs(m_range[1])));
+        const auto near = [&](const std::vector<double>& list, double v) {
+            return std::any_of(list.begin(), list.end(),
+                               [&](double w) { return std::abs(w - v) <= tol; });
+        };
+        for (double v : extra)
+            if (std::isfinite(v) && v >= m_range[0] && v <= m_range[1] && !near(m_major, v))
+                m_major.push_back(v);
+        std::erase_if(m_major, [&](double v) { return near(suppress, v); });
+        std::sort(m_major.begin(), m_major.end());
+    }
 }
 
 // (Feusz, plan §8.4; matplotlib MultipleLocator(step, offset) and

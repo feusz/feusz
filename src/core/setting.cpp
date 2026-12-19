@@ -40,10 +40,12 @@ QString SettingNode::path() const {
 
 namespace {
 
-// (Feusz, Veusz #208, #91) an ISO date in an axis' manual ticks or break
-// points, as the date's value; Veusz takes numbers only
+// (Feusz, Veusz #208, #91) an ISO date in an axis' manual, extra or
+// suppressed ticks or break points, as the date's value; Veusz takes
+// numbers only
 std::optional<double> listDate(const SettingSpec& sp, const QVariant& item) {
-    if (sp.name != QLatin1String("manualTicks") && sp.name != QLatin1String("breakPoints"))
+    if (sp.name != QLatin1String("manualTicks") && sp.name != QLatin1String("breakPoints") &&
+        sp.name != QLatin1String("extraTicks") && sp.name != QLatin1String("suppressTicks"))
         return std::nullopt;
     if (item.metaType().id() != QMetaType::QString)
         return std::nullopt;

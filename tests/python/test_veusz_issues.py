@@ -319,5 +319,20 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertEqual(points[1], axes[1])
         self.assertGreater(none[1], axes[1])
 
+    def test_663_73_extra_and_suppressed_ticks(self):
+        doc = graph()
+        doc.Set("x/min", 0.0)
+        doc.Set("x/max", 10.0)
+        doc.Set("y/TickLabels/hide", True)
+        doc.Set("x/MajorTicks/extraTicks", [3.0, 4.0, 20.0])
+        doc.Set("x/MajorTicks/suppressTicks", [10.0])
+        self.assertEqual(texts(self.svg(doc)), ["0", "2", "3", "4", "6", "8"])
+        # dates as dates
+        doc.Set("x/mode", "datetime")
+        doc.Set("x/min", "2009-01-01T00:00:00")
+        doc.Set("x/max", "2009-01-11T00:00:00")
+        doc.Set("x/MajorTicks/extraTicks", ["2009-01-04T12:00:00"])
+        self.assertEqual(doc.Get("x/MajorTicks/extraTicks"), [3.5 * 86400])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

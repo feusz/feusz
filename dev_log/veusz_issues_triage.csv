@@ -12,7 +12,7 @@ issue,title,url,status,muse_v3,note
 66,Request: font rendering of greek symbols,https://github.com/veusz/veusz/issues/66,open,R1,greek symbols math font
 67,Errors when creating 1D/2D dataset after deleting 2D/1D dataset with same name,https://github.com/veusz/veusz/issues/67,resolved,R2,SetData2D then SetData with the same name replaces it cleanly
 69,2D datasets are flipped up-down when showed in editor,https://github.com/veusz/veusz/issues/69,resolved,U1,"The 2D grid editor has the highest y at the top, with a choice to show it the other way up (dataset_editor.md 6.1)"
-73,RFE: suppress ticks,https://github.com/veusz/veusz/issues/73,open,R1,suppress individual ticks
+73,RFE: suppress ticks,https://github.com/veusz/veusz/issues/73,fixed,R1,Fixed: MajorTicks/suppressTicks leaves chosen ticks out
 75,Minor ticks are not depends from major ticks. Not possible to divide axis on 45 between 0 and 90,https://github.com/veusz/veusz/issues/75,resolved,R1,axis MajorTicks/step + MinorTicks/divisions
 80,Shape objects are anchored at center point,https://github.com/veusz/veusz/issues/80,resolved,R1,"Resizing keeps the opposite corner (pageview.cpp, PowerPoint-style handles)"
 81,RFE: explicit z-order (or decoupling of shapes from plots),https://github.com/veusz/veusz/issues/81,open,R1,z-order across graphs
@@ -293,7 +293,7 @@ issue,title,url,status,muse_v3,note
 659,Invalid Date Regular Expression,https://github.com/veusz/veusz/issues/659,fixed,R2,Fixed: ss.sss reads seconds with their fraction
 660,Need to plot .h5 file in Veusz tool,https://github.com/veusz/veusz/issues/660,not relevant,U1,no info
 662,issues with batch mode,https://github.com/veusz/veusz/issues/662,not relevant,U2,--listen
-663,Manual major ticks as an addition to default ticks chosen by Veusz.,https://github.com/veusz/veusz/issues/663,open,R1,extra manual ticks
+663,Manual major ticks as an addition to default ticks chosen by Veusz.,https://github.com/veusz/veusz/issues/663,fixed,R1,Fixed: MajorTicks/extraTicks adds ticks to those chosen (numbers or ISO dates)
 664,The `loadPlugins` function may result in incorrect string encoding.,https://github.com/veusz/veusz/issues/664,open,R2,plugin file encoding (plugins from files)
 665,Not importing files,https://github.com/veusz/veusz/issues/665,open (not verified),R2,macOS only
 666,"""Import Data"" window sent to back after browsing for data",https://github.com/veusz/veusz/issues/666,open (not verified),R2,macOS only
