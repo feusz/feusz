@@ -100,6 +100,7 @@
 #include <QElapsedTimer>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStandardItemModel>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -672,6 +673,78 @@ private slots:
         // (reopening in its own window reads it again)
         QVERIFY(a.openFile(path, false));
         QCOMPARE(MainWindow::showing(path), &a);
+    }
+
+    // Veusz #168: a selected plotter, which has no controls, is outlined
+    // on the page where it drew
+    void plotterHighlighted() {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_GOLDEN_DIR "/coloredpoints.vsz"), false));
+        auto* view = w.findChild<PageView*>();
+        QVERIFY(view);
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        QTest::qWait(100);
+        const QImage before = view->grab().toImage();
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        QTest::qWait(100);
+        const QImage after = view->grab().toImage();
+        const QRgb highlight = view->palette().color(QPalette::Highlight).rgb();
+        const auto count = [highlight](const QImage& img) {
+            // (inside the page's box, which the page selected shows)
+            int n = 0;
+            for (int y = img.height() / 5; y < img.height() * 4 / 5; ++y)
+                for (int x = img.width() * 3 / 20; x < img.width() * 17 / 20; ++x)
+                    n += img.pixel(x, y) == highlight;
+            return n;
+        };
+        QVERIFY2(count(after) > count(before) + 50,
+                 qPrintable(QStringLiteral("%1 -> %2").arg(count(before)).arg(count(after))));
+    }
+
+    // Veusz #420: a dataset setting's choices under the files they come
+    // from, when there are several
+    void datasetsGroupedByFile() {
+        QTemporaryDir tmp;
+        const auto write = [&](const char* name, const QByteArray& text) {
+            QFile f(tmp.filePath(QLatin1String(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        write("one.csv", "p,q\n1,2\n");
+        write("two.csv", "r\n3\n");
+        write("doc.vsz", "ImportFileCSV('one.csv', linked=True)\n"
+                         "ImportFileCSV('two.csv', linked=True)\n"
+                         "SetData('u', [1, 2])\n"
+                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                         "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                         "Add('xy', name='xy1', autoadd=False)\n"
+                         "Set('xy1/xData', 'q')\n");
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(tmp.filePath(QStringLiteral("doc.vsz")), false));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        auto* xData = qobject_cast<QComboBox*>(
+            editorOf(w, QStringLiteral("/page1/graph1/xy1/xData")));
+        QVERIFY(xData);
+        QCOMPARE(comboItems(xData),
+                 (QStringList{QStringLiteral("Not from a file"), QStringLiteral("u"),
+                              QStringLiteral("one.csv"), QStringLiteral("p"), QStringLiteral("q"),
+                              QStringLiteral("two.csv"), QStringLiteral("r")}));
+        QCOMPARE(xData->currentText(), QStringLiteral("q"));
+        auto* items = qobject_cast<QStandardItemModel*>(xData->model());
+        QVERIFY(items);
+        QVERIFY(!items->item(2)->isEnabled());
+        QVERIFY(items->item(3)->isEnabled());
+        xData->setCurrentIndex(6);
+        emit xData->activated(6);
+        QTRY_COMPARE(feusz::CommandInterface(*w.document())
+                         .Get(QStringLiteral("/page1/graph1/xy1/xData"))
+                         .toString(),
+                     QStringLiteral("r"));
     }
 
     // Veusz #654: View > Windows > Reset layout docks the panes again

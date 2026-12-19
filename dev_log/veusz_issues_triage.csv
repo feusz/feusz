@@ -39,7 +39,7 @@ issue,title,url,status,muse_v3,note
 147,EMF export crash on Windoes 10,https://github.com/veusz/veusz/issues/147,not relevant,R2,Veusz EMF exporter crash (Feusz own EMF writer)
 153,Fields in toolsplugin,https://github.com/veusz/veusz/issues/153,open,R3,tools plugin field docs
 167,"Proposal: Inline documentation for settings, fields, and features in general",https://github.com/veusz/veusz/issues/167,open,R1,inline settings docs
-168,Highlight plot widgets,https://github.com/veusz/veusz/issues/168,open,R1,"Selected plotters get no highlight on the page (only shapes, axes and keys have controls)"
+168,Highlight plot widgets,https://github.com/veusz/veusz/issues/168,resolved,R1,A selected plotter is outlined (dashed) where it drew; tested by plotterHighlighted
 169,"""Hand"" tool to move an plot widgets around by translating axes ranges",https://github.com/veusz/veusz/issues/169,open,R1,hand tool moving axes via plotter
 170,statusbar/picker data is not informative for datetime or data with small relative range,https://github.com/veusz/veusz/issues/170,fixed,R2,Fixed: status bar shows date axes' values as dates; picker already did
 175,feature request :\drac or \displaystyle tex command support,https://github.com/veusz/veusz/issues/175,open,R1,\dfrac \displaystyle
@@ -152,7 +152,7 @@ issue,title,url,status,muse_v3,note
 415,Crash and bug reporter didn’t work,https://github.com/veusz/veusz/issues/415,not relevant,R2,Veusz traceback
 416,Feature Request: Alternate styles for broken axes. ,https://github.com/veusz/veusz/issues/416,open,R1,broken-axis symbol styles
 419,Different major date ticks on different computers,https://github.com/veusz/veusz/issues/419,not relevant,R2,"Different results on two computers, no file to reproduce"
-420,Feature suggestion: Grouping of variables in 'Properties' window ,https://github.com/veusz/veusz/issues/420,open,R1,Dataset lists in the property editor are not grouped
+420,Feature suggestion: Grouping of variables in 'Properties' window ,https://github.com/veusz/veusz/issues/420,fixed,R1,Fixed: dataset choices grouped under their files' names when from several
 422,"Question: Font-management, Latex",https://github.com/veusz/veusz/issues/422,not relevant,R3,question LaTeX
 423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,open (not verified),R2,Axis bounds are validated (no Python error path); not checked with the file
 426,Feature Request: Set marker style by value,https://github.com/veusz/veusz/issues/426,resolved,R1,partial: per-point markers dataset (no per-category key)

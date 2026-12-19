@@ -5,6 +5,7 @@
 
 #include "core/commandinterface.h"
 #include "core/dataset.h"
+#include "core/linkedfile.h"
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -25,6 +26,7 @@
 #include <QCloseEvent>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QFileInfo>
 #include <QCompleter>
 #include <QCursor>
 #include <QFileDialog>
@@ -54,6 +56,7 @@
 #include <QTabBar>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QStandardItemModel>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -622,12 +625,12 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
     if (sp.cls == QLatin1String("DatasetOrStr")) {
         // Veusz controls DatasetOrString: a dataset, or text in a larger
         // editor
-        QComboBox* combo = textCombo(path, datasetNames(sp), text);
+        QComboBox* combo = datasetCombo(path, sp, text);
         return withTextBox(path, combo, [combo] { return combo->currentText(); }, sp.readonly);
     }
 
     if (sp.cls == QLatin1String("Dataset") || sp.cls == QLatin1String("DatasetExtended"))
-        return withDataButton(textCombo(path, datasetNames(sp), text));
+        return withDataButton(datasetCombo(path, sp, text));
 
     if (sp.cls == QLatin1String("Axis"))
         return textCombo(path, axisNames(*s), text);
@@ -1450,6 +1453,47 @@ QComboBox* PropertyEditor::textCombo(const QString& path, const QStringList& ite
             [this, path, combo] { commit(path, combo->currentText()); });
     connect(combo, &QComboBox::activated, this,
             [this, path, combo](int) { commit(path, combo->currentText()); });
+    return combo;
+}
+
+QComboBox* PropertyEditor::datasetCombo(const QString& path, const SettingSpec& sp,
+                                        const QString& text) {
+    const QStringList names = datasetNames(sp);
+    QComboBox* combo = textCombo(path, names, text);
+    // the files, sorted ("/": not from a file, first), and their datasets
+    std::map<QString, QStringList> byFile;
+    for (const QString& n : names) {
+        const DatasetEntry& e = m_doc->datasets().at(n);
+        byFile[e.link ? e.link->filename() : QStringLiteral("/")] << n;
+    }
+    if (byFile.size() < 2)
+        return combo;
+    auto* model = qobject_cast<QStandardItemModel*>(combo->model());
+    if (!model)
+        return combo;
+    const QSignalBlocker block(combo);
+    model->clear();
+    int current = -1;
+    for (const auto& [file, sets] : byFile) {
+        auto* head = new QStandardItem(file == QLatin1String("/") ? tr("Not from a file")
+                                                                  : QFileInfo(file).fileName());
+        head->setToolTip(file == QLatin1String("/") ? QString() : file);
+        head->setFlags(Qt::NoItemFlags); // (a heading, not chosen)
+        QFont f = combo->font();
+        f.setBold(true);
+        head->setFont(f);
+        model->appendRow(head);
+        for (const QString& n : sets) {
+            if (n == text)
+                current = model->rowCount();
+            model->appendRow(new QStandardItem(n));
+        }
+    }
+    if (current < 0) {
+        current = model->rowCount();
+        model->appendRow(new QStandardItem(text));
+    }
+    combo->setCurrentIndex(current);
     return combo;
 }
 
