@@ -3692,6 +3692,9 @@ private slots:
         waitFor(26);
         ci.Set(QStringLiteral("/page1/graph1/xy2/yData"), QStringLiteral("gamma"));
         waitFor(27);
+        // (Veusz #807) the Fill Below tab flashes
+        QVERIFY(t->flashing() && t->flashing()->parentWidget() ==
+                                     w.findChild<feusz::app::FormattingTabs*>()->tabBar());
         ci.Set(QStringLiteral("/page1/graph1/xy2/FillBelow/hide"), false);
         waitFor(28);
         next();

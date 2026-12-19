@@ -93,7 +93,7 @@ issue,title,url,status,muse_v3,note
 308,curve fitting equation notation,https://github.com/veusz/veusz/issues/308,not relevant,R3,question
 309,Suggestion: Violin plot,https://github.com/veusz/veusz/issues/309,open,R1,violin
 312,"sip: Unable to find file ""QtCore/QtCoremod.sip""",https://github.com/veusz/veusz/issues/312,not relevant,U2,sip build
-313,Previous import settings can break tutorial,https://github.com/veusz/veusz/issues/313,open (not verified),U2,Tutorial ported from Veusz; import step not checked
+313,Previous import settings can break tutorial,https://github.com/veusz/veusz/issues/313,resolved,U2,The tutorial resets the import dialog before giving it the example file (the whole tutorial is walked in test_gui_smoke)
 314,Starting embedded hangs,https://github.com/veusz/veusz/issues/314,not relevant,R2,embed hang
 317,Transparency problem - transparent data,https://github.com/veusz/veusz/issues/317,open,R2,Image transparency is ported unchanged
 318,Calc & Excel Prugins Missing,https://github.com/veusz/veusz/issues/318,not relevant,R3,wiki links
@@ -137,17 +137,17 @@ issue,title,url,status,muse_v3,note
 389,Ubuntu ppa installation issue,https://github.com/veusz/veusz/issues/389,not relevant,R2,ppa
 392,Inclusion of Qt Textedit in field.py with possible benefits as small editor,https://github.com/veusz/veusz/issues/392,open,R1,text editor field
 395,Copy graph to clipboard,https://github.com/veusz/veusz/issues/395,resolved,U5,Edit>Copy / Copy as Image
-396,Tutorial hangs,https://github.com/veusz/veusz/issues/396,open (not verified),U2,Tutorial step not checked
+396,Tutorial hangs,https://github.com/veusz/veusz/issues/396,resolved,U2,The cut step goes on after Edit > Cut (walked in test_gui_smoke)
 397,Feature Request: Automatic Axis legends and default value of 'Key Text',https://github.com/veusz/veusz/issues/397,open,R1,auto axis label/key text from column
 398,Feature Request: support for tecplot style zones,https://github.com/veusz/veusz/issues/398,open,R1,tecplot zones
-399,tutorial bug on mac,https://github.com/veusz/veusz/issues/399,open (not verified),U2,Tutorial step not checked
+399,tutorial bug on mac,https://github.com/veusz/veusz/issues/399,resolved,U2,Next leaves the import dialog open; importing goes on to the next step (walked in test_gui_smoke; macOS not checked)
 401,Feature Request: Check-Box in front of Name of widget in 'Edit Window' to show/hide the widget.,https://github.com/veusz/veusz/issues/401,fixed,R1,Fixed: check boxes in the Editing tree show and hide widgets
 402,Multiple lines from the same source at the same time?,https://github.com/veusz/veusz/issues/402,open,R3,plot many columns at once
 403,Feature Request: WCS for 1D data sets,https://github.com/veusz/veusz/issues/403,open,R1,FITS WCS for 1D
 405,Italic font on y axis goes wrong,https://github.com/veusz/veusz/issues/405,open (not verified),R2,Rotated italic text in PNG not checked
 406,How to plot markers on top of axes?,https://github.com/veusz/veusz/issues/406,open,R1,=355
 407,Exporting graphics into Vector formats changes the plots,https://github.com/veusz/veusz/issues/407,resolved,R2,Vector formats are written from the same display list (not reproduced)
-410,Suggestion for a more user friendly GUI ,https://github.com/veusz/veusz/issues/410,open (not verified),R1,Tutorial window size not checked
+410,Suggestion for a more user friendly GUI ,https://github.com/veusz/veusz/issues/410,resolved,R1,"The tutorial's text scrolls above its buttons, which stay shown at the dock's least height"
 411,Suggestion: calculations for bins,https://github.com/veusz/veusz/issues/411,open,R1,bin aggregations
 415,Crash and bug reporter didn’t work,https://github.com/veusz/veusz/issues/415,not relevant,R2,Veusz traceback
 416,Feature Request: Alternate styles for broken axes. ,https://github.com/veusz/veusz/issues/416,open,R1,broken-axis symbol styles
@@ -377,7 +377,7 @@ issue,title,url,status,muse_v3,note
 803,Future request for numerical label format options.,https://github.com/veusz/veusz/issues/803,open,R1,centred-dot exponent
 804,LaTeX symbols: \phi in Veusz yields equivalent of \varphi in LaTeX,https://github.com/veusz/veusz/issues/804,fixed,R2,Fixed: \phi is U+03D5 (Feusz differs from Veusz)
 805,Feature Request: Drawing Curves,https://github.com/veusz/veusz/issues/805,open,R1,Bezier curve shapes
-807,Veusz Update Requests,https://github.com/veusz/veusz/issues/807,open (not verified),R1,Tutorial highlight not checked
+807,Veusz Update Requests,https://github.com/veusz/veusz/issues/807,open,R1,Fixed here: the flash is magenta (not yellow) and the Fill Below tab flashes at its step. Open: the fit's X and Y data first among its settings (Veusz' order kept)
 808,Memory leak when reloading data imported with “Binary Import” plugin,https://github.com/veusz/veusz/issues/808,not relevant,R2,Veusz binary plugin leak (native reader)
 809,PDFs created on Mac have wrong page size/bounding box,https://github.com/veusz/veusz/issues/809,resolved,U6,=658
 811,Don't understand color bar color results on data points,https://github.com/veusz/veusz/issues/811,resolved,R2,Works as designed: Color/points must be filtered like the xy data (Color[Code==2]); the whole Color dataset gives set 2 set 1's values

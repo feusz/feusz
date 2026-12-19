@@ -82,6 +82,21 @@ std::function<QWidget*(MainWindow&)> namedWidget(const char* name) {
     return [name](MainWindow& w) { return named(w, name); };
 }
 
+// (Veusz FunctionFormatLine) a label put on the formatting tab of `group`,
+// to flash
+std::function<QWidget*(MainWindow&)> formattingTab(const char* group) {
+    return [group](MainWindow& w) -> QWidget* {
+        auto* tabs = w.findChild<FormattingTabs*>();
+        const qsizetype i = tabs ? tabs->groups().indexOf(QLatin1String(group)) : -1;
+        if (i < 0)
+            return nullptr;
+        QTabBar* bar = tabs->tabBar();
+        auto* label = new QLabel(QStringLiteral("  "), bar);
+        bar->setTabButton(int(i), QTabBar::LeftSide, label);
+        return label;
+    };
+}
+
 // Veusz nextonsetting: on to the next step once the setting at `path`
 // (when the document changes) satisfies `ok`
 auto onSetting(const char* path, std::function<bool(const QVariant&)> ok) {
@@ -231,16 +246,7 @@ const std::vector<Step>& steps() {
                  "separate\ntables. The options for drawing the function line are grouped "
                  "under\nthe flashing Line tab (%1).</p>\n\n<p class=\"usercmd\">Click on the "
                  "Line tab to continue.</p>\n"),
-             [](MainWindow& w) -> QWidget* {
-                 auto* tabs = w.findChild<FormattingTabs*>();
-                 const qsizetype i = tabs ? tabs->groups().indexOf(QStringLiteral("Line")) : -1;
-                 if (i < 0)
-                     return nullptr;
-                 QTabBar* bar = tabs->tabBar();
-                 auto* label = new QLabel(QStringLiteral("  "), bar);
-                 bar->setTabButton(int(i), QTabBar::LeftSide, label);
-                 return label;
-             },
+             formattingTab("Line"),
              true, false,
              [](MainWindow& w, QObject* context, const Next& next) {
                  auto* tabs = w.findChild<FormattingTabs*>();
@@ -439,6 +445,8 @@ const std::vector<Step>& steps() {
                      onSetting("/page1/graph1/xy2/FillBelow/hide",
                                [](const QVariant& v) { return !v.toBool(); }),
                      "settings_plotfillbelow"});
+        // (Feusz, Veusz #807: the Fill Below tab flashes too)
+        s.back().flash = formattingTab("FillBelow");
         // Saving and exporting
         s.push_back({QCoreApplication::translate(
                          "Tutorial",
