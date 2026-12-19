@@ -666,6 +666,10 @@ private slots:
         QVERIFY(a.openFile(path, false));
         QCOMPARE(MainWindow::showing(path), &a);
         QCOMPARE(a.windowFilePath(), QFileInfo(path).absoluteFilePath());
+#ifndef Q_OS_MACOS
+        // (Veusz #299: the folder in the title)
+        QVERIFY(a.windowTitle().contains(QDir::toNativeSeparators(QFileInfo(path).absolutePath())));
+#endif
         QVERIFY(b.isBlank());
         QVERIFY(b.openFile(path, false));
         QVERIFY(b.isBlank());

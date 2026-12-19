@@ -11,7 +11,7 @@ issue,title,url,status,muse_v3,note
 65,svg imagefile appears blank in veusz,https://github.com/veusz/veusz/issues/65,open,R2,"Pictures are drawn by QtSvg, which cannot draw some SVG (as Veusz)"
 66,Request: font rendering of greek symbols,https://github.com/veusz/veusz/issues/66,open,R1,greek symbols math font
 67,Errors when creating 1D/2D dataset after deleting 2D/1D dataset with same name,https://github.com/veusz/veusz/issues/67,resolved,R2,SetData2D then SetData with the same name replaces it cleanly
-69,2D datasets are flipped up-down when showed in editor,https://github.com/veusz/veusz/issues/69,open (not verified),U1,Not reproduced: 2D orientation in the Data mode editor not checked
+69,2D datasets are flipped up-down when showed in editor,https://github.com/veusz/veusz/issues/69,resolved,U1,"The 2D grid editor has the highest y at the top, with a choice to show it the other way up (dataset_editor.md 6.1)"
 73,RFE: suppress ticks,https://github.com/veusz/veusz/issues/73,open,R1,suppress individual ticks
 75,Minor ticks are not depends from major ticks. Not possible to divide axis on 45 between 0 and 90,https://github.com/veusz/veusz/issues/75,resolved,R1,axis MajorTicks/step + MinorTicks/divisions
 80,Shape objects are anchored at center point,https://github.com/veusz/veusz/issues/80,resolved,R1,"Resizing keeps the opposite corner (pageview.cpp, PowerPoint-style handles)"
@@ -85,7 +85,7 @@ issue,title,url,status,muse_v3,note
 293,run in place veusz (2.2.2) lost all 'pages' after crash,https://github.com/veusz/veusz/issues/293,not relevant,R2,no info (pages lost after crash)
 295,Unnecessary lines in 3d volume plot,https://github.com/veusz/veusz/issues/295,open,R2,"The 3D volume plot is Veusz' engine, ported"
 296,(Feature request) Provide some fit functions,https://github.com/veusz/veusz/issues/296,open,R1,preset fit functions
-299,Suggestion,https://github.com/veusz/veusz/issues/299,open,R1,The title shows only the file name; no setWindowFilePath
+299,Suggestion,https://github.com/veusz/veusz/issues/299,fixed,R1,"Fixed: the window title shows the file's folder (Windows, Linux); macOS has the folder menu on the title (#834)"
 300,Dark Mode for MacOS / Windows,https://github.com/veusz/veusz/issues/300,resolved,U5,"Colour schemes: system dark, Breeze dark (uicolors.cpp)"
 303,hdf5 attributes aren't imported,https://github.com/veusz/veusz/issues/303,open,R1,HDF5 attributes
 305,Suggestion: internal spreadsheet,https://github.com/veusz/veusz/issues/305,resolved,R1,data editor spreadsheet in the document
@@ -154,7 +154,7 @@ issue,title,url,status,muse_v3,note
 419,Different major date ticks on different computers,https://github.com/veusz/veusz/issues/419,not relevant,R2,"Different results on two computers, no file to reproduce"
 420,Feature suggestion: Grouping of variables in 'Properties' window ,https://github.com/veusz/veusz/issues/420,fixed,R1,Fixed: dataset choices grouped under their files' names when from several
 422,"Question: Font-management, Latex",https://github.com/veusz/veusz/issues/422,not relevant,R3,question LaTeX
-423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,open (not verified),R2,Axis bounds are validated (no Python error path); not checked with the file
+423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,resolved,R2,"Axis bounds accept numbers, Auto, ISO dates (#40) or expressions; leaving the box sets the shown text, which reads back as the same value"
 426,Feature Request: Set marker style by value,https://github.com/veusz/veusz/issues/426,resolved,R1,partial: per-point markers dataset (no per-category key)
 427,data import,https://github.com/veusz/veusz/issues/427,fixed,R2,Fixed: a second column of the same header is name_2
 430,Feature Request: Make Column Widths Adjustable,https://github.com/veusz/veusz/issues/430,fixed,R1,Fixed: name columns of the Editing tree and Data pane can be dragged; sideways scrolling
@@ -206,7 +206,7 @@ issue,title,url,status,muse_v3,note
 506,Suggestion: use latex2mathml module,https://github.com/veusz/veusz/issues/506,open,R1,latex2mathml
 510,Suggestion: Coefficient of determination R²,https://github.com/veusz/veusz/issues/510,resolved,U5,FitStatistics().rsquared
 511,Boldface problem,https://github.com/veusz/veusz/issues/511,open (not verified),R2,=435
-512,Bug: The axis function does not match linked axis until some user event occurs,https://github.com/veusz/veusz/issues/512,open (not verified),R2,Not checked
+512,Bug: The axis function does not match linked axis until some user event occurs,https://github.com/veusz/veusz/issues/512,resolved,R2,Checked with the reporter's document: the linked axis-function matches its axis on the first draw (axes are ranged before drawing)
 513,Two Suggestions: Automatically move to next line is dataset editor and auto negative values for negative error,https://github.com/veusz/veusz/issues/513,resolved,R1,Enter moves down in the data editor; negative errors still need '-'
 514,Feature request: Batch import files,https://github.com/veusz/veusz/issues/514,open,R1,batch import
 515,"Feature request: Combine page with grid in one container object, introduce objects references (clones)",https://github.com/veusz/veusz/issues/515,open,R1,clones / page+grid
@@ -380,7 +380,7 @@ issue,title,url,status,muse_v3,note
 807,Veusz Update Requests,https://github.com/veusz/veusz/issues/807,open (not verified),R1,Tutorial highlight not checked
 808,Memory leak when reloading data imported with “Binary Import” plugin,https://github.com/veusz/veusz/issues/808,not relevant,R2,Veusz binary plugin leak (native reader)
 809,PDFs created on Mac have wrong page size/bounding box,https://github.com/veusz/veusz/issues/809,resolved,U6,=658
-811,Don't understand color bar color results on data points,https://github.com/veusz/veusz/issues/811,open (not verified),R2,Not checked
+811,Don't understand color bar color results on data points,https://github.com/veusz/veusz/issues/811,resolved,R2,Works as designed: Color/points must be filtered like the xy data (Color[Code==2]); the whole Color dataset gives set 2 set 1's values
 812,Veusz 4.2 crash on Mac M4 and macos 26.3.2,https://github.com/veusz/veusz/issues/812,not relevant,R2,no info
 813,removeBOMs() regex causes catastrophic backtracking and indefinite freeze when loading files with long lines,https://github.com/veusz/veusz/issues/813,resolved,R2,Checked: a 12000-value line loads at once
 817,Updated plugin for Excel files,https://github.com/veusz/veusz/issues/817,open,R1,Excel import

@@ -1313,7 +1313,15 @@ void MainWindow::updateTitle() {
         m_oleLink ? (m_oleHost.isEmpty() ? tr("Embedded plot") : tr("Plot in %1").arg(m_oleHost))
         : m_filename.isEmpty() ? tr("Untitled")
                                : QFileInfo(m_filename).fileName();
-    setWindowTitle(tr("%1[*] - Feusz").arg(name));
+    // (Feusz) the file's folder follows its name where the title has no
+    // menu of folders, to tell documents of one name apart (Veusz #299)
+    QString folder;
+#ifndef Q_OS_MACOS
+    if (!m_oleLink && !m_filename.isEmpty())
+        folder = QDir::toNativeSeparators(QFileInfo(m_filename).absolutePath());
+#endif
+    setWindowTitle(folder.isEmpty() ? tr("%1[*] - Feusz").arg(name)
+                                    : tr("%1 (%2)[*] - Feusz").arg(name, folder));
     // (Feusz) the file's path, for macOS' menu of its folders on the
     // title (Veusz #834)
     setWindowFilePath(m_oleLink ? QString() : m_filename);
