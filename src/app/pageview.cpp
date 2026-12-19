@@ -2,6 +2,7 @@
 #include "pageview.h"
 
 #include "core/clipboard.h"
+#include "core/dates.h"
 #include "core/document.h"
 #include "core/error.h"
 #include "core/expression.h"
@@ -929,11 +930,30 @@ std::vector<std::pair<QString, double>> PageView::axisValuesAt(QPointF pos) cons
     return {byName.begin(), byName.end()};
 }
 
-QString PageView::axisValuesText(const std::vector<std::pair<QString, double>>& values) {
-    // Veusz slotUpdateAxisValues(): '%s=%#.4g'
+QSet<QString> PageView::dateAxesAt(QPointF pos) const {
+    const QPointF pt = pagePos(pos);
+    QSet<QString> dates;
+    for (const render::AxisBox& a : m_axes) {
+        if (!a.contains(pt))
+            continue;
+        const Widget* w = m_doc ? m_doc->resolveWidget(nullptr, a.path) : nullptr;
+        const Setting* mode = w ? w->settings().setting(QStringLiteral("mode")) : nullptr;
+        if (mode && mode->value().toString() == QLatin1String("datetime"))
+            dates.insert(a.path.section(QLatin1Char('/'), -1));
+    }
+    return dates;
+}
+
+QString PageView::axisValuesText(const std::vector<std::pair<QString, double>>& values,
+                                 const QSet<QString>& dates) {
+    // Veusz slotUpdateAxisValues(): '%s=%#.4g'; (Feusz) dates as dates,
+    // to the second (Veusz shows their numbers: Veusz #170, #818)
     QStringList items;
     for (const auto& [name, v] : values)
-        items << name + QLatin1Char('=') + QString::asprintf("%#.4g", v);
+        items << name + QLatin1Char('=') +
+                     (dates.contains(name) && std::isfinite(v)
+                          ? dateFloatToString(std::round(v)).left(19)
+                          : QString::asprintf("%#.4g", v));
     return items.join(QStringLiteral(", "));
 }
 
@@ -945,7 +965,8 @@ void PageView::leaveEvent(QEvent* event) {
 }
 
 void PageView::mouseMoveEvent(QMouseEvent* event) {
-    emit axisValuesChanged(axisValuesText(axisValuesAt(event->position())));
+    emit axisValuesChanged(
+        axisValuesText(axisValuesAt(event->position()), dateAxesAt(event->position())));
     if (m_scrolling) {
         // Veusz mouseMoveEvent() 'scroll': the scroll bars moved by as much
         // as the mouse

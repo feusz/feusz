@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/setting.h"
 
+#include "core/dates.h"
 #include "core/document.h"
 #include "core/error.h"
 #include "core/pyrepr.h"
@@ -244,6 +245,12 @@ QVariant Setting::normalize(const QVariant& v) const {
             return finiteFloat(sp, v);
         if (isPyStr(v) && v.toString().trimmed().toLower() == QLatin1String("auto"))
             return QStringLiteral("Auto");
+        // (Feusz) an axis bound given as an ISO date is the date's value,
+        // as Veusz' property editor reads it; Veusz' Set() refuses it
+        // (Veusz #40)
+        if (cls == QLatin1String("AxisBound") && isPyStr(v) && isDateTime(v.toString().trimmed()))
+            if (const double d = dateStringToDate(v.toString().trimmed()); std::isfinite(d))
+                return d;
         invalid(sp, v);
     }
     if (cls == QLatin1String("IntOrAuto")) {
@@ -471,6 +478,8 @@ QVariant Setting::fromUIText(const QString& text) const {
     if (cls == QLatin1String("FloatOrAuto") || cls == QLatin1String("AxisBound")) {
         if (text.trimmed().toLower() == QLatin1String("auto"))
             return QStringLiteral("Auto");
+        if (cls == QLatin1String("AxisBound") && isDateTime(text.trimmed()))
+            return normalize(text.trimmed());
         return normalize(parseFloat(sp, text));
     }
     if (cls == QLatin1String("FloatList")) {

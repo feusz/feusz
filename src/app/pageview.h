@@ -4,6 +4,7 @@
 #include "render/displaylist.h"
 #include "render/renderer.h"
 
+#include <QSet>
 #include <QWidget>
 
 #include <memory>
@@ -220,7 +221,10 @@ public:
     // view point `pos`, by axis name (sorted), and as Veusz shows them
     // ("x=1.000, y=12.35"; empty if none)
     std::vector<std::pair<QString, double>> axisValuesAt(QPointF pos) const;
-    static QString axisValuesText(const std::vector<std::pair<QString, double>>& values);
+    static QString axisValuesText(const std::vector<std::pair<QString, double>>& values,
+                                  const QSet<QString>& dates = {});
+    // the names of the date axes at `pos`
+    QSet<QString> dateAxesAt(QPointF pos) const;
 
 signals:
     // Veusz sigAxisValuesFromMouse: the mouse moved (axisValuesText(), or

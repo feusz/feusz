@@ -3606,6 +3606,10 @@ private slots:
             QCOMPARE(PageView::axisValuesText(
                          {{QStringLiteral("x"), 1.0}, {QStringLiteral("y"), 12.345}}),
                      QStringLiteral("x=1.000, y=12.35"));
+            // (Veusz #170, #818) a date axis' value as a date
+            QCOMPARE(PageView::axisValuesText({{QStringLiteral("x"), 3600.4}},
+                                              {QStringLiteral("x")}),
+                     QStringLiteral("x=2009-01-01T01:00:00"));
             auto* axisLabel = w.findChild<QLabel*>(QStringLiteral("AxisValuesLabel"));
             QTest::mouseMove(view, view->viewPos(quarter).toPoint());
             QVERIFY2(axisLabel->text().startsWith(QLatin1String("x=2.")),

@@ -3,7 +3,7 @@ issue,title,url,status,muse_v3,note
 24,tick labels clipped in PDF output,https://github.com/veusz/veusz/issues/24,not relevant,R2,"Content beyond the page edge is cut in every format, as in Veusz (by design)"
 29,Plot key outside of graph,https://github.com/veusz/veusz/issues/29,open,R1,key outside graph
 34,ENH: dynamic plug-in reloading,https://github.com/veusz/veusz/issues/34,open,R1,plugin reload (Feusz loads no plugin files yet)
-40,Max and Min values in datetime mode,https://github.com/veusz/veusz/issues/40,open,R2,"Reproduced: Set('x/min','1996-08-01') is refused (AxisBound takes numbers only)"
+40,Max and Min values in datetime mode,https://github.com/veusz/veusz/issues/40,fixed,R2,Fixed: Set() takes ISO dates for axis bounds
 42,Native file dialogues or support for wildcards,https://github.com/veusz/veusz/issues/42,resolved,R1,"Feusz uses the native file dialogs, which filter by typed wildcards"
 45,Marker tool,https://github.com/veusz/veusz/issues/45,open,R1,marker/annotation tool
 48,Build failure on MacOS X 10.8,https://github.com/veusz/veusz/issues/48,not relevant,U2,build
@@ -41,7 +41,7 @@ issue,title,url,status,muse_v3,note
 167,"Proposal: Inline documentation for settings, fields, and features in general",https://github.com/veusz/veusz/issues/167,open,R1,inline settings docs
 168,Highlight plot widgets,https://github.com/veusz/veusz/issues/168,open,R1,"Selected plotters get no highlight on the page (only shapes, axes and keys have controls)"
 169,"""Hand"" tool to move an plot widgets around by translating axes ranges",https://github.com/veusz/veusz/issues/169,open,R1,hand tool moving axes via plotter
-170,statusbar/picker data is not informative for datetime or data with small relative range,https://github.com/veusz/veusz/issues/170,open,R2,"Picker: fixed (dates as ISO, picker_sig_figs). Status bar: still '%#.4g' with dates as numbers (pageview.cpp axisValuesText)"
+170,statusbar/picker data is not informative for datetime or data with small relative range,https://github.com/veusz/veusz/issues/170,fixed,R2,Fixed: status bar shows date axes' values as dates; picker already did
 175,feature request :\drac or \displaystyle tex command support,https://github.com/veusz/veusz/issues/175,open,R1,\dfrac \displaystyle
 181,negative offsets for axis labels,https://github.com/veusz/veusz/issues/181,open,R1,negative axis label offset
 182,Feature Request: Automatic update Veusz,https://github.com/veusz/veusz/issues/182,resolved,R1,update check at startup
@@ -384,7 +384,7 @@ issue,title,url,status,muse_v3,note
 812,Veusz 4.2 crash on Mac M4 and macos 26.3.2,https://github.com/veusz/veusz/issues/812,not relevant,R2,no info
 813,removeBOMs() regex causes catastrophic backtracking and indefinite freeze when loading files with long lines,https://github.com/veusz/veusz/issues/813,resolved,R2,Checked: a 12000-value line loads at once
 817,Updated plugin for Excel files,https://github.com/veusz/veusz/issues/817,open,R1,Excel import
-818,UI suggestion : Date-Time value with point reading tool,https://github.com/veusz/veusz/issues/818,open,R1,=170 (status bar)
+818,UI suggestion : Date-Time value with point reading tool,https://github.com/veusz/veusz/issues/818,fixed,R1,Fixed with #170
 820,Feature Request,https://github.com/veusz/veusz/issues/820,open,R1,fit label with function and errors
 822,Bug Report: Window continuously and uncontrollably expands horizontally when opening specific project file,https://github.com/veusz/veusz/issues/822,not relevant,R2,"Veusz layout bug, no file"
 824,"Shapes positions react to axes/relative modes, but widths/heights don't",https://github.com/veusz/veusz/issues/824,resolved,U5,sizeMode

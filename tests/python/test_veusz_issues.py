@@ -136,5 +136,16 @@ class TestVeuszIssues(unittest.TestCase):
             f.write("SetDataText('b', [BASENAME()])\n")
         self.assertEqual(list(feusz.Document(path).GetData("b")), ["named.vsz"])
 
+    def test_40_date_axis_bounds(self):
+        doc = graph()
+        doc.Set("x/mode", "datetime")
+        doc.Set("x/min", "1996-08-01")
+        doc.Set("x/max", "1996-08-02T12:00:00")
+        # (Veusz' dates: seconds from 2009-01-01)
+        self.assertEqual(doc.Get("x/max") - doc.Get("x/min"), 36 * 3600)
+        self.assertLess(doc.Get("x/min"), 0)
+        with self.assertRaises(RuntimeError):
+            doc.Set("x/min", "yesterday")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
