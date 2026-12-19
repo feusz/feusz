@@ -274,12 +274,17 @@ private slots:
             return out;
         };
         QCOMPARE(windows().size(), 1);
-        QFileOpenEvent second(kSin);
+        // (Feusz, Veusz #838) the same file again: its window
+        QFileOpenEvent again(kSin);
+        QApplication::sendEvent(qApp, &again);
+        QCOMPARE(windows().size(), 1);
+        const QString another = QStringLiteral(FEUSZ_GOLDEN_DIR "/coloredpoints.vsz");
+        QFileOpenEvent second(another);
         QApplication::sendEvent(qApp, &second);
         const QList<MainWindow*> now = windows();
         QCOMPARE(now.size(), 2);
         MainWindow* other = now.front() == &w ? now.back() : now.front();
-        QCOMPARE(QFileInfo(other->fileName()), QFileInfo(kSin));
+        QCOMPARE(QFileInfo(other->fileName()), QFileInfo(another));
         QVERIFY(other->testAttribute(Qt::WA_DeleteOnClose));
         delete other;
         qApp->removeEventFilter(&handler);

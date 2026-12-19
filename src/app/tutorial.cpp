@@ -16,6 +16,7 @@
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QTabBar>
@@ -564,7 +565,13 @@ TutorialDock::TutorialDock(MainWindow* window) : QDockWidget(window), m_window(w
     m_close->setObjectName(QStringLiteral("TutorialClose"));
     m_close->hide();
     connect(m_close, &QPushButton::clicked, this, &QDockWidget::close);
-    layout->addWidget(buttons);
+    // (Feusz) how far the tutorial has come (Veusz #98)
+    m_stepLabel = new QLabel;
+    m_stepLabel->setObjectName(QStringLiteral("TutorialStep"));
+    auto* bottom = new QHBoxLayout;
+    bottom->addWidget(m_stepLabel);
+    bottom->addWidget(buttons, 1);
+    layout->addLayout(bottom);
     auto* widget = new QWidget;
     widget->setLayout(layout);
     setWidget(widget);
@@ -600,6 +607,7 @@ void TutorialDock::changeStep(int step) {
     for (QWidget* w = m_flash; w && w != m_window; w = w->parentWidget())
         w->show();
 
+    m_stepLabel->setText(tr("Step %1 of %2").arg(step + 1).arg(stepCount()));
     m_next->setEnabled(!s.disableNext);
     m_close->setVisible(s.closeStep);
     if (s.setup) {

@@ -7,6 +7,7 @@
 #include "render/export.h"
 
 #include <QMainWindow>
+#include <QByteArray>
 #include <QHash>
 #include <QPointer>
 #include <QSize>
@@ -63,6 +64,10 @@ public:
     // (unchanged, never saved or opened, and no embedded plot), so a
     // document opened may take its place
     bool isBlank() const;
+    // (Feusz) the window showing the document `filename`, if any
+    static MainWindow* showing(const QString& filename);
+    // (Feusz) View > Windows > Reset layout
+    void resetLayout();
     // (for Feusz' OLE server: feusz --ole-edit <name> --ole-key <key>)
     // Edits the plot whose server listens at `name`: its document replaces
     // this one, and Save puts the document back into it (with its first
@@ -264,6 +269,7 @@ private:
     bool m_dataMode = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
     QHash<QString, QSize> m_plotDockSizes; // (their sizes then)
+    QByteArray m_defaultLayout; // (the docks and toolbars as first made)
     QAction* m_modePlot = nullptr;
     QAction* m_modeData = nullptr;
     QLabel* m_zoomLabel = nullptr;

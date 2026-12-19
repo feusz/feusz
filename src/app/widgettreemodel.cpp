@@ -83,6 +83,10 @@ QVariant WidgetTreeModel::data(const QModelIndex& index, int role) const {
     // Veusz WidgetTreeModel.data(): the widget type's icon by its name
     if (role == Qt::DecorationRole && index.column() == 0)
         return icon(QStringLiteral("button_") + w->typeName());
+    // (Feusz) a check box showing or hiding the widget (Veusz #401)
+    if (role == Qt::CheckStateRole && index.column() == 0 && !w->isRoot())
+        if (const Setting* hide = w->settings().setting(QStringLiteral("hide")))
+            return hide->value().toBool() ? Qt::Unchecked : Qt::Checked;
     if (role != Qt::DisplayRole)
         return {};
     if (index.column() == 0)
@@ -115,8 +119,25 @@ Qt::ItemFlags WidgetTreeModel::flags(const QModelIndex& index) const {
         f |= Qt::ItemIsDropEnabled;
         if (!w->isRoot())
             f |= Qt::ItemIsDragEnabled;
+        if (index.column() == 0 && !w->isRoot() &&
+            w->settings().setting(QStringLiteral("hide")))
+            f |= Qt::ItemIsUserCheckable;
     }
     return f;
+}
+
+bool WidgetTreeModel::setData(const QModelIndex& index, const QVariant& value, int role) {
+    const Widget* w = widgetAt(index);
+    if (role != Qt::CheckStateRole || index.column() != 0 || !w || w->isRoot() ||
+        !w->settings().setting(QStringLiteral("hide")))
+        return false;
+    const bool hide = value.value<Qt::CheckState>() == Qt::Unchecked;
+    try {
+        m_doc->applyOperation(OperationSettingSet::value(w->path() + QStringLiteral("/hide"), hide));
+    } catch (const Error&) {
+        return false;
+    }
+    return true;
 }
 
 QStringList WidgetTreeModel::mimeTypes() const {

@@ -651,6 +651,46 @@ private slots:
     // and when another document is opened; the docks are the window's, the
     // same ones throughout. (Deleting them with each document crashed
     // Feusz when a maximized window's saved layout still pointed at them.)
+    // Veusz #838: opening a document open in another window shows that
+    // window, not a second copy
+    void openTwice() {
+        QTemporaryDir tmp;
+        const QString path = tmp.filePath(QStringLiteral("doc.vsz"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Add('page')\n");
+        }
+        MainWindow a, b;
+        QVERIFY(a.openFile(path, false));
+        QCOMPARE(MainWindow::showing(path), &a);
+        QCOMPARE(a.windowFilePath(), QFileInfo(path).absoluteFilePath());
+        QVERIFY(b.isBlank());
+        QVERIFY(b.openFile(path, false));
+        QVERIFY(b.isBlank());
+        QVERIFY(b.windowFilePath().isEmpty());
+        // (reopening in its own window reads it again)
+        QVERIFY(a.openFile(path, false));
+        QCOMPARE(MainWindow::showing(path), &a);
+    }
+
+    // Veusz #654: View > Windows > Reset layout docks the panes again
+    void resetLayout() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree = w.findChild<QDockWidget*>(QStringLiteral("EditingDock"));
+        auto* props = w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"));
+        QVERIFY(tree && props);
+        const bool propsShown = props->isVisible();
+        tree->setFloating(true);
+        props->hide();
+        w.resetLayout();
+        QTest::qWait(50);
+        QVERIFY(!tree->isFloating());
+        QCOMPARE(props->isVisible(), propsShown);
+    }
+
     void dockSizesKept() {
         MainWindow w;
         w.resize(1200, 900);
@@ -699,6 +739,20 @@ private slots:
         const QModelIndex xy = model->indexForPath(QStringLiteral("/page1/graph1/xy1"));
         QVERIFY(xy.isValid());
         QVERIFY(!model->data(xy, Qt::DecorationRole).value<QIcon>().isNull());
+        // (Veusz #401) a check box shows or hides the widget, undoably
+        QCOMPARE(model->data(xy, Qt::CheckStateRole).value<Qt::CheckState>(), Qt::Checked);
+        QVERIFY(model->flags(xy) & Qt::ItemIsUserCheckable);
+        QVERIFY(!(model->flags(model->index(0, 0)) & Qt::ItemIsUserCheckable));
+        QVERIFY(model->setData(xy, Qt::Unchecked, Qt::CheckStateRole));
+        QCOMPARE(feusz::CommandInterface(*w.document())
+                     .Get(QStringLiteral("/page1/graph1/xy1/hide"))
+                     .toBool(),
+                 true);
+        w.findChild<QAction*>(QStringLiteral("EditUndo"))->trigger();
+        QCOMPARE(model->data(model->indexForPath(QStringLiteral("/page1/graph1/xy1")),
+                             Qt::CheckStateRole)
+                     .value<Qt::CheckState>(),
+                 Qt::Checked);
         QVERIFY(!tree->header()->stretchLastSection());
         // (xy1 is three levels down)
         QVERIFY(tree->header()->minimumSectionSize() > tree->indentation() * 3);
@@ -3444,6 +3498,11 @@ private slots:
         QVERIFY(t);
         QCOMPARE(w.showTutorial(), t); // (one at a time)
         QCOMPARE(t->step(), 0);
+        // (Veusz #98) the step's number
+        auto* stepLabel = t->findChild<QLabel*>(QStringLiteral("TutorialStep"));
+        QVERIFY(stepLabel);
+        QCOMPARE(stepLabel->text(),
+                 QStringLiteral("Step 1 of %1").arg(TutorialDock::stepCount()));
         auto next = [&] {
             QVERIFY(t->nextButton()->isEnabled());
             t->nextButton()->click();
@@ -8014,8 +8073,11 @@ private slots:
         QVERIFY(w.saveFile(out));
         QCOMPARE(w.fileName(), out);
 
+        // (a copy: the file itself, open in w, would show w: Veusz #838)
+        const QString reopen = tmp.filePath(QStringLiteral("reopen.fsz"));
+        QVERIFY(QFile::copy(out, reopen));
         MainWindow w2;
-        QVERIFY(w2.openFile(out, false));
+        QVERIFY(w2.openFile(reopen, false));
         QCOMPARE(countRows(w2.findChild<QTreeView*>(QStringLiteral("WidgetTree"))->model()), rows);
 
         // the Data dock lists the datasets; deleting there is undoable
@@ -8037,7 +8099,7 @@ private slots:
 
         // Python programs are refused rather than executed
         QVERIFY(!w2.openFile(QStringLiteral(FEUSZ_GOLDEN_DIR "/mandelbrot.vsz"), false));
-        QCOMPARE(w2.fileName(), out); // the open document is kept
+        QCOMPARE(w2.fileName(), reopen); // the open document is kept
     }
 };
 

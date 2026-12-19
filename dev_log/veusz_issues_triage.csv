@@ -23,7 +23,7 @@ issue,title,url,status,muse_v3,note
 90,vsz document saved with another name has corrupted paths of imported files,https://github.com/veusz/veusz/issues/90,resolved,R2,Checked: Save As in the same folder writes ImportFile('data.txt') (relative)
 91,axis-broken widget Break pairs field doesn't accept ISO8601 datecodes,https://github.com/veusz/veusz/issues/91,open,R2,"Break pairs are plain numbers, as in Veusz"
 97,RFE: Complex numbers,https://github.com/veusz/veusz/issues/97,open,R1,complex datasets
-98,Indicate number of steps in tutorial,https://github.com/veusz/veusz/issues/98,open,U2,The tutorial shows no step count (tutorial.cpp)
+98,Indicate number of steps in tutorial,https://github.com/veusz/veusz/issues/98,fixed,U2,Fixed: the tutorial shows Step n of N
 106,How to join/align axes for a perfect corner?,https://github.com/veusz/veusz/issues/106,open,R3,axes corner join with thick lines
 113,[enhancement],https://github.com/veusz/veusz/issues/113,open,R1,export several formats at once
 117,feature request: floating bar,https://github.com/veusz/veusz/issues/117,open,R1,floating bars
@@ -141,7 +141,7 @@ issue,title,url,status,muse_v3,note
 397,Feature Request: Automatic Axis legends and default value of 'Key Text',https://github.com/veusz/veusz/issues/397,open,R1,auto axis label/key text from column
 398,Feature Request: support for tecplot style zones,https://github.com/veusz/veusz/issues/398,open,R1,tecplot zones
 399,tutorial bug on mac,https://github.com/veusz/veusz/issues/399,open (not verified),U2,Tutorial step not checked
-401,Feature Request: Check-Box in front of Name of widget in 'Edit Window' to show/hide the widget.,https://github.com/veusz/veusz/issues/401,open,R1,show/hide checkbox in tree
+401,Feature Request: Check-Box in front of Name of widget in 'Edit Window' to show/hide the widget.,https://github.com/veusz/veusz/issues/401,fixed,R1,Fixed: check boxes in the Editing tree show and hide widgets
 402,Multiple lines from the same source at the same time?,https://github.com/veusz/veusz/issues/402,open,R3,plot many columns at once
 403,Feature Request: WCS for 1D data sets,https://github.com/veusz/veusz/issues/403,open,R1,FITS WCS for 1D
 405,Italic font on y axis goes wrong,https://github.com/veusz/veusz/issues/405,open (not verified),R2,Rotated italic text in PNG not checked
@@ -287,7 +287,7 @@ issue,title,url,status,muse_v3,note
 650,superimposing an arbitrary 3D transparent box on a points3d widget,https://github.com/veusz/veusz/issues/650,open,R1,3D box shape
 651,Is there anyway to plot the streamlines in Veusz?,https://github.com/veusz/veusz/issues/651,open,R1,streamlines
 652,Importing different datasets with same prefix/suffix and different tags,https://github.com/veusz/veusz/issues/652,not relevant,R2,Same prefix and names replace the datasets (expected)
-654,[Question] Resetting the View windows to their default docked positions?,https://github.com/veusz/veusz/issues/654,open,R3,No command to restore the default pane layout
+654,[Question] Resetting the View windows to their default docked positions?,https://github.com/veusz/veusz/issues/654,fixed,R3,Fixed: View > Windows > Reset layout
 655,2D Histogram issues,https://github.com/veusz/veusz/issues/655,resolved,R2,Checked: the 2D histogram plugin makes a dataset
 658,Exported pdf figures on windows may have bolder fonts,https://github.com/veusz/veusz/issues/658,resolved,U6,PDF is written by Qt 6's QPdfWriter at the page size (not reproduced)
 659,Invalid Date Regular Expression,https://github.com/veusz/veusz/issues/659,fixed,R2,Fixed: ss.sss reads seconds with their fraction
@@ -394,11 +394,11 @@ issue,title,url,status,muse_v3,note
 829,Feature Request: Image format for the “Copy as Image” action,https://github.com/veusz/veusz/issues/829,resolved,R1,"Copy as Image gives PNG, EMF and a bitmap"
 831,Releasing a proper / fully functional MacOS version would be good (ie signing it with Apple).,https://github.com/veusz/veusz/issues/831,open,U5,signed macOS package
 833,Disappearing Export Dialog Box,https://github.com/veusz/veusz/issues/833,open (not verified),U5,macOS only
-834,No Drop-Down Path Menu From Window Title,https://github.com/veusz/veusz/issues/834,open,U5,No setWindowFilePath (macOS path menu)
+834,No Drop-Down Path Menu From Window Title,https://github.com/veusz/veusz/issues/834,fixed,U5,Fixed: windowFilePath is the document's path
 835,Can't Save New Documents,https://github.com/veusz/veusz/issues/835,resolved,U5,Save is enabled for a new document
 836,Can't close non-document windows with Command-W,https://github.com/veusz/veusz/issues/836,open (not verified),U5,macOS only
 837,Closing the sole document window quits Vuesz,https://github.com/veusz/veusz/issues/837,open,U5,Closing the last window quits (no macOS behaviour)
-838,Re-opening an open file creates a copy,https://github.com/veusz/veusz/issues/838,open,U5,Opening an open file opens a second window
+838,Re-opening an open file creates a copy,https://github.com/veusz/veusz/issues/838,fixed,U5,Fixed: opening an open document shows its window
 839,Low contrast check boxes and tabs,https://github.com/veusz/veusz/issues/839,open (not verified),U5,Dark scheme contrast not checked
 843,Axis direction not saved/read correctly in VSZ file,https://github.com/veusz/veusz/issues/843,resolved,R2,Checked: axis directions survive saving
 844,Allow removing textLength XML attribute on SVG export,https://github.com/veusz/veusz/issues/844,resolved,U6,The SVG writer writes no textLength

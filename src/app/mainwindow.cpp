@@ -160,6 +160,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setAcceptDrops(true);
     newDocument();
     resize(1200, 800);
+    m_defaultLayout = saveState();
     // Veusz restores the window as it was left (geometry_mainwindow*)
     restoreGeometry(QByteArray::fromBase64(
         prefs.value(QStringLiteral("geometry_mainwindow")).toString().toLatin1()));
@@ -954,6 +955,12 @@ void MainWindow::createActions() {
         windows->addSeparator();
         for (QToolBar* t : findChildren<QToolBar*>(Qt::FindDirectChildrenOnly))
             windows->addAction(t->toggleViewAction());
+        // (Feusz) the panes and toolbars as they were at first (Veusz
+        // #654: undocked panes could only be docked again by deleting
+        // Veusz' settings)
+        windows->addSeparator();
+        windows->addAction(tr("&Reset layout"), this, &MainWindow::resetLayout)
+            ->setObjectName(QStringLiteral("ViewResetLayout"));
     });
     // Veusz view.fullscreen: the page shown full screen (again: closed)
     QAction* fullScreen =
@@ -1240,6 +1247,9 @@ void MainWindow::updateTitle() {
         : m_filename.isEmpty() ? tr("Untitled")
                                : QFileInfo(m_filename).fileName();
     setWindowTitle(tr("%1[*] - Feusz").arg(name));
+    // (Feusz) the file's path, for macOS' menu of its folders on the
+    // title (Veusz #834)
+    setWindowFilePath(m_oleLink ? QString() : m_filename);
     setWindowModified(document()->isModified());
     // Veusz slotModifiedDoc(): a saved document with changes to lose
     if (m_fileReload)
@@ -1421,7 +1431,36 @@ void MainWindow::openDialog() {
     openFile(fn);
 }
 
+void MainWindow::resetLayout() {
+    setDataMode(false);
+    m_plotDockSizes.clear();
+    restoreState(m_defaultLayout);
+}
+
+MainWindow* MainWindow::showing(const QString& filename) {
+    const QString path = QFileInfo(filename).absoluteFilePath();
+    const Qt::CaseSensitivity cs =
+#ifdef Q_OS_WIN
+        Qt::CaseInsensitive;
+#else
+        Qt::CaseSensitive;
+#endif
+    for (QWidget* w : QApplication::topLevelWidgets())
+        if (auto* m = qobject_cast<MainWindow*>(w);
+            m && !m->m_filename.isEmpty() && m->m_filename.compare(path, cs) == 0)
+            return m;
+    return nullptr;
+}
+
 bool MainWindow::openFile(const QString& filename, bool interactive) {
+    // (Feusz) a document open in another window: that window, rather than
+    // a second copy to edit (Veusz #838)
+    if (MainWindow* other = showing(filename); other && other != this) {
+        other->show();
+        other->raise();
+        other->activateWindow();
+        return true;
+    }
     auto doc = std::make_unique<Document>();
     LoadResult r = loadDocumentFile(*doc, filename);
     // (plan §7.4) a document from an image: a new one, saved elsewhere,

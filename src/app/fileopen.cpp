@@ -11,6 +11,12 @@
 namespace feusz::app {
 
 MainWindow* openInWindow(const QString& file) {
+    if (MainWindow* open = MainWindow::showing(file)) {
+        open->show();
+        open->raise();
+        open->activateWindow();
+        return open;
+    }
     MainWindow* into = nullptr;
     for (QWidget* w : QApplication::topLevelWidgets()) {
         auto* m = qobject_cast<MainWindow*>(w);

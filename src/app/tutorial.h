@@ -10,6 +10,7 @@
 #include <functional>
 #include <vector>
 
+class QLabel;
 class QPushButton;
 class QTextEdit;
 class QTimer;
@@ -43,6 +44,7 @@ private:
     QTextEdit* m_text;
     QPushButton* m_next;
     QPushButton* m_close = nullptr;
+    QLabel* m_stepLabel = nullptr; // (Feusz) "Step n of N"
     int m_step = -1;
     // the connections of the step shown, removed with it
     QObject* m_stepContext = nullptr;
