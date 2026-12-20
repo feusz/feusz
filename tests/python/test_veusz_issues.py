@@ -524,14 +524,18 @@ class TestVeuszIssues(unittest.TestCase):
             tag = re.findall(r"<image[^>]*>", svg)[-1]
             return [float(re.search(r'\b%s="([-0-9.]+)"' % a, tag).group(1))
                     for a in ("x", "y", "width", "height")]
+        # (the gaps are a text height, which depends on the fonts)
+        top, left = 0.2 / 2.54 * 72, 1.7 / 2.54 * 72  # the graph's margins
         x, y, w, h = bar(direction="vertical")
         fx, fy, fw, fh = bar(direction="vertical", fullLength=True)
-        self.assertAlmostEqual(fh, h + 2 * 14, 3)  # no gaps of a text height
-        self.assertAlmostEqual(fy, 0.2 / 2.54 * 72, 3)  # the graph's top
+        self.assertGreater(y, top + 1)  # Veusz' gap at each end
+        self.assertAlmostEqual(fy, top, 3)
+        self.assertAlmostEqual(fh, h + 2 * (y - top), 3)
         x, y, w, h = bar(direction="horizontal", horzPosn="left")
         fx, fy, fw, fh = bar(direction="horizontal", horzPosn="left", fullLength=True)
-        self.assertAlmostEqual(fw, w + 2 * 14, 3)
-        self.assertAlmostEqual(fx, 1.7 / 2.54 * 72, 3)  # the graph's left
+        self.assertGreater(x, left + 1)
+        self.assertAlmostEqual(fx, left, 3)
+        self.assertAlmostEqual(fw, w + 2 * (x - left), 3)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
