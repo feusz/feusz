@@ -13,6 +13,8 @@
 
 class QCheckBox;
 class QComboBox;
+class QDragEnterEvent;
+class QDropEvent;
 class QLabel;
 class QPushButton;
 class QTabWidget;
@@ -24,6 +26,8 @@ class Document;
 } // namespace feusz
 
 namespace feusz::app {
+
+class DialogHistory;
 
 // Veusz Dataset.description(): "1D (length 5)", "Text (length 3)", ...
 QString datasetDescription(const Dataset& ds);
@@ -45,6 +49,9 @@ public:
 
     // the file extensions (lower case, with the dot) it reads
     virtual QStringList fileTypes() const = 0;
+    // Veusz filefilter: the name of its files in the Browse dialog
+    // (none: not listed)
+    virtual QString fileFilter() const { return {}; }
     // Veusz useFiletype(): chosen for a file of extension `ext`
     virtual void useFileType(const QString& ext) { Q_UNUSED(ext); }
     virtual void reset() = 0;
@@ -90,8 +97,15 @@ public slots:
     void doImport();
     void reset();
 
+protected:
+    // (Feusz) a file dropped on the dialog is the one imported
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+
 private:
     void updatePreview();
+    // Veusz slotTabChanged(): file names completed with the tab's types
+    void updateCompleter();
     void browse();
     // Veusz slotClipButtonClicked(): the file "{clipboard}"
     void useClipboard();
@@ -109,6 +123,7 @@ private:
     QComboBox* m_tags;
     QPushButton* m_import;
     QStringList m_result;
+    DialogHistory* m_history = nullptr;
 };
 
 } // namespace feusz::app

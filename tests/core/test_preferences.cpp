@@ -132,6 +132,49 @@ private slots:
     }
 
     // every key back to its default, saved
+    // Veusz' History* boxes: "<dialog>_<box>_History<kind>", typed by the
+    // kind; kept when read again; set together or not at all
+    void dialogHistories() {
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("preferences.json"));
+        {
+            Preferences p(file);
+            const QString combo = QStringLiteral("ImportDialog_CsvTab.Delimiter_HistoryCombo");
+            QVERIFY(!p.isSet(combo));
+            QCOMPARE(p.value(combo).toStringList(), QStringList());
+            QStringList many;
+            for (int i = 0; i < 60; ++i)
+                many << QString::number(i);
+            p.setValues({{combo, many},
+                         {QStringLiteral("ImportDialog_Linked_HistoryCheck"), false},
+                         {QStringLiteral("ImportDialog_CsvTab.RowsIgnore_HistorySpinBox"), 3},
+                         {QStringLiteral("ImportDialog_Encoding_HistoryValueCombo"),
+                          QStringLiteral("cp1252")}});
+            QVERIFY(p.isSet(combo));
+            QCOMPARE(p.value(combo).toStringList().size(), 50);
+            // (one wrong: none set)
+            QVERIFY_THROWS_EXCEPTION(
+                feusz::Error, p.setValues({{QStringLiteral("ImportDialog_Tags_HistoryCombo"),
+                                     QStringList{QStringLiteral("t")}},
+                                    {QStringLiteral("ImportDialog_Linked_HistoryCheck"), 7}}));
+            QVERIFY(!p.isSet(QStringLiteral("ImportDialog_Tags_HistoryCombo")));
+            // (names Veusz' pattern does not allow, or kinds it has not)
+            for (const char* bad : {"Import Dialog_x_HistoryCombo", "ImportDialog_x_HistoryList",
+                                    "_x_HistoryCheck", "ImportDialog__HistoryCheck"})
+                QVERIFY_THROWS_EXCEPTION(feusz::Error, p.value(QLatin1String(bad)));
+        }
+        Preferences p(file);
+        QCOMPARE(p.value(QStringLiteral("ImportDialog_Linked_HistoryCheck")).toBool(), false);
+        QCOMPARE(p.value(QStringLiteral("ImportDialog_CsvTab.RowsIgnore_HistorySpinBox")).toInt(),
+                 3);
+        QCOMPARE(p.value(QStringLiteral("ImportDialog_Encoding_HistoryValueCombo")).toString(),
+                 QStringLiteral("cp1252"));
+        QCOMPARE(p.value(QStringLiteral("ImportDialog_CsvTab.Delimiter_HistoryCombo"))
+                     .toStringList()
+                     .front(),
+                 QStringLiteral("0"));
+    }
+
     void resetAll() {
         QTemporaryDir tmp;
         const QString file = tmp.filePath(QStringLiteral("p.json"));

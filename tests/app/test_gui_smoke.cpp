@@ -116,6 +116,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
@@ -123,6 +124,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+#include <QUrl>
 #include <QWheelEvent>
 
 #include <cmath>
@@ -203,6 +205,14 @@ private slots:
         // (pages drawn before a test looks at them, however slow the build:
         // asyncPageDrawing() tests the other way)
         PageView::setRenderWait(-1);
+    }
+
+    // (each test with the preferences initTestCase() sets: dialogs keep
+    // what their boxes held, Veusz' History* widgets)
+    void init() {
+        feusz::Preferences::instance().resetAll();
+        feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
+                                                QStringLiteral("none"));
     }
 
     // Review 9eb892f #12: a slow page is drawn on a worker; the window
@@ -2563,6 +2573,115 @@ private slots:
         QTRY_VERIFY(value(QStringLiteral("xRotation")).toDouble() == -10);
     }
 
+    // Veusz' History* boxes in the import dialog: what they held, and the
+    // entries used, back when it is opened again; its last tab; help;
+    // (Feusz) a file dropped on it
+    void importDialogHistory() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString csv = tmp.filePath(QStringLiteral("table.csv"));
+        const QString dat = tmp.filePath(QStringLiteral("values.dat"));
+        for (const QString& f : {csv, dat}) {
+            QFile file(f);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("1 2\n3 4\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QAction* open = w.findChild<QAction*>(QStringLiteral("DataImport"));
+        open->trigger();
+        auto* d = w.findChild<ImportDialog*>();
+        QVERIFY(d);
+        QCOMPARE(d->tabs()->currentIndex(), 0);
+        // (Veusz' defaults)
+        auto* prefix = d->findChild<QComboBox*>(QStringLiteral("Prefix"));
+        QCOMPARE(prefix->currentText(), QString());
+        QVERIFY(prefix->findText(QStringLiteral("$FILENAME")) >= 0);
+        QVERIFY(d->findChild<QCheckBox*>(QStringLiteral("Linked"))->isChecked());
+        QVERIFY(d->findChild<QCheckBox*>(QStringLiteral("IgnoreText"))->isChecked());
+
+        d->setFileName(dat);
+        d->findChild<QComboBox*>(QStringLiteral("Descriptor"))->setEditText(QStringLiteral("a b"));
+        d->findChild<QCheckBox*>(QStringLiteral("Blocks"))->setChecked(true);
+        d->findChild<QCheckBox*>(QStringLiteral("Linked"))->setChecked(false);
+        prefix->setEditText(QStringLiteral("p_"));
+        auto* twod = d->findChild<QWidget*>(QStringLiteral("TwoDTab"));
+        twod->findChild<QComboBox*>(QStringLiteral("Datasets"))->setEditText(QStringLiteral("m"));
+        auto* nd = d->findChild<QWidget*>(QStringLiteral("NDTab"));
+        // (the same box name in two tabs, each kept apart)
+        nd->findChild<QComboBox*>(QStringLiteral("Mode"))->setCurrentIndex(1);
+        auto* csvTab = d->findChild<QWidget*>(QStringLiteral("CsvTab"));
+        d->tabs()->setCurrentWidget(csvTab);
+        csvTab->findChild<QComboBox*>(QStringLiteral("Delimiter"))
+            ->setEditText(QStringLiteral(";"));
+        csvTab->findChild<QSpinBox*>(QStringLiteral("RowsIgnore"))->setValue(2);
+        // help on each way of writing files
+        csvTab->findChild<QPushButton*>(QStringLiteral("HelpButton"))->click();
+        auto* csvHelp = d->findChild<QDialog*>(QStringLiteral("CsvImportHelp"));
+        QVERIFY(csvHelp && csvHelp->isVisible());
+        QVERIFY(csvHelp->findChild<QTextBrowser*>()->toPlainText().contains(
+            QStringLiteral("Headers")));
+        csvHelp->close();
+        d->findChild<QWidget*>(QStringLiteral("StandardTab"))
+            ->findChild<QPushButton*>(QStringLiteral("HelpButton"))
+            ->click();
+        auto* help = d->findChild<QDialog*>(QStringLiteral("ImportHelp"));
+        QVERIFY(help && help->findChild<QTextBrowser*>()->toPlainText().contains(
+                            QStringLiteral("descriptor")));
+        help->close();
+
+        d->close();
+        QTRY_VERIFY(!w.findChild<ImportDialog*>());
+        open->trigger();
+        d = w.findChild<ImportDialog*>();
+        QVERIFY(d);
+        QTRY_COMPARE(d->fileName(), dat);
+        QCOMPARE(d->tabs()->currentWidget()->objectName(), QStringLiteral("CsvTab"));
+        QCOMPARE(d->findChild<QComboBox*>(QStringLiteral("Descriptor"))->currentText(),
+                 QStringLiteral("a b"));
+        QVERIFY(d->findChild<QCheckBox*>(QStringLiteral("Blocks"))->isChecked());
+        QVERIFY(!d->findChild<QCheckBox*>(QStringLiteral("Linked"))->isChecked());
+        prefix = d->findChild<QComboBox*>(QStringLiteral("Prefix"));
+        QCOMPARE(prefix->currentText(), QStringLiteral("p_"));
+        QVERIFY(prefix->findText(QStringLiteral("$FILENAME")) >= 0); // (still offered)
+        QCOMPARE(d->findChild<QWidget*>(QStringLiteral("TwoDTab"))
+                     ->findChild<QComboBox*>(QStringLiteral("Datasets"))
+                     ->currentText(),
+                 QStringLiteral("m"));
+        QCOMPARE(d->findChild<QWidget*>(QStringLiteral("NDTab"))
+                     ->findChild<QComboBox*>(QStringLiteral("Mode"))
+                     ->currentIndex(),
+                 1);
+        QCOMPARE(d->findChild<QWidget*>(QStringLiteral("TwoDTab"))
+                     ->findChild<QComboBox*>(QStringLiteral("Mode"))
+                     ->currentIndex(),
+                 0);
+        csvTab = d->findChild<QWidget*>(QStringLiteral("CsvTab"));
+        auto* delimiter = csvTab->findChild<QComboBox*>(QStringLiteral("Delimiter"));
+        QCOMPARE(delimiter->currentText(), QStringLiteral(";"));
+        QVERIFY(delimiter->findText(QStringLiteral("{tab}")) >= 0); // (its own choices)
+        QCOMPARE(csvTab->findChild<QSpinBox*>(QStringLiteral("RowsIgnore"))->value(), 2);
+        // Reset: the values, not the entries remembered
+        d->reset();
+        QCOMPARE(d->findChild<QComboBox*>(QStringLiteral("Prefix"))->currentText(), QString());
+        QVERIFY(d->findChild<QComboBox*>(QStringLiteral("Prefix"))->findText(QStringLiteral("p_")) >=
+                0);
+
+        // a file dropped on the dialog: read with the tab for its kind
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(csv)});
+        QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(d, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(d, &drop);
+        QCOMPARE(QDir::fromNativeSeparators(d->fileName()), csv);
+        QCOMPARE(d->tabs()->currentWidget()->objectName(), QStringLiteral("CsvTab"));
+        QVERIFY(d->importButton()->isEnabled());
+        d->close();
+    }
+
     // Veusz ImportDialog: a file previewed and imported with the Standard
     // and CSV tabs, with a prefix and tags; undoable
     void importDialog() {
@@ -2669,16 +2788,16 @@ private slots:
         d->importButton()->click();
         QCOMPARE(twodPreview->toPlainText(),
                  QStringLiteral("At least one dataset needs to be given"));
-        twod->findChild<QLineEdit*>(QStringLiteral("Datasets"))->setText(QStringLiteral("img"));
-        twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->setText(QStringLiteral("10"));
-        twod->findChild<QLineEdit*>(QStringLiteral("XMax"))->setText(QStringLiteral("40"));
+        twod->findChild<QComboBox*>(QStringLiteral("Datasets"))->setEditText(QStringLiteral("img"));
+        twod->findChild<QComboBox*>(QStringLiteral("XMin"))->setEditText(QStringLiteral("10"));
+        twod->findChild<QComboBox*>(QStringLiteral("XMax"))->setEditText(QStringLiteral("40"));
         auto* gridAtEdge = twod->findChild<QCheckBox*>(QStringLiteral("GridAtEdge"));
         gridAtEdge->setChecked(true); // (clears and disables the ranges)
-        QVERIFY(twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->text().isEmpty());
-        QVERIFY(!twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->isEnabled());
+        QVERIFY(twod->findChild<QComboBox*>(QStringLiteral("XMin"))->currentText().isEmpty());
+        QVERIFY(!twod->findChild<QComboBox*>(QStringLiteral("XMin"))->isEnabled());
         gridAtEdge->setChecked(false);
-        twod->findChild<QLineEdit*>(QStringLiteral("XMin"))->setText(QStringLiteral("10"));
-        twod->findChild<QLineEdit*>(QStringLiteral("XMax"))->setText(QStringLiteral("40"));
+        twod->findChild<QComboBox*>(QStringLiteral("XMin"))->setEditText(QStringLiteral("10"));
+        twod->findChild<QComboBox*>(QStringLiteral("XMax"))->setEditText(QStringLiteral("40"));
         QVERIFY(!twod->findChild<QComboBox*>(QStringLiteral("CsvDelimiter"))->isEnabled());
         d->importButton()->click();
         QCOMPARE(twodPreview->toPlainText(),
@@ -2691,7 +2810,7 @@ private slots:
         auto* nd = d->findChild<QWidget*>(QStringLiteral("NDTab"));
         d->tabs()->setCurrentWidget(nd);
         auto* ndPreview = nd->findChild<QPlainTextEdit*>(QStringLiteral("Preview"));
-        nd->findChild<QLineEdit*>(QStringLiteral("Dataset"))->setText(QStringLiteral("n"));
+        nd->findChild<QComboBox*>(QStringLiteral("Dataset"))->setEditText(QStringLiteral("n"));
         auto* shape = nd->findChild<QComboBox*>(QStringLiteral("Shape"));
         QCOMPARE(shape->currentText(), QStringLiteral("Auto"));
         shape->setEditText(QStringLiteral("3 a"));

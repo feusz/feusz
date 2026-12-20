@@ -23,10 +23,15 @@ public:
     // The value of a known key (its default if unset); unknown keys
     // throw feusz::Error.
     QVariant value(const QString& key) const;
+    // whether a known key has a value of its own (not its default)
+    bool isSet(const QString& key) const { return m_values.contains(key); }
     // Set a known key to a value of its type (a list is deduplicated and
     // bounded); throws feusz::Error for an unknown key or a wrong type.
     // Saved at once.
     void setValue(const QString& key, const QVariant& value);
+    // Several at once, saved once (all checked first: none is set if one
+    // is wrong)
+    void setValues(const QVariantMap& values);
     // Back to the default
     void reset(const QString& key);
     // Every key back to its default

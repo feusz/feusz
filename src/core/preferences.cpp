@@ -8,9 +8,11 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -117,15 +119,49 @@ const std::vector<Key>& keys() {
         // (dirname_export, the last used)
         {"dirname_export_location", QMetaType::QString, QStringLiteral("doc")},
         {"dirname_export", QMetaType::QString, QString()},
+        // the import dialog (Veusz import_lasttab and import_filterbrowse:
+        // its last tab and the Browse dialog's last filter; Feusz also
+        // keeps the folder last browsed, which Veusz forgets on quitting)
+        {"import_lasttab", QMetaType::Int, 0, 0, 0, 100},
+        {"import_filterbrowse", QMetaType::QString, QString()},
+        // the import plugin last chosen (Veusz import_plugin)
+        {"import_plugin", QMetaType::QString, QString()},
+        {"dirname_import", QMetaType::QString, QString()},
     };
     return k;
+}
+
+// Veusz' History* widgets: what a dialog's boxes held last, keyed
+// "<dialog>_<box>_History<kind>" as Veusz names them (Feusz' box names
+// may have a dot: "<tab>.<box>"); a combo box's history keeps 50 entries
+const Key* historyKey(const QString& name) {
+    static const QRegularExpression re(QStringLiteral(
+        "^[A-Za-z0-9]+_[A-Za-z0-9.]+_History(Combo|Check|SpinBox|ValueCombo)$"));
+    const QRegularExpressionMatch m = re.match(name);
+    if (!m.hasMatch() || name.size() > 200)
+        return nullptr;
+    static std::map<QString, std::pair<QByteArray, Key>> made;
+    auto it = made.find(name);
+    if (it == made.end()) {
+        const QString kind = m.captured(1);
+        Key k{nullptr, QMetaType::QString, QString()};
+        if (kind == QLatin1String("Combo"))
+            k = {nullptr, QMetaType::QStringList, QStringList(), 50};
+        else if (kind == QLatin1String("Check"))
+            k = {nullptr, QMetaType::Bool, false};
+        else if (kind == QLatin1String("SpinBox"))
+            k = {nullptr, QMetaType::Int, 0};
+        it = made.emplace(name, std::make_pair(name.toUtf8(), k)).first;
+        it->second.second.name = it->second.first.constData();
+    }
+    return &it->second.second;
 }
 
 const Key* findKey(const QString& name) {
     for (const Key& k : keys())
         if (name == QLatin1String(k.name))
             return &k;
-    return nullptr;
+    return historyKey(name);
 }
 
 // `v` as the key's type, or nullopt if it is not of it
@@ -230,6 +266,21 @@ void Preferences::setValue(const QString& key, const QVariant& value) {
     if (!v)
         throw Error(QStringLiteral("Wrong type or value for preference '%1'").arg(key));
     m_values.insert(key, *v);
+    save();
+}
+
+void Preferences::setValues(const QVariantMap& values) {
+    QVariantMap checkedValues;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        const Key* k = findKey(it.key());
+        if (!k)
+            throw Error(QStringLiteral("Unknown preference '%1'").arg(it.key()));
+        const auto v = checked(*k, it.value());
+        if (!v)
+            throw Error(QStringLiteral("Wrong type or value for preference '%1'").arg(it.key()));
+        checkedValues.insert(it.key(), *v);
+    }
+    m_values.insert(checkedValues);
     save();
 }
 

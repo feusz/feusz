@@ -45,8 +45,9 @@ Fixed by the same comparison, not listed below:
 6. **Small dialogs.** Dialogs open at the size their contents need, which
    is often smaller than Veusz's: Reload and Custom definitions, for
    example. Veusz's sizes come from its Qt Designer files.
-7. **File names with "/" on Windows.** Export and Import show file names
-   with "/". Veusz shows them with the system's separator, "\".
+7. **File names with "/" on Windows.** Export shows file names with "/".
+   Veusz shows them with the system's separator, "\", as Import now does
+   for files browsed or dropped.
 8. **Filter's dataset list.** The name column is narrow, so a name such
    as "sizef" is cut to "si…". The boxes that choose datasets are in the
    name column. Veusz has a separate Select column.

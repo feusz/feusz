@@ -7,10 +7,12 @@
 #include "core/error.h"
 #include "core/importplugins.h"
 #include "core/linkedfile.h"
+#include "core/preferences.h"
 #include "core/pyrepr.h"
 #include "core/readcsv.h"
 #include "core/readfits.h"
 #include "core/readhdf5.h"
+#include "dialoghistory.h"
 #include "icons.h"
 #include "importtreemodel.h"
 #include "render/data2d.h"
@@ -18,9 +20,14 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDoubleValidator>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
+#include <QFileSystemModel>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -32,17 +39,21 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <array>
 #include <optional>
 
@@ -120,6 +131,130 @@ QString csvLocale(int index) {
     return QLocale().name();
 }
 
+// Veusz' tooltip of its numeric locale boxes
+QString localeTip() {
+    return QObject::tr("Numerical format of numbers in file:\n"
+                       " System - what this computer is set to use\n"
+                       " English - format 123,456.78\n"
+                       " European - format 123.456,78");
+}
+
+enum class ImportHelp { Standard, Csv };
+
+// Veusz importhelp.ui and importhelpcsv.ui: how files should be written,
+// beside the import dialog (one of each at a time)
+void showImportHelp(QWidget* from, ImportHelp which) {
+    QWidget* dialog = from->window();
+    const QString name = which == ImportHelp::Standard ? QStringLiteral("ImportHelp")
+                                                       : QStringLiteral("CsvImportHelp");
+    if (auto* open = dialog->findChild<QDialog*>(name)) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    auto* help = new QDialog(dialog);
+    help->setObjectName(name);
+    help->setAttribute(Qt::WA_DeleteOnClose);
+    auto* text = new QTextBrowser(help);
+    if (which == ImportHelp::Standard) {
+        help->setWindowTitle(QObject::tr("Import data help"));
+        text->setHtml(QObject::tr(
+            "<p>Feusz assumes that data are stored as columns in a text file separated by tabs "
+            "or spaces. Names should be entered for the datasets read from each column, "
+            "separated by spaces or commas (in the dataset names or descriptor box). If you "
+            "leave the descriptor blank, automatic dataset names will be used (prefix + column "
+            "+ suffix, or \"colX\" if the prefix and suffix are blank).</p>"
+            "<p>If you want to supply errors or uncertainties on the data, these can be given "
+            "in the columns following the dataset column (one column for symmetric errors or "
+            "two for asymmetric errors). To tell Feusz that a dataset has errors, add "
+            "\"<b>+-</b>\" or \"<b>+,-</b>\" to the dataset name to specify symmetric or "
+            "asymmetric errors, respectively.</p>"
+            "<p>Commas or spaces separate the dataset name and the error bars. They are "
+            "interchangeable, except multiple commas will skip an input column.</p>"
+            "<p><b>Examples</b></p><table>"
+            "<tr><td><tt>x y</tt></td><td>x and y with no errors (2 columns for 2 "
+            "datasets)</td></tr>"
+            "<tr><td><tt>x,+-</tt></td><td>x with symmetric errors (2 columns for a single "
+            "dataset)</td></tr>"
+            "<tr><td><tt>y + -</tt></td><td>y with asymmetric errors (3 columns for the "
+            "dataset)</td></tr>"
+            "<tr><td><tt>x[1:5]+,-</tt></td><td>x_1 to x_5, each with asymmetric errors (15 "
+            "columns in total)</td></tr>"
+            "<tr><td><tt>x y +-</tt></td><td>x with no errors, y with symmetric errors (3 "
+            "columns in total)</td></tr>"
+            "<tr><td><tt>,x,y,-,+</tt></td><td>skip the first column, x with no errors, y "
+            "followed by negative then positive error bars</td></tr></table>"
+            "<p><b>Data types</b></p>"
+            "<p>A file can contain different types of data. This type is specified immediately "
+            "after the dataset name in round brackets, e.g. \"x(float)\", \"labels(text)\" "
+            "or \"y(float),+-\".</p>"
+            "<p>Only numerical (use float, number or numeric) and text (using text or string) "
+            "data are supported. If a text column has spaces it should be surrounded by "
+            "quotation marks.</p>"
+            "<p><b>Comments</b></p>"
+            "<p>If any of the \"<b>#</b>\", \"<b>!</b>\", \"<b>;</b>\" or \"<b>%</b>\" "
+            "characters are found without being inside quotation marks, the rest of a line is "
+            "ignored. Use these characters to add comments to a file.</p>"
+            "<p><b>Further notes</b></p><ol>"
+            "<li>Extra tabs or spaces between columns are ignored.</li>"
+            "<li>Extra data at the end of a line are ignored.</li>"
+            "<li>The text <b>nan</b> or <b>inf</b> translates to the usual numerical values. "
+            "These values aren't plotted in a plot, giving a break in the line.</li>"
+            "<li>You can encode the descriptor describing the data in the file itself with a "
+            "line <b>descriptor XXX</b> before the data. Leave the descriptor blank in the "
+            "import dialog if you do this. Multiple descriptors can be placed in the file to "
+            "store multiple sets of data.</li></ol>"));
+    } else {
+        help->setWindowTitle(QObject::tr("CSV import help"));
+        text->setHtml(QObject::tr(
+            "<p><b>CSV (Comma Separated Value)</b></p>"
+            "<p>CSV files are often used to export data from applications such as Excel and "
+            "LibreOffice.</p>"
+            "<p><b>Headers</b></p>"
+            "<p>Place a dataset name at the top of each column. To import error bars, columns "
+            "with the names \"+\", \"-\" or \"+-\" should be given in columns immediately to "
+            "the right of the dataset, for positive, negative or symmetric errors, "
+            "respectively.</p>"
+            "<p>In the standard Multiple header mode, multiple datasets can be placed below "
+            "each other if new names are given. If your data only consist of a single header, "
+            "you can choose the 1st row header mode, which will prevent Feusz from starting new "
+            "datasets if it sees text. If your data have no header, choose None and your "
+            "columns will be named automatically.</p>"
+            "<p>Feusz can also read data organised in rows rather than columns (choose Rows as "
+            "the direction). Feusz can also ignore the specified number of lines in columns "
+            "which follow header items.</p>"
+            "<p><b>Data types</b></p>"
+            "<p>Feusz will try to guess the data type (numeric, text or date) depending on what "
+            "values it sees. You can override this by putting the datatype name in brackets in "
+            "the column header. If you want to read in text use (text) after the name of the "
+            "dataset in the top column, e.g. \"name (text)\". Date-times can have \" (date)\" "
+            "after the column name. Feusz uses ISO dates by default YYYY-MM-DDThh:mm:ss, but "
+            "this can be changed.</p>"
+            "<p>Values written None or null are missing values: NaN in numeric and date "
+            "columns.</p>"
+            "<p><b>Options</b></p>"
+            "<p>There are several variants of CSV files used. You may wish to change the "
+            "delimiter to be a tab (TSV) or space. Your file may also use European or English "
+            "numerical values e.g. (1,23 or 1.23), so you may wish to override your computer's "
+            "default format.</p>"
+            "<p>There are many different date and time formats. You can enter your own format "
+            "in the box given [a combination of YYYY (or YY), MM (or M), DD (or D), hh (or h), "
+            "mm (or m) and ss (or s), with parts separated by |].</p>"
+            "<p>The \"Treat blanks as data values\" option will insert NaN values or empty "
+            "strings into datasets, if blank data values are encountered.</p>"
+            "<p>If you are using non-ASCII characters in your text you need to encode the text "
+            "in your file with a Unicode encoding (e.g. UTF-8) and choose the correct encoding "
+            "in the encoding drop down box.</p>"));
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, help);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, help, &QDialog::close);
+    auto* layout = new QVBoxLayout(help);
+    layout->addWidget(text);
+    layout->addWidget(buttons);
+    help->resize(560, 520);
+    help->show();
+}
+
 // Veusz dialog_standard.ImportTabStandard
 class StandardTab final : public ImportTab {
     Q_OBJECT
@@ -127,35 +262,53 @@ class StandardTab final : public ImportTab {
 public:
     explicit StandardTab(QWidget* parent) : ImportTab(parent) {
         setObjectName(QStringLiteral("StandardTab"));
+        // (Veusz import_standard.ui: the preview, then the options)
         m_descriptor = editableCombo({}, QStringLiteral("Descriptor"), this);
         m_descriptor->setToolTip(
-            tr("How to read the columns: names and types, e.g. \"x,+- y\" (empty: one dataset "
-               "a column)"));
+            tr("The import descriptor, consisting of the dataset names used during import, "
+               "e.g. \"x y\" or \"a[:]\""));
         m_blocks = new QCheckBox(tr("Read data in bloc&ks"), this);
         m_blocks->setObjectName(QStringLiteral("Blocks"));
-        m_ignoreText = new QCheckBox(tr("I&gnore text"), this);
+        m_blocks->setToolTip(tr("If this is selected, blank lines or the word \"no\" are used to "
+                                "separate the file into blocks. An underscore followed by the "
+                                "block number is added to the dataset names"));
+        m_ignoreText = new QCheckBox(tr("I&gnore text lines"), this);
         m_ignoreText->setObjectName(QStringLiteral("IgnoreText"));
+        m_ignoreText->setToolTip(tr("Ignores lines consisting of text when importing the data. "
+                                    "This option only works if a list of datasets is given."));
         m_preview = new QPlainTextEdit(this);
         m_preview->setObjectName(QStringLiteral("Preview"));
         m_preview->setReadOnly(true);
         m_preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+        auto* help = new QPushButton(tr("Help"), this);
+        help->setObjectName(QStringLiteral("HelpButton"));
+        connect(help, &QPushButton::clicked, this,
+                [this] { showImportHelp(this, ImportHelp::Standard); });
 
-        auto* form = new QFormLayout;
-        form->addRow(tr("&Descriptor"), m_descriptor);
-        auto* checks = new QHBoxLayout;
-        checks->addWidget(m_blocks);
-        checks->addWidget(m_ignoreText);
-        checks->addStretch();
         auto* layout = new QVBoxLayout(this);
-        layout->addLayout(form);
-        layout->addLayout(checks);
+        auto* previewLabel = new QLabel(tr("File preview:"), this);
+        previewLabel->setBuddy(m_preview);
+        layout->addWidget(previewLabel);
         layout->addWidget(m_preview, 1);
+        auto* names = new QHBoxLayout;
+        auto* namesLabel = new QLabel(tr("Dataset &names"), this);
+        namesLabel->setBuddy(m_descriptor);
+        names->addWidget(namesLabel);
+        names->addWidget(m_descriptor, 1);
+        names->addWidget(help);
+        layout->addLayout(names);
+        auto* checks = new QHBoxLayout;
+        checks->addWidget(m_ignoreText);
+        checks->addWidget(m_blocks);
+        checks->addStretch();
+        layout->addLayout(checks);
         reset();
     }
 
     QStringList fileTypes() const override {
         return {QStringLiteral(".dat"), QStringLiteral(".txt")};
     }
+    QString fileFilter() const override { return tr("Text data"); }
     void reset() override {
         m_blocks->setChecked(false);
         m_ignoreText->setChecked(true);
@@ -221,9 +374,9 @@ public:
         m_rowsIgnore->setObjectName(QStringLiteral("RowsIgnore"));
         for (QSpinBox* s : {m_headerIgnore, m_rowsIgnore})
             s->setRange(0, 1000000);
-        m_skipWhitespace = new QCheckBox(tr("&Skip whitespace after delimiter"), this);
+        m_skipWhitespace = new QCheckBox(tr("&Skip initial white space"), this);
         m_skipWhitespace->setObjectName(QStringLiteral("SkipWhitespace"));
-        m_blanks = new QCheckBox(tr("&Blanks are data"), this);
+        m_blanks = new QCheckBox(tr("Treat &blanks as data values"), this);
         m_blanks->setObjectName(QStringLiteral("BlanksAreData"));
         m_locale = csvLocaleCombo(QStringLiteral("NumericLocale"), this);
         m_dateFormat = editableCombo({QStringLiteral("YYYY-MM-DD|T|hh:mm:ss"),
@@ -236,26 +389,64 @@ public:
         m_preview->setObjectName(QStringLiteral("CsvPreview"));
         m_preview->setEditTriggers(QAbstractItemView::NoEditTriggers);
 
-        auto* grid = new QGridLayout;
-        const auto row = [&](int r, int c, const QString& label, QWidget* w) {
+        // (Veusz import_csv.ui: the preview, then the options in groups)
+        m_headerMode->setToolTip(tr("'Multiple': allow multiple headers in file\n"
+                                    "'1st row': 1st non-blank row is header\n"
+                                    "'None': no headers, guess data types"));
+        m_direction->setToolTip(tr("Are the data arranged in columns or rows?"));
+        m_rowsIgnore->setToolTip(tr("Ignore N row at the top of the file.\n"
+                                    "If data are arranged in rows, ignores columns instead."));
+        m_headerIgnore->setToolTip(tr("After reading a header, ignore N rows in that column.\n"
+                                      "If Direction is set to Rows, ignore N columns instead."));
+        m_blanks->setToolTip(tr("Blank values are read as NaN, or empty text, instead of "
+                                "being left out"));
+        m_locale->setToolTip(localeTip());
+        m_dateFormat->setToolTip(tr("Format for dates and times in file.\n"
+                                    "This will be combination of\n"
+                                    "YYYY, YY, MM, M, DD, D, hh, h, mm, m, ss and s\n"
+                                    "separated by |"));
+        m_delimiter->setToolTip(tr("Delimiter between fields. This is usually a comma."));
+        m_skipWhitespace->setToolTip(tr("Spaces after a delimiter are not part of a value"));
+        m_textDelimiter->setToolTip(tr("Character to delimit text, usually a quote (\")."));
+        auto* help = new QPushButton(tr("Help"), this);
+        help->setObjectName(QStringLiteral("HelpButton"));
+        help->setToolTip(tr("Help on how CSV files should be formatted"));
+        connect(help, &QPushButton::clicked, this,
+                [this] { showImportHelp(this, ImportHelp::Csv); });
+
+        const auto row = [this](QGridLayout* g, int r, const QString& label, QWidget* w) {
             auto* l = new QLabel(label, this);
             l->setBuddy(w);
-            grid->addWidget(l, r, c * 2);
-            grid->addWidget(w, r, c * 2 + 1);
+            g->addWidget(l, r, 0);
+            g->addWidget(w, r, 1);
         };
-        row(0, 0, tr("&Delimiter"), m_delimiter);
-        row(0, 1, tr("&Text delimiter"), m_textDelimiter);
-        row(1, 0, tr("Di&rection"), m_direction);
-        row(1, 1, tr("&Header mode"), m_headerMode);
-        row(2, 0, tr("Ignore lines after &header"), m_headerIgnore);
-        row(2, 1, tr("Ignore lines at t&op"), m_rowsIgnore);
-        row(3, 0, tr("&Numerical format"), m_locale);
-        row(3, 1, tr("D&ate format"), m_dateFormat);
-        grid->addWidget(m_skipWhitespace, 4, 0, 1, 2);
-        grid->addWidget(m_blanks, 4, 2, 1, 2);
+        auto* behaviour = new QGroupBox(tr("Behaviour"), this);
+        auto* bg = new QGridLayout(behaviour);
+        row(bg, 0, tr("&Header mode"), m_headerMode);
+        row(bg, 1, tr("Di&rection"), m_direction);
+        row(bg, 2, tr("Ignore rows at t&op"), m_rowsIgnore);
+        row(bg, 3, tr("Ignore rows after h&eaders"), m_headerIgnore);
+        bg->addWidget(m_blanks, 4, 0);
+        bg->addWidget(help, 4, 1);
+        auto* locale = new QGroupBox(tr("Locale"), this);
+        auto* lg = new QGridLayout(locale);
+        row(lg, 0, tr("&Numerics"), m_locale);
+        row(lg, 1, tr("D&ates"), m_dateFormat);
+        auto* delimiters = new QGroupBox(tr("Delimiters"), this);
+        auto* dg = new QGridLayout(delimiters);
+        row(dg, 0, tr("&Column"), m_delimiter);
+        dg->addWidget(m_skipWhitespace, 1, 1);
+        row(dg, 2, tr("&Text"), m_textDelimiter);
+        auto* groups = new QGridLayout;
+        groups->addWidget(behaviour, 0, 0, 2, 1);
+        groups->addWidget(locale, 0, 1);
+        groups->addWidget(delimiters, 1, 1);
         auto* layout = new QVBoxLayout(this);
-        layout->addLayout(grid);
+        auto* previewLabel = new QLabel(tr("File preview:"), this);
+        previewLabel->setBuddy(m_preview);
+        layout->addWidget(previewLabel);
         layout->addWidget(m_preview, 1);
+        layout->addLayout(groups);
 
         connect(m_delimiter, &QComboBox::editTextChanged, this, &ImportTab::previewChanged);
         connect(m_textDelimiter, &QComboBox::editTextChanged, this, &ImportTab::previewChanged);
@@ -266,6 +457,7 @@ public:
     QStringList fileTypes() const override {
         return {QStringLiteral(".csv"), QStringLiteral(".tsv")};
     }
+    QString fileFilter() const override { return tr("CSV files"); }
     void reset() override {
         m_delimiter->setEditText(QStringLiteral(","));
         m_skipWhitespace->setChecked(false);
@@ -378,6 +570,7 @@ public:
         m_delimiter = csvDelimiterCombo(QStringLiteral("CsvDelimiter"), this);
         m_textDelimiter = csvTextDelimiterCombo(QStringLiteral("CsvTextDelimiter"), this);
         m_locale = csvLocaleCombo(QStringLiteral("CsvLocale"), this);
+        m_locale->setToolTip(localeTip());
         m_transpose = new QCheckBox(tr("Trans&pose"), this);
         m_transpose->setObjectName(QStringLiteral("Transpose"));
         m_preview = new QPlainTextEdit(this);
@@ -439,18 +632,37 @@ protected:
             return tr("Delimiters must be single characters");
         return {};
     }
-    // a grid of options: label and widget pairs, two to a row
-    void addOptions(QGridLayout* grid, int row) {
-        const auto add = [&](int r, int c, const QString& label, QWidget* w) {
+    // Veusz' Options group: the mode and CSV options in rows 0 to 3 of
+    // `grid`, a label and a box to a row
+    void addOptions(QGridLayout* grid) {
+        const auto add = [&](int r, const QString& label, QWidget* w) {
             auto* l = new QLabel(label, this);
             l->setBuddy(w);
-            grid->addWidget(l, r, c * 2);
-            grid->addWidget(w, r, c * 2 + 1);
+            grid->addWidget(l, r, 0);
+            grid->addWidget(w, r, 1);
         };
-        add(row, 0, tr("&Mode"), m_mode);
-        add(row, 1, tr("CSV &locale"), m_locale);
-        add(row + 1, 0, tr("CSV &delimiter"), m_delimiter);
-        add(row + 1, 1, tr("CSV te&xt delimiter"), m_textDelimiter);
+        add(0, tr("&Mode"), m_mode);
+        add(1, tr("CSV &delimiter"), m_delimiter);
+        add(2, tr("CSV te&xt delimiter"), m_textDelimiter);
+        add(3, tr("CSV &locale"), m_locale);
+    }
+    // Veusz import_2d.ui and import_nd.ui: the preview beside the
+    // options, the name boxes below
+    void layOut(QWidget* options, const QString& namesLabel, QWidget* names) {
+        auto* layout = new QVBoxLayout(this);
+        auto* previewLabel = new QLabel(tr("File preview:"), this);
+        previewLabel->setBuddy(m_preview);
+        layout->addWidget(previewLabel);
+        auto* middle = new QHBoxLayout;
+        middle->addWidget(m_preview, 1);
+        middle->addWidget(options);
+        layout->addLayout(middle, 1);
+        auto* bottom = new QHBoxLayout;
+        auto* l = new QLabel(namesLabel, this);
+        l->setBuddy(names);
+        bottom->addWidget(l);
+        bottom->addWidget(names, 1);
+        layout->addLayout(bottom);
     }
 
     QComboBox* m_mode;
@@ -468,8 +680,7 @@ class TwoDTab final : public MatrixTab {
 public:
     explicit TwoDTab(QWidget* parent) : MatrixTab(parent) {
         setObjectName(QStringLiteral("TwoDTab"));
-        m_datasets = new QLineEdit(this);
-        m_datasets->setObjectName(QStringLiteral("Datasets"));
+        m_datasets = editableCombo({}, QStringLiteral("Datasets"), this);
         m_datasets->setToolTip(
             tr("A space separated list of dataset names to import from the file"));
         m_invertRows = new QCheckBox(tr("Invert &rows"), this);
@@ -492,58 +703,57 @@ public:
                "in file)")};
         auto* validator = new QDoubleValidator(this);
         for (int i = 0; i < 4; ++i) {
-            m_ranges[i] = new QLineEdit(this);
-            m_ranges[i]->setObjectName(names[i]);
+            m_ranges[i] = editableCombo({}, names[i], this);
             m_ranges[i]->setToolTip(tips[i]);
             m_ranges[i]->setValidator(validator);
         }
         connect(m_gridAtEdge, &QCheckBox::toggled, this, [this](bool on) {
             // Veusz slotGridAtEdgeChanged()
-            for (QLineEdit* e : m_ranges) {
+            for (QComboBox* e : m_ranges) {
                 e->setEnabled(!on);
                 if (on)
-                    e->clear();
+                    e->setEditText(QString());
             }
         });
 
-        auto* grid = new QGridLayout;
-        auto* dsLabel = new QLabel(tr("D&atasets:"), this);
-        dsLabel->setBuddy(m_datasets);
-        grid->addWidget(dsLabel, 0, 0);
-        grid->addWidget(m_datasets, 0, 1, 1, 3);
-        addOptions(grid, 1);
-        auto* checks = new QHBoxLayout;
-        for (QCheckBox* c : {m_invertRows, m_invertCols, m_transpose, m_gridAtEdge})
-            checks->addWidget(c);
-        checks->addStretch();
-        grid->addLayout(checks, 3, 0, 1, 4);
-        auto* ranges = new QHBoxLayout;
-        ranges->addWidget(new QLabel(tr("Range of X:"), this));
-        ranges->addWidget(m_ranges[0]);
-        ranges->addWidget(new QLabel(tr("to"), this));
-        ranges->addWidget(m_ranges[1]);
-        ranges->addWidget(new QLabel(tr("Range of Y:"), this));
-        ranges->addWidget(m_ranges[2]);
-        ranges->addWidget(new QLabel(tr("to"), this));
-        ranges->addWidget(m_ranges[3]);
-        grid->addLayout(ranges, 4, 0, 1, 4);
-        auto* layout = new QVBoxLayout(this);
-        layout->addLayout(grid);
-        layout->addWidget(m_preview, 1);
+        auto* options = new QWidget(this);
+        auto* column = new QVBoxLayout(options);
+        column->setContentsMargins(0, 0, 0, 0);
+        auto* optionsGroup = new QGroupBox(tr("Options"), options);
+        auto* og = new QGridLayout(optionsGroup);
+        addOptions(og);
+        og->addWidget(m_invertRows, 4, 0);
+        og->addWidget(m_transpose, 4, 1);
+        og->addWidget(m_invertCols, 5, 0);
+        auto* rangeGroup = new QGroupBox(tr("X, Y Ranges"), options);
+        auto* rg = new QVBoxLayout(rangeGroup);
+        rg->addWidget(m_gridAtEdge);
+        for (int axis = 0; axis < 2; ++axis) {
+            auto* r = new QHBoxLayout;
+            r->addWidget(new QLabel(axis == 0 ? tr("Range of X:") : tr("Range of Y:"), this));
+            r->addWidget(m_ranges[size_t(axis * 2)], 1);
+            r->addWidget(new QLabel(tr("to"), this));
+            r->addWidget(m_ranges[size_t(axis * 2 + 1)], 1);
+            rg->addLayout(r);
+        }
+        column->addWidget(optionsGroup);
+        column->addWidget(rangeGroup);
+        column->addStretch();
+        layOut(options, tr("D&atasets:"), m_datasets);
         reset();
     }
 
     void reset() override {
-        for (QLineEdit* e : m_ranges)
-            e->clear();
-        m_datasets->clear();
+        for (QComboBox* e : m_ranges)
+            e->setEditText(QString());
+        m_datasets->setEditText(QString());
         for (QCheckBox* c : {m_invertRows, m_invertCols, m_gridAtEdge})
             c->setChecked(false);
         resetMatrix();
     }
     QStringList import(CommandInterface& ci, const Args& a) override {
         // Veusz doImport()
-        const QStringList names = m_datasets->text().split(
+        const QStringList names = m_datasets->currentText().split(
             QRegularExpression(QStringLiteral("[, ]+")), Qt::SkipEmptyParts);
         if (names.isEmpty())
             return {tr("At least one dataset needs to be given")};
@@ -554,7 +764,7 @@ public:
         double r[4];
         bool ok[4];
         for (int i = 0; i < 4; ++i)
-            r[i] = m_ranges[i]->text().toDouble(&ok[i]);
+            r[i] = m_ranges[i]->currentText().toDouble(&ok[i]);
         if (ok[0] && ok[1])
             m.xrange = QVariantList{r[0], r[1]};
         if (ok[2] && ok[3])
@@ -570,11 +780,11 @@ public:
     }
 
 private:
-    QLineEdit* m_datasets;
+    QComboBox* m_datasets;
     QCheckBox* m_invertRows;
     QCheckBox* m_invertCols;
     QCheckBox* m_gridAtEdge;
-    std::array<QLineEdit*, 4> m_ranges{};
+    std::array<QComboBox*, 4> m_ranges{};
 };
 
 // Veusz dialog_nd.ImportTabND
@@ -584,8 +794,7 @@ class NDTab final : public MatrixTab {
 public:
     explicit NDTab(QWidget* parent) : MatrixTab(parent) {
         setObjectName(QStringLiteral("NDTab"));
-        m_dataset = new QLineEdit(this);
-        m_dataset->setObjectName(QStringLiteral("Dataset"));
+        m_dataset = editableCombo({}, QStringLiteral("Dataset"), this);
         m_dataset->setToolTip(tr("Dataset name to import"));
         m_shape = editableCombo({tr("Auto")}, QStringLiteral("Shape"), this);
         m_shape->setToolTip(
@@ -597,31 +806,45 @@ public:
                "fastest. Setting this will change to 'Fortran' order, with 1st axis changing "
                "fastest."));
 
-        auto* grid = new QGridLayout;
-        const auto add = [&](int c, const QString& label, QWidget* w) {
-            auto* l = new QLabel(label, this);
-            l->setBuddy(w);
-            grid->addWidget(l, 0, c * 2);
-            grid->addWidget(w, 0, c * 2 + 1);
-        };
-        add(0, tr("D&ataset:"), m_dataset);
-        add(1, tr("S&hape"), m_shape);
-        addOptions(grid, 1);
-        grid->addWidget(m_transpose, 3, 0, 1, 2);
-        auto* layout = new QVBoxLayout(this);
-        layout->addLayout(grid);
-        layout->addWidget(m_preview, 1);
+        auto* options = new QWidget(this);
+        auto* column = new QVBoxLayout(options);
+        column->setContentsMargins(0, 0, 0, 0);
+        auto* optionsGroup = new QGroupBox(tr("Options"), options);
+        auto* og = new QGridLayout(optionsGroup);
+        addOptions(og);
+        auto* shapeLabel = new QLabel(tr("S&hape"), this);
+        shapeLabel->setBuddy(m_shape);
+        og->addWidget(shapeLabel, 4, 0);
+        og->addWidget(m_shape, 4, 1);
+        og->addWidget(m_transpose, 5, 1);
+        // (Veusz' note on the file's form)
+        auto* note = new QTextBrowser(options);
+        note->setObjectName(QStringLiteral("FormatNote"));
+        note->setHtml(tr(
+            "<p>File should consist of either:</p>"
+            "<p>1. A set of numbers, in free-form style, and the shape specified above or using "
+            "the command \"shape A B C…\" in the file. Shapes should be positive integers, "
+            "though one dimension can be -1 to automatically detect the length.</p>"
+            "<p>2. A set of numbers arranged in rows and columns. 1D datasets are on a single "
+            "row, 2D datasets are a set of 1D rows, 3D as a set of 2D datasets separated by "
+            "blank rows, 4D as a set of 3D datasets separated by two blank rows, etc.</p>"
+            "<p>Data are ordered in C format, with the rightmost index increasing most "
+            "rapidly. The transpose option can be used to change the option. This can also be "
+            "included in the file with a single row containing \"transpose\".</p>"));
+        column->addWidget(optionsGroup);
+        column->addWidget(note, 1);
+        layOut(options, tr("D&ataset:"), m_dataset);
         reset();
     }
 
     void reset() override {
-        m_dataset->clear();
+        m_dataset->setEditText(QString());
         m_shape->setEditText(tr("Auto"));
         resetMatrix();
     }
     QStringList import(CommandInterface& ci, const Args& a) override {
         // Veusz doImport(): problems with the options are shown as they are
-        const QString dataset = m_dataset->text().trimmed();
+        const QString dataset = m_dataset->currentText().trimmed();
         if (dataset.isEmpty())
             return {tr("A dataset name should be given")};
         CommandInterface::FileNDImport m;
@@ -649,7 +872,7 @@ public:
     }
 
 private:
-    QLineEdit* m_dataset;
+    QComboBox* m_dataset;
     QComboBox* m_shape;
 };
 
@@ -680,17 +903,34 @@ public:
         m_preview->setReadOnly(true);
         m_preview->setLineWrapMode(QPlainTextEdit::NoWrap);
 
+        // (Veusz import_plugins.ui)
         auto* top = new QHBoxLayout;
-        auto* label = new QLabel(tr("&Plugin"), this);
+        auto* label = new QLabel(tr("&Plugin:"), this);
         label->setBuddy(m_plugin);
         top->addWidget(label);
         top->addWidget(m_plugin, 1);
+        auto* previewGroup = new QGroupBox(tr("Preview"), this);
+        auto* pl = new QVBoxLayout(previewGroup);
+        pl->addWidget(m_preview);
+        auto* params = new QGroupBox(tr("Parameters"), this);
+        params->setObjectName(QStringLiteral("PluginParameters"));
+        auto* fl = new QVBoxLayout(params);
+        fl->addWidget(m_fields);
         auto* layout = new QVBoxLayout(this);
         layout->addLayout(top);
         layout->addWidget(m_description);
-        layout->addWidget(m_fields);
-        layout->addWidget(m_preview, 1);
-        connect(m_plugin, &QComboBox::currentIndexChanged, this, [this] { pluginChanged(); });
+        layout->addWidget(previewGroup, 1);
+        layout->addWidget(params);
+        // Veusz import_plugin: the plugin chosen last
+        if (const int last = m_plugin->findText(
+                Preferences::instance().value(QStringLiteral("import_plugin")).toString());
+            last >= 0)
+            m_plugin->setCurrentIndex(last);
+        connect(m_plugin, &QComboBox::currentIndexChanged, this, [this] {
+            Preferences::instance().setValue(QStringLiteral("import_plugin"),
+                                             m_plugin->currentText());
+            pluginChanged();
+        });
         pluginChanged();
     }
 
@@ -700,6 +940,8 @@ public:
             types << p.extensions;
         return types;
     }
+    // (Feusz: Veusz does not list them)
+    QString fileFilter() const override { return tr("Files read by plugins"); }
     void useFileType(const QString& ext) override {
         // (the last plugin reading it)
         for (const ImportPluginInfo& p : importPlugins())
@@ -1105,6 +1347,7 @@ public:
         return {QStringLiteral(".hdf"), QStringLiteral(".hdf5"), QStringLiteral(".h5"),
                 QStringLiteral(".he5")};
     }
+    QString fileFilter() const override { return tr("HDF5 files"); }
     bool preview(const QString& filename, const QString&) override {
         // Veusz doPreview(): the file as a tree
         if (!hdf5Supported()) {
@@ -1227,6 +1470,7 @@ public:
         // lower case)
         return {QStringLiteral(".fits"), QStringLiteral(".fit")};
     }
+    QString fileFilter() const override { return tr("FITS files"); }
     bool preview(const QString& filename, const QString&) override {
         // Veusz doPreview(): the file as a tree
         try {
@@ -1340,17 +1584,22 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     setWindowTitle(tr("Import data"));
     setObjectName(QStringLiteral("ImportDialog"));
 
-    m_file = new QComboBox(this);
-    m_file->setEditable(true);
-    m_file->setObjectName(QStringLiteral("FileName"));
+    // (Veusz import.ui)
+    m_file = editableCombo({}, QStringLiteral("FileName"), this);
     m_file->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_file->setMaxCount(50);
+    m_file->setInsertPolicy(QComboBox::NoInsert);
+    m_file->setToolTip(tr("Enter the filename to be imported here"));
+    // (completed with files of the tab's kinds: updateCompleter())
+    m_file->setCompleter(new QCompleter(m_file));
     auto* browse = new QPushButton(tr("&Browse…"), this);
     // Veusz clipbutton: the clipboard's text read as the file
     auto* clip = new QToolButton(this);
     clip->setObjectName(QStringLiteral("ClipboardButton"));
     clip->setIcon(icon(QStringLiteral("kde-clipboard")));
-    clip->setToolTip(tr("Read the data from the clipboard"));
+    clip->setToolTip(tr("Read in data from clipboard rather than file"));
     m_encoding = choiceCombo(encodings(), QStringLiteral("Encoding"), this);
+    m_encoding->setToolTip(tr("Character encoding of input file"));
 
     m_tabs = new QTabWidget(this);
     m_tabs->addTab(new StandardTab(m_tabs), tr("&Standard"));
@@ -1363,14 +1612,19 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
 
     m_linked = new QCheckBox(tr("&Link datasets to file"), this);
     m_linked->setObjectName(QStringLiteral("Linked"));
-    m_linked->setToolTip(tr("Linked datasets are read again from the file when the document "
-                            "is opened or reloaded"));
-    m_prefix = editableCombo({}, QStringLiteral("Prefix"), this);
-    m_suffix = editableCombo({}, QStringLiteral("Suffix"), this);
+    m_linked->setToolTip(tr("Data imported are not stored in the saved document, but are "
+                            "reloaded each time it is opened, or Data → Reload is selected on "
+                            "the menu"));
+    m_prefix = editableCombo({QString(), QStringLiteral("$FILENAME")}, QStringLiteral("Prefix"),
+                             this);
+    m_suffix = editableCombo({QString(), QStringLiteral("$FILENAME")}, QStringLiteral("Suffix"),
+                             this);
     m_tags = editableCombo({}, QStringLiteral("Tags"), this);
-    for (QComboBox* c : {m_prefix, m_suffix})
-        c->setToolTip(tr("Added to the names of the datasets; $FILENAME is the file's name"));
-    m_tags->setToolTip(tr("Tags the datasets get, separated by spaces"));
+    m_prefix->setToolTip(tr("Prefix to prepend to each dataset name imported,\n"
+                            "or enter $FILENAME to have filename prepended"));
+    m_suffix->setToolTip(tr("Suffix to append to each dataset name imported,\n"
+                            "or enter $FILENAME to have filename appended"));
+    m_tags->setToolTip(tr("Enter a list of tags to apply to the imported datasets"));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Reset | QDialogButtonBox::Close, this);
     m_import = buttons->addButton(tr("&Import"), QDialogButtonBox::ApplyRole);
@@ -1383,29 +1637,43 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     top->addWidget(m_file, 1);
     top->addWidget(browse);
     top->addWidget(clip);
-    auto* encLabel = new QLabel(tr("&Encoding"), this);
-    encLabel->setBuddy(m_encoding);
-    top->addWidget(encLabel);
-    top->addWidget(m_encoding);
 
-    auto* shared = new QGridLayout;
-    shared->addWidget(m_linked, 0, 0, 1, 2);
+    auto* general = new QGroupBox(tr("General options"), this);
+    auto* shared = new QGridLayout(general);
     const auto add = [&](int r, int c, const QString& text, QWidget* w) {
         auto* l = new QLabel(text, this);
         l->setBuddy(w);
-        shared->addWidget(l, r, c * 2);
-        shared->addWidget(w, r, c * 2 + 1);
+        shared->addWidget(l, r, c);
+        shared->addWidget(w, r, c + 1);
     };
-    add(1, 0, tr("&Prefix"), m_prefix);
-    add(1, 1, tr("S&uffix"), m_suffix);
-    add(2, 0, tr("&Tags"), m_tags);
+    shared->addWidget(m_linked, 0, 0, 1, 2);
+    add(1, 0, tr("Character &encoding"), m_encoding);
+    add(0, 2, tr("&Prefix"), m_prefix);
+    add(1, 2, tr("Suffi&x"), m_suffix);
+    add(0, 4, tr("&Tag"), m_tags);
+    shared->setColumnStretch(3, 1);
+    shared->setColumnStretch(5, 1);
 
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
     layout->addWidget(m_tabs, 1);
-    layout->addLayout(shared);
+    layout->addWidget(general);
     layout->addWidget(buttons);
-    resize(720, 560);
+    resize(760, 600);
+    setAcceptDrops(true);
+
+    // Veusz' History* boxes: what they held last time (not the HDF5 and
+    // FITS options, which are a dataset's, nor the plugins' fields)
+    m_history = new DialogHistory(this);
+    for (QComboBox* c : {m_file, m_prefix, m_suffix, m_tags, m_encoding})
+        m_history->add(c);
+    m_history->add(m_linked);
+    for (int i = 0; i < 4; ++i)
+        m_history->addAll(m_tabs->widget(i), m_tabs->widget(i)->objectName());
+    // Veusz import_lasttab
+    m_tabs->setCurrentIndex(std::clamp(
+        Preferences::instance().value(QStringLiteral("import_lasttab")).toInt(), 0,
+        m_tabs->count() - 1));
 
     connect(browse, &QPushButton::clicked, this, &ImportDialog::browse);
     connect(clip, &QToolButton::clicked, this, &ImportDialog::useClipboard);
@@ -1416,7 +1684,11 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     });
     connect(m_file, &QComboBox::editTextChanged, this, &ImportDialog::updatePreview);
     connect(m_encoding, &QComboBox::currentIndexChanged, this, &ImportDialog::updatePreview);
-    connect(m_tabs, &QTabWidget::currentChanged, this, &ImportDialog::updatePreview);
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        Preferences::instance().setValue(QStringLiteral("import_lasttab"), index);
+        updateCompleter();
+        updatePreview();
+    });
     for (int i = 0; i < m_tabs->count(); ++i)
         connect(static_cast<ImportTab*>(m_tabs->widget(i)), &ImportTab::previewChanged, this,
                 &ImportDialog::updatePreview);
@@ -1425,6 +1697,7 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
             &ImportDialog::reset);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     reset();
+    updateCompleter();
 }
 
 ImportDialog::~ImportDialog() = default;
@@ -1470,22 +1743,72 @@ void ImportDialog::guessTab() {
 }
 
 void ImportDialog::browse() {
-    // (filters for each tab's types)
-    QStringList filters;
+    // Veusz slotBrowseClicked(): all files, then each tab's; the filter
+    // and folder used last
+    QStringList filters{tr("All files (*)")};
     for (int i = 0; i < m_tabs->count(); ++i) {
+        const auto* tab = static_cast<ImportTab*>(m_tabs->widget(i));
+        if (tab->fileFilter().isEmpty() || tab->fileTypes().isEmpty())
+            continue;
         QStringList globs;
-        for (const QString& t : static_cast<ImportTab*>(m_tabs->widget(i))->fileTypes())
+        for (const QString& t : tab->fileTypes())
             globs << QLatin1Char('*') + t;
-        filters << QStringLiteral("%1 (%2)").arg(m_tabs->tabText(i).remove(QLatin1Char('&')),
-                                                 globs.join(QLatin1Char(' ')));
+        filters << QStringLiteral("%1 (%2)").arg(tab->fileFilter(), globs.join(QLatin1Char(' ')));
     }
-    filters << tr("All files (*)");
-    const QString name = QFileDialog::getOpenFileName(this, tr("Browse data file"), fileName(),
-                                                      filters.join(QStringLiteral(";;")));
-    if (name.isEmpty())
+    Preferences& prefs = Preferences::instance();
+    QString dir = prefs.value(QStringLiteral("dirname_import")).toString();
+    const QFileInfo current(fileName());
+    if (!fileName().isEmpty() && !readsClipboard()) {
+        if (current.isDir())
+            dir = current.absoluteFilePath();
+        else if (current.absoluteDir().exists())
+            dir = current.absolutePath();
+    }
+    QFileDialog fd(this, tr("Browse data file"), dir);
+    fd.setFileMode(QFileDialog::ExistingFile);
+    fd.setNameFilters(filters);
+    if (const QString last = prefs.value(QStringLiteral("import_filterbrowse")).toString();
+        filters.contains(last))
+        fd.selectNameFilter(last);
+    if (fd.exec() != QDialog::Accepted || fd.selectedFiles().isEmpty())
         return;
-    setFileName(name);
+    prefs.setValue(QStringLiteral("dirname_import"), fd.directory().absolutePath());
+    prefs.setValue(QStringLiteral("import_filterbrowse"), fd.selectedNameFilter());
+    DialogHistory::addToHistory(m_file, QDir::toNativeSeparators(fd.selectedFiles().front()));
     guessTab();
+}
+
+void ImportDialog::updateCompleter() {
+    // Veusz slotTabChanged(): the folder's files of the tab's types
+    const auto* tab = static_cast<ImportTab*>(m_tabs->currentWidget());
+    QStringList globs;
+    for (const QString& t : tab->fileTypes())
+        globs << QLatin1Char('*') + t;
+    QCompleter* completer = m_file->completer();
+    if (!completer)
+        return;
+    // (QCompleter::setModel() deletes the model before, being its parent)
+    auto* model = new QFileSystemModel(completer);
+    model->setRootPath(Preferences::instance().value(QStringLiteral("dirname_import")).toString());
+    model->setNameFilters(globs.isEmpty() ? QStringList{QStringLiteral("*")} : globs);
+    model->setNameFilterDisables(false);
+    completer->setModel(model);
+    completer->setCaseSensitivity(Qt::CaseSensitive);
+}
+
+void ImportDialog::dragEnterEvent(QDragEnterEvent* event) {
+    const QList<QUrl> urls = event->mimeData()->urls();
+    if (urls.size() == 1 && urls.front().isLocalFile())
+        event->acceptProposedAction();
+}
+
+void ImportDialog::dropEvent(QDropEvent* event) {
+    const QList<QUrl> urls = event->mimeData()->urls();
+    if (urls.size() != 1 || !urls.front().isLocalFile())
+        return;
+    DialogHistory::addToHistory(m_file, QDir::toNativeSeparators(urls.front().toLocalFile()));
+    guessTab();
+    event->acceptProposedAction();
 }
 
 void ImportDialog::useClipboard() {
