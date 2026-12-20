@@ -68,6 +68,36 @@ private slots:
                 {"xy": [{"after": "NoGroup/x", "items": []}]}})"));
     }
 
+    // Feusz' widget settings sit among those of their panel: a property
+    // after a property, a formatting setting after a formatting one (an
+    // xy's markers after a formatting setting came first among its
+    // properties)
+    void extensionsBesideTheirKind() {
+        auto spec = Spec::veusz();
+        QStringList bad;
+        for (const QString& type : spec->widgetTypeNames()) {
+            const SpecNode* anchor = nullptr;
+            for (const SpecNode& n : spec->widgetType(type)->settings.children) {
+                if (n.isGroup)
+                    continue;
+                if (!n.setting.feuszOnly) {
+                    anchor = &n;
+                } else if (anchor && anchor->setting.formatting != n.setting.formatting) {
+                    bad << QStringLiteral("%1/%2 after %3").arg(type, n.name(), anchor->name());
+                }
+            }
+        }
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral(", "))));
+        // (an xy's markers between its labels and scale markers)
+        QStringList xy;
+        for (const SpecNode& n : spec->widgetType(QStringLiteral("xy"))->settings.children)
+            if (!n.isGroup && !n.setting.formatting)
+                xy << n.name();
+        QCOMPARE(xy.mid(xy.indexOf(QStringLiteral("labels")), 3),
+                 QStringList({QStringLiteral("labels"), QStringLiteral("markers"),
+                              QStringLiteral("scalePoints")}));
+    }
+
     // (plan §8.4) a group added to a widget: the fit's Band, all of its
     // settings Feusz' own, with the gradient settings of its class
     void extensionGroup() {

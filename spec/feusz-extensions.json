@@ -324,7 +324,7 @@
     ]
    },
    {
-    "after": "aspect",
+    "after": "rotate",
     "items": [
      {
       "kind": "setting",
@@ -424,7 +424,7 @@
     ]
    },
    {
-    "after": "aspect",
+    "after": "rotate",
     "items": [
      {
       "kind": "setting",
@@ -503,7 +503,7 @@
   ],
   "scene3d": [
    {
-    "after": "size",
+    "after": "distance",
     "items": [
      {
       "kind": "setting",
@@ -542,7 +542,7 @@
   ],
   "xy": [
    {
-    "after": "marker",
+    "after": "labels",
     "items": [
      {
       "kind": "setting",
@@ -1323,7 +1323,7 @@
       "default": false,
       "usertext": "Full length",
       "descr": "An Auto length spans the whole side of the graph, without the gap of a text height at each end (Feusz)",
-      "formatting": false,
+      "formatting": true,
       "hidden": false,
       "readonly": false,
       "uitext": "False"
@@ -1347,7 +1347,7 @@
     ]
    },
    {
-    "after": "title",
+    "after": "orderswap",
     "items": [
      {
       "kind": "setting",
@@ -1434,7 +1434,12 @@
        "float": "100.0"
       },
       "uitext": "1"
-     },
+     }
+    ]
+   },
+   {
+    "after": "exclude",
+    "items": [
      {
       "kind": "setting",
       "name": "hideEmpty",
