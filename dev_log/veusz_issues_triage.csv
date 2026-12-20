@@ -70,7 +70,7 @@ issue,title,url,status,muse_v3,note
 272,"misuse of the term ""widget""",https://github.com/veusz/veusz/issues/272,not relevant,R3,terminology
 273,Suggestion: option to save all text as outlines,https://github.com/veusz/veusz/issues/273,open,R1,text as outlines
 274,Feature Request: Veusz2tikz,https://github.com/veusz/veusz/issues/274,open,R1,TikZ export
-275,Controlling the gap between/among columns in key,https://github.com/veusz/veusz/issues/275,open,R1,key column gap
+275,Controlling the gap between/among columns in key,https://github.com/veusz/veusz/issues/275,fixed,R1,"Fixed: key columnGap sets the space between columns, in text heights (1 as Veusz)"
 276,adding fill customarily,https://github.com/veusz/veusz/issues/276,resolved,R1,partial: xy FillBelow/FillAbove toData (fill between curves)
 279,Export to a folder without permission gives no error,https://github.com/veusz/veusz/issues/279,resolved,R2,Checked: export to a missing folder raises 'Cannot write ...'
 283,About stacked bar chart,https://github.com/veusz/veusz/issues/283,fixed,R2,"Fixed: translucent, patterned or unfilled stacks start each bar on the one below"

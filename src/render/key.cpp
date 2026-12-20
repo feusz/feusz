@@ -224,7 +224,9 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
         entries, totallines, int(settingNumber(s, QStringLiteral("columns"), 1)), numrows, numcols);
 
     const double symbolwidth = ctx.distance(s, QStringLiteral("keyLength"));
-    const double keyswidth = (maxwidth + height + symbolwidth) * numcols + height * (numcols - 1);
+    // (Feusz, Veusz #275) the gap between columns, a text height in Veusz
+    const double gap = height * std::max(0.0, settingNumber(s, QStringLiteral("columnGap"), 1));
+    const double keyswidth = (maxwidth + height + symbolwidth) * numcols + gap * (numcols - 1);
     double totalwidth = std::max(keyswidth, titlewidth);
     double totalheight = numrows * height + titleheight;
     const SettingsGroup& border = group(key, QStringLiteral("Border"));
@@ -275,7 +277,7 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
     const bool swap = settingBool(s, QStringLiteral("symbolswap"));
     const QString keyAlign = settingString(s, QStringLiteral("keyAlign"), QStringLiteral("top"));
     for (const Placed& p : placed) {
-        const double xpos = x + p.col * (maxwidth + 2 * height + symbolwidth);
+        const double xpos = x + p.col * (maxwidth + height + gap + symbolwidth);
         const double ypos = y + p.row * height;
         double keyoffset = 0;
         if (keyAlign == QLatin1String("centre"))

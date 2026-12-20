@@ -1312,6 +1312,34 @@
      }
     ]
    }
+  ],
+  "key": [
+   {
+    "after": "columns",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "columnGap",
+      "class": "Float",
+      "typename": "float",
+      "default": {
+       "float": "1.0"
+      },
+      "usertext": "Column gap",
+      "descr": "Space between columns, in heights of the text (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "0.0"
+      },
+      "maxval": {
+       "float": "100.0"
+      },
+      "uitext": "1"
+     }
+    ]
+   }
   ]
  },
  "groups": {

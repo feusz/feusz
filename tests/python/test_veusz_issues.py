@@ -361,5 +361,28 @@ class TestVeuszIssues(unittest.TestCase):
         # the key drawn after the (dotted) grid, so over it
         self.assertGreater(svg.rfind(">data<"), svg.rfind("stroke-dasharray"))
 
+    def test_275_key_column_gap(self):
+        doc = graph()
+        doc.SetData("x", [1.0, 2.0])
+        doc.SetData("y", [1.0, 2.0])
+        doc.Add("xy", xData="x", yData="y", key="A")
+        doc.Add("xy", xData="x", yData="y", key="B")
+        doc.Add("key", columns=2)
+
+        def gap():
+            svg = self.svg(doc)
+            xs = {t: float(x) for x, t in
+                  re.findall(r'<text x="([\d.]+)"[^>]*>([AB])</text>', svg)}
+            return xs["B"] - xs["A"]
+
+        veusz = gap()
+        doc.Set("key1/columnGap", 3.0)
+        wider = gap()
+        doc.Set("key1/columnGap", 0.0)
+        none = gap()
+        # (a text height each step)
+        self.assertGreater(wider, veusz)
+        self.assertAlmostEqual(wider - veusz, 2 * (veusz - none), delta=0.05)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
