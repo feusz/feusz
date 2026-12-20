@@ -49,6 +49,18 @@ bool isIdentifier(const QString& s);
 std::vector<std::pair<QString, double>> scalarDatasetConstants(const Document& doc,
                                                                const QString& expr);
 
+// (Feusz, Veusz #498) the widget whose expressions this thread evaluates,
+// set while it is drawn: SETTING() takes paths relative to it. Scopes
+// nest; the path is empty outside them.
+class ExpressionWidgetScope {
+public:
+    explicit ExpressionWidgetScope(const QString& widgetPath);
+    ~ExpressionWidgetScope();
+    ExpressionWidgetScope(const ExpressionWidgetScope&) = delete;
+    ExpressionWidgetScope& operator=(const ExpressionWidgetScope&) = delete;
+};
+QString expressionWidgetPath();
+
 // Veusz evalDatasetExpression(doc, expr).data for 1D numeric data: a
 // dataset name gives its values, an identifier that is not a dataset
 // gives nothing, anything else is evaluated. Problems go to `log`.

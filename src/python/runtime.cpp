@@ -313,7 +313,16 @@ nb::object settingValue(nb::str path) {
         raiseValueError(QStringLiteral("no expression is being evaluated"));
     const Setting* s = nullptr;
     try {
-        s = g_evalDoc->resolveSetting(nullptr, toQString(path));
+        // (Feusz, Veusz #498) a relative path from the widget drawn
+        const QString p = toQString(path);
+        const Widget* base = nullptr;
+        if (!p.startsWith(QLatin1Char('/')) && !expressionWidgetPath().isEmpty()) {
+            try {
+                base = g_evalDoc->resolveWidget(nullptr, expressionWidgetPath());
+            } catch (const Error&) {
+            }
+        }
+        s = g_evalDoc->resolveSetting(base, p);
     } catch (const Error& e) {
         raiseValueError(e.message());
     }

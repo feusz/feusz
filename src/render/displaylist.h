@@ -10,6 +10,8 @@
 // no hairlines or cosmetic pens, no composition modes.
 #pragma once
 
+#include "core/expression.h"
+
 #include <QColor>
 #include <QImage>
 #include <QPainterPath>
@@ -172,13 +174,17 @@ private:
 // Sets the owner of a display list's items for a scope
 class OwnerScope {
 public:
-    OwnerScope(DisplayList& list, const QString& path) : m_list(list) { list.pushOwner(path); }
+    // (also the widget of expressions evaluated meanwhile, Veusz #498)
+    OwnerScope(DisplayList& list, const QString& path) : m_list(list), m_expressions(path) {
+        list.pushOwner(path);
+    }
     ~OwnerScope() { m_list.popOwner(); }
     OwnerScope(const OwnerScope&) = delete;
     OwnerScope& operator=(const OwnerScope&) = delete;
 
 private:
     DisplayList& m_list;
+    ExpressionWidgetScope m_expressions;
 };
 
 } // namespace feusz::render

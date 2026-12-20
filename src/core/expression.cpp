@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace feusz {
 
@@ -295,6 +296,22 @@ std::shared_ptr<const Dataset> Dataset2DExpression::makeDataset(const Document& 
 QString Dataset2DXYZExpression::saveText(const QString& name) const {
     return QStringLiteral("SetData2DExpressionXYZ(%1, %2, %3, %4, linked=True)\n")
         .arg(pyReprString(name), pyReprString(m_x), pyReprString(m_y), pyReprString(m_z));
+}
+
+namespace {
+thread_local std::vector<QString> t_expressionWidgets;
+} // namespace
+
+ExpressionWidgetScope::ExpressionWidgetScope(const QString& widgetPath) {
+    t_expressionWidgets.push_back(widgetPath);
+}
+
+ExpressionWidgetScope::~ExpressionWidgetScope() {
+    t_expressionWidgets.pop_back();
+}
+
+QString expressionWidgetPath() {
+    return t_expressionWidgets.empty() ? QString() : t_expressionWidgets.back();
 }
 
 } // namespace feusz

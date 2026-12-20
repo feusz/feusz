@@ -464,5 +464,14 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertEqual([c for c in doc.GetChildren() if c.startswith("xy")],
                          ["xy3", "xy2", "xy1"])
 
+    def test_498_setting_relative_path(self):
+        doc = graph()
+        doc.Set("x/min", 2.5)
+        doc.Add("label", label="min=%{{SETTING('../x/min')}}%")
+        doc.Add("label", label="abs=%{{SETTING('/page1/graph1/x/min')}}%")
+        found = texts(self.svg(doc))
+        self.assertIn("min=2.5", found)
+        self.assertIn("abs=2.5", found)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

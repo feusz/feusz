@@ -198,7 +198,7 @@ issue,title,url,status,muse_v3,note
 495,suggestion: change rotation center of axis labels,https://github.com/veusz/veusz/issues/495,open,R1,axis label rotation anchor (=128)
 496,centre text in multiline axis labels on both axes,https://github.com/veusz/veusz/issues/496,fixed,R2,"Fixed: the lines of a vertical axis' label are centred along it, as on a horizontal axis"
 497,Bug: the common axis is always shown at the top,https://github.com/veusz/veusz/issues/497,open,R2,"Axes from outside the graph (shared) are drawn after its children, as in Veusz: no z-order for them"
-498,"suggestion: SETTING() argument relative paths, option to evaluate argument if it is an expression",https://github.com/veusz/veusz/issues/498,open,R1,SETTING() relative paths
+498,"suggestion: SETTING() argument relative paths, option to evaluate argument if it is an expression",https://github.com/veusz/veusz/issues/498,fixed,R1,Fixed: SETTING() takes paths relative to the widget drawn (e.g. ../x/min); its other suggestion (evaluating a setting's expression) not done
 499,Suggestion: Add pre-compiled binary package for Apple Silicon,https://github.com/veusz/veusz/issues/499,resolved,R1,macOS Apple silicon package
 500,Question: colorbar to fill bars?,https://github.com/veusz/veusz/issues/500,open,R3,colour-map fill for bars
 501,How to debug problems starting Veusz on Windows?,https://github.com/veusz/veusz/issues/501,not relevant,R3,Veusz Windows start
