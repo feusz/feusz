@@ -159,7 +159,7 @@ issue,title,url,status,muse_v3,note
 427,data import,https://github.com/veusz/veusz/issues/427,fixed,R2,Fixed: a second column of the same header is name_2
 430,Feature Request: Make Column Widths Adjustable,https://github.com/veusz/veusz/issues/430,fixed,R1,Fixed: name columns of the Editing tree and Data pane can be dragged; sideways scrolling
 431,Renaming Data Sets,https://github.com/veusz/veusz/issues/431,resolved,R2,rename datasets updates references
-432,Change the order of curves,https://github.com/veusz/veusz/issues/432,open,R3,feusz.embed has no command to move a widget
+432,Change the order of curves,https://github.com/veusz/veusz/issues/432,fixed,R3,"Fixed: the command MoveWidget(widget, newparent, newindex=-1) (of later Veusz) reorders widgets from scripts and feusz.Document"
 434,How to show key (legend) for scaled markers,https://github.com/veusz/veusz/issues/434,open,R3,key for marker size
 435,bold font not working,https://github.com/veusz/veusz/issues/435,resolved,R2,"Checked on Windows: Label/bold and \textbf give bold axis labels (as Veusz, \textbf in bold text turns it off); macOS not checked"
 441,Autoscale hangs the program,https://github.com/veusz/veusz/issues/441,not relevant,R2,Veusz' Python autoscale code is not used

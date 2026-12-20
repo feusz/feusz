@@ -453,5 +453,16 @@ class TestVeuszIssues(unittest.TestCase):
         # (the key starts where it did, its text nearer the symbol)
         self.assertLess(textx(), veusz - 1)
 
+    def test_432_move_widget(self):
+        doc = graph()
+        for _ in range(3):
+            doc.Add("xy")
+        doc.MoveWidget("xy1", ".", -1)
+        self.assertEqual([c for c in doc.GetChildren() if c.startswith("xy")],
+                         ["xy2", "xy3", "xy1"])
+        doc.MoveWidget("/page1/graph1/xy3", "/page1/graph1", 0)
+        self.assertEqual([c for c in doc.GetChildren() if c.startswith("xy")],
+                         ["xy3", "xy2", "xy1"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

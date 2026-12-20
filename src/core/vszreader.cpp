@@ -556,7 +556,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("SetCompatLevel"), QStringLiteral("Add"),    QStringLiteral("To"),
         QStringLiteral("Set"),            QStringLiteral("SetToReference"),
         QStringLiteral("Remove"),         QStringLiteral("Rename"),
-        QStringLiteral("CloneWidget"),
+        QStringLiteral("CloneWidget"),    QStringLiteral("MoveWidget"),
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
         QStringLiteral("SetDataRange"),   QStringLiteral("ImportString"),
         QStringLiteral("SetData2D"),      QStringLiteral("ImportString2D"),
@@ -737,6 +737,15 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         return ci.CloneWidget(a.requiredString(QStringLiteral("widget")),
                               a.requiredString(QStringLiteral("newparent")),
                               a.optionalString(QStringLiteral("newname")));
+    } else if (f == QLatin1String("MoveWidget")) {
+        // (later Veusz; Veusz #432) the widget moved to place newindex
+        // of newparent's children, -1 for the end
+        Args a(st, {QStringLiteral("widget"), QStringLiteral("newparent"),
+                    QStringLiteral("newindex")});
+        strict(a);
+        ci.MoveWidget(a.requiredString(QStringLiteral("widget")),
+                      a.requiredString(QStringLiteral("newparent")),
+                      a.optionalInt(QStringLiteral("newindex"), -1));
     } else if (f == QLatin1String("Rename")) {
         Args a(st, {QStringLiteral("widget"), QStringLiteral("newname")});
         strict(a);
@@ -1312,7 +1321,9 @@ QStringList ScriptRunner::knownCommands() {
           "ImportFile", "ImportFile2D", "ImportFileCSV", "ImportFileHDF5", "ImportFileND",
           "ImportFilePlugin", "ImportString", "ImportString2D", "ImportStringND",
           // unsafe_commands
-          "Export", "Print", "Save"})
+          "Export", "Print", "Save",
+          // (later Veusz; Veusz #432)
+          "MoveWidget"})
         out << QString::fromLatin1(c);
     return out;
 }
