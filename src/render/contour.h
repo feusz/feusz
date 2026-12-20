@@ -33,8 +33,9 @@ struct ContourLevels {
 ContourLevels contourLevels(const Widget& contour, double dataMin, double dataMax);
 
 // Veusz Contour.getNumberKeys() and getKeyText(): with keyLevels, a key
-// entry for each level (Veusz levelsOut), as its labels format it. Empty
-// without; nullopt if the data need Python.
+// entry for each level (Veusz levelsOut), as its labels format it;
+// without, (Feusz, Veusz #204) one entry of the key text if there is one.
+// nullopt if the data need Python.
 std::optional<QStringList> contourKeyTexts(const Context& ctx, const Widget& contour);
 // Veusz Contour.drawKeySymbol(): the line of level `number` across the
 // middle of the box

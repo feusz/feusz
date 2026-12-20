@@ -53,7 +53,7 @@ issue,title,url,status,muse_v3,note
 200,"Feature Request: Monitor folder, automatically import data",https://github.com/veusz/veusz/issues/200,open,R1,folder monitor import
 201,Veusz can not open saved diagrams (the .vsz file) if moved to another folder.,https://github.com/veusz/veusz/issues/201,resolved,R2,Checked: a moved document finds its data beside it (relative paths)
 203,Data Capture/Data Import,https://github.com/veusz/veusz/issues/203,open,R1,capture with CSV options
-204,Feature Request: Contours in legends,https://github.com/veusz/veusz/issues/204,open,R1,Contours have no key text setting
+204,Feature Request: Contours in legends,https://github.com/veusz/veusz/issues/204,fixed,R1,Fixed: contour key gives one key entry (the first level's line) when keyLevels is off
 208,Date Manual ticks,https://github.com/veusz/veusz/issues/208,fixed,R3,Fixed: manual ticks take ISO dates
 222,Possibility of Latex like typesetting in Veusz using MathJax and QWebView?,https://github.com/veusz/veusz/issues/222,open,R1,MathJax
 223,Veusz.embed functions sometimes hangs (not returns),https://github.com/veusz/veusz/issues/223,not relevant,R2,embed hang

@@ -263,8 +263,11 @@ ContourLevels dataLevels(const Widget& w, const auto& data) {
 
 std::optional<QStringList> contourKeyTexts(const Context& ctx, const Widget& w) {
     const SettingsGroup& s = w.settings();
-    if (!settingBool(s, QStringLiteral("keyLevels")))
-        return QStringList{};
+    if (!settingBool(s, QStringLiteral("keyLevels"))) {
+        // (Feusz, Veusz #204) one entry for the contours, by its key text
+        const QString key = settingString(s, QStringLiteral("key"));
+        return key.isEmpty() ? QStringList{} : QStringList{key};
+    }
     bool unknown = false;
     const auto data = data2D(ctx.document(), s.setting(QStringLiteral("data")), unknown);
     if (unknown)

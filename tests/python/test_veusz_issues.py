@@ -384,5 +384,17 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertGreater(wider, veusz)
         self.assertAlmostEqual(wider - veusz, 2 * (veusz - none), delta=0.05)
 
+    def test_204_contour_in_key(self):
+        doc = graph()
+        doc.SetData2D("z", [[1.0, 2.0], [3.0, 4.0]])
+        doc.Add("contour", data="z")
+        doc.Add("key")
+        self.assertNotIn("Contours", texts(self.svg(doc)))
+        doc.Set("contour1/key", "Contours")
+        self.assertIn("Contours", texts(self.svg(doc)))
+        # the levels instead, when asked for
+        doc.Set("contour1/keyLevels", True)
+        self.assertNotIn("Contours", texts(self.svg(doc)))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

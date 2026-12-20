@@ -1340,6 +1340,26 @@
      }
     ]
    }
+  ],
+  "contour": [
+   {
+    "after": "keyLevels",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "key",
+      "class": "Str",
+      "typename": "str",
+      "default": "",
+      "usertext": "Key text",
+      "descr": "Description of the contours in the key, drawn with the first level's line, when the levels are not shown there (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
   ]
  },
  "groups": {
