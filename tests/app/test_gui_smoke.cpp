@@ -5208,6 +5208,89 @@ private slots:
         QVERIFY(tabs->currentEditor()->isHeaderHidden());
     }
 
+    // (Feusz) with several widgets selected, an editor shows the first
+    // one's value: leaving it sets nothing, typing or choosing sets all
+    void multipleSelectionLeaving() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        const auto text = [&](const QString& path) {
+            return w.document()->resolveSetting(nullptr, path)->toUIText();
+        };
+        const auto lineEdit = [&](const QString& path) -> QLineEdit* {
+            QWidget* e = editorOf(w, path);
+            if (auto* combo = qobject_cast<QComboBox*>(e))
+                return combo->lineEdit();
+            return e ? e->findChild<QLineEdit*>() : nullptr;
+        };
+        const auto settle = [] {
+            for (int i = 0; i < 3; ++i)
+                QApplication::processEvents();
+        };
+
+        // an editable choice (AxisBound): the axes' min
+        const QString xmin = QStringLiteral("/page1/graph1/x/min");
+        const QString ymin = QStringLiteral("/page1/graph1/y/min");
+        ci.Set(ymin, 5.0);
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/y"), QStringLiteral("add"));
+        QCOMPARE(w.selectedWidgets().size(), size_t(2));
+        QLineEdit* box = lineEdit(xmin);
+        QVERIFY(box);
+        QCOMPARE(box->text(), QStringLiteral("Auto"));
+        const QString undo = w.document()->undoDescription();
+        emit box->editingFinished();
+        settle();
+        QCOMPARE(text(ymin), QStringLiteral("5"));
+        QCOMPARE(w.document()->undoDescription(), undo);
+        box->setText(QStringLiteral("2"));
+        box->setModified(true);
+        emit box->editingFinished();
+        QTRY_COMPARE(text(ymin), QStringLiteral("2"));
+        QCOMPARE(text(xmin), QStringLiteral("2"));
+
+        // choosing from a dataset list sets all
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0});
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("/page1/graph1/xy2/xData"), QStringLiteral("[1, 2]"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("add"));
+        auto* combo = qobject_cast<QComboBox*>(editorOf(w, QStringLiteral("/page1/graph1/xy1/xData")));
+        if (!combo)
+            combo = editorOf(w, QStringLiteral("/page1/graph1/xy1/xData"))->findChild<QComboBox*>();
+        QVERIFY(combo);
+        const int a = combo->findText(QStringLiteral("a"));
+        QVERIFY(a >= 0);
+        combo->setCurrentIndex(a);
+        emit combo->activated(a);
+        QTRY_COMPARE(text(QStringLiteral("/page1/graph1/xy2/xData")), QStringLiteral("a"));
+        QCOMPARE(text(QStringLiteral("/page1/graph1/xy1/xData")), QStringLiteral("a"));
+
+        // a multi-line box: the pages' notes
+        ci.To(QStringLiteral("/"));
+        ci.Add(QStringLiteral("page"));
+        ci.Set(QStringLiteral("/page1/notes"), QStringLiteral("one"));
+        ci.Set(QStringLiteral("/page2/notes"), QStringLiteral("two"));
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page2"), QStringLiteral("add"));
+        QTRY_VERIFY(qobject_cast<feusz::app::MultiLineEdit*>(
+            editorOf(w, QStringLiteral("/page1/notes"))));
+        auto* notes = qobject_cast<feusz::app::MultiLineEdit*>(
+            editorOf(w, QStringLiteral("/page1/notes")));
+        QCOMPARE(notes->toPlainText(), QStringLiteral("one"));
+        emit notes->focusLost();
+        settle();
+        QCOMPARE(text(QStringLiteral("/page2/notes")), QStringLiteral("two"));
+        notes->setPlainText(QStringLiteral("both"));
+        notes->document()->setModified(true); // (as typing does)
+        emit notes->focusLost();
+        QTRY_COMPARE(text(QStringLiteral("/page2/notes")), QStringLiteral("both"));
+        QCOMPARE(text(QStringLiteral("/page1/notes")), QStringLiteral("both"));
+    }
+
     void multipleSelection() {
         MainWindow w;
         feusz::CommandInterface ci(*w.document());
