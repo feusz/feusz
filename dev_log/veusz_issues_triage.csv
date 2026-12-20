@@ -271,7 +271,7 @@ issue,title,url,status,muse_v3,note
 612,Suggestion: integration with Cantor (Jupyter-like interface),https://github.com/veusz/veusz/issues/612,open,R1,Cantor/notebook
 613,Binary fails to run,https://github.com/veusz/veusz/issues/613,not relevant,R2,Veusz binary deps
 614,External plugin: name 'datasetplugin' is not defined,https://github.com/veusz/veusz/issues/614,open,R2,plugins from files (=34)
-617,The default length of colorbar is not suit for image,https://github.com/veusz/veusz/issues/617,open,R1,colour bar default length
+617,The default length of colorbar is not suit for image,https://github.com/veusz/veusz/issues/617,fixed,R1,Fixed: colorbar fullLength makes an Auto length span the graph's side (Veusz leaves a text height at each end); inside placement was possible already (manual position)
 620,Virustotal EXE Malware detection,https://github.com/veusz/veusz/issues/620,not relevant,R3,antivirus
 622,export data,https://github.com/veusz/veusz/issues/622,fixed,R1,"Fixed: Data pane > Export as CSV, read back by the CSV import"
 624,Suggestion: absolute size of svg images,https://github.com/veusz/veusz/issues/624,open,R1,SVG at natural size

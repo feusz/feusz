@@ -1311,6 +1311,24 @@
       "uitext": ""
      }
     ]
+   },
+   {
+    "after": "height",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "fullLength",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Full length",
+      "descr": "An Auto length spans the whole side of the graph, without the gap of a text height at each end (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     }
+    ]
    }
   ],
   "key": [

@@ -53,20 +53,26 @@ QString drawColorBar(const Context& ctx, DisplayList& out, const Widget& colorba
         return settingString(s, name, QStringLiteral("Auto")) == QLatin1String("Auto");
     };
     double x1 = parent.left(), y1 = parent.top(), x2 = parent.right(), y2 = parent.bottom();
+    // (Feusz, Veusz #617) an Auto length may span the graph's side
+    const bool full = settingBool(s, QStringLiteral("fullLength"));
+    const double endgap = full ? 0 : fontheight;
     const double totalwidth = !isAuto(QStringLiteral("width")) ? ctx.distance(s, QStringLiteral("width"))
-                              : horz ? x2 - x1 - 2 * fontheight
+                              : horz ? x2 - x1 - 2 * endgap
                                      : fontheight;
     const double totalheight = !isAuto(QStringLiteral("height"))
                                    ? ctx.distance(s, QStringLiteral("height"))
                                : horz ? fontheight
-                                      : y2 - y1 - 2 * fontheight;
+                                      : y2 - y1 - 2 * endgap;
 
+    // (gaps from the graph's edges: across the bar a text height, and
+    // along it `endgap`)
+    const double hgap = horz ? endgap : fontheight, vgap = horz ? fontheight : endgap;
     const QString h = settingString(s, QStringLiteral("horzPosn"), QStringLiteral("right"));
     if (h == QLatin1String("left")) {
-        x1 += fontheight;
+        x1 += hgap;
         x2 = x1 + totalwidth;
     } else if (h == QLatin1String("right")) {
-        x2 -= fontheight;
+        x2 -= hgap;
         x1 = x2 - totalwidth;
     } else if (h == QLatin1String("centre")) {
         const double delta = (x2 - x1 - totalwidth) / 2.;
@@ -78,10 +84,10 @@ QString drawColorBar(const Context& ctx, DisplayList& out, const Widget& colorba
     }
     const QString v = settingString(s, QStringLiteral("vertPosn"), QStringLiteral("bottom"));
     if (v == QLatin1String("top")) {
-        y1 += fontheight;
+        y1 += vgap;
         y2 = y1 + totalheight;
     } else if (v == QLatin1String("bottom")) {
-        y2 -= fontheight;
+        y2 -= vgap;
         y1 = y2 - totalheight;
     } else if (v == QLatin1String("centre")) {
         const double delta = (y2 - y1 - totalheight) / 2.;

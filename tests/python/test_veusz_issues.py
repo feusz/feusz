@@ -512,5 +512,26 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertNotIn("bold", after["entry"])
         self.assertIn('font-size="14"', after["entry"])
 
+    def test_617_colorbar_full_length(self):
+        doc = graph()
+        doc.SetData2D("z", [[1, 2], [3, 4]])
+        doc.Add("image", name="img", data="z")
+
+        def bar(**options):
+            doc.Add("colorbar", name="cb", image="img", **options)
+            svg = self.svg(doc)
+            doc.Remove("cb")
+            tag = re.findall(r"<image[^>]*>", svg)[-1]
+            return [float(re.search(r'\b%s="([-0-9.]+)"' % a, tag).group(1))
+                    for a in ("x", "y", "width", "height")]
+        x, y, w, h = bar(direction="vertical")
+        fx, fy, fw, fh = bar(direction="vertical", fullLength=True)
+        self.assertAlmostEqual(fh, h + 2 * 14, 3)  # no gaps of a text height
+        self.assertAlmostEqual(fy, 0.2 / 2.54 * 72, 3)  # the graph's top
+        x, y, w, h = bar(direction="horizontal", horzPosn="left")
+        fx, fy, fw, fh = bar(direction="horizontal", horzPosn="left", fullLength=True)
+        self.assertAlmostEqual(fw, w + 2 * 14, 3)
+        self.assertAlmostEqual(fx, 1.7 / 2.54 * 72, 3)  # the graph's left
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
