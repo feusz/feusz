@@ -871,6 +871,15 @@ private slots:
         QCOMPARE(tree->columnWidth(0), dragged);
         // (xy1 is three levels down)
         QVERIFY(tree->header()->minimumSectionSize() > tree->indentation() * 3);
+        // (Feusz) a shallow indent; scrolling to a row leaves the tree's
+        // sideways position, so its top levels stay in sight
+        QVERIFY(tree->indentation() < tree->fontMetrics().height());
+        tree->header()->resizeSection(0, tree->viewport()->width() * 3);
+        QVERIFY(tree->horizontalScrollBar()->maximum() > 0);
+        tree->horizontalScrollBar()->setValue(0);
+        tree->scrollTo(model->indexForPath(QStringLiteral("/page1/graph1/xy1")));
+        QCOMPARE(tree->horizontalScrollBar()->value(), 0);
+        tree->header()->resizeSection(0, dragged);
 
         w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
         auto* fmt = w.findChild<feusz::app::FormattingTabs*>();

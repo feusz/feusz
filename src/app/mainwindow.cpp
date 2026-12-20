@@ -89,6 +89,7 @@
 #include <QPrinter>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -109,6 +110,18 @@
 namespace feusz::app {
 
 namespace {
+
+// (Feusz) the widget tree: scrolling to a row is up and down only. Qt
+// also scrolls sideways to the row's indent, which a click does after the
+// double-click interval, sliding the tree's top levels out of sight.
+class WidgetTreeView : public QTreeView {
+public:
+    void scrollTo(const QModelIndex& index, ScrollHint hint = EnsureVisible) override {
+        const int x = horizontalScrollBar()->value();
+        QTreeView::scrollTo(index, hint);
+        horizontalScrollBar()->setValue(x);
+    }
+};
 
 // Insert menu layout, following Veusz' grouping of widget types.
 struct InsertGroup {
@@ -437,10 +450,13 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::createDocks() {
-    m_tree = new QTreeView;
+    m_tree = new WidgetTreeView;
     m_treeModel = new WidgetTreeModel(document(), m_tree);
     m_tree->setObjectName(QStringLiteral("WidgetTree"));
     m_tree->setModel(m_treeModel);
+    // (Feusz) a shallower indent than Qt's, so that deep rows need less
+    // width
+    m_tree->setIndentation(std::max(8, m_tree->fontMetrics().height() * 3 / 4));
     // (Feusz, Veusz #430) the names as wide as the user drags them, else
     // as they need; the types have what is left (Veusz: the names stretch
     // and neither can be dragged)
