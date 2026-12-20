@@ -1315,6 +1315,20 @@
   ],
   "key": [
    {
+    "setting": "horzPosn",
+    "addChoices": [
+     "outside-left",
+     "outside-right"
+    ]
+   },
+   {
+    "setting": "vertPosn",
+    "addChoices": [
+     "outside-top",
+     "outside-bottom"
+    ]
+   },
+   {
     "after": "columns",
     "items": [
      {

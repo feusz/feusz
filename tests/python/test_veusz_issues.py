@@ -417,5 +417,25 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertEqual(sorted(t for t in texts(self.svg(doc)) if t in ("shown", "empty")),
                          ["empty", "shown"])
 
+    def test_29_key_outside_graph(self):
+        doc = graph()
+        doc.Set("rightMargin", "4cm")
+        doc.SetData("x", [1.0, 2.0])
+        doc.SetData("y", [1.0, 2.0])
+        doc.Add("xy", xData="x", yData="y", key="data")
+        doc.Add("key", vertPosn="top")
+
+        def keyx():
+            svg = self.svg(doc)
+            return float(re.findall(r'<text x="([\d.]+)"[^>]*>data</text>', svg)[0])
+
+        inside = keyx()
+        doc.Set("key1/horzPosn", "outside-right")
+        outside = keyx()
+        # (the graph's right edge: 4cm in from the 15cm page)
+        edge = (15 - 4) / 2.54 * 72
+        self.assertLess(inside, edge)
+        self.assertGreater(outside, edge)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)

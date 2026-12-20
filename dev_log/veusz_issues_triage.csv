@@ -1,7 +1,7 @@
 issue,title,url,status,muse_v3,note
 19,Use pyast for 2d world coordinate plotting,https://github.com/veusz/veusz/issues/19,open,R1,WCS/RA-Dec
 24,tick labels clipped in PDF output,https://github.com/veusz/veusz/issues/24,not relevant,R2,"Content beyond the page edge is cut in every format, as in Veusz (by design)"
-29,Plot key outside of graph,https://github.com/veusz/veusz/issues/29,open,R1,key outside graph
+29,Plot key outside of graph,https://github.com/veusz/veusz/issues/29,fixed,R1,"Fixed: key horzPosn outside-left/outside-right and vertPosn outside-top/outside-bottom place it beside the graph, in its margin"
 34,ENH: dynamic plug-in reloading,https://github.com/veusz/veusz/issues/34,open,R1,plugin reload (Feusz loads no plugin files yet)
 40,Max and Min values in datetime mode,https://github.com/veusz/veusz/issues/40,fixed,R2,Fixed: Set() takes ISO dates for axis bounds
 42,Native file dialogues or support for wildcards,https://github.com/veusz/veusz/issues/42,resolved,R1,"Feusz uses the native file dialogs, which filter by typed wildcards"

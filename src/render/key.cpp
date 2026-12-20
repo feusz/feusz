@@ -274,6 +274,11 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
         x = posn.right() - height - totalwidth;
     else if (h == QLatin1String("centre"))
         x = posn.left() + 0.5 * (posn.width() - totalwidth);
+    // (Feusz, Veusz #29) beside the graph, in its margin
+    else if (h == QLatin1String("outside-left"))
+        x = posn.left() - height - totalwidth;
+    else if (h == QLatin1String("outside-right"))
+        x = posn.right() + height;
     else
         x = posn.left() + posn.width() * settingNumber(s, QStringLiteral("horzManual"), 0);
     const QString v = settingString(s, QStringLiteral("vertPosn"), QStringLiteral("bottom"));
@@ -283,6 +288,10 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
         y = posn.bottom() - totalheight - height;
     else if (v == QLatin1String("centre"))
         y = posn.top() + 0.5 * (posn.height() - totalheight);
+    else if (v == QLatin1String("outside-top"))
+        y = posn.top() - height - totalheight;
+    else if (v == QLatin1String("outside-bottom"))
+        y = posn.bottom() + height;
     else
         y = posn.bottom() - posn.height() * settingNumber(s, QStringLiteral("vertManual"), 0) -
             totalheight;
