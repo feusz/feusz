@@ -256,7 +256,10 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
     const double symbolwidth = ctx.distance(s, QStringLiteral("keyLength"));
     // (Feusz, Veusz #275) the gap between columns, a text height in Veusz
     const double gap = height * std::max(0.0, settingNumber(s, QStringLiteral("columnGap"), 1));
-    const double keyswidth = (maxwidth + height + symbolwidth) * numcols + gap * (numcols - 1);
+    // (Feusz, Veusz #504) between a symbol and its text, a text height in
+    // Veusz
+    const double sgap = height * std::max(0.0, settingNumber(s, QStringLiteral("symbolGap"), 1));
+    const double keyswidth = (maxwidth + sgap + symbolwidth) * numcols + gap * (numcols - 1);
     double totalwidth = std::max(keyswidth, titlewidth);
     double totalheight = numrows * height + titleheight;
     const SettingsGroup& border = group(key, QStringLiteral("Border"));
@@ -316,20 +319,20 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
     const bool swap = settingBool(s, QStringLiteral("symbolswap"));
     const QString keyAlign = settingString(s, QStringLiteral("keyAlign"), QStringLiteral("top"));
     for (const Placed& p : placed) {
-        const double xpos = x + p.col * (maxwidth + height + gap + symbolwidth);
+        const double xpos = x + p.col * (maxwidth + sgap + gap + symbolwidth);
         const double ypos = y + p.row * height;
         double keyoffset = 0;
         if (keyAlign == QLatin1String("centre"))
             keyoffset = (p.lines - 1) * height / 2.0;
         else if (keyAlign == QLatin1String("bottom"))
             keyoffset = (p.lines - 1) * height;
-        const double sx = swap ? xpos + maxwidth + height : xpos;
+        const double sx = swap ? xpos + maxwidth + sgap : xpos;
         if (const QString why =
                 symbol(out, *p.plotter, p.num, sx, ypos + keyoffset, symbolwidth, height);
             !why.isEmpty())
             return why;
         if (showtext) {
-            const double lx = swap ? xpos + maxwidth : xpos + height + symbolwidth;
+            const double lx = swap ? xpos + maxwidth : xpos + sgap + symbolwidth;
             TextRenderer(ctx, font, textColor, lx, ypos, keyText(ctx, *p.plotter, p.num),
                          swap ? 1 : -1, 1)
                 .render(out);

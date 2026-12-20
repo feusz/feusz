@@ -202,7 +202,7 @@ issue,title,url,status,muse_v3,note
 499,Suggestion: Add pre-compiled binary package for Apple Silicon,https://github.com/veusz/veusz/issues/499,resolved,R1,macOS Apple silicon package
 500,Question: colorbar to fill bars?,https://github.com/veusz/veusz/issues/500,open,R3,colour-map fill for bars
 501,How to debug problems starting Veusz on Windows?,https://github.com/veusz/veusz/issues/501,not relevant,R3,Veusz Windows start
-504,Suggestion: add a way of controling absolute text-symbol distance in plot keys,https://github.com/veusz/veusz/issues/504,open,R1,key text-symbol distance
+504,Suggestion: add a way of controling absolute text-symbol distance in plot keys,https://github.com/veusz/veusz/issues/504,fixed,R1,"Fixed: key symbolGap sets the space between symbols and text, in text heights (1 as Veusz)"
 506,Suggestion: use latex2mathml module,https://github.com/veusz/veusz/issues/506,open,R1,latex2mathml
 510,Suggestion: Coefficient of determination R²,https://github.com/veusz/veusz/issues/510,resolved,U5,FitStatistics().rsquared
 511,Boldface problem,https://github.com/veusz/veusz/issues/511,resolved,R2,=435: bold works on Windows

@@ -437,5 +437,21 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertLess(inside, edge)
         self.assertGreater(outside, edge)
 
+    def test_504_key_symbol_gap(self):
+        doc = graph()
+        doc.SetData("x", [1.0, 2.0])
+        doc.SetData("y", [1.0, 2.0])
+        doc.Add("xy", xData="x", yData="y", key="data")
+        doc.Add("key", horzPosn="left")
+
+        def textx():
+            svg = self.svg(doc)
+            return float(re.findall(r'<text x="([\d.]+)"[^>]*>data</text>', svg)[0])
+
+        veusz = textx()
+        doc.Set("key1/symbolGap", 0.0)
+        # (the key starts where it did, its text nearer the symbol)
+        self.assertLess(textx(), veusz - 1)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
