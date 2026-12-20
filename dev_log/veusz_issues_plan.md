@@ -141,7 +141,7 @@ the same request, and so are #403 and #802.
 The triage CSV's status column says which issues are done: "fixed" for
 those changed in Feusz (each with a test, most in
 `tests/python/test_veusz_issues.py`), "resolved" for those found working
-on a closer look. Now: 53 fixed, 104 resolved, 149 open, 9 open (not
+on a closer look. Now: 54 fixed, 105 resolved, 147 open, 9 open (not
 verified), 91 not relevant.
 
 - Step 1 (reproduced bugs): done, except #126 and #540 (Veusz reads
@@ -169,5 +169,6 @@ verified), 91 not relevant.
   formats (#306, #456: the printf flag '), extra and suppressed major
   ticks (#663, #73), xy points outside the colour range hidden (#383), keys
   over grid lines on top (#84), the gap between key columns (#275),
-  contours in keys (#204). #181, #720 (negative
+  contours in keys (#204), keys leaving out empty xy plots (#518; #348
+  was already possible). #181, #720 (negative
   offsets) and #446 (nanHandling = ignore) were already there.

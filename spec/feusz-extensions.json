@@ -1337,6 +1337,19 @@
        "float": "100.0"
       },
       "uitext": "1"
+     },
+     {
+      "kind": "setting",
+      "name": "hideEmpty",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Hide empty",
+      "descr": "Entries of xy plots without a point to plot (no data, or only NaN) are left out (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
      }
     ]
    }

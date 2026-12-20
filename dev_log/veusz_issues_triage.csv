@@ -114,7 +114,7 @@ issue,title,url,status,muse_v3,note
 343,Import custom Markers,https://github.com/veusz/veusz/issues/343,open,R1,custom markers
 346,can we define local variables within a widget in veusz?,https://github.com/veusz/veusz/issues/346,open,R1,local variables per widget
 347,suggestion: in-situ refresh of GUI display,https://github.com/veusz/veusz/issues/347,fixed,R1,Fixed with #119
-348,Two separate keys in one graph,https://github.com/veusz/veusz/issues/348,open,R3,two keys with subsets
+348,Two separate keys in one graph,https://github.com/veusz/veusz/issues/348,resolved,R3,"Two keys in one graph, each with its own entries by exclude or order (as Veusz 4.2.1); tested with #518"
 349,Feature request/idea: Import of zarr,https://github.com/veusz/veusz/issues/349,open,R1,zarr
 350,"different parts of axis-broken in datetime mode have different frequency of ticks, although the scale of each part is same",https://github.com/veusz/veusz/issues/350,open,R2,Broken date axes are ported unchanged
 351,Windows Wheels?,https://github.com/veusz/veusz/issues/351,resolved,U5,Windows wheel
@@ -212,7 +212,7 @@ issue,title,url,status,muse_v3,note
 515,"Feature request: Combine page with grid in one container object, introduce objects references (clones)",https://github.com/veusz/veusz/issues/515,open,R1,clones / page+grid
 516,Feature request: option to not to clip xy beyond its axis,https://github.com/veusz/veusz/issues/516,fixed,R1,Fixed: xy clip = none draws beyond the axes
 517,Feature request: Add Keys to Shapes,https://github.com/veusz/veusz/issues/517,open,R1,key entries for shapes
-518,Feature request: Automatically hide legend (`Key`) item if x and y values of `xy` are None or all NaN,https://github.com/veusz/veusz/issues/518,open,R1,auto-hide key for all-NaN
+518,Feature request: Automatically hide legend (`Key`) item if x and y values of `xy` are None or all NaN,https://github.com/veusz/veusz/issues/518,fixed,R1,Fixed: key hideEmpty leaves out xy plots with no point to plot (no data or only NaN)
 519,"Bug: ""Auto range"" property of axis-function",https://github.com/veusz/veusz/issues/519,not relevant,R2,The property editor is Feusz' own code
 521,Load() of embedded mode is more limited than opening vsz file normally,https://github.com/veusz/veusz/issues/521,fixed,R2,"Fixed: FILENAME, BASENAME and ESCAPE in document scripts"
 525,Trying to copy details of hatch-filling of bar graph across widgets causes an error.,https://github.com/veusz/veusz/issues/525,resolved,R2,A bar's fills are one setting (no temporary brush settings): Copy to copies the whole list

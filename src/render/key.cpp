@@ -120,6 +120,33 @@ std::vector<Placed> layout(const std::vector<Entry>& entries, int totallines, in
     return placed;
 }
 
+// (Feusz, Veusz #518) whether xy plot `w` has no point to plot: no data,
+// or no row with both values finite (false if Feusz cannot tell)
+bool xyEmpty(const Context& ctx, const Widget& w) {
+    if (w.typeName() != QLatin1String("xy"))
+        return false;
+    bool unknown = false;
+    const Setting* xs = w.settings().setting(QStringLiteral("xData"));
+    const Setting* ys = w.settings().setting(QStringLiteral("yData"));
+    const auto x = plotData(ctx.document(), xs, unknown);
+    const auto y = plotData(ctx.document(), ys, unknown);
+    if (unknown)
+        return false;
+    const auto finite = [](double v) { return std::isfinite(v); };
+    if (!x || !y) {
+        // (as xy: one plotted against its indexes when the other setting
+        // is blank)
+        const auto& one = x ? x : y;
+        return !one || !settingEmpty(x ? ys : xs) ||
+               std::none_of(one->data.begin(), one->data.end(), finite);
+    }
+    const size_t n = std::min(x->data.size(), y->data.size());
+    for (size_t i = 0; i < n; ++i)
+        if (std::isfinite(x->data[i]) && std::isfinite(y->data[i]))
+            return false;
+    return true;
+}
+
 // Veusz getNumberKeys() and getKeyText() of the plotters (-1 if Feusz
 // cannot tell)
 int numberKeys(const Context& ctx, const Widget& w) {
@@ -193,8 +220,11 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
     double maxwidth = 1;
     int totallines = 0;
     std::vector<Entry> entries;
+    const bool hideEmpty = settingBool(s, QStringLiteral("hideEmpty"));
     for (const Widget* c : widgets) {
         if (exclude.count(c->name()) || settingBool(c->settings(), QStringLiteral("hide")))
+            continue;
+        if (hideEmpty && xyEmpty(ctx, *c))
             continue;
         const int num = numberKeys(ctx, *c);
         if (num < 0)

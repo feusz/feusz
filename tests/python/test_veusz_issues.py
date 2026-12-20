@@ -396,5 +396,26 @@ class TestVeuszIssues(unittest.TestCase):
         doc.Set("contour1/keyLevels", True)
         self.assertNotIn("Contours", texts(self.svg(doc)))
 
+    def test_518_348_key_entries(self):
+        doc = graph()
+        doc.SetData("x", [1.0, 2.0])
+        doc.SetData("y", [1.0, 2.0])
+        doc.SetData("gone", [float("nan"), float("nan")])
+        doc.Add("xy", xData="x", yData="y", key="shown")
+        doc.Add("xy", xData="x", yData="gone", key="empty")
+        doc.Add("xy", xData="x", yData="missing", key="nothing")
+        doc.Add("key")
+        self.assertEqual([t for t in texts(self.svg(doc)) if t in ("shown", "empty", "nothing")],
+                         ["shown", "empty", "nothing"])
+        doc.Set("key1/hideEmpty", True)
+        self.assertEqual([t for t in texts(self.svg(doc)) if t in ("shown", "empty", "nothing")],
+                         ["shown"])
+        # (#348) a second key of other entries
+        doc.Set("key1/hideEmpty", False)
+        doc.Set("key1/exclude", "xy2,xy3")
+        doc.Add("key", order="xy2")
+        self.assertEqual(sorted(t for t in texts(self.svg(doc)) if t in ("shown", "empty")),
+                         ["empty", "shown"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
