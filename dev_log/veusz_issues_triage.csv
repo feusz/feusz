@@ -235,7 +235,7 @@ issue,title,url,status,muse_v3,note
 557,Read ecsv format?,https://github.com/veusz/veusz/issues/557,open,R1,ecsv
 560,[FR] Add Julia support,https://github.com/veusz/veusz/issues/560,open,R1,Julia
 561,"[Feature request] Start axis datetime ticks from value rounded to nearest largest unit used in ""Format""",https://github.com/veusz/veusz/issues/561,open,R1,date tick origin
-562,"Separate ""plot key"" font formatting options",https://github.com/veusz/veusz/issues/562,open,R1,key title/entry fonts
+562,"Separate ""plot key"" font formatting options",https://github.com/veusz/veusz/issues/562,fixed,R1,"Fixed: key titleSize (Auto keeps Veusz' 1.2x/+2pt), titleBold and titleItalic, apart from the entries' Text font"
 565,Change search directory for PyQt5/bindings/QtCore/QtCore.toml?,https://github.com/veusz/veusz/issues/565,not relevant,U2,PyQt build
 568,Document width and height from default style ineffective,https://github.com/veusz/veusz/issues/568,resolved,R2,Checked: a StyleSheet page width applies to new pages
 570,Ellipsis button next to x- and y- data disappeared (Mac),https://github.com/veusz/veusz/issues/570,not relevant,R2,Feusz' property editor is its own code

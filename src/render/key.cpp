@@ -190,6 +190,12 @@ QString drawKey(const Context& ctx, DisplayList& target, const Widget& key, cons
     if (!title.isEmpty()) {
         const double pt = std::round(font.size); // QFont.pointSize()
         titleFont.size = std::max(pt * 1.2, pt + 2);
+        // (Feusz, Veusz #562) the title's own size and style
+        if (settingString(s, QStringLiteral("titleSize"), QStringLiteral("Auto")) !=
+            QLatin1String("Auto"))
+            titleFont.size = std::max(1.0, std::trunc(ctx.distance(s, QStringLiteral("titleSize"))));
+        titleFont.bold = titleFont.bold || settingBool(s, QStringLiteral("titleBold"));
+        titleFont.italic = titleFont.italic || settingBool(s, QStringLiteral("titleItalic"));
         const QSizeF d = TextRenderer(ctx, titleFont, textColor, 0, 0, title).dimensions();
         titlewidth = d.width();
         titleheight = d.height() + 0.5 * margin;

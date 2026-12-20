@@ -1329,6 +1329,50 @@
     ]
    },
    {
+    "after": "title",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "titleSize",
+      "class": "DistanceOrAuto",
+      "typename": "distance-or-auto",
+      "default": "Auto",
+      "usertext": "Title size",
+      "descr": "Font size of the title; Auto is larger than the text: 1.2 times, at least 2pt more (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "Auto"
+     },
+     {
+      "kind": "setting",
+      "name": "titleBold",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Title bold",
+      "descr": "Bold title, whatever the text's style (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     },
+     {
+      "kind": "setting",
+      "name": "titleItalic",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Title italic",
+      "descr": "Italic title, whatever the text's style (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     }
+    ]
+   },
+   {
     "after": "columns",
     "items": [
      {

@@ -141,7 +141,7 @@ the same request, and so are #403 and #802.
 The triage CSV's status column says which issues are done: "fixed" for
 those changed in Feusz (each with a test, most in
 `tests/python/test_veusz_issues.py`), "resolved" for those found working
-on a closer look. Now: 59 fixed, 106 resolved, 141 open, 9 open (not
+on a closer look. Now: 60 fixed, 106 resolved, 140 open, 9 open (not
 verified), 91 not relevant.
 
 - Step 1 (reproduced bugs): done, except #126 and #540 (Veusz reads
@@ -173,5 +173,5 @@ verified), 91 not relevant.
   contours in keys (#204), keys leaving out empty xy plots (#518; #348
   was already possible), keys placed outside graphs (#29), MoveWidget in
   scripts (#432), relative paths in SETTING() (#498), None/null as missing
-  values in CSV files (#126). #181, #720 (negative
+  values in CSV files (#126), the key title's font (#562). #181, #720 (negative
   offsets) and #446 (nanHandling = ignore) were already there.

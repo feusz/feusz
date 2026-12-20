@@ -491,5 +491,26 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertIn("min=2.5", found)
         self.assertIn("abs=2.5", found)
 
+    def test_562_key_title_font(self):
+        doc = graph()
+        doc.SetData("y", [1, 2, 3])
+        doc.Add("xy", key="entry", yData="y")
+        doc.Add("key", title="Title")
+
+        def tags(svg):
+            return {t: re.search(r'<text[^>]*>%s</text>' % t, svg).group(0)
+                    for t in ("Title", "entry")}
+        before = tags(self.svg(doc))
+        self.assertIn('font-size="16.8"', before["Title"])  # Veusz' size
+        doc.Set("key1/titleSize", "30pt")
+        doc.Set("key1/titleBold", True)
+        doc.Set("key1/titleItalic", True)
+        after = tags(self.svg(doc))
+        self.assertIn('font-size="30"', after["Title"])
+        self.assertIn('font-weight="bold"', after["Title"])
+        self.assertIn('font-style="italic"', after["Title"])
+        self.assertNotIn("bold", after["entry"])
+        self.assertIn('font-size="14"', after["entry"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, exit=True)
