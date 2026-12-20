@@ -145,6 +145,15 @@ struct NextValue {};
 
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
 
+// (Feusz, Veusz #126) words written for missing values: NaN in numeric and
+// date columns, where Veusz takes them for headers, and they do not make
+// a column text before its type is known
+bool isMissingWord(const QString& val) {
+    const QString t = val.trimmed();
+    return t == QLatin1String("None") || t == QLatin1String("none") ||
+           t == QLatin1String("null") || t == QLatin1String("NULL");
+}
+
 class CsvReader {
 public:
     explicit CsvReader(const CsvOptions& p)
@@ -342,8 +351,9 @@ private:
             setNameAndType(colnum, pyStrip(name), type);
             throw NextValue();
         }
-        if (m_p.headerMode == QLatin1String("none")) {
-            setNameAndType(colnum, generateName(colnum), guessType(col));
+        if (m_p.headerMode == QLatin1String("none") || isMissingWord(col)) {
+            setNameAndType(colnum, generateName(colnum),
+                           isMissingWord(col) ? QStringLiteral("unknown") : guessType(col));
             return;
         }
         const QString dtype = guessType(col);
@@ -361,6 +371,10 @@ private:
                 ++m_colblanks[colnum];
             throw NextValue();
         }
+        if (isMissingWord(col)) {
+            m_colmissing[colnum] << col;
+            throw NextValue();
+        }
         const QString dtype = guessType(col);
         const QString name = m_colnames.value(colnum);
         m_nametypes.insert(name, dtype);
@@ -368,7 +382,20 @@ private:
         for (int i = 0; i < m_colblanks.value(colnum); ++i)
             m_data[name] << (dtype == QLatin1String("string") ? QVariant(QString()) : QVariant(kNaN));
         m_colblanks.insert(colnum, 0);
+        for (const QString& word : m_colmissing.take(colnum))
+            m_data[name] << (dtype == QLatin1String("string") ? QVariant(word) : QVariant(kNaN));
     }
+
+public:
+    // columns of missing values only: numeric
+    void finish() {
+        for (auto it = m_colmissing.cbegin(); it != m_colmissing.cend(); ++it)
+            for (qsizetype i = 0; i < it.value().size(); ++i)
+                m_data[m_colnames.value(it.key())] << kNaN;
+        m_colmissing.clear();
+    }
+
+private:
 
     void handleFailedConversion(int colnum, const QString& col) {
         if (pyStrip(col).isEmpty()) {
@@ -418,6 +445,8 @@ private:
         } else {
             throw Error(QStringLiteral("Invalid type in CSV reader"));
         }
+        if (!v.isValid() && ctype != QLatin1String("string") && isMissingWord(col))
+            v = kNaN;
         if (v.isValid())
             m_data[m_colnames.value(colnum)] << v;
         else
@@ -431,6 +460,7 @@ private:
     std::vector<QString> m_coltypes;
     QHash<QString, QString> m_nametypes;
     QHash<int, int> m_colignore, m_colblanks;
+    QHash<int, QStringList> m_colmissing;
     std::map<QString, QVariantList> m_data;
 };
 
@@ -443,6 +473,7 @@ std::map<QString, std::shared_ptr<const Dataset>> readCsv(const QString& text,
         throw Error(QStringLiteral("Invalid headermode"));
     CsvReader r(options);
     r.readData(text);
+    r.finish();
     return r.datasets();
 }
 

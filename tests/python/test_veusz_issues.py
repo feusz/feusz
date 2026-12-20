@@ -121,6 +121,24 @@ class TestVeuszIssues(unittest.TestCase):
         self.assertEqual(sorted(data), ["a", "b"])
         self.assertEqual(list(data["a"]), [1.0, 3.0])
 
+    def test_126_missing_words(self):
+        nan = lambda vals: [None if v != v else v for v in vals]
+        data = self.csv("a,b,c\n1,None,null\nNone,2,\n3,3,\n4,NaN,\n")
+        self.assertEqual(sorted(data), ["a", "b", "c"])
+        self.assertEqual(nan(data["a"]), [1.0, None, 3.0, 4.0])
+        self.assertEqual(nan(data["b"]), [None, 2.0, 3.0, None])
+        self.assertEqual(nan(data["c"]), [None])
+        # in text columns they stay text
+        path = self.path("data.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("t\nNone\nabc\n")
+        doc = graph()
+        doc.ImportFileCSV(path)
+        self.assertEqual(list(doc.GetData("t")), ["None", "abc"])
+        # without headers
+        data = self.csv("None,1\n2,2\n", headermode="none")
+        self.assertEqual(nan(data["col1"]), [None, 2.0])
+
     def test_659_seconds_with_fraction(self):
         doc = graph()
         path = self.path("dates.csv")

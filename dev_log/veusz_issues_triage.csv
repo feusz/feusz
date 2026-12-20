@@ -29,7 +29,7 @@ issue,title,url,status,muse_v3,note
 117,feature request: floating bar,https://github.com/veusz/veusz/issues/117,open,R1,floating bars
 119,feature request: figure display and reload of changes,https://github.com/veusz/veusz/issues/119,fixed,R1,Fixed (part 1): the status bar offers to reload a document changed on disk
 122,Veusz SIP API version conflicting with qtmml in version 1.23.1 (ok in version 1.23),https://github.com/veusz/veusz/issues/122,not relevant,U2,sip
-126,"None, NaN in data files",https://github.com/veusz/veusz/issues/126,open,R2,Reproduced: 'None' in the first row makes the column text
+126,"None, NaN in data files",https://github.com/veusz/veusz/issues/126,fixed,R2,Fixed: in CSV files None/null are missing values (NaN in numeric and date columns) instead of text or headers; NaN and Inf were numbers already
 128,Define anchor for rotated labels,https://github.com/veusz/veusz/issues/128,open,R1,rotated tick label anchor
 135,Feature Request: Error bands for fits,https://github.com/veusz/veusz/issues/135,resolved,U5,fit Band (confidence/prediction)
 137,Extensible Dataset Attributes,https://github.com/veusz/veusz/issues/137,open,R1,dataset attributes
@@ -223,7 +223,7 @@ issue,title,url,status,muse_v3,note
 537,PyCapsule_GetPointer called with incorrect name,https://github.com/veusz/veusz/issues/537,not relevant,U2,sip
 538,"Feature Request: Ignoring ""inf"" values",https://github.com/veusz/veusz/issues/538,resolved,R1,Infinite values are left out of automatic ranges (README); still not gaps
 539,"Question:How to import data sets with the same file name but different data, and how to import data in numpy form.",https://github.com/veusz/veusz/issues/539,not relevant,R3,question
-540,Problem with datetime detection ,https://github.com/veusz/veusz/issues/540,open,R2,Reproduced: '2000-1-2 7:3:7.228' stays text (Veusz 4.2.1: text too)
+540,Problem with datetime detection ,https://github.com/veusz/veusz/issues/540,resolved,R2,"Resolved: the CSV date format option reads unpadded dates, e.g. YYYY-M-D| |h:m:s (as in Veusz)"
 541,Add label data on the plot,https://github.com/veusz/veusz/issues/541,not relevant,R3,question
 543,multiple headers,https://github.com/veusz/veusz/issues/543,open,R1,multiple header rows
 544,APS exponents style for axis labels,https://github.com/veusz/veusz/issues/544,open,R1,APS exponent style
