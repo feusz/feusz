@@ -5266,6 +5266,32 @@ private slots:
         QVERIFY(!hidden("/page1/graph1/xy1") && !hidden("/page1/graph1/xy2"));
         QCOMPARE(w.document()->undoDescription(), QStringLiteral("show widgets"));
 
+        // leaving a box that shows the first widget's value sets nothing;
+        // what is typed into it is set to both
+        const auto setting = [&](const char* path) {
+            return w.document()->resolveSetting(nullptr, QLatin1String(path))->toUIText();
+        };
+        ci.Set(QStringLiteral("/page1/graph1/xy2/xData"), QStringLiteral("[1, 2]"));
+        QTRY_VERIFY(editor(QStringLiteral("/page1/graph1/xy1/xData")));
+        const auto xData = [&] {
+            QWidget* e = editor(QStringLiteral("/page1/graph1/xy1/xData"));
+            auto* combo = qobject_cast<QComboBox*>(e);
+            return combo ? combo->lineEdit() : e->findChild<QLineEdit*>();
+        };
+        QLineEdit* box = xData();
+        QVERIFY(box);
+        const QString undo = w.document()->undoDescription();
+        emit box->editingFinished();
+        QApplication::processEvents();
+        QCOMPARE(setting("/page1/graph1/xy2/xData"), QStringLiteral("[1, 2]"));
+        QCOMPARE(w.document()->undoDescription(), undo);
+        box->setText(QStringLiteral("[3, 4]"));
+        box->setModified(true);
+        emit box->editingFinished();
+        QTRY_COMPARE(setting("/page1/graph1/xy2/xData"), QStringLiteral("[3, 4]"));
+        QCOMPARE(setting("/page1/graph1/xy1/xData"), QStringLiteral("[3, 4]"));
+        QCOMPARE(paths().size(), 2);
+
         // with a function: only what both have
         auto* view = w.findChild<PageView*>();
         emit view->widgetClicked(QStringLiteral("/page1/graph1/function1"), Qt::ControlModifier);
@@ -7950,7 +7976,13 @@ private slots:
         QCOMPARE(notes->toPlainText(), QStringLiteral("first line\nsecond line"));
         QVERIFY(notes->height() >= 2 * notes->fontMetrics().height());
         notes->setPlainText(QStringLiteral("changed"));
+        notes->document()->setModified(true); // (as typing does)
         emit notes->focusLost();
+        QTRY_COMPARE(w.document()
+                         ->resolveSetting(nullptr, QStringLiteral("/page1/notes"))
+                         ->value()
+                         .toString(),
+                     QStringLiteral("changed"));
         QTRY_COMPARE(
             qobject_cast<feusz::app::MultiLineEdit*>(editorOf(w, QStringLiteral("/page1/notes")))
                 ->toPlainText(),
@@ -8002,6 +8034,7 @@ private slots:
 
         // typing a line: the editor and its row grow; leaving sets it
         edit->setPlainText(QStringLiteral("a = 0\nb = 1\nc = 2.5\nd = 4"));
+        edit->document()->setModified(true); // (as typing does)
         QTRY_VERIFY(rowOf(values).first >= 4 * line);
         QCOMPARE(rowOf(values).first, rowOf(values).second);
         emit edit->focusLost();

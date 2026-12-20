@@ -719,7 +719,7 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
         combo->setCurrentIndex(combo->findText(text));
         if (editable) {
             connect(combo->lineEdit(), &QLineEdit::editingFinished, this,
-                    [this, path, combo] { commit(path, combo->currentText()); });
+                    [this, path, combo] { commitTyped(path, combo->lineEdit()); });
         }
         connect(combo, &QComboBox::activated, this,
                 [this, path, combo](int) { commit(path, combo->currentText()); });
@@ -1168,6 +1168,16 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
     return cell;
 }
 
+void PropertyEditor::commitTyped(const QString& settingPath, QLineEdit* edit) {
+    // (Feusz) an editable box losing the focus sets only what was typed
+    // in it: with several widgets selected it shows the first one's value,
+    // which Feusz set to all of them when the box was merely left
+    if (!edit->isModified())
+        return;
+    edit->setModified(false);
+    commit(settingPath, edit->text());
+}
+
 void PropertyEditor::commitValue(const QString& settingPath, const QVariant& value) {
     // (as commit(), for a value rather than text)
     try {
@@ -1266,8 +1276,14 @@ QWidget* PropertyEditor::multiLineEditor(const QString& path, const QString& tex
     connect(edit->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
             edit, fit);
     fit();
-    connect(edit, &MultiLineEdit::focusLost, this,
-            [this, path, edit] { commit(path, edit->toPlainText()); });
+    // (only what was typed: with several widgets selected, the text
+    // shown is the first one's)
+    connect(edit, &MultiLineEdit::focusLost, this, [this, path, edit] {
+        if (!edit->document()->isModified())
+            return;
+        edit->document()->setModified(false);
+        commit(path, edit->toPlainText());
+    });
     return edit;
 }
 
@@ -1450,7 +1466,7 @@ QComboBox* PropertyEditor::textCombo(const QString& path, const QStringList& ite
         combo->addItem(text);
     combo->setCurrentIndex(combo->findText(text));
     connect(combo->lineEdit(), &QLineEdit::editingFinished, this,
-            [this, path, combo] { commit(path, combo->currentText()); });
+            [this, path, combo] { commitTyped(path, combo->lineEdit()); });
     connect(combo, &QComboBox::activated, this,
             [this, path, combo](int) { commit(path, combo->currentText()); });
     return combo;

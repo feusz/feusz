@@ -11,6 +11,7 @@
 #include <vector>
 
 class QComboBox;
+class QLineEdit;
 class QMenu;
 
 namespace feusz {
@@ -128,6 +129,7 @@ private:
     QWidget* withDataButton(QComboBox* combo);
     QWidget* listEditor(const QString& path, const SettingSpec& sp, const QStringList& values);
     // a new value for the setting, of each widget edited (one step)
+    void commitTyped(const QString& settingPath, QLineEdit* edit);
     void commitValue(const QString& settingPath, const QVariant& value);
     // Veusz controls Filename: the name, and a button to browse for a file
     QWidget* filenameEditor(const QString& path, const SettingSpec& sp, const QString& text);
