@@ -1509,7 +1509,43 @@ QComboBox* PropertyEditor::datasetCombo(const QString& path, const SettingSpec& 
     picker->setFilter([sp](const Dataset& ds) { return datasetWanted(sp, ds); });
     textCombo(path, picker->names(), text, picker);
     picker->updateCompleter();
+    // (Veusz #758) several datasets for several widgets, in turn
+    if (!m_others.isEmpty()) {
+        picker->setMultiple(true);
+        connect(picker, &DatasetPicker::pickedSeveral, this,
+                [this, path](const QStringList& values) { commitInTurn(path, values); });
+    }
     return picker;
+}
+
+void PropertyEditor::commitInTurn(const QString& settingPath, const QStringList& values) {
+    // Veusz SettingsProxyMulti.onSettingChangedIteratively(): widget i gets
+    // value i mod n; ((Feusz, dataset hierarchy) each named in its widget's
+    // data scope)
+    if (values.isEmpty())
+        return;
+    try {
+        const QString scope = dataScope();
+        auto multi = std::make_unique<OperationMultiple>(tr("change settings"));
+        const QStringList paths = QStringList{settingPath} + otherSettingPaths(settingPath);
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            QString value = values[i % values.size()];
+            const Setting* s = m_doc->resolveSetting(nullptr, paths[i]);
+            if (!s)
+                continue;
+            const QString bare = value.startsWith(QLatin1Char('`')) && value.endsWith(QLatin1Char('`'))
+                                     ? value.mid(1, value.size() - 2)
+                                     : value;
+            if (const auto key = datapath::resolve(bare, scope); key && s->widget())
+                value = scopedReference(*s->widget(), *key);
+            if (s->toUIText() != value)
+                multi->add(OperationSettingSet::value(paths[i], value));
+        }
+        if (!multi->isEmpty())
+            m_doc->applyOperation(std::move(multi));
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+    }
 }
 
 QStringList PropertyEditor::datasetNames(const SettingSpec& sp) const {

@@ -14,6 +14,8 @@
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QHBoxLayout>
 #include <QScreen>
 #include <QStringListModel>
 #include <QStyle>
@@ -113,10 +115,34 @@ QString DatasetPicker::itemValue(const QTreeWidgetItem* item) {
                                                          : QString();
 }
 
+namespace {
+QString written(const QString& picked, bool expressions) {
+    return expressions && !picked.isEmpty() && !isIdentifier(picked)
+               ? QLatin1Char('`') + picked + QLatin1Char('`')
+               : picked;
+}
+} // namespace
+
+void DatasetPicker::applySelected() {
+    QStringList values;
+    // (in the tree's order)
+    for (QTreeWidgetItemIterator it(m_tree, QTreeWidgetItemIterator::Selected); *it; ++it)
+        if ((*it)->data(0, kPickableRole).toBool())
+            values << itemValue(*it);
+    if (values.isEmpty())
+        return;
+    hidePopup();
+    if (values.size() == 1) {
+        pick(values.front());
+        return;
+    }
+    for (QString& v : values)
+        v = written(v, m_expressions);
+    emit pickedSeveral(values);
+}
+
 void DatasetPicker::pick(const QString& picked) {
-    const QString value = m_expressions && !picked.isEmpty() && !isIdentifier(picked)
-                              ? QLatin1Char('`') + picked + QLatin1Char('`')
-                              : picked;
+    const QString value = written(picked, m_expressions);
     int i = findText(value);
     if (i < 0) {
         addItem(value);
@@ -230,9 +256,20 @@ void DatasetPicker::showPopup() {
         m_whole->setObjectName(QStringLiteral("PickerWhole"));
         m_whole->setToolTip(tr("Show the datasets outside the data scope too (named from the "
                                "top level, \"/a/x\")"));
+        // ((Veusz #758) several, applied to the widgets in turn)
+        m_apply = new QPushButton(tr("&Apply"), m_popup);
+        m_apply->setObjectName(QStringLiteral("PickerApply"));
+        m_apply->setToolTip(tr("Use the datasets selected (Ctrl or Shift-click to select "
+                               "several): with several widgets selected, the first dataset "
+                               "for the first widget, the second for the second, ..."));
+        connect(m_apply, &QPushButton::clicked, this, &DatasetPicker::applySelected);
+        auto* foot = new QHBoxLayout;
+        foot->addWidget(m_whole);
+        foot->addStretch();
+        foot->addWidget(m_apply);
         layout->addWidget(m_heading);
         layout->addWidget(m_tree, 1);
-        layout->addWidget(m_whole);
+        layout->addLayout(foot);
         auto choose = [this](QTreeWidgetItem* item) {
             if (!item)
                 return;
@@ -240,6 +277,10 @@ void DatasetPicker::showPopup() {
                 item->setExpanded(!item->isExpanded());
                 return;
             }
+            // (selecting several)
+            if (m_multiple && (QApplication::keyboardModifiers() &
+                               (Qt::ControlModifier | Qt::ShiftModifier)))
+                return;
             const QString v = itemValue(item);
             hidePopup();
             pick(v);
@@ -248,6 +289,9 @@ void DatasetPicker::showPopup() {
         connect(m_tree, &QTreeWidget::itemActivated, this, choose);
         connect(m_whole, &QCheckBox::toggled, this, &DatasetPicker::fillTree);
     }
+    m_tree->setSelectionMode(m_multiple ? QAbstractItemView::ExtendedSelection
+                                        : QAbstractItemView::SingleSelection);
+    m_apply->setVisible(m_multiple);
     fillTree();
     // below the box (above if there is no room), on its screen
     const QSize size(std::max(width(), 280), 320);

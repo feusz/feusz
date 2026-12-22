@@ -12,6 +12,7 @@
 class QCheckBox;
 class QFrame;
 class QLabel;
+class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -64,6 +65,16 @@ public:
     // picks `value`: the box's text, as if chosen from the list
     // (activated() emitted)
     void pick(const QString& value);
+    // (Veusz #758) several datasets can be chosen (Ctrl/Shift-click, then
+    // Apply): pickedSeveral() rather than one picked
+    void setMultiple(bool on) { m_multiple = on; }
+    QPushButton* applyButton() const { return m_apply; }
+    // the datasets selected in the tree (as pick() would write them), and
+    // picked: one as pick(), several as pickedSeveral()
+    void applySelected();
+
+signals:
+    void pickedSeveral(const QStringList& values);
 
 private:
     void fillTree();
@@ -72,6 +83,8 @@ private:
     const Document* m_doc;
     Mode m_mode = Mode::Datasets;
     bool m_expressions = false;
+    bool m_multiple = false;
+    QPushButton* m_apply = nullptr;
     std::function<bool(const Dataset&)> m_filter;
     QString m_scope;
     QFrame* m_popup = nullptr;

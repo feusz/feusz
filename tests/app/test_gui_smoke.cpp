@@ -1195,6 +1195,53 @@ private slots:
         return out;
     }
 
+    // Veusz #758: datasets chosen for several widgets, in turn; ((Feusz,
+    // dataset hierarchy) each named in its widget's data scope)
+    void datasetsInTurn() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{2.0});
+        ci.SetData(QStringLiteral("run/b"), QVariantList{3.0});
+        ci.To(QStringLiteral("/page1/graph1"));
+        for (int i = 0; i < 3; ++i)
+            ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("/page1/graph1/xy3/dataScope"), QStringLiteral("run"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("add"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy3"), QStringLiteral("add"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        auto* picker = qobject_cast<feusz::app::DatasetPicker*>(
+            editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        QVERIFY(picker);
+        picker->showPopup();
+        QVERIFY(picker->applyButton()->isVisible());
+        QTreeWidget* tree = picker->tree();
+        for (QTreeWidgetItemIterator it(tree); *it; ++it)
+            (*it)->setSelected((*it)->text(0) == QLatin1String("a") ||
+                               ((*it)->text(0) == QLatin1String("b") && !(*it)->parent()));
+        picker->applyButton()->click();
+        const auto get = [&](const char* p) { return ci.Get(QLatin1String(p)).toString(); };
+        QTRY_COMPARE(get("/page1/graph1/xy1/yData"), QStringLiteral("a"));
+        QCOMPARE(get("/page1/graph1/xy2/yData"), QStringLiteral("b"));
+        // (the third: the first again, outside its scope)
+        QCOMPARE(get("/page1/graph1/xy3/yData"), QStringLiteral("/a"));
+        doc.undo();
+        QCOMPARE(get("/page1/graph1/xy1/yData"), QStringLiteral("y"));
+        QCOMPARE(get("/page1/graph1/xy3/yData"), QStringLiteral("y"));
+        // one widget: no Apply
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        auto* one = qobject_cast<feusz::app::DatasetPicker*>(
+            editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        one->showPopup();
+        QVERIFY(!one->applyButton()->isVisible());
+        one->hidePopup();
+    }
+
     // (Feusz, dataset hierarchy H5) the data browser exports datasets, or
     // a folder, as HDF5 with the folders as groups
     void dataExportHdf5() {

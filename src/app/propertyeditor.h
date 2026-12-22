@@ -156,6 +156,10 @@ private:
     // textCombo() of the datasets for a setting: (Feusz, dataset hierarchy
     // H4) a DatasetPicker, its tree from the data scope
     QComboBox* datasetCombo(const QString& path, const SettingSpec& spec, const QString& text);
+    // (Veusz #758) setting `settingPath` of the widgets edited set to
+    // `values` in turn: the n-th widget (the current first) the n-th
+    // value, from the first again if fewer; one undo step
+    void commitInTurn(const QString& settingPath, const QStringList& values);
     // Veusz controls Distance: the distance `text` in other units
     static QStringList distanceChoices(const QString& text, bool allowAuto, bool physical);
     // Veusz controls Axis: names of the axes up the tree from `s`
