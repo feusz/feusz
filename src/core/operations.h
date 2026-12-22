@@ -91,6 +91,30 @@ private:
     QString m_oldName;
 };
 
+// (Feusz) `inner` (widgets renamed or moved), with the links to settings
+// (SetToReference) that it breaks rewritten to reach the settings they
+// reached before: relative ones relative from where they are now,
+// absolute ones absolute. For the user interface: Veusz' Rename and
+// MoveWidget commands leave links as they are.
+class OperationFollowLinks final : public Operation {
+public:
+    explicit OperationFollowLinks(std::unique_ptr<Operation> inner);
+    QString description() const override { return m_inner->description(); }
+    QVariant apply(Document& doc) override;
+    void revert(Document& doc) override;
+
+    // the reference from `from` to `target` (absolute: from the root,
+    // "/a/b"), as short as it can be; empty if there is none
+    static QString referenceBetween(const Setting& from, const Setting& target, bool absolute);
+
+private:
+    struct Changed {
+        QString path, oldRef, newRef;
+    };
+    std::unique_ptr<Operation> m_inner;
+    std::vector<Changed> m_changed;
+};
+
 // Move a widget among its siblings, or to a new parent
 // (OperationWidgetMove / OperationWidgetMoveUpDown).
 class OperationWidgetMove final : public Operation {

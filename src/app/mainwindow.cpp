@@ -2479,6 +2479,7 @@ void MainWindow::moveSelected(int direction) {
     std::unique_ptr<Operation> op = moveUpDownOperation(*document(), *w, direction);
     if (!op)
         return;
+    op = std::make_unique<OperationFollowLinks>(std::move(op));
     try {
         selectPath(document()->applyOperation(std::move(op)).toString());
     } catch (const Error& e) {
@@ -2545,10 +2546,12 @@ void MainWindow::renameSelected() {
                                                QLineEdit::Normal, w->name(), &ok);
     if (!ok || name == w->name())
         return;
-    const QString parentPath = w->parent()->path();
     try {
-        m_session->commands().Rename(path, name);
-        selectPath(joinPath(parentPath, name));
+        // ((Feusz) the links to its settings following)
+        selectPath(document()
+                       ->applyOperation(std::make_unique<OperationFollowLinks>(
+                           std::make_unique<OperationWidgetRename>(path, name)))
+                       .toString());
     } catch (const Error& e) {
         showError(e.message());
     }

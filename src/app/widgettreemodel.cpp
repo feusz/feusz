@@ -232,8 +232,10 @@ bool WidgetTreeModel::dropMimeData(const QMimeData* data, Qt::DropAction action,
         [this, paths, parentPath, row, text] {
             try {
                 if (!paths.isEmpty()) {
+                    // ((Feusz) the links to their settings following)
                     if (auto op = dropMoveOperation(*m_doc, paths, parentPath, row))
-                        m_doc->applyOperation(std::move(op));
+                        m_doc->applyOperation(
+                            std::make_unique<OperationFollowLinks>(std::move(op)));
                 } else {
                     pasteWidgets(*m_doc, parentPath, text, row);
                 }

@@ -6,6 +6,8 @@
 #include "core/error.h"
 #include "core/widget.h"
 
+#include <functional>
+
 namespace feusz {
 
 namespace {
@@ -138,6 +140,72 @@ void OperationWidgetRename::revert(Document& doc) {
     Widget* w = doc.resolveWidget(nullptr, m_path);
     w->rename(m_oldName);
     m_path = w->path(); // original path again, for a subsequent redo
+}
+
+// --------------------------------------------------------------------------
+// OperationFollowLinks
+
+OperationFollowLinks::OperationFollowLinks(std::unique_ptr<Operation> inner)
+    : m_inner(std::move(inner)) {}
+
+QString OperationFollowLinks::referenceBetween(const Setting& from, const Setting& target,
+                                               bool absolute) {
+    const QStringList parts = target.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (absolute) {
+        const QString ref = QLatin1Char('/') + parts.join(QLatin1Char('/'));
+        return from.followReference(ref) == &target ? ref : QString();
+    }
+    // (up as little as can be, then down as little: Veusz' ".." climbs
+    // the settings groups first, then the widgets)
+    for (int up = 0; up <= int(parts.size()) + 2; ++up) {
+        const QString ups = QStringLiteral("../").repeated(up);
+        for (qsizetype from_ = parts.size() - 1; from_ >= 0; --from_) {
+            const QString ref = ups + parts.mid(from_).join(QLatin1Char('/'));
+            if (from.followReference(ref) == &target)
+                return ref;
+        }
+    }
+    return {};
+}
+
+QVariant OperationFollowLinks::apply(Document& doc) {
+    // the links, and what they reach now
+    struct Link {
+        Setting* setting;
+        QString ref;
+        const Setting* target;
+    };
+    std::vector<Link> links;
+    std::function<void(Widget*)> walk = [&](Widget* w) {
+        w->settings().forEachSetting([&](Setting* s) {
+            if (const auto& ref = s->state().reference)
+                if (const Setting* t = s->followReference(*ref))
+                    links.push_back({s, *ref, t});
+        });
+        for (const auto& c : w->children())
+            walk(c.get());
+    };
+    walk(doc.root());
+    const QVariant result = m_inner->apply(doc);
+    m_changed.clear();
+    for (const Link& l : links) {
+        if (l.setting->followReference(l.ref) == l.target)
+            continue;
+        const QString ref =
+            referenceBetween(*l.setting, *l.target, l.ref.startsWith(QLatin1Char('/')));
+        if (ref.isEmpty())
+            continue;
+        l.setting->setReference(ref);
+        m_changed.push_back({l.setting->path(), l.ref, ref});
+    }
+    return result;
+}
+
+void OperationFollowLinks::revert(Document& doc) {
+    for (auto it = m_changed.rbegin(); it != m_changed.rend(); ++it)
+        if (Setting* s = doc.resolveSetting(nullptr, it->path))
+            s->setReference(it->oldRef);
+    m_inner->revert(doc);
 }
 
 // --------------------------------------------------------------------------

@@ -623,6 +623,64 @@ private slots:
 
     // Veusz WidgetTreeView drag and drop: widgets moved into a parent that
     // holds them directly, at a row, as one step
+    // (Feusz) links following widgets renamed and moved in the user
+    // interface (OperationFollowLinks); Veusz' Rename leaves them
+    void linksFollowWidgets() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.Add(QStringLiteral("graph"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("/page1/graph1/xy1/PlotLine/width"), QStringLiteral("3pt"));
+        ci.SetToReference(QStringLiteral("/page1/graph1/xy2/PlotLine/width"),
+                          QStringLiteral("../../../xy1/PlotLine/width"));
+        ci.SetToReference(QStringLiteral("/page1/graph2/leftMargin"),
+                          QStringLiteral("/page1/graph1/leftMargin"));
+        auto ref = [&](const char* p) {
+            return *doc.resolveSetting(nullptr, QLatin1String(p))->state().reference;
+        };
+        auto width = [&](const char* p) {
+            return doc.resolveSetting(nullptr, QLatin1String(p))->toUIText();
+        };
+        QCOMPARE(width("/page1/graph1/xy2/PlotLine/width"), QStringLiteral("3pt"));
+
+        // renamed: the relative link and the absolute one follow
+        doc.applyOperation(std::make_unique<OperationFollowLinks>(
+            std::make_unique<OperationWidgetRename>(QStringLiteral("/page1/graph1/xy1"),
+                                                    QStringLiteral("main"))));
+        QCOMPARE(ref("/page1/graph1/xy2/PlotLine/width"),
+                 QStringLiteral("../../../main/PlotLine/width"));
+        QCOMPARE(width("/page1/graph1/xy2/PlotLine/width"), QStringLiteral("3pt"));
+        doc.applyOperation(std::make_unique<OperationFollowLinks>(
+            std::make_unique<OperationWidgetRename>(QStringLiteral("/page1/graph1"),
+                                                    QStringLiteral("top"))));
+        QCOMPARE(ref("/page1/graph2/leftMargin"), QStringLiteral("/page1/top/leftMargin"));
+        // (the relative one, inside the graph renamed, needs nothing)
+        QCOMPARE(ref("/page1/top/xy2/PlotLine/width"),
+                 QStringLiteral("../../../main/PlotLine/width"));
+        // moved to the other graph: the link from it still reaches main
+        doc.applyOperation(std::make_unique<OperationFollowLinks>(
+            std::make_unique<OperationWidgetMove>(QStringLiteral("/page1/top/xy2"),
+                                                  QStringLiteral("/page1/graph2"), -1)));
+        QCOMPARE(ref("/page1/graph2/xy2/PlotLine/width"),
+                 QStringLiteral("../../../../top/main/PlotLine/width"));
+        QCOMPARE(width("/page1/graph2/xy2/PlotLine/width"), QStringLiteral("3pt"));
+        // undone: as they were
+        doc.undo();
+        doc.undo();
+        doc.undo();
+        QCOMPARE(ref("/page1/graph1/xy2/PlotLine/width"),
+                 QStringLiteral("../../../xy1/PlotLine/width"));
+        QCOMPARE(ref("/page1/graph2/leftMargin"), QStringLiteral("/page1/graph1/leftMargin"));
+        // Veusz' Rename: as before
+        ci.Rename(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("other"));
+        QCOMPARE(ref("/page1/graph1/xy2/PlotLine/width"),
+                 QStringLiteral("../../../xy1/PlotLine/width"));
+    }
+
     void dropMoveWidgets() {
         Document doc;
         CommandInterface ci(doc);
