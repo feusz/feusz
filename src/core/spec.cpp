@@ -264,9 +264,11 @@ void Spec::addExtensions(const QByteArray& json) {
         for (const QJsonValue& place : it.value().toArray()) {
             const QJsonObject p = place.toObject();
             // "addChoices": values of Feusz' own for a choice setting;
-            // "hide": a Veusz setting Feusz reads but does not show ("setting",
-            // or in a group "Group/setting")
-            if (p.contains(QStringLiteral("addChoices")) || p.contains(QStringLiteral("hide"))) {
+            // "hide": a Veusz setting Feusz reads but does not show;
+            // "usertext": Feusz' name for it ("setting", or in a group
+            // "Group/setting")
+            if (p.contains(QStringLiteral("addChoices")) || p.contains(QStringLiteral("hide")) ||
+                p.contains(QStringLiteral("usertext"))) {
                 QStringList path = p.value(QStringLiteral("setting")).toString().split(u'/');
                 const QString name = path.takeLast();
                 std::vector<SpecNode>* nodes = &w->settings.children;
@@ -287,6 +289,8 @@ void Spec::addExtensions(const QByteArray& json) {
                                     .arg(name, it.key()));
                 if (p.value(QStringLiteral("hide")).toBool())
                     at->setting.hidden = true;
+                if (p.contains(QStringLiteral("usertext")))
+                    at->setting.usertext = p.value(QStringLiteral("usertext")).toString();
                 if (!p.contains(QStringLiteral("addChoices")))
                     continue;
                 if (at->setting.choices.isEmpty())

@@ -1737,7 +1737,7 @@ private slots:
                          .toString(),
                      QStringLiteral("auto"));
         }
-        // Points: the element's colour map; the Color tab then shows the
+        // Points: the element's colour map; Color mapping then shows the
         // points' values; Series again: the map off
         const QString fill = xy + QStringLiteral("MarkerFill/color");
         QVERIFY(ftabs->showGroup(QStringLiteral("MarkerFill")));
@@ -1752,8 +1752,8 @@ private slots:
         // shown in Points only)
         QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMap")));
         QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMapInvert")));
-        // (the Color tab: the series' place, not the points' values)
-        QVERIFY(ftabs->showGroup(QStringLiteral("Color")));
+        // (Color mapping, among the properties: the series' place, not the
+        // points' values)
         QTRY_VERIFY(editorOf(w, xy + QStringLiteral("Color/value")));
         QVERIFY(!editorOf(w, xy + QStringLiteral("Color/points")));
         QVERIFY(ftabs->showGroup(QStringLiteral("MarkerFill")));
@@ -1764,7 +1764,6 @@ private slots:
         QCOMPARE(editorOf(w, fill)->findChild<QComboBox*>()->currentText(), QStringLiteral("grey"));
         QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMap")));
         QVERIFY(editorOf(w, xy + QStringLiteral("MarkerFill/colorMapInvert")));
-        QVERIFY(ftabs->showGroup(QStringLiteral("Color")));
         QTRY_VERIFY(editorOf(w, xy + QStringLiteral("Color/points")));
         QVERIFY(editorOf(w, xy + QStringLiteral("Color/value"))); // (the line: Series)
         QVERIFY(ftabs->showGroup(QStringLiteral("MarkerFill")));
@@ -6024,8 +6023,7 @@ private slots:
         const QStringList groups = tabs->groups();
         QCOMPARE(groups.value(0), QString()); // (Main)
         QVERIFY(groups.contains(QStringLiteral("PlotLine")));
-        // (Veusz DataColor, a property in Veusz: a formatting tab)
-        QVERIFY(groups.contains(QStringLiteral("Color")));
+        QVERIFY(!groups.contains(QStringLiteral("Color"))); // (a property)
         const int line = int(groups.indexOf(QStringLiteral("PlotLine")));
         QVERIFY(!tabs->tabIcon(line).isNull());
         QVERIFY(tabs->tabText(line).isEmpty());
@@ -6112,29 +6110,42 @@ private slots:
         QCOMPARE(w.document()->undoDescription(), QStringLiteral("make default style"));
 
         menu.reset();
-        // Veusz DataColor (among the properties in Veusz): (Feusz, colour
-        // design §2) a formatting tab, Color, with what the parts' colours
-        // use: the series' place for automatic colours, nothing for fixed
-        // ones (of parts shown: the fills are hidden)
+        // Veusz DataColor, among the properties: (Feusz, colour design §2)
+        // a heading, Color mapping, closed, with what the parts' colours
+        // use: the series' place first for automatic colours, nothing for
+        // fixed ones (of parts shown: the fills are hidden)
         PropertyEditor* props = nullptr;
         for (PropertyEditor* e : w.findChildren<PropertyEditor*>())
             if (!tabs->isAncestorOf(e))
                 props = e;
         QVERIFY(props);
+        QTreeWidgetItem* mapping = nullptr;
+        for (int i = 0; i < props->topLevelItemCount(); ++i)
+            if (props->topLevelItem(i)->text(0) == QLatin1String("Color mapping"))
+                mapping = props->topLevelItem(i);
+        QVERIFY(mapping);
+        QVERIFY(!mapping->isExpanded());
+        QVERIFY(mapping->data(0, Qt::UserRole + 1).toString().isEmpty()); // (no field)
+        QVERIFY(mapping->childCount() > 0);
+        QCOMPARE(mapping->child(0)->data(0, Qt::UserRole + 1).toString(),
+                 xy + QStringLiteral("Color/value"));
+        QCOMPARE(mapping->child(0)->text(0), QStringLiteral("Series value"));
         QVERIFY(!item(props, xy + QStringLiteral("Color/points")));
-        int colorTab = -1;
-        for (int i = 0; i < tabs->count(); ++i)
-            if (tabs->tabText(i) == QLatin1String("Color"))
-                colorTab = i;
-        QVERIFY(colorTab >= 0 && tabs->isTabVisible(colorTab));
-        QVERIFY(tabs->showGroup(QStringLiteral("Color")));
-        QVERIFY(item(tabs->currentEditor(), xy + QStringLiteral("Color/value")));
-        QVERIFY(item(tabs->currentEditor(), xy + QStringLiteral("Color/min")));
-        QVERIFY(!item(tabs->currentEditor(), xy + QStringLiteral("Color/points")));
+        QVERIFY(item(props, xy + QStringLiteral("Color/min")));
+        QVERIFY(props->rootIsDecorated());
+        // (the points' values, Point values, just under it)
+        ci.Set(xy + QStringLiteral("MarkerFill/colorMap"), QStringLiteral("viridis"));
+        QTRY_VERIFY(item(props, xy + QStringLiteral("Color/points")));
+        for (int i = 0; i < props->topLevelItemCount(); ++i)
+            if (props->topLevelItem(i)->text(0) == QLatin1String("Color mapping"))
+                mapping = props->topLevelItem(i);
+        QCOMPARE(mapping->child(1)->data(0, Qt::UserRole + 1).toString(),
+                 xy + QStringLiteral("Color/points"));
+        QCOMPARE(mapping->child(1)->text(0), QStringLiteral("Point values"));
+        ci.Set(xy + QStringLiteral("MarkerFill/colorMap"), QStringLiteral("none"));
         for (const char* part : {"PlotLine", "MarkerFill", "ErrorBarLine"})
             ci.Set(xy + QLatin1String(part) + QStringLiteral("/color"), QStringLiteral("red"));
-        QVERIFY(!tabs->isTabVisible(colorTab));
-        QVERIFY(tabs->showGroup(QString()));
+        QTRY_VERIFY(!item(props, xy + QStringLiteral("Color/min")));
         // (no column titles, as Veusz)
         QVERIFY(props->isHeaderHidden());
         QVERIFY(tabs->currentEditor()->isHeaderHidden());

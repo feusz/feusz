@@ -178,6 +178,11 @@ bool isEditableChoice(const SettingSpec& sp) {
 
 } // namespace
 
+namespace {
+// Whether the parts' colours use any of a Color mapping group (below)
+bool colorMappingShown(const Document& doc, const SettingsGroup& g);
+} // namespace
+
 bool isGroupedSettings(const SettingsGroup& group) {
     // Veusz DataColor (setting/collections.py): setnsmode='groupedsetting'
     return group.spec().groupClass == QLatin1String("DataColor");
@@ -377,9 +382,12 @@ void PropertyEditor::rebuild() {
             const auto& g = *static_cast<SettingsGroup*>(node.get());
             if (!othersHave(g.relativePath(), nullptr))
                 continue;
-            if (isGroupedSettings(g) && !m_tabbed) {
-                // (Veusz: among the properties, as one row to open; Feusz,
-                // colour design §2: a formatting tab, Color)
+            if (isGroupedSettings(g)) {
+                // (Veusz: among the properties, its first setting a row to
+                // open; Feusz, colour design §2: a heading, Color mapping,
+                // to open, while the parts' colours use any of it)
+                if (m_mode == Mode::Properties && colorMappingShown(*m_doc, g))
+                    addGroup(nullptr, g);
             } else if (m_tabbed) {
                 // (a group in a tab's group; Main has none, they have tabs)
                 if (!m_group.isEmpty())
@@ -527,7 +535,9 @@ bool PropertyEditor::runActionInBackground(const QString& name, const QStringLis
 
 void PropertyEditor::addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& group) {
     auto* item = parentItem ? new QTreeWidgetItem(parentItem) : new QTreeWidgetItem(this);
-    item->setText(0, group.usertext().isEmpty() ? group.name() : specText(group.usertext()));
+    item->setText(0, isGroupedSettings(group)       ? tr("Color mapping")
+                     : group.usertext().isEmpty() ? group.name()
+                                                  : specText(group.usertext()));
     item->setData(0, kGroupRole, group.relativePath());
     QFont f = item->font(0);
     f.setBold(true);
@@ -1523,11 +1533,11 @@ ColorUse colorUse(const Document& doc, const Widget& w) {
     return use;
 }
 
-// Whether a setting of the Color tab (Veusz DataColor) is shown: the
+// Whether a setting of Color mapping (Veusz DataColor) is shown: the
 // points' values only for parts in Points (always if no part can use
 // them), the series' place only for parts in Series, their range for
 // either
-bool colorTabSettingShown(const Document& doc, const Setting& s) {
+bool colorMappingSettingShown(const Document& doc, const Setting& s) {
     const Widget* w = s.widget();
     if (!w)
         return true;
@@ -1543,11 +1553,11 @@ bool colorTabSettingShown(const Document& doc, const Setting& s) {
     return points || use.series;
 }
 
-bool colorTabShown(const Document& doc, const SettingsGroup& g) {
+bool colorMappingShown(const Document& doc, const SettingsGroup& g) {
     for (const auto& node : g.children())
         if (!node->isGroup()) {
             const auto& s = *static_cast<const Setting*>(node.get());
-            if (!s.spec().hidden && colorTabSettingShown(doc, s))
+            if (!s.spec().hidden && colorMappingSettingShown(doc, s))
                 return true;
         }
     return false;
@@ -1588,10 +1598,10 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
     add(ColorMode::Fixed, tr("Fixed"), tr("Fixed: this colour"), true);
     if (ms.palette)
         add(ColorMode::Series, tr("Series"),
-            tr("Series: the series' place on a palette (the Color tab's Value)"), true);
+            tr("Series: the series' place on a palette (Color mapping → Series value)"), true);
     if (ms.colorMap)
         add(ColorMode::Points, tr("Points"),
-            tr("Points: each point's value (the Color tab's Points) on this colour map"), true);
+            tr("Points: each point's value (Color mapping → Point values) on this colour map"), true);
     menu->setToolTipsVisible(true);
     button->setMenu(menu);
     return button;
@@ -1740,7 +1750,7 @@ QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString&
         combo->findData(pal.isEmpty() ? QStringLiteral("auto") : QStringLiteral("auto:") + pal);
     combo->setCurrentIndex(at < 0 ? 0 : at);
     combo->setToolTip(tr("The palette of this colour: the series' colour, or the series' place "
-                         "(the Color tab's Value) on another palette"));
+                         "(Color mapping → Series value) on another palette"));
     // (the document's theme is never reversed)
     auto* invert = new QToolButton;
     invert->setObjectName(QStringLiteral("PaletteInvert"));
@@ -1808,13 +1818,13 @@ void PropertyEditor::applyToOtherParts(const QString& settingPath, const QString
 bool PropertyEditor::hiddenByColorMode(const Setting& s) const {
     // (colour design §1, 2) a colour and its colour map are one choice:
     // the colour map is chosen in the colour's row (Points), and its
-    // Invert shown with it; the Color tab shows what the parts' modes use
+    // Invert shown with it; Color mapping shows what the parts' modes use
     const QString name = s.spec().name;
     const Widget* w = s.widget();
     if (!w)
         return false;
     if (const SettingsGroup* g = s.parentGroup(); g && isGroupedSettings(*g))
-        return !colorTabSettingShown(*m_doc, s);
+        return !colorMappingSettingShown(*m_doc, s);
     if (name != QLatin1String("colorMap") && name != QLatin1String("colorMapInvert"))
         return false;
     auto find = [&](const QString& rel) -> Setting* {
@@ -2519,7 +2529,8 @@ void FormattingTabs::setWidgetPaths(const QStringList& paths) {
         for (const auto& node : w->settings().children()) {
             if (node->isGroup()) {
                 const auto& g = *static_cast<SettingsGroup*>(node.get());
-                if (!(w->isRoot() && g.name() == QLatin1String("StyleSheet")) &&
+                if (!isGroupedSettings(g) &&
+                    !(w->isRoot() && g.name() == QLatin1String("StyleSheet")) &&
                     allHave(g.relativePath()))
                     groups << g.relativePath();
             } else {
@@ -2620,10 +2631,6 @@ void FormattingTabs::updateIcons() {
         if (hidden && !ic.isNull())
             ic = QIcon(ic.pixmap(iconSize(), QIcon::Disabled));
         setTabIcon(i, ic);
-        // (colour design §2) the Color tab only while the parts' colours
-        // use it
-        if (group && isGroupedSettings(*group))
-            setTabVisible(i, colorTabShown(*m_doc, *group));
         const QString name = g.isEmpty()                             ? tr("Main")
                              : group && !group->usertext().isEmpty() ? specText(group->usertext())
                                                                      : g;

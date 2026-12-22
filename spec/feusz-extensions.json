@@ -1043,25 +1043,6 @@
       "hidden": true,
       "readonly": false,
       "uitext": "False"
-     },
-     {
-      "kind": "setting",
-      "name": "value",
-      "class": "FloatOrAuto",
-      "typename": "float-or-auto",
-      "default": "Auto",
-      "usertext": "Palette value",
-      "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-      "formatting": false,
-      "hidden": false,
-      "readonly": false,
-      "minval": {
-       "float": "-1e+200"
-      },
-      "maxval": {
-       "float": "1e+200"
-      },
-      "uitext": "Auto"
      }
     ]
    },
@@ -1126,6 +1107,46 @@
       "uitext": "False"
      }
     ]
+   },
+   {
+    "after": "Color/",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "value",
+      "class": "FloatOrAuto",
+      "typename": "float-or-auto",
+      "default": "Auto",
+      "usertext": "Series value",
+      "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "-1e+200"
+      },
+      "maxval": {
+       "float": "1e+200"
+      },
+      "uitext": "Auto"
+     }
+    ]
+   },
+   {
+    "setting": "Color/points",
+    "usertext": "Point values"
+   },
+   {
+    "setting": "Color/min",
+    "usertext": "Min value"
+   },
+   {
+    "setting": "Color/max",
+    "usertext": "Max value"
+   },
+   {
+    "setting": "Color/scaling",
+    "usertext": "Value scaling"
    }
   ],
   "axis": [
@@ -1612,6 +1633,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -1638,32 +1678,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -1684,7 +1705,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -1703,7 +1724,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -1780,6 +1801,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -1806,32 +1846,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -1852,7 +1873,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -1871,7 +1892,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2260,6 +2281,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -2286,32 +2326,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2332,7 +2353,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2351,7 +2372,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2400,6 +2421,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -2426,32 +2466,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2472,7 +2493,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2491,7 +2512,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2565,6 +2586,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -2591,32 +2631,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2637,7 +2658,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2656,7 +2677,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2710,6 +2731,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -2736,32 +2776,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2782,7 +2803,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2801,7 +2822,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2915,6 +2936,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -2941,32 +2981,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -2987,7 +3008,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3006,7 +3027,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3115,6 +3136,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -3141,32 +3181,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3187,7 +3208,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3206,7 +3227,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3276,25 +3297,6 @@
       "hidden": true,
       "readonly": false,
       "uitext": "False"
-     },
-     {
-      "kind": "setting",
-      "name": "value",
-      "class": "FloatOrAuto",
-      "typename": "float-or-auto",
-      "default": "Auto",
-      "usertext": "Palette value",
-      "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-      "formatting": false,
-      "hidden": false,
-      "readonly": false,
-      "minval": {
-       "float": "-1e+200"
-      },
-      "maxval": {
-       "float": "1e+200"
-      },
-      "uitext": "Auto"
      }
     ]
    },
@@ -3328,6 +3330,46 @@
       "uitext": "False"
      }
     ]
+   },
+   {
+    "after": "Color/",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "value",
+      "class": "FloatOrAuto",
+      "typename": "float-or-auto",
+      "default": "Auto",
+      "usertext": "Series value",
+      "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "minval": {
+       "float": "-1e+200"
+      },
+      "maxval": {
+       "float": "1e+200"
+      },
+      "uitext": "Auto"
+     }
+    ]
+   },
+   {
+    "setting": "Color/points",
+    "usertext": "Point values"
+   },
+   {
+    "setting": "Color/min",
+    "usertext": "Min value"
+   },
+   {
+    "setting": "Color/max",
+    "usertext": "Max value"
+   },
+   {
+    "setting": "Color/scaling",
+    "usertext": "Value scaling"
    }
   ],
   "page": [
@@ -3402,14 +3444,19 @@
       "hidden": true,
       "readonly": false,
       "uitext": "False"
-     },
+     }
+    ]
+   },
+   {
+    "after": "Color/",
+    "items": [
      {
       "kind": "setting",
       "name": "value",
       "class": "FloatOrAuto",
       "typename": "float-or-auto",
       "default": "Auto",
-      "usertext": "Palette value",
+      "usertext": "Series value",
       "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
       "formatting": false,
       "hidden": false,
@@ -3423,6 +3470,22 @@
       "uitext": "Auto"
      }
     ]
+   },
+   {
+    "setting": "Color/points",
+    "usertext": "Point values"
+   },
+   {
+    "setting": "Color/min",
+    "usertext": "Min value"
+   },
+   {
+    "setting": "Color/max",
+    "usertext": "Max value"
+   },
+   {
+    "setting": "Color/scaling",
+    "usertext": "Value scaling"
    }
   ],
   "polar": [
@@ -3536,6 +3599,25 @@
       "items": [
        {
         "kind": "setting",
+        "name": "value",
+        "class": "FloatOrAuto",
+        "typename": "float-or-auto",
+        "default": "Auto",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "formatting": false,
+        "hidden": false,
+        "readonly": false,
+        "minval": {
+         "float": "-1e+200"
+        },
+        "maxval": {
+         "float": "1e+200"
+        },
+        "uitext": "Auto"
+       },
+       {
+        "kind": "setting",
         "name": "palette",
         "class": "Palette",
         "typename": "str",
@@ -3562,32 +3644,13 @@
        },
        {
         "kind": "setting",
-        "name": "value",
-        "class": "FloatOrAuto",
-        "typename": "float-or-auto",
-        "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "minval": {
-         "float": "-1e+200"
-        },
-        "maxval": {
-         "float": "1e+200"
-        },
-        "uitext": "Auto"
-       },
-       {
-        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3608,7 +3671,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -3627,7 +3690,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,
