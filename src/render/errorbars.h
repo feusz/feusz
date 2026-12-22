@@ -5,6 +5,7 @@
 
 #include "render/displaylist.h"
 
+#include <QColor>
 #include <QRectF>
 #include <QString>
 
@@ -39,6 +40,8 @@ public:
     void plot(const std::optional<Vec>& xmin, const std::optional<Vec>& xmax,
               const std::optional<Vec>& ymin, const std::optional<Vec>& ymax, const Vec& xplt,
               const Vec& yplt);
+    // (Feusz) the lines in this colour rather than the line's
+    void setColor(const QColor& c) { m_color = c; }
 
 private:
     // Veusz plotLinesToPainter() with a clip grown by the pen width
@@ -58,6 +61,7 @@ private:
     double m_markersize;
     QRectF m_clip;
     std::optional<Stroke> m_errPen;
+    std::optional<QColor> m_color;
 };
 
 } // namespace feusz::render

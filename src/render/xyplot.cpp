@@ -264,13 +264,13 @@ private:
         const bool filledErrors =
             errorStyle == QLatin1String("fillvert") || errorStyle == QLatin1String("fillhorz");
         if (filledErrors)
-            plotErrors(xpoint, yplt, xd, yd);
+            plotErrors(xpoint, yplt, xd, yd, cd ? &cd->data : nullptr);
         if (!settingBool(line, QStringLiteral("hide")) ||
             !settingBool(group(m_w, QStringLiteral("FillAbove")), QStringLiteral("hide")) ||
             !settingBool(group(m_w, QStringLiteral("FillBelow")), QStringLiteral("hide")))
             drawPlotLine(xplt, yplt, xd, yd, steps, cd ? &cd->data : nullptr);
         if (!filledErrors)
-            plotErrors(xpoint, yplt, xd, yd);
+            plotErrors(xpoint, yplt, xd, yd, cd ? &cd->data : nullptr);
         drawMarkers(xpoint, yplt, cd ? &cd->data : nullptr, sd ? &sd->data : nullptr);
         const SettingsGroup& lab = group(m_w, QStringLiteral("Label"));
         if (!texts.isEmpty() && !settingBool(lab, QStringLiteral("hide")))
@@ -515,7 +515,8 @@ private:
     }
 
     // Veusz _plotErrors() and ErrorBarDraw
-    void plotErrors(Vec xplt, Vec yplt, const PlotData& xd, const PlotData& yd) {
+    void plotErrors(Vec xplt, Vec yplt, const PlotData& xd, const PlotData& yd,
+                    const Vec* cvals = nullptr) {
         const QString style = settingString(m_s, QStringLiteral("errorStyle"), QStringLiteral("bar"));
         if (style == QLatin1String("none"))
             return;
@@ -533,7 +534,34 @@ private:
         }
         if (!xmin && !ymin)
             return;
-        errorBars(style, xmin, xmax, ymin, ymax, thinned(xplt, thin), thinned(yplt, thin));
+        const Vec xs = thinned(xplt, thin), ys = thinned(yplt, thin);
+        // ((Feusz, colour design §1) each point's bars in its colour, for
+        // the styles drawn point by point)
+        const SettingsGroup& el = group(m_w, QStringLiteral("ErrorBarLine"));
+        const QString cmap = settingString(el, QStringLiteral("colorMap"), QStringLiteral("none"));
+        const std::optional<Stroke> pen = m_ctx.stroke(el);
+        if (cvals && pen && cmap != QLatin1String("none") &&
+            !style.startsWith(QLatin1String("fill")) && !style.startsWith(QLatin1String("line"))) {
+            const std::vector<QColor> colors =
+                dataColors(m_ctx, m_w, thinned(*cvals, thin), cmap,
+                           settingBool(el, QStringLiteral("colorMapInvert")),
+                           (1 - pen->color.alphaF()) * 100);
+            auto one = [](const std::optional<Vec>& v, size_t i) -> std::optional<Vec> {
+                if (!v)
+                    return std::nullopt;
+                return Vec{i < v->size() ? (*v)[i] : std::nan("")};
+            };
+            const size_t n = std::min({xs.size(), ys.size(), colors.size()});
+            for (size_t i = 0; i < n; ++i) {
+                ErrorBarDraw draw(m_ctx, m_out, style, el, group(m_w, QStringLiteral("FillAbove")),
+                                  group(m_w, QStringLiteral("FillBelow")),
+                                  m_ctx.distance(m_s, QStringLiteral("markerSize")), m_clip);
+                draw.setColor(colors[i]);
+                draw.plot(one(xmin, i), one(xmax, i), one(ymin, i), one(ymax, i), {xs[i]}, {ys[i]});
+            }
+            return;
+        }
+        errorBars(style, xmin, xmax, ymin, ymax, xs, ys);
     }
 
     // Veusz ErrorBarDraw.plot()

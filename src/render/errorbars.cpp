@@ -63,6 +63,8 @@ void ErrorBarDraw::plot(const std::optional<Vec>& xmin, const std::optional<Vec>
     m_errPen = m_ctx.stroke(el);
     if (m_errPen)
         m_errPen->cap = Cap::Flat;
+    if (m_errPen && m_color)
+        m_errPen->color = *m_color;
     const bool hideVert = settingBool(el, QStringLiteral("hideVert"));
     const bool hideHorz = settingBool(el, QStringLiteral("hideHorz"));
     const bool vert = ymin && !hideVert;

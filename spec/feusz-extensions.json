@@ -1090,6 +1090,37 @@
       "uitext": "False"
      }
     ]
+   },
+   {
+    "after": "ErrorBarLine/hideVert",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "colorMap",
+      "class": "Colormap",
+      "typename": "str",
+      "default": "none",
+      "usertext": "Color map",
+      "descr": "If color markers dataset is given, use this colormap for the error bars of each point (styles drawn point by point); none uses the line color (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "colorMapInvert",
+      "class": "Bool",
+      "typename": "bool",
+      "default": false,
+      "usertext": "Invert map",
+      "descr": "Invert color map",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "False"
+     }
+    ]
    }
   ],
   "axis": [

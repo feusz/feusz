@@ -323,6 +323,7 @@ namespace {
     QT_TRANSLATE_NOOP("VeuszSpec", "Horz posn"),
     QT_TRANSLATE_NOOP("VeuszSpec", "How to fit: iminuit if installed, else Levenberg-Marquardt (auto, as Veusz); Levenberg-Marquardt (lm); or iminuit (Feusz)"),
     QT_TRANSLATE_NOOP("VeuszSpec", "If axis range not specified, use range of data and this setting"),
+    QT_TRANSLATE_NOOP("VeuszSpec", "If color markers dataset is given, use this colormap for the error bars of each point (styles drawn point by point); none uses the line color (Feusz)"),
     QT_TRANSLATE_NOOP("VeuszSpec", "If color markers dataset is given, use this colormap for the line color"),
     QT_TRANSLATE_NOOP("VeuszSpec", "If color markers dataset is given, use this colormap for the line color (as for 3D lines; Feusz)"),
     QT_TRANSLATE_NOOP("VeuszSpec", "If color markers dataset is given, use this colormap for the marker border color; none uses the border color (Feusz)"),
