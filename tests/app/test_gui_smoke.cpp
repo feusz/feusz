@@ -4940,6 +4940,10 @@ private slots:
         popup->findChild<QLineEdit*>(QStringLiteral("patternspacing"))
             ->setText(QStringLiteral("3pt"));
         popup->findChild<QSpinBox*>(QStringLiteral("transparency"))->setValue(20);
+        // ((Feusz) each dataset's place on a palette offered too)
+        auto* fcolor = popup->findChild<QComboBox*>(QStringLiteral("color"));
+        QVERIFY(fcolor->findText(QStringLiteral("auto:viridis")) >= 0);
+        QVERIFY(!fcolor->itemIcon(fcolor->findText(QStringLiteral("auto:viridis"))).isNull());
         popup->close();
         QTRY_COMPARE(fill().size(), 10);
         QCOMPARE(fill()[0].toString(), QStringLiteral("forward diagonals"));

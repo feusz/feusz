@@ -45,18 +45,48 @@ QString commentedForVeusz(const QString& text) {
     return out;
 }
 
+// A value with its colours "auto:<palette>" as "auto" (in lists too)
+QVariant withoutElementPalettes(const QVariant& v, bool& changed) {
+    if (v.typeId() == QMetaType::QString) {
+        if (v.toString().startsWith(QLatin1String("auto:"), Qt::CaseInsensitive)) {
+            changed = true;
+            return QStringLiteral("auto");
+        }
+        return v;
+    }
+    QVariantList items;
+    if (!pySequence(v, &items))
+        return v;
+    bool any = false;
+    for (QVariant& i : items)
+        i = withoutElementPalettes(i, any);
+    if (!any)
+        return v;
+    changed = true;
+    if (v.canConvert<PyTuple>() && v.userType() == qMetaTypeId<PyTuple>())
+        return QVariant::fromValue(PyTuple{items});
+    return items;
+}
+
 QString settingSaveText(const Setting& s, const QString& rootname, bool saveAll,
                         Dialect dialect) {
     QString text = settingSaveTextImpl(s, rootname, saveAll);
     if (dialect == Dialect::Veusz && s.spec().feuszOnly && !text.isEmpty())
         text = commentedForVeusz(text);
-    // ((Feusz, colour design §1) an element's own palette, "auto:<name>":
-    // "auto" for Veusz, then the palette for Feusz)
-    else if (dialect == Dialect::Veusz && s.spec().cls == QLatin1String("Color") &&
-             !s.state().reference && s.state().value &&
-             s.state().value->toString().startsWith(QLatin1String("auto:"), Qt::CaseInsensitive))
-        text = QStringLiteral("Set('%1', 'auto')\n").arg(rootname + s.spec().name) +
-               commentedForVeusz(text);
+    // ((Feusz, colour design §1) an element's own palette, "auto:<name>",
+    // alone or in a bar's fills or lines: "auto" for Veusz, then the
+    // palette for Feusz)
+    else if (dialect == Dialect::Veusz && !text.isEmpty() && !s.state().reference &&
+             s.state().value &&
+             (s.spec().cls == QLatin1String("Color") || s.spec().cls == QLatin1String("FillSet") ||
+              s.spec().cls == QLatin1String("LineSet"))) {
+        bool changed = false;
+        const QVariant forVeusz = withoutElementPalettes(*s.state().value, changed);
+        if (changed)
+            text = QStringLiteral("Set('%1', %2)\n")
+                       .arg(rootname + s.spec().name, pyRepr(forVeusz)) +
+                   commentedForVeusz(text);
+    }
     return text;
 }
 

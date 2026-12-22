@@ -485,12 +485,13 @@ QStringList autoColorNames(const Document& doc, const Widget& plotter) {
     return colors && colors->contains(plotter) ? colors->names(plotter) : QStringList();
 }
 
-QString autoPaletteColorName(const Document& doc, const Widget& plotter, const QString& palette) {
+QString autoPaletteColorName(const Document& doc, const Widget& plotter, const QString& palette,
+                             int slot) {
     Context ctx(doc, QSizeF(1, 1));
     const auto colors = graphAutoColors(ctx, plotter);
     if (!colors || !colors->contains(plotter))
         return QStringLiteral("foreground");
-    ctx.setAutoColor(colors->name(plotter), colors->place(plotter));
+    ctx.setAutoColor(colors->name(plotter, slot), colors->place(plotter, slot));
     return ctx.autoPaletteName(palette);
 }
 

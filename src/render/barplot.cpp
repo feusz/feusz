@@ -3,6 +3,7 @@
 
 #include "render/axis.h"
 #include "render/clip.h"
+#include "render/palette.h"
 #include "render/plotters.h"
 #include "render/style.h"
 
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
 
 namespace feusz::render {
@@ -194,6 +196,16 @@ public:
 
 private:
     QString autoColor(const QString& name, int dsnum) const {
+        // ((Feusz, colour design §1) a dataset's place on another palette)
+        if (const QString pal = elementPalette(name); !pal.isEmpty()) {
+            const auto key = std::make_pair(pal, dsnum);
+            auto it = m_paletteNames.find(key);
+            if (it == m_paletteNames.end())
+                it = m_paletteNames
+                         .emplace(key, autoPaletteColorName(m_ctx.document(), m_w, pal, dsnum))
+                         .first;
+            return it->second;
+        }
         if (name.compare(QLatin1String("auto"), Qt::CaseInsensitive) != 0)
             return name;
         return m_autoNames.value(dsnum, QStringLiteral("foreground"));
@@ -241,7 +253,11 @@ private:
         const double width = m_ctx.distance(v[1].toString());
         if (v[3].toBool())
             return {std::nullopt, width};
-        return {m_ctx.pen(m_ctx.colors().get(v[2].toString()), width, v[0].toString()), width};
+        // ((Feusz) "auto:<palette>" too; "auto" as Veusz)
+        QString color = v[2].toString();
+        if (!elementPalette(color).isEmpty())
+            color = autoColor(color, dsnum);
+        return {m_ctx.pen(m_ctx.colors().get(color), width, v[0].toString()), width};
     }
 
 public:
@@ -509,6 +525,7 @@ private:
     const SettingsGroup& m_s;
     QRectF m_posn;
     QStringList m_autoNames;
+    mutable std::map<std::pair<QString, int>, QString> m_paletteNames;
     bool m_horz;
     Axis* m_paxis; // the axis of the positions
     Axis* m_vaxis; // the axis of the lengths

@@ -6,6 +6,7 @@
 #include "core/error.h"
 #include "core/operations.h"
 #include "core/pngembed.h"
+#include "core/pyrepr.h"
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
 #include "render/axisticks.h"
@@ -3533,6 +3534,42 @@ private slots:
         const QString veusz = documentSaveText(own, {}, LinkedData::Linked, Dialect::Veusz);
         QVERIFY(veusz.contains(QStringLiteral("Set('MarkerFill/color', 'auto')\n#feusz: "
                                               "Set('MarkerFill/color', 'auto:viridis')")));
+        // (in a bar chart's fills: each dataset's place)
+        {
+            Document bars;
+            QVERIFY(loadCommandScript(
+                        bars, QStringLiteral(
+                                  "SetData('l1', [1.0, 2.0])\nSetData('l2', [2.0, 1.0])\n"
+                                  "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                  "Add('graph', name='graph1')\nTo('graph1')\n"
+                                  "Add('bar', name='b')\nTo('b')\n"
+                                  "Set('lengths', ('l1', 'l2'))\n"
+                                  "Set('BarFill/fills', [('solid', 'auto:viridis', False)])\n"))
+                        .ok);
+            const Widget& bar = *bars.resolveWidget(nullptr, QStringLiteral("/page1/graph1/b"));
+            const QString first = autoPaletteColorName(bars, bar, QStringLiteral("viridis"), 0);
+            const QString second = autoPaletteColorName(bars, bar, QStringLiteral("viridis"), 1);
+            QVERIFY(first != second);
+            const Context ctx(bars, QSizeF(1, 1));
+            std::set<QRgb> drawn;
+            const DisplayList list = renderTest(bars, *pages(bars)[0]).list.expanded();
+            for (const Item& item : list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->fill)
+                    drawn.insert(p->fill->color.rgba());
+            QVERIFY(drawn.count(ctx.color(first).rgba()));
+            QVERIFY(drawn.count(ctx.color(second).rgba()));
+            // (for Veusz: "auto", then the list for Feusz)
+            const QString forVeusz =
+                documentSaveText(bars, {}, LinkedData::Linked, Dialect::Veusz);
+            QVERIFY(forVeusz.contains(
+                QStringLiteral("Set('BarFill/fills', [('solid', 'auto', False)])\n#feusz: ")));
+            Document again;
+            QVERIFY(loadCommandScript(again, forVeusz).ok);
+            QVERIFY(pyRepr(again.resolveSetting(nullptr,
+                                                QStringLiteral("/page1/graph1/b/BarFill/fills"))
+                               ->value())
+                        .contains(QStringLiteral("auto:viridis")));
+        }
         Document back;
         QVERIFY(loadCommandScript(back, veusz).ok);
         QCOMPARE(back.resolveSetting(nullptr, QStringLiteral("/page1/graph1/p2/MarkerFill/color"))

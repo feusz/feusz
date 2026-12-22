@@ -169,7 +169,9 @@ QStringList autoColorNames(const Document& doc, const Widget& plotter);
 // The palette an element's colour "auto:<palette>" names, or empty if
 // the colour is no such thing
 QString elementPalette(const QString& color);
-// The colour name of a plotter's place on another palette
-QString autoPaletteColorName(const Document& doc, const Widget& plotter, const QString& palette);
+// The colour name of a plotter's place (of a slot: a bar's dataset) on
+// another palette
+QString autoPaletteColorName(const Document& doc, const Widget& plotter, const QString& palette,
+                             int slot = 0);
 
 } // namespace feusz::render

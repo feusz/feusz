@@ -939,9 +939,14 @@ public:
             c->setInsertPolicy(QComboBox::NoInsert);
             const bool color = cls == QLatin1String("Color");
             c->setIconSize(color ? QSize(16, 12) : settingIconSize(cls));
-            for (const QString& item : items)
-                c->addItem(color ? colorIcon(colors, item) : settingIcon(doc, cls, item),
+            for (const QString& item : items) {
+                // ((Feusz) "auto:<palette>": the palette's preview)
+                const QString pal = color ? render::elementPalette(item) : QString();
+                c->addItem(!pal.isEmpty() ? settingIcon(doc, QStringLiteral("Palette"), pal)
+                           : color        ? colorIcon(colors, item)
+                                          : settingIcon(doc, cls, item),
                            cls == QLatin1String("LineStyle") ? QString() : item, item);
+            }
             if (typed) {
                 c->setEditText(m_row[col].toString());
                 connect(c, &QComboBox::currentTextChanged, this,
@@ -980,10 +985,16 @@ public:
             styles << v.toString();
         for (const QVariant& v : settingClassChoices(QStringLiteral("LineStyle")))
             lineStyles << v.toString();
+        // ((Feusz, colour design §1) also each dataset's place on a
+        // palette, "auto:<palette>")
+        QStringList fillColors = colors.names();
+        for (const QString& p : render::paletteNames(doc))
+            if (p != render::kThemePalette)
+                fillColors << QStringLiteral("auto:") + p;
         // (in the order of Veusz BrushExtended)
         const std::pair<QString, QWidget*> rows[] = {
             {tr("Style"), combo(QStringLiteral("FillStyleExtended"), styles, false, 0)},
-            {tr("Color"), combo(QStringLiteral("Color"), colors.names(), true, 1)},
+            {tr("Color"), combo(QStringLiteral("Color"), fillColors, true, 1)},
             {tr("Hide"), check(2)},
             {tr("Transparency"), percent(3)},
             {tr("Line width"), distance(4)},
