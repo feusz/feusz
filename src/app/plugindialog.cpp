@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "plugindialog.h"
 
+#include "datasetpicker.h"
+
 #include "core/commandinterface.h"
 #include "core/derived.h"
 #include "core/document.h"
@@ -86,19 +88,19 @@ QStringList stringList(const QVariant& v) {
 
 // the datasets a FieldDataset offers (Veusz setting.Dataset: dimensions
 // and datatype, or "all")
-QStringList datasetNames(const Document& doc, const QVariantMap& options) {
+bool datasetWanted(const Dataset& ds, const QVariantMap& options) {
     const QVariant dims = options.value(QStringLiteral("dims"), qlonglong(1));
     const QString type =
         options.value(QStringLiteral("datatype"), QStringLiteral("numeric")).toString();
+    return (dims.toString() == QLatin1String("all") || ds.dimensions() == dims.toInt()) &&
+           (type == QLatin1String("all") || ds.dataType() == type);
+}
+
+QStringList datasetNames(const Document& doc, const QVariantMap& options) {
     QStringList out;
-    for (const auto& [name, entry] : doc.datasets()) {
-        const Dataset& ds = *entry.dataset;
-        if (dims.toString() != QLatin1String("all") && ds.dimensions() != dims.toInt())
-            continue;
-        if (type != QLatin1String("all") && ds.dataType() != type)
-            continue;
-        out << name;
-    }
+    for (const auto& [name, entry] : doc.datasets())
+        if (datasetWanted(*entry.dataset, options))
+            out << name;
     return out;
 }
 
@@ -387,11 +389,14 @@ void PluginDialog::addFields() {
             };
             c.get = [w] { return w->currentData(); };
         } else if (type == QLatin1String("FieldDataset")) {
-            auto* w = new QComboBox(m_fieldBox);
-            w->setEditable(true);
-            w->setInsertPolicy(QComboBox::NoInsert);
+            // ((Feusz, dataset hierarchy H4) the datasets as a tree)
+            auto* w = new DatasetPicker(m_doc, m_fieldBox);
+            w->setFilter([opts](const Dataset& ds) { return datasetWanted(ds, opts); });
             const Document* doc = m_doc;
-            c.refresh = [w, doc, opts] { populate(w, datasetNames(*doc, opts)); };
+            c.refresh = [w, doc, opts] {
+                populate(w, datasetNames(*doc, opts));
+                w->updateCompleter();
+            };
             c.refresh();
             c.widget = w;
             c.set = [w](const QVariant& v) { w->setEditText(pyStr(v)); };

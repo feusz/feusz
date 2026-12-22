@@ -2,6 +2,7 @@
 #include "propertyeditor.h"
 
 #include "backgroundwork.h"
+#include "datasetpicker.h"
 
 #include "core/commandinterface.h"
 #include "core/datapath.h"
@@ -586,6 +587,18 @@ QWidget* PropertyEditor::valueEditor(QWidget* cell) {
     return cell;
 }
 
+namespace {
+
+// Veusz Dataset._populateEntries(): of the dimensions and type wanted
+bool datasetWanted(const SettingSpec& sp, const Dataset& ds) {
+    const bool okdims = sp.dimensions == 0 || ds.dimensions() == sp.dimensions;
+    const bool oktype = sp.datatype.isEmpty() || sp.datatype == QLatin1String("all") ||
+                        ds.dataType() == sp.datatype;
+    return okdims && oktype;
+}
+
+} // namespace
+
 QWidget* PropertyEditor::makeEditor(Setting* s) {
     const SettingSpec& sp = s->spec();
     const QString path = s->path();
@@ -1120,9 +1133,12 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
     for (int row = 0; row < shown.size(); ++row) {
         QWidget* control;
         if (datasets) {
-            auto* combo = new QComboBox;
-            combo->setEditable(true);
+            // ((Feusz, dataset hierarchy H4) a tree of them, in the scope)
+            auto* combo = new DatasetPicker(m_doc);
+            combo->setScope(dataScope());
+            combo->setFilter([sp](const Dataset& ds) { return datasetWanted(sp, ds); });
             combo->addItems(datasetNames(sp));
+            combo->updateCompleter();
             combo->setEditText(shown[row]);
             connect(combo->lineEdit(), &QLineEdit::editingFinished, this, [set, shown, row, combo] {
                 if (combo->currentText() == shown[row])
@@ -1468,8 +1484,8 @@ QWidget* PropertyEditor::styleSetEditor(const QString& path, const Setting& s) {
 }
 
 QComboBox* PropertyEditor::textCombo(const QString& path, const QStringList& items,
-                                     const QString& text) {
-    auto* combo = new QComboBox;
+                                     const QString& text, QComboBox* made) {
+    QComboBox* combo = made ? made : new QComboBox;
     combo->setEditable(true);
     combo->setInsertPolicy(QComboBox::NoInsert);
     combo->addItems(items);
@@ -1485,44 +1501,15 @@ QComboBox* PropertyEditor::textCombo(const QString& path, const QStringList& ite
 
 QComboBox* PropertyEditor::datasetCombo(const QString& path, const SettingSpec& sp,
                                         const QString& text) {
-    const QStringList names = datasetNames(sp);
-    QComboBox* combo = textCombo(path, names, text);
-    // the files, sorted ("/": not from a file, first), and their datasets
-    std::map<QString, QStringList> byFile;
-    const QString scope = dataScope();
-    for (const QString& n : names) {
-        const DatasetEntry& e = m_doc->datasets().at(datapath::joined(scope, n));
-        byFile[e.link ? e.link->filename() : QStringLiteral("/")] << n;
-    }
-    if (byFile.size() < 2)
-        return combo;
-    auto* model = qobject_cast<QStandardItemModel*>(combo->model());
-    if (!model)
-        return combo;
-    const QSignalBlocker block(combo);
-    model->clear();
-    int current = -1;
-    for (const auto& [file, sets] : byFile) {
-        auto* head = new QStandardItem(file == QLatin1String("/") ? tr("Not from a file")
-                                                                  : QFileInfo(file).fileName());
-        head->setToolTip(file == QLatin1String("/") ? QString() : file);
-        head->setFlags(Qt::NoItemFlags); // (a heading, not chosen)
-        QFont f = combo->font();
-        f.setBold(true);
-        head->setFont(f);
-        model->appendRow(head);
-        for (const QString& n : sets) {
-            if (n == text)
-                current = model->rowCount();
-            model->appendRow(new QStandardItem(n));
-        }
-    }
-    if (current < 0) {
-        current = model->rowCount();
-        model->appendRow(new QStandardItem(text));
-    }
-    combo->setCurrentIndex(current);
-    return combo;
+    // (Feusz, dataset hierarchy H4) the datasets of the dimensions and
+    // type wanted, in the data scope, as a tree
+    auto* picker = new DatasetPicker(m_doc);
+    picker->setObjectName(QStringLiteral("DatasetPicker"));
+    picker->setScope(dataScope());
+    picker->setFilter([sp](const Dataset& ds) { return datasetWanted(sp, ds); });
+    textCombo(path, picker->names(), text, picker);
+    picker->updateCompleter();
+    return picker;
 }
 
 QStringList PropertyEditor::datasetNames(const SettingSpec& sp) const {
@@ -1530,16 +1517,9 @@ QStringList PropertyEditor::datasetNames(const SettingSpec& sp) const {
     // (Feusz, dataset hierarchy H3) in the data scope, named in it
     const QString scope = dataScope();
     QStringList out;
-    for (const auto& [name, entry] : m_doc->datasets()) {
-        if (!datapath::isWithin(name, scope))
-            continue;
-        const Dataset& ds = *entry.dataset;
-        const bool okdims = sp.dimensions == 0 || ds.dimensions() == sp.dimensions;
-        const bool oktype = sp.datatype.isEmpty() || sp.datatype == QLatin1String("all") ||
-                            ds.dataType() == sp.datatype;
-        if (okdims && oktype)
+    for (const auto& [name, entry] : m_doc->datasets())
+        if (datapath::isWithin(name, scope) && datasetWanted(sp, *entry.dataset))
             out << datapath::reference(name, scope);
-    }
     out.sort();
     return out;
 }
@@ -1563,19 +1543,14 @@ QString PropertyEditor::parentDataScope() const {
 }
 
 QWidget* PropertyEditor::dataScopeEditor(const QString& path, const QString& text) {
-    // the folders: those in the parent's scope relative to it, the others
-    // from the top level
+    // (Feusz, dataset hierarchy H4) the folders, from the parent's scope
     const QString parent = parentDataScope();
-    QStringList names;
-    for (const auto& kv : m_doc->datasets())
-        names << kv.first;
-    QStringList items{QString()};
-    if (!parent.isEmpty() && parent != kNoDataScope)
-        items << QStringLiteral("..") << QStringLiteral("/");
-    for (const QString& f : datapath::folders(names))
-        items << (datapath::isWithin(f, parent) ? datapath::reference(f, parent)
-                                                 : QString(datapath::kSeparator) + f);
-    QComboBox* combo = textCombo(path, items, text);
+    auto* picker = new DatasetPicker(m_doc);
+    picker->setObjectName(QStringLiteral("DataScopePicker"));
+    picker->setMode(DatasetPicker::Mode::Folders);
+    picker->setScope(parent);
+    QComboBox* combo = textCombo(path, picker->names(), text, picker);
+    picker->updateCompleter();
     const QString scope = dataScope();
     auto shown = [](const QString& s) {
         return s.isEmpty() ? tr("top level") : s == kNoDataScope ? tr("none") : s;

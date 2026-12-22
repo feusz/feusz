@@ -566,6 +566,8 @@ void MainWindow::createDocks() {
 
     m_data = new DataBrowser(document());
     connect(m_data, &DataBrowser::errorMessage, this, &MainWindow::showError);
+    // ((Feusz, dataset hierarchy H4) the selected widgets' data scope)
+    connect(this, &MainWindow::selectionChanged, m_data, &DataBrowser::setSelectedWidgets);
     connect(m_data, &DataBrowser::message, this,
             [this](const QString& msg) { statusBar()->showMessage(msg, 8000); });
     connect(m_data, &DataBrowser::editRequested, this, &MainWindow::recreateDataset);

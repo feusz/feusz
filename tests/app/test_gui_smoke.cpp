@@ -14,6 +14,7 @@
 #include "core/readhdf5.h"
 #include "core/vszreader.h"
 #include "databrowser.h"
+#include "datasetpicker.h"
 #include "tabletext.h"
 #ifdef FEUSZ_WITH_PYTHON
 #include "consolewindow.h"
@@ -101,6 +102,8 @@
 #include <QElapsedTimer>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStringListModel>
+#include <QCompleter>
 #include <QStandardItemModel>
 #include <QSlider>
 #include <QSpinBox>
@@ -725,8 +728,8 @@ private slots:
                  qPrintable(QStringLiteral("%1 -> %2").arg(count(before)).arg(count(after))));
     }
 
-    // Veusz #420: a dataset setting's choices under the files they come
-    // from, when there are several
+    // Veusz #420: a dataset setting's choices grouped; (Feusz, dataset
+    // hierarchy H4) as a tree of folders, the file of each in its tip
     void datasetsGroupedByFile() {
         QTemporaryDir tmp;
         const auto write = [&](const char* name, const QByteArray& text) {
@@ -748,20 +751,24 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(tmp.filePath(QStringLiteral("doc.vsz")), false));
         w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
-        auto* xData = qobject_cast<QComboBox*>(
+        auto* xData = qobject_cast<feusz::app::DatasetPicker*>(
             editorOf(w, QStringLiteral("/page1/graph1/xy1/xData")));
         QVERIFY(xData);
-        QCOMPARE(comboItems(xData),
-                 (QStringList{QStringLiteral("Not from a file"), QStringLiteral("u"),
-                              QStringLiteral("one.csv"), QStringLiteral("p"), QStringLiteral("q"),
-                              QStringLiteral("two.csv"), QStringLiteral("r")}));
+        QCOMPARE(comboItems(xData), (QStringList{QStringLiteral("p"), QStringLiteral("q"),
+                                                 QStringLiteral("r"), QStringLiteral("u")}));
         QCOMPARE(xData->currentText(), QStringLiteral("q"));
-        auto* items = qobject_cast<QStandardItemModel*>(xData->model());
-        QVERIFY(items);
-        QVERIFY(!items->item(2)->isEnabled());
-        QVERIFY(items->item(3)->isEnabled());
-        xData->setCurrentIndex(6);
-        emit xData->activated(6);
+        xData->showPopup();
+        QTreeWidget* tree = xData->tree();
+        QVERIFY(tree && tree->isVisible());
+        QTreeWidgetItem* r = nullptr;
+        for (QTreeWidgetItemIterator it(tree); *it; ++it)
+            if ((*it)->text(0) == QLatin1String("r"))
+                r = *it;
+        QVERIFY(r);
+        QCOMPARE(r->toolTip(0), QStringLiteral("r\ntwo.csv"));
+        QCOMPARE(tree->currentItem()->text(0), QStringLiteral("q"));
+        emit tree->itemClicked(r, 0);
+        QVERIFY(!tree->isVisible());
         QTRY_COMPARE(feusz::CommandInterface(*w.document())
                          .Get(QStringLiteral("/page1/graph1/xy1/xData"))
                          .toString(),
@@ -1186,6 +1193,124 @@ private slots:
         for (int i = 0; i < c->count(); ++i)
             out << c->itemText(i);
         return out;
+    }
+
+    // (Feusz, dataset hierarchy H4) the data browser marks the selected
+    // widget's data scope, and sets it from a folder's menu
+    void dataScopeFromBrowser() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("run1/a"), QVariantList{1});
+        ci.SetData(QStringLiteral("run2/a"), QVariantList{2});
+        ci.Add(QStringLiteral("page"), {{QStringLiteral("name"), QStringLiteral("p")},
+                                        {QStringLiteral("autoadd"), false}});
+        ci.To(QStringLiteral("p"));
+        ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")},
+                                         {QStringLiteral("autoadd"), false}});
+        ci.Set(QStringLiteral("/p/g/dataScope"), QStringLiteral("run1"));
+        auto* browser = w.findChild<DataBrowser*>();
+        browser->setGrouping(QStringLiteral("folder"));
+        w.selectWidget(QStringLiteral("/p/g"), QStringLiteral("new"));
+        QTRY_COMPARE(browser->selectedScope(), QStringLiteral("run1"));
+        auto folderItem = [&](const QString& f) -> QTreeWidgetItem* {
+            for (QTreeWidgetItemIterator it(browser->view()); *it; ++it)
+                if ((*it)->toolTip(0).startsWith(f) && (*it)->text(0) == f)
+                    return *it;
+            return nullptr;
+        };
+        QVERIFY(folderItem(QStringLiteral("run1")));
+        QVERIFY(folderItem(QStringLiteral("run1"))->font(0).bold());
+        QVERIFY(!folderItem(QStringLiteral("run2"))->font(0).bold());
+        // from the folder's menu
+        browser->view()->clearSelection();
+        folderItem(QStringLiteral("run2"))->setSelected(true);
+        std::unique_ptr<QMenu> menu(browser->createContextMenu());
+        QAction* use = menu->findChild<QAction*>(QStringLiteral("FolderUseAsScope"));
+        QVERIFY(use && use->isEnabled());
+        use->trigger();
+        QCOMPARE(ci.Get(QStringLiteral("/p/g/dataScope")).toString(), QStringLiteral("run2"));
+        QTRY_VERIFY(folderItem(QStringLiteral("run2")) &&
+                    folderItem(QStringLiteral("run2"))->font(0).bold());
+        w.document()->undo();
+        QCOMPARE(ci.Get(QStringLiteral("/p/g/dataScope")).toString(), QStringLiteral("run1"));
+    }
+
+    // (Feusz, dataset hierarchy H4) DatasetPicker: its tree from the data
+    // scope; the whole document's datasets named from the top level;
+    // folders for a data scope; back-quoted names for expressions;
+    // completion through folders
+    void datasetPicker() {
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("run1/a"), QVariantList{1});
+        ci.SetData(QStringLiteral("run1/sub/b"), QVariantList{2});
+        ci.SetData(QStringLiteral("run2/a"), QVariantList{3});
+        ci.SetData(QStringLiteral("c"), QVariantList{4});
+        ci.SetDataText(QStringLiteral("run1/t"), QVariantList{QStringLiteral("x")});
+        using feusz::app::DatasetPicker;
+        auto leaves = [](QTreeWidget* tree) {
+            QStringList out;
+            for (QTreeWidgetItemIterator it(tree); *it; ++it)
+                if (const QString v = DatasetPicker::itemValue(*it); !v.isEmpty())
+                    out << v;
+            return out;
+        };
+        QWidget host;
+        host.show();
+        auto* p = new DatasetPicker(&doc, &host);
+        p->setScope(QStringLiteral("run1"));
+        p->setFilter([](const feusz::Dataset& ds) {
+            return ds.dataType() == QLatin1String("numeric");
+        });
+        QCOMPARE(p->names(), (QStringList{QStringLiteral("a"), QStringLiteral("sub/b")}));
+        p->addItems(p->names());
+        p->showPopup();
+        QCOMPARE(p->findChild<QLabel*>(QStringLiteral("PickerScope"))->text(),
+                 QStringLiteral("run1/"));
+        QCOMPARE(leaves(p->tree()), (QStringList{QStringLiteral("sub/b"), QStringLiteral("a")}));
+        QVERIFY(p->wholeDocument()->isVisible());
+        // the whole document: outside the scope from the top level
+        p->wholeDocument()->setChecked(true);
+        QStringList all = leaves(p->tree());
+        all.sort();
+        QCOMPARE(all, (QStringList{QStringLiteral("/c"), QStringLiteral("/run2/a"),
+                                   QStringLiteral("a"), QStringLiteral("sub/b")}));
+        QSignalSpy activated(p, &QComboBox::activated);
+        QTreeWidgetItem* run2a = nullptr;
+        for (QTreeWidgetItemIterator it(p->tree()); *it; ++it)
+            if (DatasetPicker::itemValue(*it) == QLatin1String("/run2/a"))
+                run2a = *it;
+        emit p->tree()->itemClicked(run2a, 0);
+        QCOMPARE(p->currentText(), QStringLiteral("/run2/a"));
+        QCOMPARE(activated.size(), 1);
+        // completion through the folders
+        p->updateCompleter();
+        auto* words = qobject_cast<QStringListModel*>(p->completer()->model());
+        QVERIFY(words);
+        QVERIFY(words->stringList().contains(QStringLiteral("sub/")));
+        QVERIFY(words->stringList().contains(QStringLiteral("/run2/a")));
+
+        // folders, from the parent's scope
+        auto* f = new DatasetPicker(&doc, &host);
+        f->setMode(DatasetPicker::Mode::Folders);
+        f->setScope(QStringLiteral("run1"));
+        QCOMPARE(f->names(), (QStringList{QString(), QStringLiteral(".."), QStringLiteral("/"),
+                                          QStringLiteral("/run1"), QStringLiteral("sub"),
+                                          QStringLiteral("/run2")}));
+        f->showPopup();
+        QCOMPARE(leaves(f->tree()), (QStringList{QStringLiteral(".."), QStringLiteral("/"),
+                                                 QStringLiteral("sub")}));
+        f->hidePopup();
+
+        // for expressions: back-quoted
+        auto* e = new DatasetPicker(&doc, &host);
+        e->setForExpressions(true);
+        e->pick(QStringLiteral("run1/a"));
+        QCOMPARE(e->currentText(), QStringLiteral("`run1/a`"));
+        e->pick(QStringLiteral("c"));
+        QCOMPARE(e->currentText(), QStringLiteral("c"));
     }
 
     // (Feusz, dataset hierarchy H3) a graph's data scope narrows the

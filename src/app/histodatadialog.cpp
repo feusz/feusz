@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "histodatadialog.h"
 
+#include "datasetpicker.h"
+
 #include "core/commandinterface.h"
 #include "core/derived.h"
 #include "core/document.h"
@@ -132,7 +134,16 @@ HistoDataDialog::HistoDataDialog(Document* doc, QWidget* parent)
     auto* intro = new QLabel(tr("Count data values in bins to calculate a histogram"), this);
 
     auto* datasets = new QGroupBox(tr("Datasets"), this);
-    m_in = editableCombo(QStringLiteral("InDataset"), datasets);
+    // ((Feusz, dataset hierarchy H4) the datasets as a tree, as written in
+    // expressions)
+    auto* in = new DatasetPicker(m_doc, datasets);
+    in->setObjectName(QStringLiteral("InDataset"));
+    in->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    in->setForExpressions(true);
+    in->setFilter([](const Dataset& ds) {
+        return ds.dataType() == QLatin1String("numeric") && ds.dimensions() == 1;
+    });
+    m_in = in;
     m_out = editableCombo(QStringLiteral("OutDataset"), datasets);
     m_outBins = editableCombo(QStringLiteral("OutBins"), datasets);
     auto* dl = new QGridLayout(datasets);
@@ -270,6 +281,7 @@ void HistoDataDialog::updateDatasetLists() {
             entry.dataset->dimensions() == 1)
             names << (isIdentifier(name) ? name : QLatin1Char('`') + name + QLatin1Char('`'));
     populate(m_in, names);
+    static_cast<DatasetPicker*>(m_in)->updateCompleter();
 }
 
 HistoDataDialog::Params HistoDataDialog::params() const {

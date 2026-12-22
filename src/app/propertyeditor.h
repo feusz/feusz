@@ -137,7 +137,9 @@ private:
     // and a button for any colour
     QWidget* colorEditor(const QString& path, const QString& text);
     // an editable list (Veusz controls Choice with free text)
-    QComboBox* textCombo(const QString& path, const QStringList& items, const QString& text);
+    // (`made`: a combo box of its own to use, e.g. a DatasetPicker)
+    QComboBox* textCombo(const QString& path, const QStringList& items, const QString& text,
+                         QComboBox* made = nullptr);
     // Veusz controls Dataset: the datasets a setting may name
     // (Feusz, dataset hierarchy H3) those in the widget's data scope,
     // named relative to it
@@ -151,8 +153,8 @@ private:
     // a warning on `combo` if `text`, a dataset's name, names none in the
     // data scope
     void markMissingDataset(QComboBox* combo, const QString& text, bool nameOnly) const;
-    // (Feusz, Veusz #420) textCombo() of the datasets for a setting, under
-    // the names of the files they come from when there is more than one
+    // textCombo() of the datasets for a setting: (Feusz, dataset hierarchy
+    // H4) a DatasetPicker, its tree from the data scope
     QComboBox* datasetCombo(const QString& path, const SettingSpec& spec, const QString& text);
     // Veusz controls Distance: the distance `text` in other units
     static QStringList distanceChoices(const QString& text, bool allowAuto, bool physical);

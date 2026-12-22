@@ -65,6 +65,14 @@ public:
     // its datasets with it, the references following, one undo step
     bool renameFolder(const QString& from, const QString& to);
     void select(const QStringList& names);
+    // (Feusz, dataset hierarchy H4) the widgets selected in the tree (the
+    // current first): the folder of the first's data scope is marked
+    void setSelectedWidgets(const QStringList& paths);
+    // that folder ("" the top level)
+    QString selectedScope() const { return m_scope; }
+    // the data scope of the selected widgets set to `folder`, one undo
+    // step; whether it was
+    bool useAsDataScope(const QString& folder);
     // Veusz checkedDatasets() / setCheckedDatasets(): sorted names of the
     // checked datasets that exist; checks kept while the list is rebuilt
     QStringList checkedNames() const;
@@ -120,6 +128,9 @@ private:
     void fileMenu(QMenu* menu, const QStringList& files);
     QStringList m_selected; // as last emitted
     QSet<QString> m_collapsed; // (the folders closed)
+    QStringList m_widgets;     // (the widgets selected in the tree)
+    QString m_scope;           // (the data scope of the first)
+    void markScope();
     // (Feusz, dataset hierarchy H2) a folder asked for (the top level "/")
     QString askFolder(const QString& title, bool* ok);
     bool m_checkable;

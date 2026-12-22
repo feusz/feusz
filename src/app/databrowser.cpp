@@ -8,10 +8,10 @@
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/linkedfile.h"
 #include "core/operations.h"
 #include "core/preferences.h"
-#include "core/expression.h"
 #include "core/setting.h"
 #include "core/spec.h"
 #include "core/widget.h"
@@ -586,6 +586,64 @@ void DataBrowser::emitSelected() {
     emit selectedChanged(names);
 }
 
+void DataBrowser::setSelectedWidgets(const QStringList& paths) {
+    m_widgets = paths;
+    markScope();
+}
+
+void DataBrowser::markScope() {
+    // (Feusz, dataset hierarchy H4) the selected widget's scope: bold
+    m_scope.clear();
+    try {
+        if (const Widget* w =
+                m_widgets.isEmpty() ? nullptr : m_doc->resolveWidget(nullptr, m_widgets.front()))
+            m_scope = effectiveDataScope(*w);
+    } catch (const Error&) {
+    }
+    for (QTreeWidgetItemIterator it(m_view); *it; ++it) {
+        const QString f = (*it)->data(Name, kFolderRole).toString();
+        if (f.isEmpty())
+            continue;
+        QFont font = (*it)->font(Name);
+        const bool here = f == m_scope;
+        font.setBold(here);
+        (*it)->setFont(Name, font);
+        (*it)->setToolTip(Name, here ? tr("%1\n(the data scope of the selected widget)").arg(f)
+                                     : f);
+    }
+}
+
+bool DataBrowser::useAsDataScope(const QString& folder) {
+    auto op = std::make_unique<OperationMultiple>(tr("set data scope"));
+    for (const QString& path : m_widgets) {
+        try {
+            const Widget* w = m_doc->resolveWidget(nullptr, path);
+            if (!w || !w->settings().setting(QStringLiteral("dataScope")))
+                continue;
+            // relative to the parent's scope if in it, else from the top
+            const QString parent = w->parent() ? effectiveDataScope(*w->parent()) : QString();
+            const QString value =
+                parent != kNoDataScope && datapath::isWithin(folder, parent)
+                    ? datapath::reference(folder, parent)
+                : folder.isEmpty() ? QString(datapath::kSeparator)
+                                   : QString(datapath::kSeparator) + folder;
+            op->add(OperationSettingSet::value(
+                (w->isRoot() ? QString() : w->path()) + QStringLiteral("/dataScope"), value));
+        } catch (const Error&) {
+        }
+    }
+    if (op->isEmpty())
+        return false;
+    try {
+        m_doc->applyOperation(std::move(op));
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+        return false;
+    }
+    setSelectedWidgets(m_widgets);
+    return true;
+}
+
 void DataBrowser::rebuild() {
     const QSignalBlocker block(m_view);
     const QStringList selected = selectedNames();
@@ -719,6 +777,7 @@ void DataBrowser::rebuild() {
         }
     if (current)
         m_view->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
+    markScope();
     m_nameFit->fit();
     // (after the blocker: datasets deleted while selected)
     QMetaObject::invokeMethod(this, &DataBrowser::emitSelected, Qt::QueuedConnection);
@@ -799,6 +858,13 @@ QMenu* DataBrowser::createContextMenu() {
             ->setObjectName(QStringLiteral("FolderDelete"));
         menu->addAction(tr("Select datasets"), this, [this, inside] { select(inside); })
             ->setObjectName(QStringLiteral("FolderSelect"));
+        // (Feusz, dataset hierarchy H4)
+        if (folders.size() == 1) {
+            QAction* use = menu->addAction(tr("Use as data scope of selected widgets"), this,
+                                           [this, f = folders.front()] { useAsDataScope(f); });
+            use->setObjectName(QStringLiteral("FolderUseAsScope"));
+            use->setEnabled(!m_widgets.isEmpty());
+        }
         if (!linked.isEmpty()) {
             menu->addSeparator();
             menu->addAction(tr("Reload linked files"), this,
