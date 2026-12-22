@@ -1759,8 +1759,10 @@ private slots:
         // shown in Points only)
         QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMap")));
         QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMapInvert")));
-        // (Color mapping, among the properties: no points' values)
-        QVERIFY(!editorOf(w, xy + QStringLiteral("Color/points")));
+        // (Color mapping, among the properties: all its fields, whatever
+        // the parts' modes)
+        QVERIFY(editorOf(w, xy + QStringLiteral("Color/points")));
+        QVERIFY(editorOf(w, xy + QStringLiteral("Color/value")));
         QVERIFY(ftabs->showGroup(QStringLiteral("MarkerFill")));
         QTRY_VERIFY(editorOf(w, fill));
         modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeP"))->trigger();
@@ -1770,7 +1772,7 @@ private slots:
         QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMap")));
         QVERIFY(editorOf(w, xy + QStringLiteral("MarkerFill/colorMapInvert")));
         QTRY_VERIFY(editorOf(w, xy + QStringLiteral("Color/points")));
-        QVERIFY(!editorOf(w, xy + QStringLiteral("Color/value"))); // (no part in Series)
+        QVERIFY(editorOf(w, xy + QStringLiteral("Color/value")));
         QVERIFY(ftabs->showGroup(QStringLiteral("MarkerFill")));
         QTRY_VERIFY(editorOf(w, fill));
         modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeS"))->trigger();
@@ -6118,9 +6120,8 @@ private slots:
 
         menu.reset();
         // Veusz DataColor, among the properties: (Feusz, colour design §2)
-        // a heading, Color mapping, closed, with what the parts' colours
-        // use: the series' place first for a palette's colours, nothing for
-        // fixed ones and "auto" (of parts shown: the fills are hidden)
+        // a heading, Color mapping, closed, with all its fields whatever the
+        // parts' modes: Series value, then Point values
         PropertyEditor* props = nullptr;
         for (PropertyEditor* e : w.findChildren<PropertyEditor*>())
             if (!tabs->isAncestorOf(e))
@@ -6134,32 +6135,28 @@ private slots:
                     mapping = props->topLevelItem(i);
             return mapping != nullptr;
         };
-        QVERIFY(!findMapping());
-        // (the plot line is hidden above: the marker fill)
-        ci.Set(xy + QStringLiteral("MarkerFill/color"), QStringLiteral("auto:viridis"));
-        ci.Set(xy + QStringLiteral("ErrorBarLine/color"), QStringLiteral("auto:viridis"));
-        QTRY_VERIFY(findMapping());
-        QVERIFY(!mapping->isExpanded());
-        QVERIFY(mapping->data(0, Qt::UserRole + 1).toString().isEmpty()); // (no field)
-        QVERIFY(mapping->childCount() > 0);
-        QCOMPARE(mapping->child(0)->data(0, Qt::UserRole + 1).toString(),
-                 xy + QStringLiteral("Color/value"));
-        QCOMPARE(mapping->child(0)->text(0), QStringLiteral("Series value"));
-        QVERIFY(!item(props, xy + QStringLiteral("Color/points")));
-        QVERIFY(item(props, xy + QStringLiteral("Color/min")));
+        const auto checkMapping = [&] {
+            QVERIFY(findMapping());
+            QVERIFY(!mapping->isExpanded());
+            QVERIFY(mapping->data(0, Qt::UserRole + 1).toString().isEmpty()); // (no field)
+            QCOMPARE(mapping->child(0)->data(0, Qt::UserRole + 1).toString(),
+                     xy + QStringLiteral("Color/value"));
+            QCOMPARE(mapping->child(0)->text(0), QStringLiteral("Series value"));
+            QCOMPARE(mapping->child(1)->data(0, Qt::UserRole + 1).toString(),
+                     xy + QStringLiteral("Color/points"));
+            QCOMPARE(mapping->child(1)->text(0), QStringLiteral("Point values"));
+            QVERIFY(item(props, xy + QStringLiteral("Color/min")));
+        };
+        checkMapping(); // (Fixed: "auto")
         QVERIFY(props->rootIsDecorated());
-        // (the points' values, Point values, just under it)
+        ci.Set(xy + QStringLiteral("MarkerFill/color"), QStringLiteral("auto:viridis"));
+        checkMapping(); // (Series)
         ci.Set(xy + QStringLiteral("MarkerFill/colorMap"), QStringLiteral("viridis"));
-        QTRY_VERIFY(item(props, xy + QStringLiteral("Color/points")));
-        QVERIFY(findMapping());
-        QCOMPARE(mapping->child(1)->data(0, Qt::UserRole + 1).toString(),
-                 xy + QStringLiteral("Color/points"));
-        QCOMPARE(mapping->child(1)->text(0), QStringLiteral("Point values"));
+        checkMapping(); // (Points)
         ci.Set(xy + QStringLiteral("MarkerFill/colorMap"), QStringLiteral("none"));
         for (const char* part : {"PlotLine", "MarkerFill", "ErrorBarLine"})
             ci.Set(xy + QLatin1String(part) + QStringLiteral("/color"), QStringLiteral("red"));
-        QTRY_VERIFY(!item(props, xy + QStringLiteral("Color/min")));
-        QVERIFY(!findMapping());
+        checkMapping(); // (Fixed)
 
         // (3B) Apply to the other parts, with both widgets selected: in
         // each, from its own setting

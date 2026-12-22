@@ -178,11 +178,6 @@ bool isEditableChoice(const SettingSpec& sp) {
 
 } // namespace
 
-namespace {
-// Whether the parts' colours use any of a Color mapping group (below)
-bool colorMappingShown(const Document& doc, const SettingsGroup& g);
-} // namespace
-
 bool isGroupedSettings(const SettingsGroup& group) {
     // Veusz DataColor (setting/collections.py): setnsmode='groupedsetting'
     return group.spec().groupClass == QLatin1String("DataColor");
@@ -385,8 +380,8 @@ void PropertyEditor::rebuild() {
             if (isGroupedSettings(g)) {
                 // (Veusz: among the properties, its first setting a row to
                 // open; Feusz, colour design §2: a heading, Color mapping,
-                // to open, while the parts' colours use any of it)
-                if (m_mode == Mode::Properties && colorMappingShown(*m_doc, g))
+                // to open, with all its fields whatever the parts' modes)
+                if (m_mode == Mode::Properties)
                     addGroup(nullptr, g);
             } else if (m_tabbed) {
                 // (a group in a tab's group; Main has none, they have tabs)
@@ -1503,80 +1498,6 @@ QString firstPaletteOf(const Widget& w) {
     return found.isEmpty() ? QStringLiteral("viridis") : found;
 }
 
-// (colour design §1, 2) What a widget's parts' colours use: the points'
-// values (a part in Points), the series' place (a part in Series, or an
-// automatic colour in a bar's fills or lines); and whether any part could
-// use the points' values
-struct ColorUse {
-    bool points = false, series = false, pointsCapable = false;
-};
-
-bool hasAutoColor(const QVariant& v) {
-    if (v.typeId() == QMetaType::QString) {
-        const QString t = v.toString().trimmed();
-        return !render::elementPalette(t).isEmpty();
-    }
-    QVariantList items;
-    if (!pySequence(v, &items))
-        return false;
-    return std::any_of(items.begin(), items.end(), [](const QVariant& i) { return hasAutoColor(i); });
-}
-
-ColorUse colorUse(const Document& doc, const Widget& w) {
-    ColorUse use;
-    w.settings().forEachSetting([&](const Setting* s) {
-        if (s->spec().hidden)
-            return;
-        const QString& cls = s->spec().cls;
-        // (parts hidden: their colours unused)
-        if (const SettingsGroup* g = s->parentGroup()) {
-            const Setting* hide = g->findSetting(QStringLiteral("hide"));
-            if (hide && hide != s && hide->value().toBool())
-                return;
-        }
-        if (cls == QLatin1String("Color")) {
-            const ColorModeSettings ms = colorModeSettings(doc, *s);
-            use.pointsCapable = use.pointsCapable || ms.colorMap;
-            const int mode = colorModeOf(*s, ms);
-            use.points = use.points || mode == 2;
-            use.series = use.series || (mode == 1);
-        } else if (cls == QLatin1String("FillSet") || cls == QLatin1String("LineSet")) {
-            use.series = use.series || hasAutoColor(s->value());
-        }
-    });
-    return use;
-}
-
-// Whether a setting of Color mapping (Veusz DataColor) is shown: the
-// points' values only for parts in Points (always if no part can use
-// them), the series' place only for parts in Series, their range for
-// either
-bool colorMappingSettingShown(const Document& doc, const Setting& s) {
-    const Widget* w = s.widget();
-    if (!w)
-        return true;
-    const ColorUse use = colorUse(doc, *w);
-    const SettingsGroup* g = s.parentGroup();
-    const bool hasPoints = g && g->findSetting(QStringLiteral("points"));
-    const bool points = hasPoints && (use.points || !use.pointsCapable);
-    const QString name = s.spec().name;
-    if (name == QLatin1String("points") || name == QLatin1String("hideOutside"))
-        return points;
-    if (name == QLatin1String("value"))
-        return use.series;
-    return points || use.series;
-}
-
-bool colorMappingShown(const Document& doc, const SettingsGroup& g) {
-    for (const auto& node : g.children())
-        if (!node->isGroup()) {
-            const auto& s = *static_cast<const Setting*>(node.get());
-            if (!s.spec().hidden && colorMappingSettingShown(doc, s))
-                return true;
-        }
-    return false;
-}
-
 } // namespace
 
 QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mode,
@@ -1827,15 +1748,13 @@ void PropertyEditor::applyToOtherParts(const QString& settingPath) {
 }
 
 bool PropertyEditor::hiddenByColorMode(const Setting& s) const {
-    // (colour design §1, 2) a colour and its colour map are one choice:
-    // the colour map is chosen in the colour's row (Points), and its
-    // Invert shown with it; Color mapping shows what the parts' modes use
+    // (colour design §1) a colour and its colour map are one choice: the
+    // colour map is chosen in the colour's row (Points), and its Invert
+    // shown with it
     const QString name = s.spec().name;
     const Widget* w = s.widget();
     if (!w)
         return false;
-    if (const SettingsGroup* g = s.parentGroup(); g && isGroupedSettings(*g))
-        return !colorMappingSettingShown(*m_doc, s);
     if (name != QLatin1String("colorMap") && name != QLatin1String("colorMapInvert"))
         return false;
     auto find = [&](const QString& rel) -> Setting* {
