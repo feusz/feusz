@@ -1188,6 +1188,73 @@ private slots:
         return out;
     }
 
+    // (Feusz, dataset hierarchy H3) a graph's data scope narrows the
+    // datasets its plotters offer, named in it; a name not found in it is
+    // marked; the scope's own editor offers the folders
+    void dataScopeEditors() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("scopes.vsz"));
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("SetData('run1/a', [1.0, 2.0])\nSetData('run1/b', [3.0, 4.0])\n"
+                    "SetData('c', [5.0, 6.0])\n"
+                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                    "Set('dataScope', 'run1')\n"
+                    "Add('xy', name='xy1', autoadd=False)\nTo('xy1')\n"
+                    "Set('xData', 'a')\nSet('yData', 'c')\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(file, false));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        auto* model = tree->model();
+        const QModelIndex graph = model->index(0, 0, model->index(0, 0, model->index(0, 0)));
+        tree->setCurrentIndex(model->index(0, 0, graph));
+        QCOMPARE(tree->currentIndex().data().toString(), QStringLiteral("xy1"));
+        const QString xy = QStringLiteral("/page1/graph1/xy1/");
+        auto* xData = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("xData")));
+        QVERIFY(xData);
+        QCOMPARE(comboItems(xData), (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        QVERIFY(!xData->findChild<QAction*>(QStringLiteral("DatasetMissing")));
+        // (c is at the top level: not in run1)
+        auto* yData = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("yData")));
+        QAction* missing = yData->findChild<QAction*>(QStringLiteral("DatasetMissing"));
+        QVERIFY(missing);
+        QCOMPARE(missing->toolTip(), QStringLiteral("Not found: run1/c"));
+        // its own scope: inherited
+        auto* scope = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("dataScope")));
+        QVERIFY(scope);
+        QCOMPARE(scope->lineEdit()->placeholderText(), QStringLiteral("(inherited: run1)"));
+        QVERIFY(comboItems(scope).contains(QStringLiteral("..")));
+
+        // the graph's: the folders; the top level offers them all
+        tree->setCurrentIndex(graph);
+        auto* graphScope = qobject_cast<QComboBox*>(
+            editorOf(w, QStringLiteral("/page1/graph1/dataScope")));
+        QVERIFY(graphScope);
+        QCOMPARE(graphScope->currentText(), QStringLiteral("run1"));
+        QVERIFY(comboItems(graphScope).contains(QStringLiteral("run1")));
+        QCOMPARE(graphScope->lineEdit()->placeholderText(),
+                 QStringLiteral("(inherited: top level)"));
+        // a folder that is not there: marked
+        w.document()->applyOperation(feusz::OperationSettingSet::value(
+            QStringLiteral("/page1/graph1/dataScope"), QStringLiteral("run9")));
+        tree->setCurrentIndex(model->index(0, 0, graph));
+        tree->setCurrentIndex(graph);
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/dataScope")) &&
+                    editorOf(w, QStringLiteral("/page1/graph1/dataScope"))
+                        ->findChild<QAction*>(QStringLiteral("DataScopeMissing")));
+        // the plotter now offers nothing in it
+        tree->setCurrentIndex(model->index(0, 0, graph));
+        QTRY_VERIFY(editorOf(w, xy + QStringLiteral("xData")));
+        QCOMPARE(comboItems(qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("xData")))),
+                 QStringList{QStringLiteral("a")});
+    }
+
     // Veusz setting/controls.py: editors for colours, integers, datasets,
     // axes and fonts
     void settingEditors() {

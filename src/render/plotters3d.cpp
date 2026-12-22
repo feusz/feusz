@@ -909,6 +909,8 @@ std::vector<std::pair<QString, QString>> requiredAxes3D(const Widget& p) {
 
 bool plotterRange3D(const Context& ctx, const Widget& p, Axis3D& axis, const QString& dep,
                     std::array<double, 2>& range, const AxisLookup& lookup) {
+    // ((Feusz, dataset hierarchy H3) its data in its scope)
+    const ExpressionWidgetScope scope(p);
     if (p.typeName() == QLatin1String("point3d")) {
         // Veusz Point3D.getRange()
         const int i = dep == QLatin1String("sx") ? 0 : dep == QLatin1String("sy") ? 1 : 2;
@@ -932,6 +934,8 @@ Object* plotterObject3D(DrawTarget& target, const Widget& p, const AxisLookup& l
     // Veusz GenericPlotter3D.drawToObject()
     if (settingBool(p.settings(), QStringLiteral("hide")))
         return nullptr;
+    // ((Feusz) its expressions and data scope)
+    const ExpressionWidgetScope scope(p);
     Axis3D* axes[3];
     if (!fetchAxes(p, lookup, axes))
         return nullptr;

@@ -17,6 +17,7 @@
 
 #include <QString>
 
+#include <map>
 #include <memory>
 #include <set>
 #include <utility>
@@ -42,14 +43,18 @@ struct DatasetReference {
 // Veusz substituteDatasets(): whether `expr` names dataset `name`
 // (as a word between Python operators, possibly with a _data, _serr,
 // _perr or _nerr part, or `back-quoted`)
-bool expressionNamesDataset(const QString& expr, const QString& name);
+// (Feusz, dataset hierarchy H3) words read in data scope `scope` ("x"
+// in "a" names "a/x")
+bool expressionNamesDataset(const QString& expr, const QString& name, const QString& scope = {});
 
 // `expr` with dataset `from` named `to` instead. `to` is back-quoted if
 // it is not a plain identifier. Sets `ok` false (and returns `expr`) if a
 // reference cannot be written with the new name (a back-quoted name
 // cannot have a part, as in `x`_serr).
+// (Feusz, dataset hierarchy H3) in data scope `scope`, `to` written
+// relative to it if in it, else from the top level ("/b/x").
 QString renameDatasetInExpression(const QString& expr, const QString& from, const QString& to,
-                                  bool* ok = nullptr);
+                                  bool* ok = nullptr, const QString& scope = {});
 
 // The places in `doc` that refer to dataset `name`, whether or not it
 // exists (for a name that does not, the references a dataset of that
@@ -96,8 +101,15 @@ DatasetRenames moveRenames(const Document& doc, const QStringList& names, const 
 
 // `renames` applied as one undo step named `descr` (datasetRenameOperation()
 // each, with the references changed if `references`); nothing if one
-// fails, which throws feusz::Error
+// fails, which throws feusz::Error.
+// (Feusz, dataset hierarchy H3) `folders`, the folders moved (from, to),
+// are followed by the widgets' data scopes first, if `references`: a
+// widget in "a" moved to "b" reads its "x" in "b" as before.
 void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
-                  const QString& descr);
+                  const QString& descr, const DatasetRenames& folders = {});
+
+// (Feusz, dataset hierarchy H3) the dataScope settings to change when
+// `folders` (from, to) move: by their paths, the new values
+std::map<QString, QString> dataScopeRenames(const Document& doc, const DatasetRenames& folders);
 
 } // namespace feusz

@@ -11,6 +11,7 @@
 #include "core/linkedfile.h"
 #include "core/operations.h"
 #include "core/preferences.h"
+#include "core/expression.h"
 #include "core/setting.h"
 #include "core/spec.h"
 #include "core/widget.h"
@@ -496,7 +497,7 @@ bool DataBrowser::moveToFolder(const QStringList& names, const QStringList& fold
         const QString to = datapath::canonical(folder);
         // (a dataset in a folder moved too goes with its folder; a folder
         // already there or moved into itself stays)
-        DatasetRenames renames;
+        DatasetRenames renames, foldersMoved;
         QStringList moving;
         for (const QString& f : folders) {
             const QString dest = datapath::joined(to, datapath::leafOf(f));
@@ -504,6 +505,7 @@ bool DataBrowser::moveToFolder(const QStringList& names, const QStringList& fold
                 continue;
             const DatasetRenames r = folderRenames(*m_doc, f, dest);
             renames.insert(renames.end(), r.begin(), r.end());
+            foldersMoved.emplace_back(f, dest);
             moving << f;
         }
         QStringList loose;
@@ -515,7 +517,7 @@ bool DataBrowser::moveToFolder(const QStringList& names, const QStringList& fold
         renames.insert(renames.end(), r.begin(), r.end());
         if (renames.empty())
             return false;
-        applyRenames(*m_doc, renames, true, tr("move datasets"));
+        applyRenames(*m_doc, renames, true, tr("move datasets"), foldersMoved);
         emit message(tr("%n dataset(s) moved to %1", nullptr, int(renames.size()))
                          .arg(to.isEmpty() ? tr("the top level") : to));
         return true;
@@ -529,7 +531,8 @@ bool DataBrowser::renameFolder(const QString& from, const QString& to) {
     if (datapath::canonical(to) == from)
         return false;
     try {
-        applyRenames(*m_doc, folderRenames(*m_doc, from, to), true, tr("rename folder"));
+        applyRenames(*m_doc, folderRenames(*m_doc, from, to), true, tr("rename folder"),
+                     {{from, datapath::canonical(to)}});
         return true;
     } catch (const Error& e) {
         emit errorMessage(e.message());
@@ -920,10 +923,15 @@ QMenu* DataBrowser::createContextMenu() {
     // the settings it could be used in
     if (names.size() == 1) {
         QMenu* useAs = menu->addMenu(tr("Use as"));
-        for (const QString& path : useAsPaths(names.front()))
-            useAs->addAction(path, this, [apply, path, name = names.front()] {
-                apply(OperationSettingSet::value(path, name));
+        for (const QString& path : useAsPaths(names.front())) {
+            // ((Feusz, dataset hierarchy H3) named in the widget's scope)
+            QString value = names.front();
+            if (const Setting* s = m_doc->resolveSetting(nullptr, path); s && s->widget())
+                value = scopedReference(*s->widget(), value);
+            useAs->addAction(path, this, [apply, path, value] {
+                apply(OperationSettingSet::value(path, value));
             });
+        }
     }
     if (canPaste)
         menu->addAction(tr("Paste"), this, &DataBrowser::paste);

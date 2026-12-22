@@ -152,13 +152,14 @@ PlotData PlotData::select(const std::vector<size_t>& rows) const {
 std::optional<PlotData> plotData(const Document& doc, const Setting* st, bool& unknown) {
     if (!st)
         return std::nullopt;
+    const SettingWidgetScope scope(st);
     const QVariant v = st->value();
     if (v.typeId() == QMetaType::QString) {
         const QString expr = v.toString();
         if (expr.isEmpty())
             return std::nullopt;
         if (!expressionEvaluator() &&
-            std::dynamic_pointer_cast<const DerivedDataset>(doc.dataset(expr))) {
+            std::dynamic_pointer_cast<const DerivedDataset>(doc.scopedDataset(expr))) {
             unknown = true; // computed by Python
             return std::nullopt;
         }
@@ -167,7 +168,7 @@ std::optional<PlotData> plotData(const Document& doc, const Setting* st, bool& u
             return Values{d1->data(), d1->serr(), d1->nerr(), d1->perr()};
         // without Python, expressions, the datasets computed from them
         // and those of statements not run (plugins) are unknown
-        if (!expressionEvaluator() && (!isIdentifier(expr) || doc.dataset(expr) ||
+        if (!expressionEvaluator() && (!isIdentifier(expr) || doc.scopedDataset(expr) ||
                                        !doc.preservedStatements().isEmpty()))
             unknown = true;
         return std::nullopt;
@@ -229,7 +230,8 @@ bool settingEmpty(const Setting* st) { return settingEmptyImpl(st); }
 bool settingNamesDates(const Document& doc, const Setting* st) {
     if (!st || st->value().typeId() != QMetaType::QString)
         return false;
-    const auto d = doc.dataset(st->value().toString());
+    const SettingWidgetScope scope(st);
+    const auto d = doc.scopedDataset(st->value().toString());
     return d && d->dataType() == QLatin1String("date");
 }
 
@@ -298,13 +300,14 @@ std::optional<std::vector<PlotData>> namedDatasets(const Document& doc, const Wi
                 names << n.toString();
     }
     std::vector<PlotData> out;
+    const ExpressionWidgetScope scope(w);
     for (const QString& name : names) {
-        const auto d = doc.dataset(name);
+        const auto d = doc.scopedDataset(name);
         if (!d)
             continue;
         if (!expressionEvaluator() && std::dynamic_pointer_cast<const DerivedDataset>(d))
             return std::nullopt;
-        const auto e = doc.evaluated(name);
+        const auto e = doc.scopedEvaluated(name);
         const auto* d1 = dynamic_cast<const Dataset1D*>(e.get());
         if (!d1 || e->dataType() != QLatin1String("numeric") || e->dimensions() != 1)
             continue;

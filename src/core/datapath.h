@@ -41,6 +41,9 @@ bool isWithin(const QString& name, const QString& folder);
 // is absolute, "x" and "../b/x" are relative to `scope`. Nothing if it
 // goes above the root or names nothing.
 std::optional<QString> resolve(const QString& ref, const QString& scope);
+// The folder `ref` names from folder `scope`, as resolve(): "" (the top
+// level) for "/" or "a/..". Nothing if it goes above the root.
+std::optional<QString> resolveFolder(const QString& ref, const QString& scope);
 
 // How canonical `path` is referred to from `scope`: relative if it is in
 // the scope, else absolute ("/" + path)

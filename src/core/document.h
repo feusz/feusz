@@ -145,6 +145,20 @@ public:
     // Problems found when computing evaluated(name).
     QStringList evaluationLog(const QString& name) const;
 
+    // (Feusz, dataset hierarchy H3) the key of the dataset reference
+    // `ref` names in the data scope of the expressions this thread
+    // evaluates (expressionDataScope(): the widget drawn): "/a/x" is
+    // absolute, "x" and "../b/x" relative to it, which is strict (a name
+    // not in it is not looked for higher up). Empty if none. At the top
+    // level, as datasetKey().
+    QString scopedKey(const QString& ref) const;
+    std::shared_ptr<const Dataset> scopedDataset(const QString& ref) const;
+    std::shared_ptr<const Dataset> scopedEvaluated(const QString& ref) const;
+    QStringList scopedEvaluationLog(const QString& ref) const;
+    // the names datasets have in that scope: theirs relative to it, for
+    // those in it
+    QStringList scopedNames() const;
+
     // Custom definitions (Veusz Evaluate.def_imports, def_definitions,
     // def_colors, def_colormaps), in order: (name, value).
     using CustomKind = feusz::CustomKind;

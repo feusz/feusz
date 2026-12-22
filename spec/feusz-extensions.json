@@ -20,6 +20,19 @@
     "items": [
      {
       "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
       "name": "function",
       "class": "Str",
       "typename": "str",
@@ -257,6 +270,24 @@
  "widgets": {
   "rect": [
    {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
+   {
     "after": "positioning",
     "items": [
      {
@@ -280,6 +311,24 @@
   ],
   "ellipse": [
    {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
+   {
     "after": "positioning",
     "items": [
      {
@@ -302,6 +351,24 @@
    }
   ],
   "imagefile": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
    {
     "after": "positioning",
     "items": [
@@ -403,6 +470,24 @@
   ],
   "svgfile": [
    {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
+   {
     "after": "positioning",
     "items": [
      {
@@ -503,6 +588,24 @@
   ],
   "scene3d": [
    {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
+   {
     "after": "distance",
     "items": [
      {
@@ -541,6 +644,24 @@
    }
   ],
   "xy": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
    {
     "after": "labels",
     "items": [
@@ -795,6 +916,24 @@
    }
   ],
   "fit": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
    {
     "after": "defErr",
     "items": [
@@ -1125,6 +1264,24 @@
    }
   ],
   "bar": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
    {
     "setting": "mode",
     "addChoices": [
@@ -1458,6 +1615,24 @@
   ],
   "contour": [
    {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   },
+   {
     "after": "keyLevels",
     "items": [
      {
@@ -1468,6 +1643,446 @@
       "default": "",
       "usertext": "Key text",
       "descr": "Description of the contours in the key, drawn with the first level's line, when the levels are not shown there (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "boxplot": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "covariance": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "document": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "function": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "function3d": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "graph": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "graph3d": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "grid": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "histo": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "image": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "label": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "line": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "nonorthfunc": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "nonorthpoint": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "page": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "point3d": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "polar": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "polygon": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "surface3d": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "ternary": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "vectorfield": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     }
+    ]
+   }
+  ],
+  "volume3d": [
+   {
+    "after": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "dataScope",
+      "class": "DataScope",
+      "typename": "str",
+      "default": "",
+      "usertext": "Data scope",
+      "descr": "The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent's, \"/a\" is from the top level, \"b\" or \"..\" from the parent's (Feusz)",
       "formatting": false,
       "hidden": false,
       "readonly": false,

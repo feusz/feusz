@@ -4,6 +4,7 @@
 #include "core/customs.h"
 #include "core/dataset.h"
 #include "core/dates.h"
+#include "core/expression.h"
 #include "core/document.h"
 #include "core/pyrepr.h"
 #include "core/setting.h"
@@ -577,8 +578,9 @@ void Context::fillPath(DisplayList& out, const BrushStyle& brush, const QPainter
 std::optional<QStringList> datasetOrStrTexts(const Context& ctx, const Setting* st) {
     const QString val = st ? st->value().toString() : QString();
     const Document& doc = ctx.document();
-    if (doc.dataset(val)) {
-        const auto d = doc.evaluated(val);
+    const SettingWidgetScope scope(st);
+    if (doc.scopedDataset(val)) {
+        const auto d = doc.scopedEvaluated(val);
         if (!d)
             return std::nullopt; // (computed by Python, which this build lacks)
         if (d->dimensions() == 1) {

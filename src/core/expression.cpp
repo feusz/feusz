@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/expression.h"
 
+#include "core/datapath.h"
 #include "core/document.h"
 #include "core/error.h"
 #include "core/pyrepr.h"
+#include "core/setting.h"
+#include "core/widget.h"
 
 #include <QRegularExpression>
 #include <QSet>
@@ -63,10 +66,10 @@ std::vector<std::pair<QString, double>> scalarDatasetConstants(const Document& d
     QSet<QString> seen;
     for (auto it = word.globalMatch(expr); it.hasNext();) {
         const QString name = it.next().captured(0);
-        if (seen.contains(name) || !doc.datasets().count(name))
+        if (seen.contains(name) || doc.scopedKey(name).isEmpty())
             continue;
         seen.insert(name);
-        const auto ds = doc.evaluated(name);
+        const auto ds = doc.scopedEvaluated(name);
         const auto* d1 = dynamic_cast<const Dataset1D*>(ds.get());
         if (d1 && d1->data().size() == 1)
             out.emplace_back(name, d1->data()[0]);
@@ -78,7 +81,7 @@ std::optional<Column> evaluateExpression1D(const Document& doc, const QString& e
                                            QStringList& log) {
     if (expr.isEmpty())
         return std::nullopt;
-    if (const auto d = doc.evaluated(expr)) {
+    if (const auto d = doc.scopedEvaluated(expr)) {
         if (const auto* d1 = dynamic_cast<const Dataset1D*>(d.get()))
             return d1->data();
         // numeric in Veusz, displayed as dates
@@ -107,7 +110,7 @@ std::shared_ptr<const Dataset1D> evaluateDataset1D(const Document& doc, const QS
                                                    QStringList& log) {
     if (expr.isEmpty())
         return nullptr;
-    if (const auto d = doc.evaluated(expr)) {
+    if (const auto d = doc.scopedEvaluated(expr)) {
         if (auto d1 = std::dynamic_pointer_cast<const Dataset1D>(d))
             return d1;
         if (const auto* nd = dynamic_cast<const DatasetND*>(d.get()); nd && nd->shape().size() == 1)
@@ -257,7 +260,7 @@ std::shared_ptr<const Dataset> Dataset2DExpression::compute(const Document& doc,
     if (m_expr.isEmpty())
         return emptyGrid();
     // the name of a dataset gives that dataset
-    if (const auto d = doc.evaluated(m_expr)) {
+    if (const auto d = doc.scopedEvaluated(m_expr)) {
         if (d->dimensions() == 2)
             return d;
         if (const auto* nd = dynamic_cast<const DatasetND*>(d.get()); nd && nd->shape().size() == 2) {
@@ -282,7 +285,7 @@ std::shared_ptr<const Dataset> Dataset2DExpression::compute(const Document& doc,
 std::shared_ptr<const Dataset> Dataset2DExpression::makeDataset(const Document& doc,
                                                                 ExpressionEvaluator::Grid grid) const {
     for (const QString& name : grid.substituted) {
-        const auto* d = dynamic_cast<const Dataset2D*>(doc.evaluated(name).get());
+        const auto* d = dynamic_cast<const Dataset2D*>(doc.scopedEvaluated(name).get());
         if (!d)
             continue;
         const auto& x = d->xAxis();
@@ -299,11 +302,19 @@ QString Dataset2DXYZExpression::saveText(const QString& name) const {
 }
 
 namespace {
-thread_local std::vector<QString> t_expressionWidgets;
+// the widget path and data scope in force
+struct ExpressionContext {
+    QString widgetPath, dataScope;
+};
+thread_local std::vector<ExpressionContext> t_expressionWidgets;
 } // namespace
 
 ExpressionWidgetScope::ExpressionWidgetScope(const QString& widgetPath) {
-    t_expressionWidgets.push_back(widgetPath);
+    t_expressionWidgets.push_back({widgetPath, expressionDataScope()});
+}
+
+ExpressionWidgetScope::ExpressionWidgetScope(const Widget& widget) {
+    t_expressionWidgets.push_back({widget.path(), effectiveDataScope(widget)});
 }
 
 ExpressionWidgetScope::~ExpressionWidgetScope() {
@@ -311,7 +322,52 @@ ExpressionWidgetScope::~ExpressionWidgetScope() {
 }
 
 QString expressionWidgetPath() {
-    return t_expressionWidgets.empty() ? QString() : t_expressionWidgets.back();
+    return t_expressionWidgets.empty() ? QString() : t_expressionWidgets.back().widgetPath;
+}
+
+SettingWidgetScope::SettingWidgetScope(const Setting* setting) {
+    if (setting && setting->widget())
+        m_scope.emplace(*setting->widget());
+}
+
+QString scopedReference(const Widget& widget, const QString& name) {
+    const QString scope = effectiveDataScope(widget);
+    if (scope.isEmpty())
+        return name;
+    return scope == kNoDataScope ? QString(datapath::kSeparator) + name
+                                 : datapath::reference(name, scope);
+}
+
+QString expressionDataScope() {
+    return t_expressionWidgets.empty() ? QString() : t_expressionWidgets.back().dataScope;
+}
+
+DataScopeGuard::DataScopeGuard(const QString& scope) {
+    t_expressionWidgets.push_back({expressionWidgetPath(), scope});
+}
+
+DataScopeGuard::~DataScopeGuard() {
+    t_expressionWidgets.pop_back();
+}
+
+QString effectiveDataScope(const Widget& widget) {
+    std::vector<const Widget*> chain;
+    for (const Widget* w = &widget; w; w = w->parent())
+        chain.push_back(w);
+    QString scope;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        const Setting* s = (*it)->settings().setting(QStringLiteral("dataScope"));
+        if (!s)
+            continue;
+        const QString v = s->value().toString().trimmed();
+        if (v.isEmpty())
+            continue; // (inherited)
+        const std::optional<QString> r = datapath::resolveFolder(v, scope);
+        if (!r || r->contains(QLatin1Char('`')))
+            return QString(kNoDataScope);
+        scope = *r;
+    }
+    return scope;
 }
 
 } // namespace feusz

@@ -2806,6 +2806,47 @@ private slots:
         QVERIFY(std::abs(xs[2] - w * 2 / 3) < 1e-6);
     }
 
+    // (Feusz, dataset hierarchy H3) graphs of the same plots with other
+    // data scopes draw other data; strictly (not the top level's); the
+    // axes' ranges from the data in each scope
+    void dataScopes() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "SetData('run1/x', [1, 2])\nSetData('run1/y', [3, 4])\n"
+                             "SetData('run2/x', [5, 6, 7])\nSetData('run2/y', [8, 9, 10])\n"
+                             "SetData('x', [100])\nSetData('y', [200])\n"
+                             "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                             "Add('graph', name='g1', autoadd=False)\nTo('g1')\n"
+                             "Set('dataScope', 'run1')\n"
+                             "Add('axis', name='x', autoadd=False)\n"
+                             "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                             "Set('direction', 'vertical')\nTo('..')\n"
+                             "Add('xy', name='xy', autoadd=False)\nTo('xy')\n"
+                             "Set('xData', 'x')\nSet('yData', 'y')\nTo('..')\n"
+                             "Add('xy', name='top', autoadd=False)\nTo('top')\n"
+                             "Set('xData', '/x')\nSet('yData', '../y')\nTo('..')\nTo('..')\n"
+                             "CloneWidget('/p/g1', '/p', 'g2')\nTo('g2')\n"
+                             "Set('dataScope', 'run2')\nTo('..')\n"
+                             "CloneWidget('/p/g1', '/p', 'g3')\nTo('g3')\n"
+                             "Set('dataScope', 'run3')\n"))
+                    .ok);
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
+        std::map<QString, std::pair<std::vector<double>, std::vector<double>>> plotted;
+        for (const PickSet& s : r.pickSets)
+            plotted[s.path] = {s.x, s.y};
+        using V = std::vector<double>;
+        QCOMPARE(plotted[QStringLiteral("/p/g1/xy")].first, (V{1, 2}));
+        QCOMPARE(plotted[QStringLiteral("/p/g1/xy")].second, (V{3, 4}));
+        QCOMPARE(plotted[QStringLiteral("/p/g2/xy")].first, (V{5, 6, 7}));
+        QCOMPARE(plotted[QStringLiteral("/p/g2/xy")].second, (V{8, 9, 10}));
+        // absolute and relative names out of the scope
+        QCOMPARE(plotted[QStringLiteral("/p/g1/top")].first, (V{100}));
+        QCOMPARE(plotted[QStringLiteral("/p/g2/top")].second, (V{200}));
+        // (a folder that is not there: nothing, not the top level's)
+        QVERIFY(plotted[QStringLiteral("/p/g3/xy")].first.empty());
+    }
+
     // Veusz mml_re: MathML text (not drawn yet, rather than as markup)
     void mathML() {
         QVERIFY(isMathML(QStringLiteral(" <math display='block'>\n<mi>x</mi></math >\n")));

@@ -107,7 +107,7 @@ def run(text, filename, commands):
 # Dataset expressions: Veusz datasets/expression.py and document/evaluate.py,
 # with an allow-list check for documents the user has not trusted (plan §6)
 
-import ast, importlib, re
+import ast, functools, importlib, re
 
 _split_re = re.compile(r'(`.*?`|[\.+\-*/\(\)\[\],<>=!|%^~& ])')
 _quote_re = re.compile(r'^`.*`$')
@@ -135,10 +135,53 @@ def _dataset_part(bit, names, thispart):
         bit = '_'.join(bitbits)
     return (bit, part) if bit in names else None
 
+@functools.lru_cache(maxsize=8)
+def _folders(names):
+    """(Feusz, dataset hierarchy H3) the folders of datasets `names`
+    ("a/b/x": "a" and "a/b")."""
+    out = set()
+    for n in names:
+        parts = n.split('/')
+        for i in range(1, len(parts)):
+            out.add('/'.join(parts[:i]))
+    return frozenset(out)
+
+def _folder_dataset(chain, names, thispart):
+    """(Feusz, dataset hierarchy H3) the attribute notation "run1.x":
+    for the names of an attribute chain, (name, part, how many of them it
+    takes) of the dataset it names through folders, or None. A dataset
+    comes before a folder of the same name ("x.mean()")."""
+    folders = _folders(frozenset(names))
+    head = chain[0]
+    if _dataset_part(head, names, thispart) or head not in folders:
+        return None
+    prefix = head
+    for i in range(1, len(chain)):
+        cand = prefix + '/' + chain[i]
+        found = _dataset_part(cand, names, thispart)
+        if found:
+            return found + (i + 1,)
+        if cand not in folders:
+            return None
+        prefix = cand
+    return None
+
+def _attribute_chain(node):
+    """The names of an attribute chain "a.b.c" (["a", "b", "c"]), or None."""
+    chain = []
+    while isinstance(node, ast.Attribute):
+        chain.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    chain.append(node.id)
+    return chain[::-1]
+
 def _substitute_scoped(names, expression, thispart):
     """(Feusz) _substitute() for expressions with lambdas or
     comprehensions: their own variables are not datasets (Veusz replaces
-    them by datasets of the same name: Veusz #606). None if the
+    them by datasets of the same name: Veusz #606); (dataset hierarchy H3)
+    and for the attribute notation, "run1.x" for `run1/x`. None if the
     expression does not parse."""
     quoted = []
 
@@ -150,7 +193,11 @@ def _substitute_scoped(names, expression, thispart):
         tree = ast.parse(re.sub(r'`.*?`', unquote, expression), mode='eval')
     except SyntaxError:
         return None
-    if not any(isinstance(n, _BOUND_NODES) for n in ast.walk(tree)):
+    def through_folder(n):
+        chain = _attribute_chain(n) if isinstance(n, ast.Attribute) else None
+        return chain is not None and _folder_dataset(chain, names, thispart) is not None
+
+    if not any(isinstance(n, _BOUND_NODES) or through_folder(n) for n in ast.walk(tree)):
         return None
 
     def ds(name, part):
@@ -186,6 +233,20 @@ def _substitute_scoped(names, expression, thispart):
             return self.scoped(node, targets)
 
         visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_comp
+
+        def visit_Attribute(self, node):
+            chain = _attribute_chain(node)
+            if (chain is not None and isinstance(node.ctx, ast.Load) and
+                    not any(chain[0] in b for b in self.bound)):
+                found = _folder_dataset(chain, names, thispart)
+                if found:
+                    name, part, used = found
+                    out = ds(name, part)
+                    # (the attributes after it: "run1.x.mean()")
+                    for attr in chain[used:]:
+                        out = ast.Attribute(value=out, attr=attr, ctx=ast.Load())
+                    return out
+            return self.generic_visit(node)
 
         def visit_Name(self, node):
             m = re.fullmatch(r'_FEUSZ_BQ_([0-9]+)_', node.id)

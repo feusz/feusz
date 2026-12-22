@@ -482,6 +482,9 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
     }
     m_evaluations[name] = {};
     QStringList log;
+    // ((Feusz, dataset hierarchy H3) its names at the top level, as in
+    // Veusz, whichever widget needs it)
+    const DataScopeGuard top{QString()};
     std::shared_ptr<const Dataset> values = derived->compute(*this, log);
     Evaluation& e = m_evaluations[name];
     if (e.log.contains(QLatin1String("circular"))) {
@@ -497,6 +500,40 @@ QStringList Document::evaluationLog(const QString& name) const {
     const QString key = datasetKey(name);
     auto it = m_evaluations.find(key.isEmpty() ? name : key);
     return it == m_evaluations.end() ? QStringList{} : it->second.log;
+}
+
+QString Document::scopedKey(const QString& ref) const {
+    const QString scope = expressionDataScope();
+    if (scope.isEmpty()) {
+        if (QString key = datasetKey(ref); !key.isEmpty())
+            return key;
+    }
+    const std::optional<QString> path = datapath::resolve(ref, scope);
+    return path ? datasetKey(*path) : QString();
+}
+
+std::shared_ptr<const Dataset> Document::scopedDataset(const QString& ref) const {
+    const QString key = scopedKey(ref);
+    return key.isEmpty() ? nullptr : dataset(key);
+}
+
+std::shared_ptr<const Dataset> Document::scopedEvaluated(const QString& ref) const {
+    const QString key = scopedKey(ref);
+    return key.isEmpty() ? nullptr : evaluated(key);
+}
+
+QStringList Document::scopedEvaluationLog(const QString& ref) const {
+    const QString key = scopedKey(ref);
+    return key.isEmpty() ? QStringList{} : evaluationLog(key);
+}
+
+QStringList Document::scopedNames() const {
+    const QString scope = expressionDataScope();
+    QStringList out;
+    for (const auto& kv : m_data)
+        if (datapath::isWithin(kv.first, scope))
+            out << datapath::reference(kv.first, scope);
+    return out;
 }
 
 void Document::replaceCustoms(CustomKind kind, CustomList list) {

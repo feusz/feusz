@@ -230,7 +230,8 @@ nb::object datasetValues(nb::str pyname, nb::str pypart) {
     if (!g_evalDoc)
         raiseValueError(QStringLiteral("no expression is being evaluated"));
     const QString name = toQString(pyname), part = toQString(pypart);
-    const std::shared_ptr<const Dataset> ds = g_evalDoc->evaluated(name);
+    // ((Feusz, dataset hierarchy H3) in the data scope: "x", "/x", "../b/x")
+    const std::shared_ptr<const Dataset> ds = g_evalDoc->scopedEvaluated(name);
     if (!ds)
         raiseValueError(QStringLiteral("Dataset '%1' is not defined").arg(name));
     auto missing = [&]() -> nb::object {
@@ -575,8 +576,9 @@ public:
         QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
         nb::list names;
-        for (const auto& kv : doc.datasets())
-            names.append(toPyStr(kv.first));
+        // ((Feusz, dataset hierarchy H3) as named in the data scope)
+        for (const QString& n : doc.scopedNames())
+            names.append(toPyStr(n));
         nb::tuple r;
         try {
             r = nb::borrow<nb::tuple>(driverFunction("evaluate1d")(
@@ -844,8 +846,9 @@ public:
         QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
         nb::list names;
-        for (const auto& kv : doc.datasets())
-            names.append(toPyStr(kv.first));
+        // ((Feusz, dataset hierarchy H3) as named in the data scope)
+        for (const QString& n : doc.scopedNames())
+            names.append(toPyStr(n));
         nb::tuple r;
         try {
             r = nb::borrow<nb::tuple>(driverFunction("dataset_plugin")(
@@ -889,8 +892,9 @@ public:
         QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
         nb::list names;
-        for (const auto& kv : doc.datasets())
-            names.append(toPyStr(kv.first));
+        // ((Feusz, dataset hierarchy H3) as named in the data scope)
+        for (const QString& n : doc.scopedNames())
+            names.append(toPyStr(n));
         nb::tuple r;
         try {
             r = nb::borrow<nb::tuple>(driverFunction("evaluate2d")(

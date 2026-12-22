@@ -498,6 +498,58 @@ private slots:
         QCOMPARE(scale->fromUIText(QStringLiteral("xmax/2")).toDouble(), 2.5);
     }
 
+    // (Feusz, dataset hierarchy H3) expressions in a data scope: names
+    // relative to it and strict, "/x" and "../b/x", the attribute notation
+    // "run1.x"; derived datasets at the top level
+    void dataScopes() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("run1/x"), QVariantList{1, 2});
+        ci.SetData(QStringLiteral("run2/x"), QVariantList{10, 20});
+        ci.SetData(QStringLiteral("run2/sub/w"), QVariantList{7, 8});
+        ci.SetData(QStringLiteral("y"), QVariantList{100, 200});
+        QStringList log;
+        auto eval = [&](const char* e) -> std::vector<double> {
+            const auto d = evaluateDataset1D(doc, QString::fromLatin1(e), log);
+            return d ? std::vector<double>(d->data().begin(), d->data().end())
+                     : std::vector<double>{};
+        };
+        {
+            const DataScopeGuard in(QStringLiteral("run1"));
+            QCOMPARE(eval("x"), (std::vector<double>{1, 2}));
+            QCOMPARE(eval("x*2"), (std::vector<double>{2, 4}));
+            QCOMPARE(eval("x + `/y`"), (std::vector<double>{101, 202}));
+            QCOMPARE(eval("`../run2/x` - x"), (std::vector<double>{9, 18}));
+            // (strict: the top level's y is not looked for)
+            QVERIFY(eval("y").empty());
+            QVERIFY(eval("y*2").empty());
+        }
+        {
+            const DataScopeGuard top{QString()};
+            // the attribute notation, through folders
+            QCOMPARE(eval("run2.x - run1.x"), (std::vector<double>{9, 18}));
+            QCOMPARE(eval("run2.sub.w + 1"), (std::vector<double>{8, 9}));
+            QCOMPARE(eval("max(run1.x) + y"), (std::vector<double>{102, 202}));
+            // (a dataset first: y.mean() is y's; methods for trusted
+            // documents)
+            doc.setTrusted(true);
+            QCOMPARE(eval("y + y.mean()"), (std::vector<double>{250, 350}));
+            QCOMPARE(eval("float(run1.x.max()) + y"), (std::vector<double>{102, 202}));
+            // in lambdas too
+            QCOMPARE(eval("(lambda a: a + run1.x)(1)"), (std::vector<double>{2, 3}));
+        }
+        {
+            const DataScopeGuard in(QStringLiteral("run2"));
+            QCOMPARE(eval("sub.w"), (std::vector<double>{7, 8}));
+        }
+        // derived datasets: their names at the top level, whichever scope
+        ci.SetDataExpression(QStringLiteral("run1/z"), QStringLiteral("y + 1"));
+        {
+            const DataScopeGuard in(QStringLiteral("run1"));
+            QCOMPARE(eval("z"), (std::vector<double>{101, 201}));
+        }
+    }
+
     // (Feusz, Veusz #593) a plotter's data expression carries the errors
     // of the datasets in it when it works value by value
     void expressionErrors() {

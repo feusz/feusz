@@ -76,6 +76,13 @@ bool isWithin(const QString& name, const QString& folder) {
 }
 
 std::optional<QString> resolve(const QString& ref, const QString& scope) {
+    std::optional<QString> out = resolveFolder(ref, scope);
+    if (out && out->isEmpty())
+        return std::nullopt;
+    return out;
+}
+
+std::optional<QString> resolveFolder(const QString& ref, const QString& scope) {
     QStringList out;
     if (!ref.trimmed().startsWith(kSeparator))
         out = trimmedParts(scope);
@@ -90,8 +97,6 @@ std::optional<QString> resolve(const QString& ref, const QString& scope) {
         }
         out << p;
     }
-    if (out.isEmpty())
-        return std::nullopt;
     return out.join(kSeparator);
 }
 

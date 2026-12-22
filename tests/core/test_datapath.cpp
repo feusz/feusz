@@ -8,10 +8,12 @@
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/linkedfile.h"
 #include "core/operations.h"
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
+#include "core/widget.h"
 
 #include <QtTest>
 
@@ -229,6 +231,136 @@ private slots:
         Document again;
         QVERIFY(loadCommandScript(again, saved, tmp.path()).ok);
         QVERIFY(again.dataset(QStringLiteral("run/block2/p_y")));
+    }
+
+    // (Feusz, dataset hierarchy H3) widgets' effective data scopes, and
+    // names resolved in them
+    void dataScopes() {
+        Document doc;
+        QVERIFY(loadCommandScript(doc, QStringLiteral(
+                                           "SetData('run1/x', [1])\nSetData('run1/a/x', [2])\n"
+                                           "SetData('x', [3])\n"
+                                           "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                           "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                                           "Add('xy', name='xy', autoadd=False)\n"))
+                    .ok);
+        const Widget* page = doc.resolveWidget(nullptr, QStringLiteral("/p"));
+        const Widget* graph = doc.resolveWidget(nullptr, QStringLiteral("/p/g"));
+        const Widget* xy = doc.resolveWidget(nullptr, QStringLiteral("/p/g/xy"));
+        QVERIFY(page && graph && xy);
+        QCOMPARE(effectiveDataScope(*xy), QString());
+        CommandInterface ci(doc);
+        auto set = [&](const QString& path, const QString& v) {
+            ci.Set(path + QStringLiteral("/dataScope"), v);
+        };
+        set(QStringLiteral("/p"), QStringLiteral("run1"));
+        QCOMPARE(effectiveDataScope(*xy), QStringLiteral("run1"));
+        set(QStringLiteral("/p/g"), QStringLiteral("a"));
+        QCOMPARE(effectiveDataScope(*xy), QStringLiteral("run1/a"));
+        set(QStringLiteral("/p/g/xy"), QStringLiteral(".."));
+        QCOMPARE(effectiveDataScope(*xy), QStringLiteral("run1"));
+        set(QStringLiteral("/p/g/xy"), QStringLiteral("/"));
+        QCOMPARE(effectiveDataScope(*xy), QString());
+        set(QStringLiteral("/p/g/xy"), QStringLiteral("../../.."));
+        QCOMPARE(effectiveDataScope(*xy), QString(kNoDataScope));
+        set(QStringLiteral("/p/g/xy"), QString());
+        // names written in it ("Use as")
+        QCOMPARE(scopedReference(*xy, QStringLiteral("run1/a/x")), QStringLiteral("x"));
+        QCOMPARE(scopedReference(*xy, QStringLiteral("x")), QStringLiteral("/x"));
+        QCOMPARE(scopedReference(*page, QStringLiteral("run1/a/x")), QStringLiteral("a/x"));
+        {
+            const ExpressionWidgetScope in(*xy);
+            QCOMPARE(expressionWidgetPath(), QStringLiteral("/p/g/xy"));
+            QCOMPARE(doc.scopedKey(QStringLiteral("x")), QStringLiteral("run1/a/x"));
+            QCOMPARE(doc.scopedKey(QStringLiteral("../x")), QStringLiteral("run1/x"));
+            QCOMPARE(doc.scopedKey(QStringLiteral("/x")), QStringLiteral("x"));
+            QCOMPARE(doc.scopedNames(), QStringList{QStringLiteral("x")});
+            {
+                // (a derived dataset's, or a dialog's: the top level)
+                const DataScopeGuard top{QString()};
+                QCOMPARE(doc.scopedKey(QStringLiteral("x")), QStringLiteral("x"));
+                QCOMPARE(expressionWidgetPath(), QStringLiteral("/p/g/xy"));
+            }
+        }
+        QCOMPARE(doc.scopedKey(QStringLiteral("x")), QStringLiteral("x"));
+        // (none above the top level)
+        {
+            const DataScopeGuard none{QString(kNoDataScope)};
+            QVERIFY(doc.scopedKey(QStringLiteral("x")).isEmpty());
+            QCOMPARE(doc.scopedKey(QStringLiteral("/x")), QStringLiteral("x"));
+            QVERIFY(doc.scopedNames().isEmpty());
+        }
+        // saved as a Feusz setting, when set
+        set(QStringLiteral("/p"), QString());
+        set(QStringLiteral("/p/g"), QString());
+        QVERIFY(!documentSaveText(doc).contains(QLatin1String("dataScope")));
+        set(QStringLiteral("/p/g"), QStringLiteral("run1"));
+        QVERIFY(documentSaveText(doc).contains(QLatin1String("Set('dataScope', 'run1')")));
+    }
+
+    // (Feusz, dataset hierarchy H3) renames follow references in data
+    // scopes: relative while in it, else from the top level; a folder
+    // moved moves the scopes naming it, and their names stay relative
+    void scopedRenames() {
+        Document doc;
+        QVERIFY(loadCommandScript(doc, QStringLiteral(
+                                           "SetData('run1/x', [1])\nSetData('run2/x', [2])\n"
+                                           "SetData('run1/sub/w', [3])\n"
+                                           "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                           "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                                           "Set('dataScope', 'run1')\n"
+                                           "Add('xy', name='a', autoadd=False)\nTo('a')\n"
+                                           "Set('xData', 'x')\nSet('yData', '/run2/x')\n"
+                                           "To('..')\n"
+                                           "Add('xy', name='b', autoadd=False)\nTo('b')\n"
+                                           "Set('dataScope', 'sub')\nSet('xData', 'w*2')\n"
+                                           "Set('yData', '`../x`')\nTo('..')\nTo('..')\n"
+                                           "Add('graph', name='top', autoadd=False)\nTo('top')\n"
+                                           "Add('xy', name='c', autoadd=False)\nTo('c')\n"
+                                           "Set('xData', '`run1/x`+1')\n"))
+                    .ok);
+        auto value = [&](const char* path) {
+            return doc.resolveSetting(nullptr, QString::fromLatin1(path))->value().toString();
+        };
+        // a dataset renamed in its folder: relative still
+        doc.applyOperation(datasetRenameOperation(doc, QStringLiteral("run1/x"),
+                                                  QStringLiteral("run1/x2"), true));
+        QCOMPARE(value("/p/g/a/xData"), QStringLiteral("x2"));
+        // (outside b's scope, run1/sub: from the top level)
+        QCOMPARE(value("/p/g/b/yData"), QStringLiteral("`/run1/x2`"));
+        QCOMPARE(value("/p/top/c/xData"), QStringLiteral("`run1/x2`+1"));
+        // out of the scope: from the top level
+        doc.applyOperation(datasetRenameOperation(doc, QStringLiteral("run1/x2"),
+                                                  QStringLiteral("other/x2"), true));
+        QCOMPARE(value("/p/g/a/xData"), QStringLiteral("/other/x2"));
+        QCOMPARE(value("/p/g/b/yData"), QStringLiteral("`/other/x2`"));
+        doc.undo();
+        doc.undo();
+        QCOMPARE(value("/p/g/a/xData"), QStringLiteral("x"));
+
+        // a folder renamed: the scopes follow, the names in them stay
+        applyRenames(doc, folderRenames(doc, QStringLiteral("run1"), QStringLiteral("runA")), true,
+                     QStringLiteral("rename folder"),
+                     {{QStringLiteral("run1"), QStringLiteral("runA")}});
+        QCOMPARE(value("/p/g/dataScope"), QStringLiteral("runA"));
+        QCOMPARE(value("/p/g/b/dataScope"), QStringLiteral("sub"));
+        QCOMPARE(value("/p/g/a/xData"), QStringLiteral("x"));
+        QCOMPARE(value("/p/g/a/yData"), QStringLiteral("/run2/x"));
+        QCOMPARE(value("/p/g/b/xData"), QStringLiteral("w*2"));
+        QCOMPARE(value("/p/g/b/yData"), QStringLiteral("`../x`"));
+        QCOMPARE(value("/p/top/c/xData"), QStringLiteral("`runA/x`+1"));
+        // a folder in a scope moved elsewhere: absolute
+        applyRenames(doc, folderRenames(doc, QStringLiteral("runA/sub"), QStringLiteral("subs/s")),
+                     true, QStringLiteral("move folder"),
+                     {{QStringLiteral("runA/sub"), QStringLiteral("subs/s")}});
+        QCOMPARE(value("/p/g/b/dataScope"), QStringLiteral("/subs/s"));
+        QCOMPARE(value("/p/g/b/xData"), QStringLiteral("w*2"));
+        // (one undo step each)
+        doc.undo();
+        QCOMPARE(value("/p/g/b/dataScope"), QStringLiteral("sub"));
+        doc.undo();
+        QCOMPARE(value("/p/g/dataScope"), QStringLiteral("run1"));
+        QCOMPARE(value("/p/top/c/xData"), QStringLiteral("`run1/x`+1"));
     }
 
     void moveAndRenameFolders() {

@@ -7,6 +7,7 @@
 #include "render/text.h"
 
 #include "core/setting.h"
+#include "core/expression.h"
 #include "core/widget.h"
 
 #include <QPainterPath>
@@ -42,6 +43,8 @@ QString drawColorBar(const Context& ctx, DisplayList& out, const Widget& colorba
     std::optional<ColorbarParameters> params;
     if (target) {
         QString why;
+        // ((Feusz, dataset hierarchy H3) the target's data in its scope)
+        const ExpressionWidgetScope scope(*target);
         params = colorbarParameters(ctx, *target, why);
         if (!params)
             return why;

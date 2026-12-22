@@ -139,7 +139,18 @@ private:
     // an editable list (Veusz controls Choice with free text)
     QComboBox* textCombo(const QString& path, const QStringList& items, const QString& text);
     // Veusz controls Dataset: the datasets a setting may name
+    // (Feusz, dataset hierarchy H3) those in the widget's data scope,
+    // named relative to it
     QStringList datasetNames(const SettingSpec& spec) const;
+    // the effective data scope of the widget edited ("" the top level)
+    QString dataScope() const;
+    // its parent's: the one its own dataScope is relative to
+    QString parentDataScope() const;
+    // the editor of a dataScope setting: the folders
+    QWidget* dataScopeEditor(const QString& path, const QString& text);
+    // a warning on `combo` if `text`, a dataset's name, names none in the
+    // data scope
+    void markMissingDataset(QComboBox* combo, const QString& text, bool nameOnly) const;
     // (Feusz, Veusz #420) textCombo() of the datasets for a setting, under
     // the names of the files they come from when there is more than one
     QComboBox* datasetCombo(const QString& path, const SettingSpec& spec, const QString& text);

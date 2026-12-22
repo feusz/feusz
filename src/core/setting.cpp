@@ -165,7 +165,9 @@ bool isStrClass(const QString& cls) {
         QStringLiteral("FontStyle"),  QStringLiteral("Colormap"),
         QStringLiteral("Axis"),       QStringLiteral("WidgetChoice"),
         QStringLiteral("WidgetPath"), QStringLiteral("Dataset"),
-        QStringLiteral("DatasetOrStr")};
+        QStringLiteral("DatasetOrStr"),
+        // (Feusz, dataset hierarchy H3)
+        QStringLiteral("DataScope")};
     return strClasses.contains(cls);
 }
 

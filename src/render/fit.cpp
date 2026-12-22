@@ -471,6 +471,8 @@ FitReport fitWidget(Document& doc, const QString& path, QStringList& log) {
 std::unique_ptr<Operation> fitOperation(const Document& doc, const QString& path,
                                         QStringList& log, FitReport* reportOut) {
     const Widget* w = doc.resolveWidget(doc.root(), path);
+    // ((Feusz, dataset hierarchy H3) its data and expressions in its scope)
+    const ExpressionWidgetScope scope(*w);
     const SettingsGroup& s = w->settings();
     ExpressionEvaluator* evaluator = expressionEvaluator();
     const FitData d =
@@ -689,6 +691,7 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
                             const std::function<std::array<double, 2>(const QString&)>& range,
                             QStringList* log) {
     const Widget* w = doc.resolveWidget(doc.root(), path);
+    const ExpressionWidgetScope scope(*w);
     QStringList ownLog;
     FitData d =
         fitData(doc, *w,

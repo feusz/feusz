@@ -97,7 +97,7 @@ public:
             throw Cancelled();
         if (settingBool(w.settings(), QStringLiteral("hide")))
             return;
-        const OwnerScope owner(m_out, w.path());
+        const OwnerScope owner(m_out, w);
         const QString type = w.typeName();
         Bounds bounds = parent;
         // Veusz graph.py, grid.py, nonorthgraph.py, scene3d.py: margin boxes
@@ -436,6 +436,8 @@ private:
         // Veusz plotter.getRange(): false if Feusz cannot know it
         auto plotterRangeOf = [&](const Widget* axis, const Widget& plotter, const QString& dep,
                                   std::array<double, 2>& range) {
+            // ((Feusz) its expressions and data scope, as when drawn)
+            const ExpressionWidgetScope scope(plotter);
             bool known = true;
             if (plotter.typeName() == QLatin1String("function")) {
                 const auto req = requiredAxes(plotter);
@@ -795,7 +797,7 @@ private:
             a->updateLocation(b);
             a->computePlottedRange();
             if (std::find(axes.begin(), axes.end(), a) != axes.end()) {
-                const OwnerScope owner(m_out, a->widget().path());
+                const OwnerScope owner(m_out, a->widget());
                 a->drawGrid(m_out, b, false);
             }
         }
@@ -823,7 +825,7 @@ private:
             }
             if (isAxisWidget(c)) {
                 if (Axis* a = drawableAxis(c)) {
-                    const OwnerScope owner(m_out, c.path());
+                    const OwnerScope owner(m_out, c);
                     a->draw(m_out, b, outer);
                     addAxisBox(*a, b);
                     drawn.insert(a);
@@ -834,14 +836,14 @@ private:
             }
         }
         for (Axis* a : axes) {
-            const OwnerScope owner(m_out, a->widget().path());
+            const OwnerScope owner(m_out, a->widget());
             a->drawGrid(m_out, b, true);
         }
         for (const Widget* k : keys)
             drawOnBrokenAxes(*k, b, outer);
         for (Axis* a : axes) {
             if (!drawn.count(a)) {
-                const OwnerScope owner(m_out, a->widget().path());
+                const OwnerScope owner(m_out, a->widget());
                 a->draw(m_out, b, outer);
                 addAxisBox(*a, b);
                 a->drawAutoMirror(m_out, b, allAxes);

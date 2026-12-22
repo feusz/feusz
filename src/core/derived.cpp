@@ -285,7 +285,7 @@ std::shared_ptr<const Dataset> DatasetFiltered::compute(const Document& doc,
     for (double v : *values)
         keep.push_back((v != 0.0) != p.invert); // NaN is true, as in numpy
 
-    const auto ds = doc.evaluated(m_input);
+    const auto ds = doc.scopedEvaluated(m_input);
     if (!ds)
         return emptyDataset();
     if (ds->dimensions() != 1) {

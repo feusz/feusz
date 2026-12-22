@@ -15,7 +15,8 @@ std::shared_ptr<const Dataset2D> data2D(const Document& doc, const Setting* st, 
     const QString name = st ? st->value().toString() : QString();
     if (name.isEmpty())
         return nullptr;
-    const auto d = doc.dataset(name);
+    const SettingWidgetScope scope(st);
+    const auto d = doc.scopedDataset(name);
     if (!expressionEvaluator() &&
         (d ? bool(std::dynamic_pointer_cast<const DerivedDataset>(d)) : !isIdentifier(name))) {
         unknown = true; // computed by Python, or an expression

@@ -20,6 +20,8 @@
 namespace feusz {
 
 class Document;
+class Setting;
+class Widget;
 
 // A dataset whose values are computed from the document, e.g. from an
 // expression. Document::evaluated() gives its values, recomputed after
@@ -52,14 +54,54 @@ std::vector<std::pair<QString, double>> scalarDatasetConstants(const Document& d
 // (Feusz, Veusz #498) the widget whose expressions this thread evaluates,
 // set while it is drawn: SETTING() takes paths relative to it. Scopes
 // nest; the path is empty outside them.
+// (Feusz, dataset hierarchy H3) and the data scope its dataset
+// references are resolved in (Document::scopedKey()): `widget`'s
+// effective one; for a path only, the one in force.
 class ExpressionWidgetScope {
 public:
     explicit ExpressionWidgetScope(const QString& widgetPath);
+    explicit ExpressionWidgetScope(const Widget& widget);
     ~ExpressionWidgetScope();
     ExpressionWidgetScope(const ExpressionWidgetScope&) = delete;
     ExpressionWidgetScope& operator=(const ExpressionWidgetScope&) = delete;
 };
 QString expressionWidgetPath();
+
+// (Feusz, dataset hierarchy H3) the scope of the widget `setting` is
+// one of (none for nullptr): a setting's data read as its widget's,
+// wherever it is read (a key, a colour bar, an axis's range)
+class SettingWidgetScope {
+public:
+    explicit SettingWidgetScope(const Setting* setting);
+    SettingWidgetScope(const SettingWidgetScope&) = delete;
+    SettingWidgetScope& operator=(const SettingWidgetScope&) = delete;
+
+private:
+    std::optional<ExpressionWidgetScope> m_scope;
+};
+
+// (Feusz, dataset hierarchy H3) the data scope of the expressions this
+// thread evaluates: a folder ("" the top level, outside widgets), or
+// kNoDataScope if a widget's names a folder above the top level
+QString expressionDataScope();
+// a data scope that nothing is in (no name has a backquote)
+inline constexpr QLatin1String kNoDataScope{"`"};
+// Sets the data scope alone (the widget path kept): the top level for
+// derived datasets, which are resolved there as in Veusz
+class DataScopeGuard {
+public:
+    explicit DataScopeGuard(const QString& scope);
+    ~DataScopeGuard();
+    DataScopeGuard(const DataScopeGuard&) = delete;
+    DataScopeGuard& operator=(const DataScopeGuard&) = delete;
+};
+// `widget`'s effective data scope: its dataScope settings and its
+// ancestors', from the top ("" inherits, "/a" is absolute, "b" and ".."
+// relative to the parent's)
+QString effectiveDataScope(const Widget& widget);
+// how dataset `name` (canonical) is written in `widget`'s settings:
+// relative to its data scope if in it, else from the top level ("/a/x")
+QString scopedReference(const Widget& widget, const QString& name);
 
 // Veusz evalDatasetExpression(doc, expr).data for 1D numeric data: a
 // dataset name gives its values, an identifier that is not a dataset

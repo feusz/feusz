@@ -4,11 +4,13 @@
 #include "backgroundwork.h"
 
 #include "core/commandinterface.h"
+#include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/linkedfile.h"
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/operations.h"
 #include "core/pyrepr.h"
 #include "core/setting.h"
@@ -41,7 +43,9 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QAction>
 #include <QLineEdit>
+#include <QStyle>
 #include <QMenu>
 #include <QPainter>
 #include <QPixmap>
@@ -626,11 +630,18 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
         // Veusz controls DatasetOrString: a dataset, or text in a larger
         // editor
         QComboBox* combo = datasetCombo(path, sp, text);
+        markMissingDataset(combo, text, true);
         return withTextBox(path, combo, [combo] { return combo->currentText(); }, sp.readonly);
     }
 
-    if (sp.cls == QLatin1String("Dataset") || sp.cls == QLatin1String("DatasetExtended"))
-        return withDataButton(datasetCombo(path, sp, text));
+    if (sp.cls == QLatin1String("Dataset") || sp.cls == QLatin1String("DatasetExtended")) {
+        QComboBox* combo = datasetCombo(path, sp, text);
+        markMissingDataset(combo, text, sp.cls == QLatin1String("DatasetExtended"));
+        return withDataButton(combo);
+    }
+
+    if (sp.cls == QLatin1String("DataScope"))
+        return dataScopeEditor(path, text);
 
     if (sp.cls == QLatin1String("Axis"))
         return textCombo(path, axisNames(*s), text);
@@ -1478,8 +1489,9 @@ QComboBox* PropertyEditor::datasetCombo(const QString& path, const SettingSpec& 
     QComboBox* combo = textCombo(path, names, text);
     // the files, sorted ("/": not from a file, first), and their datasets
     std::map<QString, QStringList> byFile;
+    const QString scope = dataScope();
     for (const QString& n : names) {
-        const DatasetEntry& e = m_doc->datasets().at(n);
+        const DatasetEntry& e = m_doc->datasets().at(datapath::joined(scope, n));
         byFile[e.link ? e.link->filename() : QStringLiteral("/")] << n;
     }
     if (byFile.size() < 2)
@@ -1514,18 +1526,91 @@ QComboBox* PropertyEditor::datasetCombo(const QString& path, const SettingSpec& 
 }
 
 QStringList PropertyEditor::datasetNames(const SettingSpec& sp) const {
-    // Veusz Dataset._populateEntries(): of the dimensions and type wanted
+    // Veusz Dataset._populateEntries(): of the dimensions and type wanted;
+    // (Feusz, dataset hierarchy H3) in the data scope, named in it
+    const QString scope = dataScope();
     QStringList out;
     for (const auto& [name, entry] : m_doc->datasets()) {
+        if (!datapath::isWithin(name, scope))
+            continue;
         const Dataset& ds = *entry.dataset;
         const bool okdims = sp.dimensions == 0 || ds.dimensions() == sp.dimensions;
         const bool oktype = sp.datatype.isEmpty() || sp.datatype == QLatin1String("all") ||
                             ds.dataType() == sp.datatype;
         if (okdims && oktype)
-            out << name;
+            out << datapath::reference(name, scope);
     }
     out.sort();
     return out;
+}
+
+QString PropertyEditor::dataScope() const {
+    try {
+        if (const Widget* w = m_doc->resolveWidget(nullptr, m_widgetPath))
+            return effectiveDataScope(*w);
+    } catch (const Error&) {
+    }
+    return {};
+}
+
+QString PropertyEditor::parentDataScope() const {
+    try {
+        if (const Widget* w = m_doc->resolveWidget(nullptr, m_widgetPath); w && w->parent())
+            return effectiveDataScope(*w->parent());
+    } catch (const Error&) {
+    }
+    return {};
+}
+
+QWidget* PropertyEditor::dataScopeEditor(const QString& path, const QString& text) {
+    // the folders: those in the parent's scope relative to it, the others
+    // from the top level
+    const QString parent = parentDataScope();
+    QStringList names;
+    for (const auto& kv : m_doc->datasets())
+        names << kv.first;
+    QStringList items{QString()};
+    if (!parent.isEmpty() && parent != kNoDataScope)
+        items << QStringLiteral("..") << QStringLiteral("/");
+    for (const QString& f : datapath::folders(names))
+        items << (datapath::isWithin(f, parent) ? datapath::reference(f, parent)
+                                                 : QString(datapath::kSeparator) + f);
+    QComboBox* combo = textCombo(path, items, text);
+    const QString scope = dataScope();
+    auto shown = [](const QString& s) {
+        return s.isEmpty() ? tr("top level") : s == kNoDataScope ? tr("none") : s;
+    };
+    // (empty: the parent's, shown faintly)
+    combo->lineEdit()->setPlaceholderText(tr("(inherited: %1)").arg(shown(parent)));
+    combo->setToolTip(tr("Dataset names here are relative to: %1").arg(shown(scope)));
+    bool exists = scope.isEmpty();
+    for (const auto& kv : m_doc->datasets())
+        exists = exists || datapath::isWithin(kv.first, scope);
+    if (!exists) {
+        auto* warn = combo->lineEdit()->addAction(
+            style()->standardIcon(QStyle::SP_MessageBoxWarning), QLineEdit::TrailingPosition);
+        warn->setObjectName(QStringLiteral("DataScopeMissing"));
+        warn->setToolTip(scope == kNoDataScope
+                             ? tr("The data scope goes above the top level")
+                             : tr("No datasets in the folder '%1'").arg(scope));
+    }
+    return combo;
+}
+
+void PropertyEditor::markMissingDataset(QComboBox* combo, const QString& text,
+                                        bool nameOnly) const {
+    // (an expression is not a name; nor, for some, text)
+    if (text.trimmed().isEmpty() || (nameOnly && !isIdentifier(text.trimmed())))
+        return;
+    const QString scope = dataScope();
+    const DataScopeGuard in(scope);
+    if (!m_doc->scopedKey(text).isEmpty())
+        return;
+    const std::optional<QString> path = datapath::resolve(text, scope == kNoDataScope ? QString() : scope);
+    auto* warn = combo->lineEdit()->addAction(style()->standardIcon(QStyle::SP_MessageBoxWarning),
+                                              QLineEdit::TrailingPosition);
+    warn->setObjectName(QStringLiteral("DatasetMissing"));
+    warn->setToolTip(tr("Not found: %1").arg(path ? *path : text));
 }
 
 QStringList PropertyEditor::axisNames(const Setting& s) const {

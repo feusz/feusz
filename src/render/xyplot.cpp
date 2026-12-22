@@ -66,7 +66,7 @@ public:
             if (settingEmpty(setting))
                 continue;
             const QString name = setting->value().toString();
-            if (!*values || (!name.isEmpty() && !m_ctx.document().evaluationLog(name).isEmpty()))
+            if (!*values || (!name.isEmpty() && !m_ctx.document().scopedEvaluationLog(name).isEmpty()))
                 missing << name;
         }
         if (!missing.isEmpty())
@@ -129,7 +129,7 @@ public:
             if (!t)
                 return QStringLiteral("xy (markers need Python)");
             QStringList names = *t;
-            if (!m_ctx.document().dataset(ms->value().toString()))
+            if (!m_ctx.document().scopedDataset(ms->value().toString()))
                 names = ms->value().toString().split(u',');
             const qsizetype length = qsizetype(std::min(xv->data.size(), yv->data.size()));
             if (!names.isEmpty())

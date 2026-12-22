@@ -304,12 +304,16 @@ void Spec::addExtensions(const QByteArray& json) {
                 within = &grp->children;
             }
             std::vector<SpecNode>& items = *within;
-            auto at = std::find_if(items.begin(), items.end(),
-                                   [&](const SpecNode& n) { return n.name() == after; });
+            // ("" first)
+            auto at = after.isEmpty()
+                          ? items.begin()
+                          : std::find_if(items.begin(), items.end(),
+                                         [&](const SpecNode& n) { return n.name() == after; });
             if (at == items.end())
                 throw Error(QStringLiteral("Spec extensions: no setting '%1' in '%2'")
                                 .arg(after, it.key()));
-            ++at;
+            if (!after.isEmpty())
+                ++at;
             for (const QJsonValue& item : p.value(QStringLiteral("items")).toArray()) {
                 SpecNode n = parseNode(item.toObject());
                 markFeuszOnly(n);

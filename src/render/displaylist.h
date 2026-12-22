@@ -11,6 +11,7 @@
 #pragma once
 
 #include "core/expression.h"
+#include "core/widget.h"
 
 #include <QColor>
 #include <QImage>
@@ -174,9 +175,14 @@ private:
 // Sets the owner of a display list's items for a scope
 class OwnerScope {
 public:
-    // (also the widget of expressions evaluated meanwhile, Veusz #498)
+    // (also the widget of expressions evaluated meanwhile, Veusz #498,
+    // and its data scope, dataset hierarchy H3)
     OwnerScope(DisplayList& list, const QString& path) : m_list(list), m_expressions(path) {
         list.pushOwner(path);
+    }
+    OwnerScope(DisplayList& list, const Widget& widget)
+        : m_list(list), m_expressions(widget) {
+        list.pushOwner(widget.path());
     }
     ~OwnerScope() { m_list.popOwner(); }
     OwnerScope(const OwnerScope&) = delete;
