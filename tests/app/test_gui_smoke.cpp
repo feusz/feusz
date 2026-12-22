@@ -4912,6 +4912,22 @@ private slots:
         cell = cellFor(QStringLiteral("BarLine/lines"));
         cell->findChild<QPushButton*>(QStringLiteral("SetDelete"))->click();
         QTRY_COMPARE(lines(), QStringLiteral("solid 2pt black false"));
+        // ((Feusz) a line's colour: automatic, at its dataset's place on
+        // a palette)
+        cell = cellFor(QStringLiteral("BarLine/lines"));
+        {
+            QMenu* autos = cell->findChild<QMenu*>(QStringLiteral("SetColorAuto"));
+            QVERIFY(autos);
+            QAction* viridis = nullptr;
+            for (QAction* act : autos->actions())
+                if (act->data().toString() == QLatin1String("auto:viridis"))
+                    viridis = act;
+            QVERIFY(viridis);
+            viridis->trigger();
+        }
+        QTRY_COMPARE(lines(), QStringLiteral("solid 2pt auto:viridis false"));
+        w.document()->undo();
+        QTRY_COMPARE(lines(), QStringLiteral("solid 2pt black false"));
         // fills: their styles named
         cell = cellFor(QStringLiteral("BarFill/fills"));
         style = cell->findChild<QComboBox*>(QStringLiteral("SetStyle"));

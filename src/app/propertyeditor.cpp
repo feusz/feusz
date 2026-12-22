@@ -1720,6 +1720,29 @@ QWidget* PropertyEditor::styleSetEditor(const QString& path, const Setting& s) {
                            : c.name(QColor::HexRgb) +
                                  QStringLiteral("%1").arg(c.alpha(), 2, 16, QLatin1Char('0')));
         });
+        // ((Feusz, colour design §1) or automatic: "auto", or the
+        // dataset's place on a palette, "auto:<palette>")
+        color->setPopupMode(QToolButton::MenuButtonPopup);
+        auto* autoMenu = new QMenu(color);
+        autoMenu->setObjectName(QStringLiteral("SetColorAuto"));
+        const QString now = f[colorCol].toString();
+        auto addAuto = [&](const QString& value, const QString& text, const QIcon& icon) {
+            QAction* a = autoMenu->addAction(icon, text, this, [change, row, colorCol, value] {
+                change(row, colorCol, value);
+            });
+            a->setCheckable(true);
+            a->setChecked(now == value);
+            a->setData(value);
+        };
+        addAuto(QStringLiteral("auto"), tr("Automatic"), QIcon());
+        autoMenu->addSeparator();
+        for (const QString& pal : render::paletteNames(*m_doc))
+            if (pal != render::kThemePalette)
+                addAuto(QStringLiteral("auto:") + pal, pal,
+                        settingIcon(*m_doc, QStringLiteral("Palette"), pal));
+        color->setMenu(autoMenu);
+        if (const QString pal = render::elementPalette(now); !pal.isEmpty())
+            color->setIcon(settingIcon(*m_doc, QStringLiteral("Palette"), pal));
         grid->addWidget(color, row, col++);
         const int hideCol = lines ? 3 : 2;
         auto* hide = new QCheckBox;
