@@ -484,6 +484,8 @@ std::shared_ptr<const Dataset> with2DValue(const Dataset2D& ds, qsizetype row, q
 } // namespace datasetedit
 
 QVariant OperationDatasetEdit::apply(Document& doc) {
+    if (const QString key = doc.datasetKey(m_name); !key.isEmpty())
+        m_name = key;
     const auto it = doc.datasets().find(m_name);
     if (it == doc.datasets().end())
         throw Error(QStringLiteral("No dataset '%1'").arg(m_name));
@@ -499,6 +501,8 @@ void OperationDatasetEdit::revert(Document& doc) {
 }
 
 QVariant OperationDatasetUnlink::apply(Document& doc) {
+    if (const QString key = doc.datasetKey(m_name); !key.isEmpty())
+        m_name = key;
     const auto it = doc.datasets().find(m_name);
     if (it == doc.datasets().end())
         throw Error(QStringLiteral("No dataset '%1'").arg(m_name));

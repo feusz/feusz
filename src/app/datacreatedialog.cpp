@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "datacreatedialog.h"
 
+#include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -64,9 +65,9 @@ struct CreateError {
     QString message;
 };
 
-// Veusz validateDatasetName()
+// Veusz validateDatasetName(), and (Feusz) the names of folders
 bool validDatasetName(const QString& name) {
-    return !name.trimmed().isEmpty() && !name.contains(QLatin1Char('`'));
+    return datapath::nameProblem(name).isEmpty();
 }
 
 } // namespace

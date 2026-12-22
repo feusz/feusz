@@ -128,7 +128,12 @@ public:
 
     // Datasets by name, sorted (Veusz Document.data).
     const std::map<QString, DatasetEntry>& datasets() const { return m_data; }
+    // (Feusz, dataset hierarchy H1) `name` may be any spelling of a
+    // canonical name ("/grp/x" for "grp/x"; datapath::canonical()).
     std::shared_ptr<const Dataset> dataset(const QString& name) const;
+    // The name the dataset `name` is kept under (`name` itself, or its
+    // canonical form), or empty if there is no such dataset
+    QString datasetKey(const QString& name) const;
     // Low-level replacement used by operations: set or (nullopt) remove.
     // Use OperationDatasetsSet & co. so that changes are undoable.
     void replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry);

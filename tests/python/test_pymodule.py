@@ -36,6 +36,18 @@ class TestModule(unittest.TestCase):
         with self.assertRaises(AttributeError):
             doc.lowercase
 
+    # (Feusz, dataset hierarchy H1) a dataset in a folder: kept by its
+    # canonical name, found by any spelling, in expressions too
+    def test_folder_names(self):
+        doc = feusz.Document()
+        doc.SetData("/grp/x", [1, 2, 3])
+        self.assertEqual(doc.GetDatasets(), ["grp/x"])
+        self.assertEqual(list(doc.GetData("/grp/x")[0]), [1.0, 2.0, 3.0])
+        doc.SetDataExpression("y", "`/grp/x`*2 + `grp//x`")
+        self.assertEqual(list(doc.GetData("y")[0]), [3.0, 6.0, 9.0])
+        with self.assertRaises(RuntimeError):
+            doc.SetData(" / ", [1])
+
     def test_drawing(self):
         doc = self.make()
         svg = doc.svg()

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/document.h"
 
+#include "core/datapath.h"
 #include "core/error.h"
 #include "core/expression.h"
 #include "core/operations.h"
@@ -433,7 +434,20 @@ void Document::trimHistory() {
 
 std::shared_ptr<const Dataset> Document::dataset(const QString& name) const {
     auto it = m_data.find(name);
+    if (it == m_data.end()) {
+        const QString key = datapath::canonical(name);
+        if (key == name)
+            return nullptr;
+        it = m_data.find(key);
+    }
     return it == m_data.end() ? nullptr : it->second.dataset;
+}
+
+QString Document::datasetKey(const QString& name) const {
+    if (m_data.count(name))
+        return name;
+    const QString key = datapath::canonical(name);
+    return key != name && m_data.count(key) ? key : QString();
 }
 
 void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry) {
@@ -449,7 +463,10 @@ void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEnt
     clearEvaluations();
 }
 
-std::shared_ptr<const Dataset> Document::evaluated(const QString& name) const {
+std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
+    // (the evaluations are kept by the canonical name)
+    const QString key = datasetKey(spelt);
+    const QString& name = key.isEmpty() ? spelt : key;
     std::shared_ptr<const Dataset> ds = dataset(name);
     const auto* derived = dynamic_cast<const DerivedDataset*>(ds.get());
     if (!derived)
@@ -477,7 +494,8 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& name) const {
 
 QStringList Document::evaluationLog(const QString& name) const {
     evaluated(name);
-    auto it = m_evaluations.find(name);
+    const QString key = datasetKey(name);
+    auto it = m_evaluations.find(key.isEmpty() ? name : key);
     return it == m_evaluations.end() ? QStringList{} : it->second.log;
 }
 

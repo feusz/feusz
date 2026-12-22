@@ -1172,7 +1172,7 @@ bool tagsModelledDatasets(const Document& doc, const ScriptStatement& st) {
             if (!pySequence(a.value, &names))
                 return false;
             for (const QVariant& n : names)
-                if (!doc.datasets().count(n.toString()))
+                if (doc.datasetKey(n.toString()).isEmpty())
                     return false;
             return true;
         }
@@ -1261,7 +1261,7 @@ struct ScriptRunner::Impl {
             throw Error(QStringLiteral("%1() is not supported by Feusz yet").arg(st.function));
         const std::optional<QString> name = preservedDatasetName(st);
         // a later definition replaces a modelled dataset of the same name
-        if (name && doc.datasets().count(*name))
+        if (name && !doc.datasetKey(*name).isEmpty())
             doc.applyOperation(OperationDatasetsSet::remove(*name));
         preserved.emplace_back(st.source, name);
     }

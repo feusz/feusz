@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/operations.h"
 
+#include "core/datapath.h"
 #include "core/document.h"
 #include "core/error.h"
 #include "core/widget.h"
@@ -275,10 +276,19 @@ void OperationDatasetsSet::heldDatasets(std::vector<const Dataset*>& out) const 
 QVariant OperationDatasetsSet::apply(Document& doc) {
     m_old.clear();
     QStringList names;
-    for (const auto& [name, ds] : m_new) {
-        if (!ds && !doc.datasets().count(name))
-            throw Error(QStringLiteral("No dataset '%1'").arg(name));
+    // (Feusz, dataset hierarchy H1) kept by their canonical names; those
+    // removed by any spelling
+    Datasets named;
+    for (auto& [name, ds] : m_new) {
+        const QString key = ds ? datapath::canonical(name) : doc.datasetKey(name);
+        if (key.isEmpty()) {
+            if (!ds)
+                throw Error(QStringLiteral("No dataset '%1'").arg(name));
+            throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(name));
+        }
+        named[key] = ds;
     }
+    m_new = std::move(named);
     for (const auto& [name, ds] : m_new) {
         auto it = doc.datasets().find(name);
         m_old[name] = it == doc.datasets().end() ? std::nullopt
@@ -307,6 +317,15 @@ void OperationDatasetEntriesSet::heldDatasets(std::vector<const Dataset*>& out) 
 
 QVariant OperationDatasetEntriesSet::apply(Document& doc) {
     m_old.clear();
+    Entries named;
+    for (auto& [name, entry] : m_new) {
+        // (removing one that is not there: nothing, as before)
+        QString key = entry ? datapath::canonical(name) : doc.datasetKey(name);
+        if (key.isEmpty() && entry)
+            throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(name));
+        named[key.isEmpty() ? name : key] = entry;
+    }
+    m_new = std::move(named);
     for (const auto& [name, entry] : m_new) {
         auto it = doc.datasets().find(name);
         m_old[name] = it == doc.datasets().end() ? std::nullopt
@@ -325,9 +344,12 @@ void OperationDatasetEntriesSet::revert(Document& doc) {
 // OperationDataTag
 
 QVariant OperationDataTag::apply(Document& doc) {
-    for (const QString& n : m_names)
-        if (!doc.datasets().count(n))
+    for (QString& n : m_names) {
+        const QString key = doc.datasetKey(n);
+        if (key.isEmpty())
             throw Error(QStringLiteral("No dataset '%1'").arg(n));
+        n = key;
+    }
     m_tagged.clear();
     for (const QString& n : m_names) {
         DatasetEntry e = doc.datasets().at(n);
@@ -351,9 +373,12 @@ void OperationDataTag::revert(Document& doc) {
 }
 
 QVariant OperationDataUntag::apply(Document& doc) {
-    for (const QString& n : m_names)
-        if (!doc.datasets().count(n))
+    for (QString& n : m_names) {
+        const QString key = doc.datasetKey(n);
+        if (key.isEmpty())
             throw Error(QStringLiteral("No dataset '%1'").arg(n));
+        n = key;
+    }
     m_untagged.clear();
     for (const QString& n : m_names) {
         DatasetEntry e = doc.datasets().at(n);

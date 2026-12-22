@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/datasetrename.h"
 
+#include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/derived.h"
 #include "core/document.h"
@@ -29,6 +30,12 @@ const QRegularExpression& splitRe() {
     static const QRegularExpression re(
         QStringLiteral("(`.*?`|[\\.+\\-*/\\(\\)\\[\\],<>=!|%^~& ])"));
     return re;
+}
+
+// (Feusz, dataset hierarchy H1) whether `text` spells canonical `name`
+// ("/grp/x" spells "grp/x")
+bool sameName(const QString& text, const QString& name) {
+    return text == name || datapath::canonical(text) == name;
 }
 
 bool isString(const QVariant& v) {
@@ -71,11 +78,11 @@ QString wordName(const QString& bit, QString* part) {
 // Veusz evalDatasetExpression(): the whole text a dataset name, or else
 // an expression of datasets
 bool namesDataset(const QString& text, const QString& name, bool whole) {
-    return (whole && text == name) || expressionNamesDataset(text, name);
+    return (whole && sameName(text, name)) || expressionNamesDataset(text, name);
 }
 
 QString renamed(const QString& text, const QString& from, const QString& to, bool whole, bool* ok) {
-    if (whole && text == from)
+    if (whole && sameName(text, from))
         return to;
     return renameDatasetInExpression(text, from, to, ok);
 }
@@ -125,7 +132,7 @@ bool settingNames(const QString& cls, const QVariant& v, const QString& name) {
         if (!pySequence(v, &items))
             return false;
         for (const QVariant& i : items)
-            if (i.toString() == name)
+            if (sameName(i.toString(), name))
                 return true;
         return false;
     }
@@ -133,7 +140,7 @@ bool settingNames(const QString& cls, const QVariant& v, const QString& name) {
         return false;
     // Veusz DatasetOrStr and Dataset getData(): the name only
     if (cls == QLatin1String("DatasetOrStr") || cls == QLatin1String("Dataset"))
-        return v.toString() == name;
+        return sameName(v.toString(), name);
     return namesDataset(v.toString(), name, true);
 }
 
@@ -144,7 +151,7 @@ QVariant settingRenamed(const QString& cls, const QVariant& v, const QString& fr
         QVariantList items;
         pySequence(v, &items);
         for (QVariant& i : items)
-            if (i.toString() == from)
+            if (sameName(i.toString(), from))
                 i = to;
         if (v.metaType() == QMetaType::fromType<PyTuple>())
             return QVariant::fromValue(PyTuple{items});
@@ -259,7 +266,7 @@ derivedRenamed(const Dataset& ds, const QString& from, const QString& to,
 bool variantNames(const QVariant& v, const QString& name) {
     QVariantList items;
     if (isString(v))
-        return v.toString() == name;
+        return sameName(v.toString(), name);
     if (pySequence(v, &items)) {
         for (const QVariant& i : items)
             if (variantNames(i, name))
@@ -274,7 +281,7 @@ bool expressionNamesDataset(const QString& expr, const QString& name) {
     const QStringList bits = splitBits(expr);
     for (const QString& bit : bits) {
         if (quoted(bit)) {
-            if (bit.mid(1, bit.size() - 2) == name)
+            if (sameName(bit.mid(1, bit.size() - 2), name))
                 return true;
             continue;
         }
@@ -294,7 +301,7 @@ QString renameDatasetInExpression(const QString& expr, const QString& from, cons
     bool good = true;
     for (QString& bit : bits) {
         if (quoted(bit)) {
-            if (bit.mid(1, bit.size() - 2) == from)
+            if (sameName(bit.mid(1, bit.size() - 2), from))
                 bit = QLatin1Char('`') + to + QLatin1Char('`');
             continue;
         }
@@ -344,7 +351,7 @@ std::vector<DatasetReference> datasetReferences(const Document& doc, const QStri
             }
             out.push_back(r);
         }
-        if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds); f && f->input() == name)
+        if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds); f && sameName(f->input(), name))
             out.push_back({datasetWhere(other), QStringLiteral("filter input"), false,
                            QStringLiteral("the filter names its outputs after its inputs")});
         if (const auto* p = dynamic_cast<const DatasetPluginOutput*>(&ds);
@@ -410,14 +417,16 @@ QString datasetRenameCaveat(const Document& doc, const QString& name) {
     return {};
 }
 
-std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& from,
-                                                  const QString& to, bool references) {
-    // Veusz validateDatasetName()
-    if (to.trimmed().isEmpty() || to.contains(QLatin1Char('`')))
-        throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(to));
+std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& fromName,
+                                                  const QString& toName, bool references) {
+    // Veusz validateDatasetName(), and (Feusz) the names of folders
+    if (const QString why = datapath::nameProblem(toName); !why.isEmpty())
+        throw Error(QStringLiteral("'%1' is not a valid dataset name: %2").arg(toName, why));
+    const QString from = doc.datasetKey(fromName);
+    const QString to = datapath::canonical(toName);
     auto it = doc.datasets().find(from);
-    if (it == doc.datasets().end())
-        throw Error(QStringLiteral("No dataset '%1'").arg(from));
+    if (from.isEmpty() || it == doc.datasets().end())
+        throw Error(QStringLiteral("No dataset '%1'").arg(fromName));
     if (doc.datasets().count(to))
         throw Error(QStringLiteral("A dataset '%1' already exists").arg(to));
 

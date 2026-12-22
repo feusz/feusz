@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/pastedata.h"
 
+#include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/dates.h"
 #include "core/document.h"
@@ -156,10 +157,10 @@ std::map<QString, std::shared_ptr<const Dataset>> pastedDatasets(const QList<QSt
                                                       : n.nerr) = numbers(c);
             continue;
         }
-        // Veusz validateDatasetName()
-        const QString name = col.name.trimmed();
-        if (name.isEmpty() || name.contains(QLatin1Char('`')))
-            throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(col.name));
+        // Veusz validateDatasetName(), and (Feusz) the names of folders
+        if (const QString why = datapath::nameProblem(col.name); !why.isEmpty())
+            throw Error(QStringLiteral("'%1' is not a valid dataset name: %2").arg(col.name, why));
+        const QString name = datapath::canonical(col.name);
         if (out.count(name) || numeric.count(name))
             throw Error(QStringLiteral("The name '%1' is used twice").arg(name));
         if (doc.datasets().count(name))

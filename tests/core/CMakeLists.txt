@@ -21,6 +21,7 @@ if(FEUSZ_WITH_PYTHON)
     feusz_use_python(test_python)
 endif()
 feusz_add_test(test_preferences)
+feusz_add_test(test_datapath)
 feusz_add_test(test_datasets)
 target_compile_definitions(test_datasets PRIVATE
     FEUSZ_DATA_CASES="${PROJECT_SOURCE_DIR}/tests/data/data_cases.txt"

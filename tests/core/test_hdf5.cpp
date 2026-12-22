@@ -316,9 +316,11 @@ private slots:
         QStringList names;
         for (const auto& kv : doc.datasets())
             names << kv.first;
-        QCOMPARE(names, (QStringList{QStringLiteral("/g2/x"), QStringLiteral("cx"),
-                                     QStringLiteral("e"), QStringLiteral("f"),
-                                     QStringLiteral("flags"), QStringLiteral("img"),
+        // (Veusz names the second "x" by its path, "/g2/x": Feusz keeps it
+        // as "g2/x", the dataset "x" in the folder "g2")
+        QCOMPARE(names, (QStringList{QStringLiteral("cx"), QStringLiteral("e"),
+                                     QStringLiteral("f"), QStringLiteral("flags"),
+                                     QStringLiteral("g2/x"), QStringLiteral("img"),
                                      QStringLiteral("s"), QStringLiteral("t"),
                                      QStringLiteral("vee"), QStringLiteral("x")}));
         QVERIFY(std::isnan(oneD(doc, QStringLiteral("f"))->data()[1]));

@@ -12,6 +12,7 @@ add_library(feusz_core STATIC
     pngembed.h pngembed.cpp
     dataset.h dataset.cpp
     datasetedit.h datasetedit.cpp
+    datapath.h datapath.cpp
     datasetrename.h datasetrename.cpp
     pastedata.h pastedata.cpp
     dates.h dates.cpp

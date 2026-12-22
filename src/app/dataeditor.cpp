@@ -2,6 +2,7 @@
 #include "dataeditor.h"
 
 #include "core/commandinterface.h"
+#include "core/datapath.h"
 #include "core/datasetedit.h"
 #include "core/datasetrename.h"
 #include "core/dates.h"
@@ -2205,12 +2206,12 @@ void DataEditor::closeDraft() {
 }
 
 bool DataEditor::newColumn(const QString& name, const QString& value) {
-    const QString n = name.trimmed();
-    // Veusz validateDatasetName()
-    if (n.isEmpty() || n.contains(QLatin1Char('`'))) {
+    // Veusz validateDatasetName(), and (Feusz) the names of folders
+    if (!datapath::nameProblem(name).isEmpty()) {
         emit message(tr("'%1' is not a valid dataset name.").arg(name));
         return false;
     }
+    const QString n = datapath::canonical(name);
     if (m_doc->datasets().count(n)) {
         emit message(tr("A dataset '%1' exists already.").arg(n));
         return false;
