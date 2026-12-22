@@ -1029,9 +1029,9 @@ private slots:
                  Palette(doc, colors, QStringLiteral("viridis"), true).autoName(0, 2));
 
         // in a graph: the theme's plotters are numbered without those on
-        // other palettes; a value places a series itself (set here as
-        // older files did, Color/palette and Color/value: read as the main
-        // colour "auto:<palette>" and paletteValue)
+        // other palettes; a value places a series itself (the palettes set
+        // here as older files did, Color/palette: read as the parts'
+        // colours "auto:<palette>")
         QVERIFY(loadCommandScript(
                     doc, QStringLiteral(
                              "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
@@ -1081,17 +1081,17 @@ private slots:
         // takes the theme's colours); a function has them too
         const Widget& b = *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/b"));
         QCOMPARE(seriesPalette(b), QStringLiteral("viridis"));
+        // (Veusz' master colour, hidden: the parts follow it)
         QVERIFY(widgetSaveText(b).contains(QStringLiteral("Set('color', 'auto:viridis')")));
         QVERIFY(!widgetSaveText(b).contains(QStringLiteral("Color/palette")));
         QVERIFY(widgetSaveText(b, false, Dialect::Veusz)
                     .contains(QStringLiteral("Set('color', 'auto')\n") +
                               QLatin1String(kFeuszCommentPrefix) +
                               QStringLiteral("Set('color', 'auto:viridis')")));
-        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/paletteValue")));
-        QVERIFY(!feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/Color/value")));
+        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/Color/value")));
         Document reread;
         QVERIFY(loadCommandScript(reread, documentSaveText(doc)).ok);
-        QCOMPARE(reread.resolveSetting(nullptr, QStringLiteral("/page1/graph1/e/paletteValue"))
+        QCOMPARE(reread.resolveSetting(nullptr, QStringLiteral("/page1/graph1/e/Color/value"))
                      ->value()
                      .toDouble(),
                  5.0);
@@ -1103,10 +1103,31 @@ private slots:
                                                        "Set('i/Color/palette', 'viridis')\n"
                                                        "Set('i/Color/paletteInvert', True)\n"))
                     .ok);
-        QCOMPARE(idoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/i/color"))
-                     ->value()
-                     .toString(),
-                 QStringLiteral("auto:-viridis"));
+        for (const char* part : {"PlotLine", "MarkerFill", "ErrorBarLine"})
+            QCOMPARE(idoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/i/%1/color")
+                                                      .arg(QLatin1String(part)))
+                         ->value()
+                         .toString(),
+                     QStringLiteral("auto:-viridis"));
+        // (Veusz' master colour, hidden: kept, the parts following it
+        // until given their own)
+        Document mdoc;
+        QVERIFY(loadCommandScript(mdoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
+                                                       "To('page1')\nAdd('graph', name='graph1')\n"
+                                                       "To('graph1')\nAdd('xy', name='m')\n"
+                                                       "Set('m/color', 'red')\n"
+                                                       "Set('m/MarkerFill/color', 'blue')\n"))
+                    .ok);
+        auto mcolor = [&](const char* rel) {
+            return mdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/m/") + QLatin1String(rel))
+                ->value()
+                .toString();
+        };
+        QCOMPARE(mcolor("PlotLine/color"), QStringLiteral("red"));
+        QCOMPARE(mcolor("ErrorBarLine/color"), QStringLiteral("red"));
+        QCOMPARE(mcolor("MarkerFill/color"), QStringLiteral("blue"));
+        QCOMPARE(mcolor("MarkerLine/color"), QStringLiteral("foreground")); // (not following it)
+        QVERIFY(mdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/m/color"))->spec().hidden);
         Document fdoc;
         QVERIFY(loadCommandScript(fdoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
                                                        "To('page1')\nAdd('graph', name='graph1')\n"

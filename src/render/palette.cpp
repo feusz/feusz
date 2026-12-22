@@ -583,34 +583,26 @@ QString firstElementPalette(const SettingsGroup& g) {
     return {};
 }
 
-// (colour design §1) The series' palette is that of its main colour:
-// Main → Color ("auto" the document's theme, "auto:<palette>" another,
-// "auto:-<palette>" reversed), or for plotters with none (a bar) their
-// first colour "auto:<palette>"; at its place Palette value, scaled by
-// Color → Min val, Max val and Scaling
+// (colour design §1) The series' palette is that of its parts' colours:
+// the first "auto:<palette>" ("auto:-<palette>" reversed), else the
+// document's theme ("auto"); at its place Color → Value, scaled by Min
+// val, Max val and Scaling
 PaletteChoice paletteChoice(const Widget& w) {
     PaletteChoice c;
-    const Setting* main = w.settings().findSetting(QStringLiteral("color"));
-    QString name = main && main->spec().cls == QLatin1String("Color")
-                       ? elementPalette(main->value().toString())
-                       : firstElementPalette(w.settings());
+    QString name = firstElementPalette(w.settings());
     if (name.startsWith(QLatin1Char('-'))) {
         c.invert = true;
         name = name.mid(1).trimmed();
     }
     if (!name.isEmpty())
         c.name = name;
-    if (const auto v = w.settings().findSetting(QStringLiteral("paletteValue"))
-                           ? floatOrAuto(w.settings(), QStringLiteral("paletteValue"))
-                           : std::nullopt) {
-        const SettingsGroup* g = w.settings().group(QStringLiteral("Color"));
-        c.value = g ? applyScaling(*v,
-                                   settingString(*g, QStringLiteral("scaling"),
-                                                 QStringLiteral("linear")),
-                                   settingNumber(*g, QStringLiteral("min"), 0),
-                                   settingNumber(*g, QStringLiteral("max"), 1))
-                    : *v;
-    }
+    const SettingsGroup* g = w.settings().group(QStringLiteral("Color"));
+    if (const auto v = g && g->findSetting(QStringLiteral("value"))
+                           ? floatOrAuto(*g, QStringLiteral("value"))
+                           : std::nullopt)
+        c.value = applyScaling(*v, settingString(*g, QStringLiteral("scaling"), QStringLiteral("linear")),
+                               settingNumber(*g, QStringLiteral("min"), 0),
+                               settingNumber(*g, QStringLiteral("max"), 1));
     return c;
 }
 

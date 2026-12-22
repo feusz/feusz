@@ -744,9 +744,9 @@ private slots:
         // numbers to colours: through the series' place on its palette
         ci.To(QStringLiteral("/page1/graph1"));
         ci.Set(QStringLiteral("binding3/targets"),
-               QVariant::fromValue(PyTuple{{QStringLiteral("../main/paletteValue")}}));
+               QVariant::fromValue(PyTuple{{QStringLiteral("../main/Color/value")}}));
         ci.Set(QStringLiteral("binding3/list"), QVariant::fromValue(PyTuple{{QStringLiteral("0.25")}}));
-        QCOMPARE(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/main/paletteValue"))
+        QCOMPARE(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/main/Color/value"))
                      ->value()
                      .toDouble(),
                  0.25);

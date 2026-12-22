@@ -263,9 +263,10 @@ void Spec::addExtensions(const QByteArray& json) {
             throw Error(QStringLiteral("Spec extensions: no widget type '%1'").arg(it.key()));
         for (const QJsonValue& place : it.value().toArray()) {
             const QJsonObject p = place.toObject();
-            // "addChoices": values of Feusz' own for a choice setting
-            // ("setting", or in a group "Group/setting")
-            if (p.contains(QStringLiteral("addChoices"))) {
+            // "addChoices": values of Feusz' own for a choice setting;
+            // "hide": a Veusz setting Feusz reads but does not show ("setting",
+            // or in a group "Group/setting")
+            if (p.contains(QStringLiteral("addChoices")) || p.contains(QStringLiteral("hide"))) {
                 QStringList path = p.value(QStringLiteral("setting")).toString().split(u'/');
                 const QString name = path.takeLast();
                 std::vector<SpecNode>* nodes = &w->settings.children;
@@ -281,7 +282,14 @@ void Spec::addExtensions(const QByteArray& json) {
                 auto at = std::find_if(nodes->begin(), nodes->end(), [&](const SpecNode& n) {
                     return !n.isGroup && n.setting.name == name;
                 });
-                if (at == nodes->end() || at->setting.choices.isEmpty())
+                if (at == nodes->end())
+                    throw Error(QStringLiteral("Spec extensions: no setting '%1' in '%2'")
+                                    .arg(name, it.key()));
+                if (p.value(QStringLiteral("hide")).toBool())
+                    at->setting.hidden = true;
+                if (!p.contains(QStringLiteral("addChoices")))
+                    continue;
+                if (at->setting.choices.isEmpty())
                     throw Error(QStringLiteral("Spec extensions: no choice setting '%1' in '%2'")
                                     .arg(name, it.key()));
                 for (const QJsonValue& v : p.value(QStringLiteral("addChoices")).toArray()) {

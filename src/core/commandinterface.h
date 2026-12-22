@@ -304,9 +304,9 @@ public:
     const QHash<QString, int>& lastInvalidConversions() const { return m_invalids; }
 
 private:
-    // (Feusz) An older file's Color/palette, paletteInvert or value, just
-    // set: as the main colour "auto:<palette>" and paletteValue instead
-    void convertOldPaletteSetting(Setting& s);
+    // (Feusz) An older file's Color/palette or paletteInvert, just set:
+    // as the colours "auto:<palette>" instead
+    void convertOldColorSetting(Setting& s);
     Document& m_doc;
     QString m_currentPath = QStringLiteral("/");
     QStringList m_importPath;

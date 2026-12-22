@@ -377,10 +377,9 @@ void PropertyEditor::rebuild() {
             const auto& g = *static_cast<SettingsGroup*>(node.get());
             if (!othersHave(g.relativePath(), nullptr))
                 continue;
-            if (isGroupedSettings(g)) {
-                // (Veusz: among the properties, as one row to open)
-                if (m_mode == Mode::Properties)
-                    addGroupedSetting(nullptr, g);
+            if (isGroupedSettings(g) && !m_tabbed) {
+                // (Veusz: among the properties, as one row to open; Feusz,
+                // colour design §2: a formatting tab, Color)
             } else if (m_tabbed) {
                 // (a group in a tab's group; Main has none, they have tabs)
                 if (!m_group.isEmpty())
@@ -1429,7 +1428,7 @@ QWidget* PropertyEditor::multiLineEditor(const QString& path, const QString& tex
 namespace {
 
 // The settings that give a colour setting its modes: the series' place on
-// its palette (paletteValue: the widget has series palettes) and the
+// its palette (Color/value: the widget has series palettes) and the
 // element's colour map with the points' values (MarkerFill/colorMap,
 // Color/points); nullptr if it has none
 struct ColorModeSettings {
@@ -1450,7 +1449,7 @@ ColorModeSettings colorModeSettings(const Document& doc, const Setting& color) {
             return nullptr;
         }
     };
-    out.palette = find(QStringLiteral("paletteValue"));
+    out.palette = find(QStringLiteral("Color/value"));
     const QString rel = color.relativePath();
     const qsizetype slash = rel.lastIndexOf(QLatin1Char('/'));
     if (slash > 0) {
@@ -1460,6 +1459,98 @@ ColorModeSettings colorModeSettings(const Document& doc, const Setting& color) {
             out.points = nullptr;
     }
     return out;
+}
+
+bool havePointValues(const ColorModeSettings& ms) {
+    return ms.points && !ms.points->value().toString().trimmed().isEmpty();
+}
+
+// 0 Fixed, 1 Series, 2 Points (PropertyEditor::ColorMode). Points: a
+// colour map chosen; Veusz' marker fill map (grey, at its default) only
+// once the points' values are
+int colorModeOf(const Setting& color, const ColorModeSettings& ms) {
+    if (ms.colorMap && ms.colorMap->value().toString() != QLatin1String("none") &&
+        (!ms.colorMap->isDefault() || havePointValues(ms)))
+        return 2;
+    const QString v = color.value().toString();
+    if (ms.palette && (v == QLatin1String("auto") || !render::elementPalette(v).isEmpty()))
+        return 1;
+    return 0;
+}
+
+// (colour design §1, 2) What a widget's parts' colours use: the points'
+// values (a part in Points), the series' place (a part in Series, or an
+// automatic colour in a bar's fills or lines); and whether any part could
+// use the points' values
+struct ColorUse {
+    bool points = false, series = false, pointsCapable = false;
+};
+
+bool hasAutoColor(const QVariant& v) {
+    if (v.typeId() == QMetaType::QString) {
+        const QString t = v.toString().trimmed();
+        return t.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0 ||
+               !render::elementPalette(t).isEmpty();
+    }
+    QVariantList items;
+    if (!pySequence(v, &items))
+        return false;
+    return std::any_of(items.begin(), items.end(), [](const QVariant& i) { return hasAutoColor(i); });
+}
+
+ColorUse colorUse(const Document& doc, const Widget& w) {
+    ColorUse use;
+    w.settings().forEachSetting([&](const Setting* s) {
+        if (s->spec().hidden)
+            return;
+        const QString& cls = s->spec().cls;
+        // (parts hidden: their colours unused)
+        if (const SettingsGroup* g = s->parentGroup()) {
+            const Setting* hide = g->findSetting(QStringLiteral("hide"));
+            if (hide && hide != s && hide->value().toBool())
+                return;
+        }
+        if (cls == QLatin1String("Color")) {
+            const ColorModeSettings ms = colorModeSettings(doc, *s);
+            use.pointsCapable = use.pointsCapable || ms.colorMap;
+            const int mode = colorModeOf(*s, ms);
+            use.points = use.points || mode == 2;
+            use.series = use.series || (mode == 1);
+        } else if (cls == QLatin1String("FillSet") || cls == QLatin1String("LineSet")) {
+            use.series = use.series || hasAutoColor(s->value());
+        }
+    });
+    return use;
+}
+
+// Whether a setting of the Color tab (Veusz DataColor) is shown: the
+// points' values only for parts in Points (always if no part can use
+// them), the series' place only for parts in Series, their range for
+// either
+bool colorTabSettingShown(const Document& doc, const Setting& s) {
+    const Widget* w = s.widget();
+    if (!w)
+        return true;
+    const ColorUse use = colorUse(doc, *w);
+    const SettingsGroup* g = s.parentGroup();
+    const bool hasPoints = g && g->findSetting(QStringLiteral("points"));
+    const bool points = hasPoints && (use.points || !use.pointsCapable);
+    const QString name = s.spec().name;
+    if (name == QLatin1String("points") || name == QLatin1String("hideOutside"))
+        return points;
+    if (name == QLatin1String("value"))
+        return use.series;
+    return points || use.series;
+}
+
+bool colorTabShown(const Document& doc, const SettingsGroup& g) {
+    for (const auto& node : g.children())
+        if (!node->isGroup()) {
+            const auto& s = *static_cast<const Setting*>(node.get());
+            if (!s.spec().hidden && colorTabSettingShown(doc, s))
+                return true;
+        }
+    return false;
 }
 
 } // namespace
@@ -1475,13 +1566,7 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
     const ColorModeSettings ms = colorModeSettings(*m_doc, *s);
     if (!ms.palette && !ms.colorMap)
         return nullptr;
-    const bool havePoints = ms.points && !ms.points->value().toString().trimmed().isEmpty();
-    mode = havePoints && ms.colorMap->value().toString() != QLatin1String("none")
-               ? ColorMode::Points
-           : ms.palette && (s->value().toString() == QLatin1String("auto") ||
-                            !render::elementPalette(s->value().toString()).isEmpty())
-               ? ColorMode::Series
-               : ColorMode::Fixed;
+    mode = ColorMode(colorModeOf(*s, ms));
     other = mode == ColorMode::Points ? ms.colorMap : nullptr;
     auto* button = new QToolButton;
     button->setObjectName(QStringLiteral("ColorMode"));
@@ -1503,11 +1588,10 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
     add(ColorMode::Fixed, tr("Fixed"), tr("Fixed: this colour"), true);
     if (ms.palette)
         add(ColorMode::Series, tr("Series"),
-            tr("Series: the series' place on a palette (Palette value)"), true);
+            tr("Series: the series' place on a palette (the Color tab's Value)"), true);
     if (ms.colorMap)
-        add(ColorMode::Points,
-            havePoints ? tr("Points") : tr("Points (choose Color → Points first)"),
-            tr("Points: each point's value (Color → Points) on this colour map"), havePoints);
+        add(ColorMode::Points, tr("Points"),
+            tr("Points: each point's value (the Color tab's Points) on this colour map"), true);
     menu->setToolTipsVisible(true);
     button->setMenu(menu);
     return button;
@@ -1556,6 +1640,9 @@ void PropertyEditor::setColorMode(const QString& path, ColorMode mode) {
                 const QString pal = render::seriesPalette(*s->widget());
                 set(ms.colorMap, render::colorMapNames(*m_doc).contains(pal) ? pal
                                                                              : QStringLiteral("grey"));
+            } else if (ms.colorMap && ms.colorMap->isDefault()) {
+                // (Veusz' marker fill map, grey: chosen, as it is)
+                multi->add(OperationSettingSet::value(ms.colorMap->path(), ms.colorMap->value()));
             }
             break;
         }
@@ -1621,10 +1708,9 @@ QWidget* PropertyEditor::colorEditor(const QString& path, const QString& text) {
 }
 
 QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString& text) {
-    // (colour design §1) Series: the palette of this colour. The main
-    // colour gives the series' palette: "auto" the document's theme,
-    // "auto:<palette>" another; others are the series' colour ("auto") or
-    // the series' place on another palette. "auto:-<palette>" reversed.
+    // (colour design §1) Series: the palette of this colour, the series'
+    // colour ("auto") or the series' place on another palette
+    // ("auto:<palette>"; "auto:-<palette>" reversed)
     auto* box = new QWidget;
     auto* layout = new QHBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1635,7 +1721,6 @@ QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString&
     } catch (const Error&) {
         return box;
     }
-    const bool main = s->relativePath() == QLatin1String("color");
     QString pal = render::elementPalette(text);
     const bool reversed = pal.startsWith(QLatin1Char('-'));
     if (reversed)
@@ -1643,24 +1728,19 @@ QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString&
     auto* combo = new QComboBox;
     combo->setObjectName(QStringLiteral("ElementPalette"));
     combo->setIconSize(settingIconSize(QStringLiteral("Palette")));
-    if (main) {
-        combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), render::kThemePalette),
-                       render::kThemePalette, QStringLiteral("auto"));
-    } else {
-        const QString series = render::seriesPalette(*s->widget());
-        combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), series),
-                       tr("series (%1)").arg(series), QStringLiteral("auto"));
-    }
+    // ("auto": the series' colour, on the series' palette: that of the
+    // parts' first "auto:<palette>", else the theme)
+    const QString series = render::seriesPalette(*s->widget());
+    combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), series),
+                   tr("series (%1)").arg(series), QStringLiteral("auto"));
     for (const QString& n : render::paletteNames(*m_doc))
-        if (!(main && n == render::kThemePalette))
-            combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
-                           QStringLiteral("auto:") + n);
+        combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
+                       QStringLiteral("auto:") + n);
     const int at =
         combo->findData(pal.isEmpty() ? QStringLiteral("auto") : QStringLiteral("auto:") + pal);
     combo->setCurrentIndex(at < 0 ? 0 : at);
-    combo->setToolTip(main ? tr("The series' palette: its colour is its place there (Palette value)")
-                           : tr("The palette of this colour: the series' colour, or the series' "
-                                "place on another palette"));
+    combo->setToolTip(tr("The palette of this colour: the series' colour, or the series' place "
+                         "(the Color tab's Value) on another palette"));
     // (the document's theme is never reversed)
     auto* invert = new QToolButton;
     invert->setObjectName(QStringLiteral("PaletteInvert"));
@@ -1685,15 +1765,57 @@ QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString&
     return box;
 }
 
+void PropertyEditor::applyToOtherParts(const QString& settingPath, const QStringList& targets) {
+    const Setting* s = nullptr;
+    try {
+        s = m_doc->resolveSetting(nullptr, settingPath);
+    } catch (const Error&) {
+        return;
+    }
+    auto op = std::make_unique<OperationMultiple>(tr("apply to the other parts"));
+    const QVariant v = s->value();
+    // (a colour's mode goes with it: its colour map and Invert)
+    const SettingsGroup* from = s->parentGroup();
+    const bool color = s->spec().cls == QLatin1String("Color");
+    for (const QString& t : targets) {
+        try {
+            const Setting* o = m_doc->resolveSetting(nullptr, t);
+            if (o->value() != v || o->isDefault())
+                op->add(OperationSettingSet::value(t, v));
+            const SettingsGroup* to = o->parentGroup();
+            if (!color || !from || !to)
+                continue;
+            for (const char* n : {"colorMap", "colorMapInvert"}) {
+                const Setting* a = from->findSetting(QLatin1String(n));
+                const Setting* b = to->findSetting(QLatin1String(n));
+                if (a && b && b->value() != a->value())
+                    op->add(OperationSettingSet::value(b->path(), a->value()));
+                else if (a && b && b->isDefault() && !a->isDefault())
+                    op->add(OperationSettingSet::value(b->path(), a->value()));
+            }
+        } catch (const Error&) {
+        }
+    }
+    if (op->isEmpty())
+        return;
+    try {
+        m_doc->applyOperation(std::move(op));
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+    }
+}
+
 bool PropertyEditor::hiddenByColorMode(const Setting& s) const {
-    // (colour design §1) a colour and its colour map are one choice: the
-    // colour map is chosen in the colour's row (Points), and its Invert
-    // shown with it; the series' place on its palette only for an
-    // automatic main colour and no points' colours
+    // (colour design §1, 2) a colour and its colour map are one choice:
+    // the colour map is chosen in the colour's row (Points), and its
+    // Invert shown with it; the Color tab shows what the parts' modes use
     const QString name = s.spec().name;
     const Widget* w = s.widget();
-    if (!w || (name != QLatin1String("paletteValue") && name != QLatin1String("colorMap") &&
-               name != QLatin1String("colorMapInvert")))
+    if (!w)
+        return false;
+    if (const SettingsGroup* g = s.parentGroup(); g && isGroupedSettings(*g))
+        return !colorTabSettingShown(*m_doc, s);
+    if (name != QLatin1String("colorMap") && name != QLatin1String("colorMapInvert"))
         return false;
     auto find = [&](const QString& rel) -> Setting* {
         try {
@@ -1702,24 +1824,15 @@ bool PropertyEditor::hiddenByColorMode(const Setting& s) const {
             return nullptr;
         }
     };
-    const bool havePoints = [&] {
-        const Setting* p = find(QStringLiteral("Color/points"));
-        return p && !p->value().toString().trimmed().isEmpty();
-    }();
-    if (name == QLatin1String("paletteValue")) {
-        const Setting* main = find(QStringLiteral("color"));
-        const QString c = main ? main->value().toString() : QStringLiteral("auto");
-        return havePoints || !(c == QLatin1String("auto") || !render::elementPalette(c).isEmpty());
-    }
     const QString rel = s.relativePath();
     const QString group = rel.left(rel.lastIndexOf(QLatin1Char('/')) + 1);
     const Setting* color = group.isEmpty() ? nullptr : find(group + QStringLiteral("color"));
-    if (!color || colorModeSettings(*m_doc, *color).colorMap == nullptr)
+    if (!color)
         return false;
-    if (name == QLatin1String("colorMap"))
-        return true;
-    const Setting* map = find(group + QStringLiteral("colorMap"));
-    return !(havePoints && map && map->value().toString() != QLatin1String("none"));
+    const ColorModeSettings ms = colorModeSettings(*m_doc, *color);
+    if (!ms.colorMap)
+        return false;
+    return name == QLatin1String("colorMap") || colorModeOf(*color, ms) != 2;
 }
 
 QWidget* PropertyEditor::styleSetEditor(const QString& path, const Setting& s) {
@@ -2163,6 +2276,32 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
     reset->setObjectName(QStringLiteral("ResetDefault"));
     connect(reset, &QAction::triggered, this, [this, settingPath] { resetToDefault(settingPath); });
 
+    // (colour design §1, 3B) the same setting of the widget's other parts
+    // (its other groups) given this one's value; a colour with its mode,
+    // the colour map
+    if (const SettingsGroup* part = s->parentGroup();
+        part && part->parentGroup() == &widget->settings() && !isGroupedSettings(*part)) {
+        std::vector<const Setting*> others;
+        for (const auto& node : widget->settings().children()) {
+            if (!node->isGroup() || node.get() == part)
+                continue;
+            const auto& g = *static_cast<const SettingsGroup*>(node.get());
+            const Setting* o = g.findSetting(s->spec().name);
+            if (o && !o->spec().hidden && o->spec().cls == s->spec().cls)
+                others.push_back(o);
+        }
+        if (!others.empty()) {
+            QAction* apply = menu->addAction(tr("Apply to the other parts"));
+            apply->setObjectName(QStringLiteral("ApplyToOtherParts"));
+            QStringList targets;
+            for (const Setting* o : others)
+                targets << o->path();
+            connect(apply, &QAction::triggered, this, [this, settingPath, targets] {
+                applyToOtherParts(settingPath, targets);
+            });
+        }
+    }
+
     // the setting's state given to the same setting of other widgets
     // (Veusz OperationSettingPropagate copies what is stored: a value, a
     // link or nothing)
@@ -2380,8 +2519,7 @@ void FormattingTabs::setWidgetPaths(const QStringList& paths) {
         for (const auto& node : w->settings().children()) {
             if (node->isGroup()) {
                 const auto& g = *static_cast<SettingsGroup*>(node.get());
-                if (!isGroupedSettings(g) &&
-                    !(w->isRoot() && g.name() == QLatin1String("StyleSheet")) &&
+                if (!(w->isRoot() && g.name() == QLatin1String("StyleSheet")) &&
                     allHave(g.relativePath()))
                     groups << g.relativePath();
             } else {
@@ -2482,6 +2620,10 @@ void FormattingTabs::updateIcons() {
         if (hidden && !ic.isNull())
             ic = QIcon(ic.pixmap(iconSize(), QIcon::Disabled));
         setTabIcon(i, ic);
+        // (colour design §2) the Color tab only while the parts' colours
+        // use it
+        if (group && isGroupedSettings(*group))
+            setTabVisible(i, colorTabShown(*m_doc, *group));
         const QString name = g.isEmpty()                             ? tr("Main")
                              : group && !group->usertext().isEmpty() ? specText(group->usertext())
                                                                      : g;

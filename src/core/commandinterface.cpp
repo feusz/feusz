@@ -4,6 +4,7 @@
 #include "core/expression.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 
 #include "core/clipboard.h"
@@ -178,14 +179,10 @@ void ownColorSettings(SettingsGroup& g, std::vector<Setting*>& out) {
     }
 }
 
-// The palette a widget's main colour names ("auto:<palette>"), or for
-// widgets without one the first such colour; empty for the theme
+// The palette of a widget's first colour "auto:<palette>", or empty
 QString seriesPaletteOf(Widget& w) {
     std::vector<Setting*> colors;
-    if (Setting* main = w.settings().findSetting(QStringLiteral("color")))
-        colors.push_back(main);
-    else
-        ownColorSettings(w.settings(), colors);
+    ownColorSettings(w.settings(), colors);
     for (Setting* c : colors) {
         QVariantList items{c->value()};
         while (!items.isEmpty()) {
@@ -207,21 +204,23 @@ QString seriesPaletteOf(Widget& w) {
 void CommandInterface::Set(const QString& settingPath, const QVariant& value) {
     Setting* s = m_doc.resolveSetting(currentWidget(), settingPath);
     m_doc.applyOperation(OperationSettingSet::value(s->path(), value));
-    convertOldPaletteSetting(*s);
+    convertOldColorSetting(*s);
 }
 
-void CommandInterface::convertOldPaletteSetting(Setting& s) {
-    // (colour design §1) the series' palette, its reversal and its place
-    // were Color/palette, Color/paletteInvert and Color/value; now the
-    // main colour "auto:<palette>" ("auto:-<palette>") and paletteValue
-    if (!s.spec().hidden || !s.parentGroup() || s.parentGroup()->name() != QLatin1String("Color"))
-        return;
+void CommandInterface::convertOldColorSetting(Setting& s) {
+    // (colour design §1) settings Feusz reads but does not show: the
+    // series' palette and its reversal (Color/palette, Color/paletteInvert),
+    // as the colours "auto:<palette>" ("auto:-<palette>"); Veusz' master
+    // colour among them (hidden too, the parts following it: kept, so that
+    // Veusz' files and the links to it stay as they are)
     Widget* w = s.widget();
-    const QString name = s.spec().name;
-    if (!w || (name != QLatin1String("palette") && name != QLatin1String("paletteInvert") &&
-               name != QLatin1String("value")))
+    if (!s.spec().hidden || !w || !s.parentGroup() ||
+        s.parentGroup()->name() != QLatin1String("Color"))
         return;
-    auto op = std::make_unique<OperationMultiple>(QStringLiteral("convert palette setting"));
+    const QString name = s.spec().name;
+    if (name != QLatin1String("palette") && name != QLatin1String("paletteInvert"))
+        return;
+    auto op = std::make_unique<OperationMultiple>(QStringLiteral("convert colour setting"));
     auto replaceColors = [&](const QString& from, const QString& to) {
         std::vector<Setting*> colors;
         ownColorSettings(w->settings(), colors);
@@ -237,13 +236,11 @@ void CommandInterface::convertOldPaletteSetting(Setting& s) {
         const QString pal = v.toString().trimmed();
         if (!pal.isEmpty() && pal != QLatin1String("theme"))
             replaceColors(QStringLiteral("auto"), QStringLiteral("auto:") + pal);
-    } else if (name == QLatin1String("paletteInvert")) {
+    } else {
         // (the theme is never reversed)
         const QString pal = seriesPaletteOf(*w);
         if (v.toBool() && !pal.isEmpty() && !pal.startsWith(QLatin1Char('-')))
             replaceColors(QStringLiteral("auto:") + pal, QStringLiteral("auto:-") + pal);
-    } else if (Setting* to = w->settings().findSetting(QStringLiteral("paletteValue"))) {
-        op->add(OperationSettingSet::value(to->path(), v));
     }
     op->add(OperationSettingSet::reset(s.path()));
     m_doc.applyOperation(std::move(op));
