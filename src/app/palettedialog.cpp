@@ -5,6 +5,8 @@
 
 #include "core/document.h"
 #include "core/operations.h"
+#include "core/setting.h"
+#include "core/widget.h"
 #include "render/colormap.h"
 #include "render/style.h"
 
@@ -39,6 +41,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 namespace feusz::app {
 
@@ -641,6 +644,22 @@ void PaletteDialog::rename(const QString& to) {
                                                   renamed(m_doc->customs(Kind::Colormap))));
     op->add(std::make_unique<OperationCustomsSet>(Kind::Palette,
                                                   renamed(m_doc->customs(Kind::Palette))));
+    // the settings that name it (palettes, colour maps, and those of the
+    // style sheet) name it still
+    QStringList paths;
+    std::function<void(const Widget&)> walk = [&](const Widget& w) {
+        w.settings().forEachSetting([&](const Setting* s) {
+            const QString cls = s->spec().cls;
+            if ((cls == QLatin1String("Palette") || cls == QLatin1String("Colormap")) &&
+                !s->state().reference && s->value().toString() == from)
+                paths << s->path();
+        });
+        for (const auto& c : w.children())
+            walk(*c);
+    };
+    walk(*m_doc->root());
+    for (const QString& p : paths)
+        op->add(OperationSettingSet::value(p, unique));
     m_doc->applyOperation(std::move(op));
     m_updating = false;
     refreshList();

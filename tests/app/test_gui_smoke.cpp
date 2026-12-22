@@ -7456,12 +7456,29 @@ private slots:
         QVERIFY(feusz::render::documentPaletteDef(doc, QStringLiteral("viridis_2"))->discrete);
         QVERIFY(!space->isEnabled());
 
+        // (used by a widget, and in the style sheet)
+        {
+            feusz::CommandInterface ci(doc);
+            ci.To(ci.Add(QStringLiteral("page")));
+            ci.To(ci.Add(QStringLiteral("graph")));
+            ci.Add(QStringLiteral("xy"));
+            ci.Set(QStringLiteral("xy1/Color/palette"), QStringLiteral("viridis_2"));
+            ci.Set(QStringLiteral("xy1/MarkerFill/colorMap"), QStringLiteral("viridis_2"));
+            ci.Set(QStringLiteral("/StyleSheet/xy/MarkerFill/colorMap"),
+                   QStringLiteral("viridis_2"));
+        }
         // renamed, saved to the library and added back, removed
         auto* name = d.findChild<QLineEdit*>(QStringLiteral("PaletteName"));
         name->setText(QStringLiteral("mine"));
         emit name->editingFinished();
         QCOMPARE(d.current(), QStringLiteral("mine"));
         QCOMPARE(doc.customs(Kind::Palette).front().first, QStringLiteral("mine"));
+        // (the settings follow it)
+        for (const char* p :
+             {"/page1/graph1/xy1/Color/palette", "/page1/graph1/xy1/MarkerFill/colorMap",
+              "/StyleSheet/xy/MarkerFill/colorMap"})
+            QCOMPARE(doc.resolveSetting(nullptr, QLatin1String(p))->value().toString(),
+                     QStringLiteral("mine"));
         QDir(feusz::app::PaletteDialog::libraryDir()).removeRecursively();
         QCOMPARE(d.saveToLibrary(), QString());
         const auto lib = feusz::app::PaletteDialog::libraryPalettes();
