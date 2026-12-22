@@ -107,6 +107,14 @@ public:
     // Feusz: the tag of the sheet shown, empty for the Selection sheet.
     // Datasets made from the editor (the "+") get it.
     QString sheetTag() const;
+    // (Feusz, dataset hierarchy H2) the sheets: one for each folder with
+    // datasets (true, the default) or for each tag (the preference
+    // dataeditor_sheets)
+    bool sheetsByFolder() const { return m_sheetsByFolder; }
+    void setSheetsByFolder(bool byFolder);
+    // the folder of the sheet shown (sheets by folder), else empty.
+    // Datasets made from the editor (the "+") are made in it.
+    QString sheetFolder() const;
     // Feusz: the "+" after the last column: its menu, of new datasets of a
     // type, of a value or an expression, and of operations
     QMenu* newMenu() const { return m_newMenu; }
@@ -229,6 +237,7 @@ private:
     QWidget* m_replaceRow;
     bool m_lowFirst = false; // 2D grids shown lowest y first
     QTabBar* m_sheets;
+    bool m_sheetsByFolder = true;
     // the paste draft (§8.3)
     QWidget* m_draft;
     QCheckBox* m_draftHeader;

@@ -202,6 +202,9 @@ private slots:
         // groups them)
         feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
                                                 QStringLiteral("none"));
+        // (the data editor's sheets by tag, unless a test has folders)
+        feusz::Preferences::instance().setValue(QStringLiteral("dataeditor_sheets"),
+                                                QStringLiteral("tag"));
         // (pages drawn before a test looks at them, however slow the build:
         // asyncPageDrawing() tests the other way)
         PageView::setRenderWait(-1);
@@ -213,6 +216,9 @@ private slots:
         feusz::Preferences::instance().resetAll();
         feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
                                                 QStringLiteral("none"));
+        // (the data editor's sheets by tag, unless a test has folders)
+        feusz::Preferences::instance().setValue(QStringLiteral("dataeditor_sheets"),
+                                                QStringLiteral("tag"));
     }
 
     // Review 9eb892f #12: a slow page is drawn on a worker; the window
@@ -2576,6 +2582,113 @@ private slots:
     // Veusz' History* boxes in the import dialog: what they held, and the
     // entries used, back when it is opened again; its last tab; help;
     // (Feusz) a file dropped on it
+    // (Feusz, dataset hierarchy H2) the Folder box: $BASENAME by default,
+    // its text kept (not the document's folders); several files, each
+    // into its folder, one undo step; folders that cannot be refused
+    void importFolders() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QDir(tmp.path()).mkpath(QStringLiteral("exp 1"));
+        const QString one = tmp.filePath(QStringLiteral("exp 1/one.csv"));
+        const QString two = tmp.filePath(QStringLiteral("exp 1/two.data.csv"));
+        for (const QString& f : {one, two}) {
+            QFile file(f);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("a,b\n1,2\n3,4\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        auto names = [&] {
+            QStringList out;
+            for (const auto& kv : doc.datasets())
+                out << kv.first;
+            return out.join(u' ');
+        };
+        w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
+        auto* d = w.findChild<ImportDialog*>();
+        QVERIFY(d);
+        auto* folder = d->findChild<QComboBox*>(QStringLiteral("Folder"));
+        auto* target = d->findChild<QLabel*>(QStringLiteral("ImportTarget"));
+        auto* count = d->findChild<QLabel*>(QStringLiteral("FileCount"));
+        QVERIFY(folder && target && count);
+        QCOMPARE(d->folder(), QStringLiteral("$BASENAME"));
+        d->setFileName(one);
+        d->guessTab();
+        QCOMPARE(d->folderFor(one), QStringLiteral("one"));
+        QVERIFY2(target->text().contains(QLatin1String("'one'")), qPrintable(target->text()));
+        QVERIFY(count->isHidden());
+        d->doImport();
+        QCOMPARE(names(), QStringLiteral("one/a one/b"));
+        // (into it again: said)
+        QVERIFY2(target->text().contains(QLatin1String("2 dataset(s)")), qPrintable(target->text()));
+        // the variables, and folders in folders
+        QCOMPARE(d->folderFor(two), QStringLiteral("two.data"));
+        d->setFolder(QStringLiteral("$DIRNAME/$FILENAME"));
+        QCOMPARE(d->folderFor(two), QStringLiteral("exp 1/two.data.csv"));
+        d->setFolder(QStringLiteral("/runs//$BASENAME/"));
+        QCOMPARE(d->folderFor(two), QStringLiteral("runs/two.data"));
+        // (the document's folders offered)
+        QVERIFY(folder->findText(QStringLiteral("one")) >= 0);
+        // refused: odd folders, and several files into one
+        d->setFolder(QStringLiteral("a/../b"));
+        QVERIFY(!d->importButton()->isEnabled());
+        QVERIFY(target->text().contains(QLatin1String("cannot be used")));
+        d->setFolder(QStringLiteral("all"));
+        d->setFileNames({one, two});
+        QCOMPARE(d->fileNames(), (QStringList{one, two}));
+        QCOMPARE(d->fileName(), one);
+        QVERIFY(count->isVisible());
+        QCOMPARE(count->text(), QStringLiteral("2 file(s)"));
+        QVERIFY(!d->importButton()->isEnabled());
+        // several files, each into its own folder: one undo step
+        d->setFolder(QStringLiteral("$BASENAME"));
+        QVERIFY(d->importButton()->isEnabled());
+        const int steps = int(doc.undoDescriptions().size());
+        d->doImport();
+        QCOMPARE(names(), QStringLiteral("one/a one/b two.data/a two.data/b"));
+        QCOMPARE(int(doc.undoDescriptions().size()), steps + 1);
+        QVERIFY(d->lastResult().contains(QStringLiteral("two.data.csv:")));
+        // (linked, each to its file)
+        QVERIFY(doc.datasets().at(QStringLiteral("two.data/a")).link);
+        doc.undo();
+        QCOMPARE(names(), QStringLiteral("one/a one/b"));
+        // the top level
+        d->setFileName(two);
+        d->setFolder(QString());
+        QVERIFY(target->text().contains(QLatin1String("top level")));
+        d->doImport();
+        QVERIFY(doc.dataset(QStringLiteral("a")));
+
+        // dropped: several files
+        {
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(one), QUrl::fromLocalFile(two)});
+            QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton,
+                                  Qt::NoModifier);
+            QApplication::sendEvent(d, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(d, &drop);
+            QCOMPARE(d->fileNames(), (QStringList{QDir::toNativeSeparators(one),
+                                                  QDir::toNativeSeparators(two)}));
+        }
+
+        // its text kept, not the document's folders
+        d->setFolder(QStringLiteral("$DIRNAME"));
+        d->close();
+        QCOMPARE(feusz::Preferences::instance().value(
+                     QStringLiteral("ImportDialog_Folder_HistoryValueCombo")),
+                 QVariant(QStringLiteral("$DIRNAME")));
+        QTRY_VERIFY(!w.findChild<ImportDialog*>());
+        w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
+        d = w.findChild<ImportDialog*>();
+        QCOMPARE(d->folder(), QStringLiteral("$DIRNAME"));
+        d->reset();
+        QCOMPARE(d->folder(), QStringLiteral("$BASENAME"));
+    }
+
     void importDialogHistory() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
@@ -2593,6 +2706,7 @@ private slots:
         open->trigger();
         auto* d = w.findChild<ImportDialog*>();
         QVERIFY(d);
+        d->setFolder(QString()); // (the top level, as before folders)
         QCOMPARE(d->tabs()->currentIndex(), 0);
         // (Veusz' defaults)
         auto* prefix = d->findChild<QComboBox*>(QStringLiteral("Prefix"));
@@ -2636,6 +2750,7 @@ private slots:
         open->trigger();
         d = w.findChild<ImportDialog*>();
         QVERIFY(d);
+        d->setFolder(QString()); // (the top level, as before folders)
         QTRY_COMPARE(d->fileName(), dat);
         QCOMPARE(d->tabs()->currentWidget()->objectName(), QStringLiteral("CsvTab"));
         QCOMPARE(d->findChild<QComboBox*>(QStringLiteral("Descriptor"))->currentText(),
@@ -2706,6 +2821,7 @@ private slots:
         open->trigger();
         auto* d = w.findChild<ImportDialog*>();
         QVERIFY(d);
+        d->setFolder(QString()); // (the top level, as before folders)
         open->trigger(); // (the same one again)
         QCOMPARE(w.findChildren<ImportDialog*>().size(), 1);
         QVERIFY(!d->importButton()->isEnabled()); // (no file)
@@ -2745,6 +2861,7 @@ private slots:
 
         // a CSV file: its tab chosen by its extension, the rows shown
         d->reset();
+        d->setFolder(QString());
         d->setFileName(csv);
         d->guessTab();
         QCOMPARE(d->tabs()->currentWidget()->objectName(), QStringLiteral("CsvTab"));
@@ -2780,6 +2897,7 @@ private slots:
             f.write("1 2 3\n4 5 6\n");
         }
         d->reset();
+        d->setFolder(QString());
         auto* twod = d->findChild<QWidget*>(QStringLiteral("TwoDTab"));
         d->tabs()->setCurrentWidget(twod);
         d->setFileName(mat);
@@ -2835,6 +2953,7 @@ private slots:
             f.write(QByteArray("AB\0", 3));
         }
         d->reset();
+        d->setFolder(QString());
         d->setFileName(bin);
         d->guessTab();
         auto* plugins = d->tabs()->currentWidget();
@@ -4067,9 +4186,9 @@ private slots:
         std::unique_ptr<QMenu> menu(browser->createContextMenu());
         QCOMPARE(texts(menu.get()),
                  QStringList({QStringLiteral("Edit data"), QStringLiteral("Rename"),
-                              QStringLiteral("Delete"), QStringLiteral("Tags"),
-                              QStringLiteral("Copy"), QStringLiteral("Export as CSV…"),
-                              QStringLiteral("Use as")}));
+                              QStringLiteral("Delete"), QStringLiteral("Move to folder…"),
+                              QStringLiteral("Tags"), QStringLiteral("Copy"),
+                              QStringLiteral("Export as CSV…"), QStringLiteral("Use as")}));
         QSignalSpy editData(browser, &DataBrowser::editDataRequested);
         find(menu.get(), QStringLiteral("Edit data"))->trigger();
         QCOMPARE(editData.size(), 1);
@@ -4089,9 +4208,10 @@ private slots:
         // a range: made again in its dialog, or unlinked
         browser->select({QStringLiteral("r")});
         menu.reset(browser->createContextMenu());
-        QCOMPARE(texts(menu.get()).mid(0, 4),
+        QCOMPARE(texts(menu.get()).mid(0, 5),
                  QStringList({QStringLiteral("Edit"), QStringLiteral("Rename"),
-                              QStringLiteral("Delete"), QStringLiteral("Unlink relation")}));
+                              QStringLiteral("Delete"),
+                              QStringLiteral("Move to folder…"), QStringLiteral("Unlink relation")}));
         QSignalSpy edit(browser, &DataBrowser::editRequested);
         find(menu.get(), QStringLiteral("Edit"))->trigger();
         QCOMPARE(edit.size(), 1);
@@ -4863,6 +4983,7 @@ private slots:
         w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
         auto* d = w.findChild<ImportDialog*>();
         QVERIFY(d);
+        d->setFolder(QString()); // (the top level, as before folders)
         QApplication::clipboard()->setText(QStringLiteral("1 2\n3 4\n"));
         d->findChild<QToolButton*>(QStringLiteral("ClipboardButton"))->click();
         QCOMPARE(d->fileName(), QStringLiteral("{clipboard}"));
@@ -5120,11 +5241,144 @@ private slots:
 
         // the choice kept
         auto* group = browser->findChild<QPushButton*>(QStringLiteral("GroupButton"));
-        group->menu()->actions()[2]->trigger(); // Type
+        for (QAction* a : group->menu()->actions())
+            if (a->data() == QStringLiteral("type"))
+                a->trigger();
         QCOMPARE(feusz::Preferences::instance().value(QStringLiteral("navtree_grouping")),
                  QVariant(QStringLiteral("type")));
         feusz::Preferences::instance().setValue(QStringLiteral("navtree_grouping"),
                                                 QStringLiteral("none"));
+    }
+
+    // (Feusz, dataset hierarchy H2) the Folder grouping, the default: the
+    // folders of the names as a tree, renamed and moved in the list; the
+    // data editor's sheets by folder
+    void dataFolders() {
+        feusz::Preferences::instance().resetAll();
+        QCOMPARE(feusz::Preferences::instance().value(QStringLiteral("navtree_grouping")),
+                 QVariant(QStringLiteral("folder")));
+        QCOMPARE(feusz::Preferences::instance().value(QStringLiteral("dataeditor_sheets")),
+                 QVariant(QStringLiteral("folder")));
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        for (const char* n : {"run1/x", "run1/y", "run1/sub/z", "run2/x", "t"})
+            ci.SetData(QLatin1String(n), QVariantList{1.0, 2.0});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}}));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("p")},
+                                      {QStringLiteral("xData"), QStringLiteral("run2/x")}});
+        DataBrowser browser(&doc);
+        browser.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&browser));
+        QCOMPARE(browser.grouping(), QStringLiteral("folder"));
+        QTreeWidget* view = browser.view();
+        std::function<QString(QTreeWidgetItem*)> rows = [&](QTreeWidgetItem* parent) {
+            QStringList out;
+            for (int i = 0; i < parent->childCount(); ++i) {
+                QTreeWidgetItem* c = parent->child(i);
+                out << (c->childCount() ? c->text(0) + u'[' + rows(c) + u']' : c->text(0));
+            }
+            return out.join(u',');
+        };
+        auto tree = [&] { return rows(view->invisibleRootItem()); };
+        auto item = [&](const QString& path) -> QTreeWidgetItem* {
+            for (QTreeWidgetItemIterator it(view); *it; ++it)
+                if ((*it)->toolTip(0).section(u'\n', 0, 0) == path)
+                    return *it;
+            return nullptr;
+        };
+        auto names = [&] {
+            QStringList out;
+            for (const auto& kv : doc.datasets())
+                out << kv.first;
+            return out.join(u' ');
+        };
+        // (folders before datasets; rows show the last names, tips all)
+        QCOMPARE(tree(), QStringLiteral("run1[sub[z],x,y],run2[x],t"));
+        QVERIFY(item(QStringLiteral("run1/sub/z")));
+        QCOMPARE(item(QStringLiteral("run1"))->text(3), QStringLiteral("3 dataset(s)"));
+
+        // a folder's menu
+        view->clearSelection();
+        item(QStringLiteral("run1"))->setSelected(true);
+        QCOMPARE(browser.selectedFolders(), QStringList{QStringLiteral("run1")});
+        QVERIFY(browser.selectedNames().isEmpty());
+        {
+            std::unique_ptr<QMenu> menu(browser.createContextMenu());
+            QVERIFY(menu);
+            for (const char* a : {"FolderRename", "FolderMove", "FolderDelete", "FolderSelect"})
+                QVERIFY2(menu->findChild<QAction*>(QLatin1String(a)), a);
+            menu->findChild<QAction*>(QStringLiteral("FolderSelect"))->trigger();
+            QCOMPARE(browser.selectedNames(),
+                     (QStringList{QStringLiteral("run1/sub/z"), QStringLiteral("run1/x"),
+                                  QStringLiteral("run1/y")}));
+        }
+
+        // renamed in its row: from its folder, "/" from the top, ".." up
+        item(QStringLiteral("run1/x"))->setText(0, QStringLiteral("w"));
+        QTRY_VERIFY(doc.dataset(QStringLiteral("run1/w")));
+        item(QStringLiteral("run1/y"))->setText(0, QStringLiteral("../q"));
+        QTRY_VERIFY(doc.dataset(QStringLiteral("q")));
+        item(QStringLiteral("run1/sub/z"))->setText(0, QStringLiteral("/other/z"));
+        QTRY_VERIFY(doc.dataset(QStringLiteral("other/z")));
+        QCOMPARE(names(), QStringLiteral("other/z q run1/w run2/x t"));
+        // a folder: its datasets, the references following
+        item(QStringLiteral("run2"))->setText(0, QStringLiteral("runB"));
+        QTRY_VERIFY(doc.dataset(QStringLiteral("runB/x")));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/p/xData")), QVariant(QStringLiteral("runB/x")));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("rename folder"));
+        // (refused, into itself: nothing, the row as it was)
+        item(QStringLiteral("runB"))->setText(0, QStringLiteral("runB/in"));
+        QTest::qWait(50);
+        QVERIFY(doc.dataset(QStringLiteral("runB/x")));
+        QVERIFY(item(QStringLiteral("runB")));
+
+        // moved: datasets by their last names, folders with what is in them
+        QVERIFY(browser.moveToFolder({QStringLiteral("t"), QStringLiteral("q")},
+                                     {QStringLiteral("other")}, QStringLiteral("run1")));
+        QCOMPARE(names(), QStringLiteral("run1/other/z run1/q run1/t run1/w runB/x"));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("move datasets"));
+        doc.undo();
+        QCOMPARE(names(), QStringLiteral("other/z q run1/w runB/x t"));
+        // (into itself: refused)
+        QVERIFY(!browser.moveToFolder({}, {QStringLiteral("run1")}, QStringLiteral("run1/in")));
+
+        // a folder closed stays closed
+        item(QStringLiteral("run1"))->setExpanded(false);
+        ci.SetData(QStringLiteral("run1/n"), QVariantList{1.0});
+        QVERIFY(!item(QStringLiteral("run1"))->isExpanded());
+        QVERIFY(item(QStringLiteral("runB"))->isExpanded());
+
+        // deleted: the folder's datasets
+        view->clearSelection();
+        item(QStringLiteral("run1"))->setSelected(true);
+        browser.deleteSelected();
+        QCOMPARE(names(), QStringLiteral("other/z q runB/x t"));
+        doc.undo();
+
+        // the data editor's sheets: one for each folder with datasets;
+        // new datasets made in the folder shown
+        DataEditor d(&doc, &browser);
+        QVERIFY(d.sheetsByFolder());
+        QTabBar* sheets = d.sheets();
+        QStringList tabs;
+        for (int i = 0; i < sheets->count(); ++i)
+            tabs << sheets->tabText(i);
+        QCOMPARE(tabs, (QStringList{QStringLiteral("Selection"), QStringLiteral("other"),
+                                    QStringLiteral("run1"), QStringLiteral("runB")}));
+        sheets->setCurrentIndex(2);
+        QCOMPARE(d.shownDatasets(), (QStringList{QStringLiteral("run1/n"), QStringLiteral("run1/w")}));
+        QCOMPARE(d.sheetFolder(), QStringLiteral("run1"));
+        QVERIFY(d.newColumn(QStringLiteral("k"), QStringLiteral("5")));
+        QVERIFY(doc.dataset(QStringLiteral("run1/k")));
+        QCOMPARE(d.addDataset(0), QStringLiteral("run1/new dataset"));
+        // by tag, kept
+        ci.TagDatasets(QStringLiteral("special"), QVariantList{QStringLiteral("q")});
+        d.setSheetsByFolder(false);
+        QCOMPARE(feusz::Preferences::instance().value(QStringLiteral("dataeditor_sheets")),
+                 QVariant(QStringLiteral("tag")));
+        QCOMPARE(sheets->count(), 2);
+        QCOMPARE(sheets->tabText(1), QStringLiteral("special"));
     }
 
     // Veusz AboutDialog: the version and authors, the licence and the
@@ -7956,6 +8210,7 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
         auto* d = w.findChild<ImportDialog*>();
+        d->setFolder(QString()); // (the top level, as before folders)
         d->setFileName(QStringLiteral(FEUSZ_SELFTEST_DIR) + QStringLiteral("/fits_test.fits"));
         d->guessTab();
         auto* tab = d->tabs()->currentWidget();
@@ -8029,6 +8284,7 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.findChild<QAction*>(QStringLiteral("DataImport"))->trigger();
         auto* d = w.findChild<ImportDialog*>();
+        d->setFolder(QString()); // (the top level, as before folders)
         d->setFileName(QStringLiteral(FEUSZ_SELFTEST_DIR) + QStringLiteral("/hdftest.hdf5"));
         d->guessTab();
         auto* tab = d->tabs()->currentWidget();
@@ -8110,11 +8366,14 @@ private slots:
         QStringList names;
         for (int i = 0; i < data->topLevelItemCount(); ++i)
             names << data->topLevelItem(i)->text(0);
-        QCOMPARE(names, (QStringList{QStringLiteral("idxdate"), QStringLiteral("nd"),
-                                     QStringLiteral("numdate"), QStringLiteral("txtdate"),
-                                     QStringLiteral("x")}));
+        // ((Feusz, dataset hierarchy H2) groups kept as folders)
+        QVERIFY(d->findChild<QCheckBox*>(QStringLiteral("GroupFolders"))->isChecked());
+        QCOMPARE(names, (QStringList{QStringLiteral("dategrp/idxdate"),
+                                     QStringLiteral("dategrp/numdate"),
+                                     QStringLiteral("dategrp/txtdate"),
+                                     QStringLiteral("nd"), QStringLiteral("x")}));
         // (sliced to 2D)
-        QCOMPARE(data->topLevelItem(1)->text(1), QStringLiteral("2"));
+        QCOMPARE(data->topLevelItem(3)->text(1), QStringLiteral("2"));
     }
 
     // Veusz Dataset.description()

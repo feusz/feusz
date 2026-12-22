@@ -19,6 +19,7 @@
 
 #include <memory>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace feusz {
@@ -76,5 +77,27 @@ QString datasetRenameCaveat(const Document& doc, const QString& name);
 // dataset name (Veusz validateDatasetName(): not blank, no back-quote).
 std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& from,
                                                   const QString& to, bool references);
+
+// (Feusz, dataset hierarchy H2) Renames: (from, to) pairs of dataset
+// names, applied in order by applyRenames().
+using DatasetRenames = std::vector<std::pair<QString, QString>>;
+
+// The renames moving each dataset in folder `from` (and the folders in it)
+// into folder `to` ("" is the root), keeping their names in it. Throws
+// feusz::Error if `from` has no datasets, `to` is not a valid folder or
+// is in `from`, or a dataset there has a name taken.
+DatasetRenames folderRenames(const Document& doc, const QString& from, const QString& to);
+
+// The renames moving datasets `names` into `folder` ("" is the root) by
+// their last names ("a/x" into "b" is "b/x"); those already there are
+// left out. Throws feusz::Error if a dataset does not exist, `folder` is
+// not valid, two would have one name or a name is taken.
+DatasetRenames moveRenames(const Document& doc, const QStringList& names, const QString& folder);
+
+// `renames` applied as one undo step named `descr` (datasetRenameOperation()
+// each, with the references changed if `references`); nothing if one
+// fails, which throws feusz::Error
+void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
+                  const QString& descr);
 
 } // namespace feusz

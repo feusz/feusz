@@ -10,6 +10,7 @@
 #include "core/error.h"
 #include "core/expression.h"
 #include "core/operations.h"
+#include "core/preferences.h"
 #include "core/pastedata.h"
 #include "core/pyrepr.h"
 #include "databrowser.h"
@@ -1459,6 +1460,21 @@ DataEditor::DataEditor(Document* doc, DataBrowser* browser, QWidget* parent)
     m_sheets->setExpanding(false);
     m_sheets->addTab(tr("Selection"));
     m_sheets->setTabToolTip(0, tr("The datasets selected in the Data pane"));
+    // (Feusz, dataset hierarchy H2) sheets by folder or by tag
+    m_sheetsByFolder = Preferences::instance().value(QStringLiteral("dataeditor_sheets")) !=
+                       QStringLiteral("tag");
+    m_sheets->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_sheets, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QMenu menu;
+        QAction* folders = menu.addAction(tr("Sheets by folder"));
+        QAction* tags = menu.addAction(tr("Sheets by tag"));
+        folders->setCheckable(true);
+        tags->setCheckable(true);
+        folders->setChecked(m_sheetsByFolder);
+        tags->setChecked(!m_sheetsByFolder);
+        if (QAction* a = menu.exec(m_sheets->mapToGlobal(pos)))
+            setSheetsByFolder(a == folders);
+    });
     connect(m_sheets, &QTabBar::currentChanged, this, &DataEditor::sheetChosen);
     layout->addWidget(m_sheets);
     layout->addWidget(m_panel);
@@ -1503,14 +1519,45 @@ void DataEditor::datasetsSelected(const QStringList& names) {
     showDatasets(names);
 }
 
+void DataEditor::setSheetsByFolder(bool byFolder) {
+    if (byFolder == m_sheetsByFolder)
+        return;
+    m_sheetsByFolder = byFolder;
+    Preferences::instance().setValue(QStringLiteral("dataeditor_sheets"),
+                                     byFolder ? QStringLiteral("folder") : QStringLiteral("tag"));
+    {
+        const QSignalBlocker block(m_sheets);
+        m_sheets->setCurrentIndex(0);
+        while (m_sheets->count() > 1)
+            m_sheets->removeTab(1);
+    }
+    updateSheets();
+    showDatasets(m_browser->selectedNames());
+}
+
+QString DataEditor::sheetFolder() const {
+    return m_sheetsByFolder && m_sheets->currentIndex() > 0
+               ? m_sheets->tabData(m_sheets->currentIndex()).toString()
+               : QString();
+}
+
 void DataEditor::updateSheets() {
-    // Feusz (dataset_editor.md E7): a sheet for each tag, in order
-    QStringList tags;
-    for (const auto& [name, entry] : m_doc->datasets())
+    // Feusz (dataset_editor.md E7): a sheet for each tag, in order; or
+    // (dataset hierarchy H2) for each folder with datasets
+    QStringList tags, folders;
+    for (const auto& [name, entry] : m_doc->datasets()) {
         for (const QString& t : entry.tags)
             if (!tags.contains(t))
                 tags << t;
+        if (const QString f = datapath::folderOf(name); !f.isEmpty() && !folders.contains(f))
+            folders << f;
+    }
     std::sort(tags.begin(), tags.end());
+    std::sort(folders.begin(), folders.end());
+    // (the bar shown while either has sheets: its menu chooses)
+    const bool any = !tags.isEmpty() || !folders.isEmpty();
+    if (m_sheetsByFolder)
+        tags = folders;
     QStringList now;
     for (int i = 1; i < m_sheets->count(); ++i)
         now << m_sheets->tabData(i).toString();
@@ -1522,12 +1569,14 @@ void DataEditor::updateSheets() {
         for (const QString& t : tags) {
             const int i = m_sheets->addTab(t);
             m_sheets->setTabData(i, t);
-            m_sheets->setTabToolTip(i, tr("The datasets tagged '%1'").arg(t));
+            m_sheets->setTabToolTip(i, m_sheetsByFolder
+                                           ? tr("The datasets in the folder '%1'").arg(t)
+                                           : tr("The datasets tagged '%1'").arg(t));
         }
         m_sheets->setCurrentIndex(current.isEmpty() ? 0
                                                     : std::max(0, int(tags.indexOf(current)) + 1));
     }
-    m_sheets->setVisible(!tags.isEmpty());
+    m_sheets->setVisible(any);
     // (the sheet's datasets may have changed)
     if (m_sheets->currentIndex() > 0)
         sheetChosen(m_sheets->currentIndex());
@@ -1543,7 +1592,7 @@ void DataEditor::sheetChosen(int index) {
     const QString tag = m_sheets->tabData(index).toString();
     QStringList names;
     for (const auto& [name, entry] : m_doc->datasets())
-        if (entry.tags.contains(tag))
+        if (m_sheetsByFolder ? datapath::folderOf(name) == tag : entry.tags.contains(tag))
             names << name;
     showDatasets(names);
 }
@@ -1785,9 +1834,11 @@ void DataEditor::duplicateDatasets() {
 
 void DataEditor::newDataset(int kind) {
     // Veusz newDataset(): "new dataset", "new dataset 1", ...
-    QString name = tr("new dataset");
+    // ((Feusz, dataset hierarchy H2) in the folder of the sheet shown)
+    const QString folder = sheetFolder();
+    QString name = datapath::joined(folder, tr("new dataset"));
     for (int i = 1; m_doc->datasets().count(name); ++i)
-        name = tr("new dataset %1").arg(i);
+        name = datapath::joined(folder, tr("new dataset %1").arg(i));
     std::shared_ptr<const Dataset> ds;
     if (kind == 0)
         ds = std::make_shared<Dataset1D>(Column{0.0});
@@ -2211,7 +2262,12 @@ bool DataEditor::newColumn(const QString& name, const QString& value) {
         emit message(tr("'%1' is not a valid dataset name.").arg(name));
         return false;
     }
-    const QString n = datapath::canonical(name);
+    // (Feusz, dataset hierarchy H2) in the folder of the sheet shown
+    const QString n = datapath::resolve(name, sheetFolder()).value_or(QString());
+    if (n.isEmpty()) {
+        emit message(tr("'%1' is not a valid dataset name.").arg(name));
+        return false;
+    }
     if (m_doc->datasets().count(n)) {
         emit message(tr("A dataset '%1' exists already.").arg(n));
         return false;
@@ -2249,8 +2305,9 @@ bool DataEditor::newColumn(const QString& name, const QString& value) {
 }
 
 QString DataEditor::sheetTag() const {
-    return m_sheets->currentIndex() > 0 ? m_sheets->tabData(m_sheets->currentIndex()).toString()
-                                        : QString();
+    return !m_sheetsByFolder && m_sheets->currentIndex() > 0
+               ? m_sheets->tabData(m_sheets->currentIndex()).toString()
+               : QString();
 }
 
 void DataEditor::showAdded(const QStringList& names) {
@@ -2277,9 +2334,11 @@ void DataEditor::finishNameEdit() {
 QString DataEditor::addDataset(int kind) {
     finishNameEdit();
     // (named as Veusz newDataset() names them)
-    QString name = tr("new dataset");
+    // ((Feusz, dataset hierarchy H2) in the folder of the sheet shown)
+    const QString folder = sheetFolder();
+    QString name = datapath::joined(folder, tr("new dataset"));
     for (int i = 1; m_doc->datasets().count(name); ++i)
-        name = tr("new dataset %1").arg(i);
+        name = datapath::joined(folder, tr("new dataset %1").arg(i));
     qsizetype length = 1;
     for (const QString& s : m_names)
         if (const auto ds = m_doc->evaluated(s); ds && ds->dimensions() == 1)

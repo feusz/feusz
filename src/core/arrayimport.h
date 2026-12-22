@@ -47,6 +47,9 @@ struct ArrayImportParams {
     // HDF5 only: convert_datetime (name to 'veusz', 'unix' or a format)
     bool dateTimes = false;
     QVariantMap convertDatetime = {};
+    // (Feusz, dataset hierarchy H2) HDF5 only: datasets named by their
+    // paths, "grp/x", groups as folders (not their leaves, "x")
+    bool groupFolders = false;
 };
 
 class ArrayImport {

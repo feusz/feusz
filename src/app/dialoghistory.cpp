@@ -28,6 +28,10 @@ void DialogHistory::add(QComboBox* box, const QString& scope) {
     m_entries.push_back({box, key(box, scope, box->isEditable() ? "Combo" : "ValueCombo")});
 }
 
+void DialogHistory::addText(QComboBox* box, const QString& scope) {
+    m_entries.push_back({box, key(box, scope, "ValueCombo"), true});
+}
+
 void DialogHistory::add(QCheckBox* box, const QString& scope) {
     m_entries.push_back({box, key(box, scope, "Check")});
 }
@@ -66,7 +70,9 @@ void DialogHistory::load() {
             continue; // (the box's own default)
         const QVariant v = prefs.value(e.key);
         if (auto* combo = qobject_cast<QComboBox*>(e.box.data())) {
-            if (combo->isEditable()) {
+            if (e.textOnly) {
+                combo->setEditText(v.toString());
+            } else if (combo->isEditable()) {
                 // Veusz HistoryCombo.loadHistory(): the entries used, the
                 // last first; (Feusz) then the box's own choices not among
                 // them
@@ -100,7 +106,7 @@ void DialogHistory::save() {
         if (!e.box)
             continue;
         if (auto* combo = qobject_cast<QComboBox*>(e.box.data())) {
-            if (combo->isEditable()) {
+            if (combo->isEditable() && !e.textOnly) {
                 // Veusz HistoryCombo.saveHistory(): the text first, then
                 // the entries, once each
                 QStringList history{combo->currentText()};

@@ -16,6 +16,7 @@
 
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -483,6 +484,102 @@ std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QSt
             op->add(OperationSettingSet::value(path, v));
     }
     return op;
+}
+
+namespace {
+
+// Why `folder` cannot be a folder, or empty ("" is the root)
+QString folderProblem(const QString& folder) {
+    if (folder.trimmed().isEmpty() || folder.trimmed() == QString(datapath::kSeparator))
+        return {};
+    return datapath::nameProblem(folder);
+}
+
+// `renames` checked: names not taken (but by datasets renamed before
+// them), no two the same
+void checkRenames(const Document& doc, const DatasetRenames& renames) {
+    std::set<QString> to, from;
+    for (const auto& [a, b] : renames) {
+        if (!to.insert(b).second)
+            throw Error(QStringLiteral("Two datasets would be named '%1'").arg(b));
+        from.insert(a);
+    }
+    for (const auto& [a, b] : renames)
+        if (doc.datasets().count(b) && !from.count(b))
+            throw Error(QStringLiteral("A dataset '%1' already exists").arg(b));
+}
+
+} // namespace
+
+DatasetRenames folderRenames(const Document& doc, const QString& fromFolder,
+                             const QString& toFolder) {
+    const QString from = datapath::canonical(fromFolder);
+    if (const QString why = folderProblem(toFolder); !why.isEmpty())
+        throw Error(QStringLiteral("'%1' is not a valid folder: %2").arg(toFolder, why));
+    const QString to = datapath::canonical(toFolder);
+    if (from.isEmpty())
+        throw Error(QStringLiteral("The root is not a folder to move"));
+    if (to == from || datapath::isWithin(to, from))
+        throw Error(QStringLiteral("Folder '%1' cannot be moved into itself").arg(from));
+    DatasetRenames out;
+    for (const auto& [name, entry] : doc.datasets())
+        if (datapath::isWithin(name, from))
+            out.emplace_back(name, datapath::joined(to, name.mid(from.size() + 1)));
+    if (out.empty())
+        throw Error(QStringLiteral("No folder '%1'").arg(fromFolder));
+    checkRenames(doc, out);
+    return out;
+}
+
+DatasetRenames moveRenames(const Document& doc, const QStringList& names, const QString& folder) {
+    if (const QString why = folderProblem(folder); !why.isEmpty())
+        throw Error(QStringLiteral("'%1' is not a valid folder: %2").arg(folder, why));
+    const QString to = datapath::canonical(folder);
+    DatasetRenames out;
+    for (const QString& n : names) {
+        const QString key = doc.datasetKey(n);
+        if (key.isEmpty())
+            throw Error(QStringLiteral("No dataset '%1'").arg(n));
+        const QString moved = datapath::joined(to, datapath::leafOf(key));
+        if (moved != key)
+            out.emplace_back(key, moved);
+    }
+    checkRenames(doc, out);
+    return out;
+}
+
+void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
+                  const QString& descr) {
+    if (renames.empty())
+        return;
+    // (one after the other: each finds the references as the last left
+    // them; a dataset renamed to a name another leaves goes after it)
+    DatasetRenames todo = renames, ordered;
+    while (!todo.empty()) {
+        const size_t before = todo.size();
+        for (auto it = todo.begin(); it != todo.end();) {
+            const bool waits = std::any_of(todo.begin(), todo.end(), [&](const auto& r) {
+                return &r != &*it && r.first == it->second;
+            });
+            if (waits) {
+                ++it;
+                continue;
+            }
+            ordered.push_back(*it);
+            it = todo.erase(it);
+        }
+        if (todo.size() == before)
+            throw Error(QStringLiteral("The datasets cannot be renamed in turn"));
+    }
+    doc.beginBatch(descr);
+    try {
+        for (const auto& [from, to] : ordered)
+            doc.applyOperation(datasetRenameOperation(doc, from, to, references));
+    } catch (...) {
+        doc.abortBatch();
+        throw;
+    }
+    doc.endBatch();
 }
 
 } // namespace feusz

@@ -293,6 +293,9 @@ const std::vector<Step>& steps() {
                      if (!d)
                          return;
                      d->reset();
+                     // (the datasets at the top level: the steps after
+                     // name them so)
+                     d->setFolder(QString());
                      d->setFileName(
                          QDir(exampleDirectory()).filePath(QStringLiteral("tutorialdata.csv")));
                      d->guessTab();

@@ -8,6 +8,7 @@
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/linkedfile.h"
 #include "core/operations.h"
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
@@ -183,6 +184,123 @@ private slots:
                  QVariant(QStringLiteral("`run1/x`*2")));
         doc.undo();
         QCOMPARE(ci.Get(QStringLiteral("/page1/g/a/xData")), QVariant(QStringLiteral("/grp/x")));
+    }
+
+    // (H2) folders renamed and datasets moved: the references follow, one
+    // undo step; names taken, a folder into itself and odd folders refused
+    // (Feusz, dataset hierarchy H2) ImportFile(blockfolders=True): each
+    // block in a folder "blockN", after the folders of the prefix
+    void blockFolders() {
+        Document doc;
+        CommandInterface ci(doc);
+        const QString text = QStringLiteral("1 2\n3 4\n\n5 6\n");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QFile f(tmp.filePath(QStringLiteral("b.dat")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(text.toUtf8());
+        f.close();
+        ci.ImportFile(f.fileName(), QStringLiteral("x y"), true, true, QStringLiteral("run/p_"),
+                      {}, false, QStringLiteral("utf_8"), {}, true);
+        QStringList names;
+        for (const auto& kv : doc.datasets())
+            names << kv.first;
+        QCOMPARE(names, (QStringList{QStringLiteral("run/block1/p_x"),
+                                     QStringLiteral("run/block1/p_y"),
+                                     QStringLiteral("run/block2/p_x"),
+                                     QStringLiteral("run/block2/p_y")}));
+        // (no descriptor: "col1"..., in the prefix' folder)
+        Document cols;
+        CommandInterface cc(cols);
+        cc.ImportFile(f.fileName(), QString(), true, false, QStringLiteral("run/"), {}, false,
+                      QStringLiteral("utf_8"), {}, true);
+        QVERIFY(cols.dataset(QStringLiteral("run/block2/col1")));
+        // (Veusz' names without it)
+        Document plain;
+        CommandInterface pc(plain);
+        pc.ImportFile(f.fileName(), QStringLiteral("x y"), true);
+        QVERIFY(plain.dataset(QStringLiteral("x_2")));
+        // the link keeps it, read again the same
+        const auto& link = doc.datasets().at(QStringLiteral("run/block1/p_x")).link;
+        QVERIFY(link);
+        QCOMPARE(link->params().value(QStringLiteral("blockfolders")), QVariant(true));
+        const QString saved = documentSaveText(doc, tmp.path());
+        QVERIFY2(saved.contains(QLatin1String("blockfolders=True")), qPrintable(saved));
+        Document again;
+        QVERIFY(loadCommandScript(again, saved, tmp.path()).ok);
+        QVERIFY(again.dataset(QStringLiteral("run/block2/p_y")));
+    }
+
+    void moveAndRenameFolders() {
+        Document doc;
+        CommandInterface ci(doc);
+        for (const char* n : {"a/x", "a/b/y", "z", "c/x"})
+            ci.SetData(QLatin1String(n), QVariantList{1, 2});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}}));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("p")},
+                                      {QStringLiteral("xData"), QStringLiteral("a/x")},
+                                      {QStringLiteral("yData"), QStringLiteral("`a/b/y`+z")}});
+        const auto names = [&] {
+            QStringList out;
+            for (const auto& kv : doc.datasets())
+                out << kv.first;
+            return out.join(QLatin1Char(' '));
+        };
+
+        const DatasetRenames r = folderRenames(doc, QStringLiteral("a"), QStringLiteral("run1/a"));
+        QCOMPARE(r.size(), size_t(2));
+        applyRenames(doc, r, true, QStringLiteral("rename folder"));
+        QCOMPARE(names(), QStringLiteral("c/x run1/a/b/y run1/a/x z"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/p/xData")), QVariant(QStringLiteral("run1/a/x")));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/p/yData")),
+                 QVariant(QStringLiteral("`run1/a/b/y`+z")));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("rename folder"));
+        doc.undo();
+        QCOMPARE(names(), QStringLiteral("a/b/y a/x c/x z"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/p/xData")), QVariant(QStringLiteral("a/x")));
+
+        // to the top level, and datasets moved by their last names
+        applyRenames(doc, folderRenames(doc, QStringLiteral("a/b"), QStringLiteral("/")), true,
+                     QStringLiteral("move"));
+        QCOMPARE(names(), QStringLiteral("a/x c/x y z"));
+        doc.undo();
+        applyRenames(doc,
+                     moveRenames(doc, {QStringLiteral("z"), QStringLiteral("a/b/y")},
+                                 QStringLiteral("d")),
+                     true, QStringLiteral("move"));
+        QCOMPARE(names(), QStringLiteral("a/x c/x d/y d/z"));
+        doc.undo();
+        // (one already there: left out)
+        QCOMPARE(moveRenames(doc, {QStringLiteral("a/x")}, QStringLiteral("a")).size(), size_t(0));
+
+        // refused, nothing changed
+        QVERIFY_THROWS_EXCEPTION(Error, folderRenames(doc, QStringLiteral("a"), QStringLiteral("c")));
+        QVERIFY_THROWS_EXCEPTION(Error,
+                                 folderRenames(doc, QStringLiteral("a"), QStringLiteral("a/b/q")));
+        QVERIFY_THROWS_EXCEPTION(Error, folderRenames(doc, QStringLiteral("no"), QStringLiteral("q")));
+        QVERIFY_THROWS_EXCEPTION(Error,
+                                 folderRenames(doc, QStringLiteral("a"), QStringLiteral("q/../r")));
+        QVERIFY_THROWS_EXCEPTION(
+            Error, moveRenames(doc, {QStringLiteral("a/x"), QStringLiteral("c/x")},
+                               QStringLiteral("e")));
+        QVERIFY_THROWS_EXCEPTION(Error, moveRenames(doc, {QStringLiteral("q")}, QStringLiteral("e")));
+        QCOMPARE(names(), QStringLiteral("a/b/y a/x c/x z"));
+
+        // datasets that take each other's names go in turn: "y" leaves
+        // "d/y" free for... (a chain, not a swap)
+        ci.SetData(QStringLiteral("d/y"), QVariantList{1});
+        applyRenames(doc, {{QStringLiteral("a/b/y"), QStringLiteral("d/y")},
+                           {QStringLiteral("d/y"), QStringLiteral("e/y")}},
+                     true, QStringLiteral("chain"));
+        QVERIFY(doc.dataset(QStringLiteral("e/y")) && doc.dataset(QStringLiteral("d/y")));
+        doc.undo();
+        QVERIFY_THROWS_EXCEPTION(Error,
+                                 applyRenames(doc,
+                                              {{QStringLiteral("a/x"), QStringLiteral("c/x")},
+                                               {QStringLiteral("c/x"), QStringLiteral("a/x")}},
+                                              true, QStringLiteral("swap")));
+        QCOMPARE(names(), QStringLiteral("a/b/y a/x c/x d/y z"));
     }
 
     // a Veusz document with an HDF5-style name: its widgets' references

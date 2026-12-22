@@ -4,6 +4,7 @@
 // The Data dock: datasets of the document with their dimensions, type,
 // size and tags (cf. Veusz' data navigator).
 
+#include <QSet>
 #include <QStringList>
 #include <QWidget>
 
@@ -35,7 +36,9 @@ public:
     // with several tags is in each of their groups
     QList<QTreeWidgetItem*> datasetItems() const;
     // Veusz DatasetBrowser grpnames: "none", "filename", "type", "size" or
-    // "tags" (kept in the preference navtree_grouping)
+    // "tags", and (Feusz, dataset hierarchy H2) "folder": the folders of
+    // the datasets' names as a tree (kept in the preference
+    // navtree_grouping)
     QString grouping() const { return m_grouping; }
     void setGrouping(const QString& grouping);
     // Veusz datasetContextMenu() Copy and Paste: the selected datasets'
@@ -49,6 +52,18 @@ public:
     static QString typeName(const Dataset& ds);
     // the names of the selected datasets, sorted
     QStringList selectedNames() const;
+    // (Feusz, dataset hierarchy H2) the paths of the selected folders,
+    // sorted (the Folder grouping)
+    QStringList selectedFolders() const;
+    // (Feusz, dataset hierarchy H2) datasets `names` and folders `folders`
+    // moved into folder `folder` ("" the top level), the references
+    // following, one undo step. Says why if they cannot be; returns
+    // whether they were.
+    bool moveToFolder(const QStringList& names, const QStringList& folders,
+                      const QString& folder);
+    // (Feusz, dataset hierarchy H2) folder `from` renamed (moved) `to`,
+    // its datasets with it, the references following, one undo step
+    bool renameFolder(const QString& from, const QString& to);
     void select(const QStringList& names);
     // Veusz checkedDatasets() / setCheckedDatasets(): sorted names of the
     // checked datasets that exist; checks kept while the list is rebuilt
@@ -104,6 +119,9 @@ private:
     // Veusz filenameContextMenu(): for the files selected
     void fileMenu(QMenu* menu, const QStringList& files);
     QStringList m_selected; // as last emitted
+    QSet<QString> m_collapsed; // (the folders closed)
+    // (Feusz, dataset hierarchy H2) a folder asked for (the top level "/")
+    QString askFolder(const QString& title, bool* ok);
     bool m_checkable;
     QStringList m_checked;
 };

@@ -247,7 +247,7 @@ struct DescriptorPart {
     }
 
     void setOutput(ColumnMap& data, SimpleReadResult& out, std::optional<int> block,
-                   const QString& prefix, const QString& suffix) const {
+                   const QString& prefix, const QString& suffix, bool blockFolders) const {
         if (datatype == DataType::Unknown)
             return;
         for (int index = startIndex; index <= stopIndex; ++index) {
@@ -286,7 +286,15 @@ struct DescriptorPart {
             case DataType::Unknown:
                 break;
             }
-            out.datasets[prefix + n + suffix] = ds;
+            // (Feusz, dataset hierarchy H2) a block's folder, after the
+            // folders of the prefix: "run/block1/p_x"
+            if (block && blockFolders) {
+                const qsizetype cut = prefix.lastIndexOf(QLatin1Char('/')) + 1;
+                out.datasets[prefix.left(cut) + QStringLiteral("block%1/").arg(*block) +
+                             prefix.mid(cut) + indexedName(index, std::nullopt) + suffix] = ds;
+            } else {
+                out.datasets[prefix + n + suffix] = ds;
+            }
         }
     }
 };
@@ -801,8 +809,11 @@ SimpleReadResult simpleRead(const QString& descriptor, const QString& text,
 
     SimpleReadResult out;
     QString prefix = options.prefix;
-    if (autodescr && options.prefix.isEmpty() && options.suffix.isEmpty())
-        prefix = QStringLiteral("col");
+    // ((Feusz, dataset hierarchy H2) a prefix that is only folders, "run/",
+    // keeps the names "col1"...)
+    if (autodescr && prefix.mid(prefix.lastIndexOf(QLatin1Char('/')) + 1).isEmpty() &&
+        options.suffix.isEmpty())
+        prefix += QStringLiteral("col");
     std::vector<std::optional<int>> outBlocks;
     if (options.useBlocks)
         for (int b : blocks)
@@ -811,7 +822,7 @@ SimpleReadResult simpleRead(const QString& descriptor, const QString& text,
         outBlocks.emplace_back(std::nullopt);
     for (const auto& b : outBlocks)
         for (const DescriptorPart& p : allparts)
-            p.setOutput(data, out, b, prefix, options.suffix);
+            p.setOutput(data, out, b, prefix, options.suffix, options.blockFolders);
     for (const DescriptorPart& p : allparts)
         out.invalidConversions[p.name] = p.errorCount;
     return out;

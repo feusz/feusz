@@ -6,6 +6,7 @@
 #include "core/dataset.h"
 #include "core/dates.h"
 #include "core/document.h"
+#include "core/linkedfile.h"
 #include "core/error.h"
 #include "core/pyrepr.h"
 #include "core/readhdf5.h"
@@ -337,6 +338,25 @@ private slots:
         QVERIFY(image);
         QCOMPARE(image->rows()[1], (Column{4, 5, 6}));
         QCOMPARE(image->xAxis().cent, std::optional(Column{0, 1, 3}));
+
+        // (Feusz, dataset hierarchy H2) groups as folders: by their paths,
+        // into the folder of the prefix; linked so, and read again so
+        {
+            Document grouped;
+            LoadResult g = loadCommandScript(
+                grouped,
+                QStringLiteral("ImportFileHDF5('m.h5', ['/'], prefix='run/', linked=True, "
+                               "groupfolders=True)\n"),
+                tmp.path());
+            QVERIFY2(g.ok, qPrintable(g.error));
+            QVERIFY(grouped.dataset(QStringLiteral("run/g1/x")));
+            QCOMPARE(oneD(grouped, QStringLiteral("run/g2/x"))->data(), (Column{3, 4}));
+            QVERIFY(grouped.dataset(QStringLiteral("run/img")));
+            QVERIFY(!grouped.dataset(QStringLiteral("run/x")));
+            const auto link = grouped.datasets().at(QStringLiteral("run/g1/x")).link;
+            QVERIFY(link);
+            QCOMPARE(link->params().value(QStringLiteral("groupfolders")), QVariant(true));
+        }
 
         // one column of a table
         Document column;

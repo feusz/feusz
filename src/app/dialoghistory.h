@@ -32,6 +32,9 @@ public:
 
     // `scope`: a name for boxes of the same name in different tabs
     void add(QComboBox* box, const QString& scope = {});
+    // (Feusz) an editable box whose text only is kept, not its entries
+    // (they are made from the document: Import's Folder)
+    void addText(QComboBox* box, const QString& scope = {});
     void add(QCheckBox* box, const QString& scope = {});
     void add(QSpinBox* box, const QString& scope = {});
     // every combo, check and spin box with an object name under `parent`
@@ -51,6 +54,7 @@ private:
     struct Entry {
         QPointer<QWidget> box;
         QString key;
+        bool textOnly = false;
     };
     QString key(QWidget* box, const QString& scope, const char* kind) const;
 

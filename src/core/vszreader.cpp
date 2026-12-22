@@ -892,7 +892,8 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         Args a(st, {QStringLiteral("filename"), QStringLiteral("descriptor"),
                     QStringLiteral("useblocks"), QStringLiteral("linked"), QStringLiteral("prefix"),
                     QStringLiteral("suffix"), QStringLiteral("ignoretext"),
-                    QStringLiteral("encoding"), QStringLiteral("renames")});
+                    QStringLiteral("encoding"), QStringLiteral("renames"),
+                    QStringLiteral("blockfolders")});
         strict(a);
         ci.ImportFile(a.requiredString(QStringLiteral("filename")),
                       a.requiredString(QStringLiteral("descriptor")),
@@ -902,7 +903,8 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
                       a.optionalString(QStringLiteral("suffix")),
                       a.optionalBool(QStringLiteral("ignoretext"), false),
                       a.optionalString(QStringLiteral("encoding"), QStringLiteral("utf_8")),
-                      a.optionalDict(QStringLiteral("renames")));
+                      a.optionalDict(QStringLiteral("renames")),
+                      a.optionalBool(QStringLiteral("blockfolders"), false));
     } else if (f == QLatin1String("ImportFileCSV")) {
         Args a(st, {QStringLiteral("filename"), QStringLiteral("readrows"),
                     QStringLiteral("delimiter"), QStringLiteral("skipwhitespace"),
@@ -1034,9 +1036,10 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
                     QStringLiteral("twodranges"), QStringLiteral("twod_as_oned"),
                     QStringLiteral("convert_datetime"), QStringLiteral("prefix"),
                     QStringLiteral("suffix"), QStringLiteral("renames"),
-                    QStringLiteral("linked")});
+                    QStringLiteral("linked"), QStringLiteral("groupfolders")});
         strict(a);
         CommandInterface::Hdf5Import m;
+        m.groupFolders = a.optionalBool(QStringLiteral("groupfolders"), false);
         m.items = a.required(QStringLiteral("items"));
         m.namemap = a.optional(QStringLiteral("namemap"));
         m.slices = a.optional(QStringLiteral("slices"));

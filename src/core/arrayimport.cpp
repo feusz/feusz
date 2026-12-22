@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/arrayimport.h"
 
+#include "core/datapath.h"
 #include "core/dates.h"
 #include "core/error.h"
 #include "core/linkedfile.h"
@@ -188,7 +189,8 @@ void ArrayImport::add(ImportArray data, const QVariantMap& options, const QStrin
     else if (options.contains(QStringLiteral("name")))
         name = options.value(QStringLiteral("name")).toString();
     else
-        name = dsname.section(QLatin1Char('/'), -1).trimmed();
+        name = m_params.groupFolders ? datapath::canonical(dsname)
+                                     : dsname.section(QLatin1Char('/'), -1).trimmed();
     if (find(name))
         name = dsname.trimmed();
 

@@ -20,6 +20,9 @@ namespace feusz {
 
 struct SimpleReadOptions {
     bool useBlocks = false;  // blank lines / "no" separate numbered blocks
+    // (Feusz, dataset hierarchy H2) each block's datasets in a folder of
+    // its own, "block1/x", where Veusz names them "x_1"
+    bool blockFolders = false;
     bool ignoreText = false; // skip lines starting with text
     QString prefix, suffix;  // added to dataset names
 };

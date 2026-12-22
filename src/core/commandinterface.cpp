@@ -665,10 +665,12 @@ QVariant noneIfEmpty(const QVariantMap& m) { return m.isEmpty() ? QVariant() : Q
 QStringList CommandInterface::ImportFile(const QString& filename, const QString& descriptor,
                                          bool useblocks, bool linked, const QString& prefix,
                                          const QString& suffix, bool ignoretext,
-                                         const QString& encoding, const QVariantMap& renames) {
+                                         const QString& encoding, const QVariantMap& renames,
+                                         bool blockfolders) {
     const QString realname = findFileOnImportPath(filename);
     SimpleReadOptions opts;
     opts.useBlocks = useblocks;
+    opts.blockFolders = blockfolders;
     opts.ignoreText = ignoretext;
     opts.prefix = prefix;
     opts.suffix = suffix;
@@ -684,8 +686,10 @@ QStringList CommandInterface::ImportFile(const QString& filename, const QString&
             {QStringLiteral("filename"), QVariant()},  {QStringLiteral("linked"), false},
             {QStringLiteral("encoding"), QStringLiteral("utf_8")},
             {QStringLiteral("prefix"), QString()},     {QStringLiteral("suffix"), QString()},
-            {QStringLiteral("tags"), QVariant()},      {QStringLiteral("renames"), QVariant()}};
+            {QStringLiteral("tags"), QVariant()},      {QStringLiteral("renames"), QVariant()},
+            {QStringLiteral("blockfolders"), false}};
         const QVariantMap params{
+            {QStringLiteral("blockfolders"), blockfolders},
             {QStringLiteral("descriptor"), descriptor}, {QStringLiteral("useblocks"), useblocks},
             {QStringLiteral("ignoretext"), ignoretext}, {QStringLiteral("filename"), realname},
             {QStringLiteral("linked"), linked},         {QStringLiteral("encoding"), encoding},
@@ -1068,6 +1072,7 @@ QStringList CommandInterface::ImportFileHDF5(const QString& filename, const Hdf5
             p.array.twodAsOned << i.toString();
     p.array.dateTimes = true;
     p.array.convertDatetime = a.convertDatetime.toMap();
+    p.array.groupFolders = a.groupFolders;
     std::map<QString, std::shared_ptr<const Dataset>> read;
     for (auto& [name, ds] : importHdf5(realname, p))
         read[a.prefix + name + a.suffix] = std::move(ds);
@@ -1087,8 +1092,10 @@ QStringList CommandInterface::ImportFileHDF5(const QString& filename, const Hdf5
                              {QStringLiteral("prefix"), QString()},
                              {QStringLiteral("suffix"), QString()},
                              {QStringLiteral("tags"), QVariant()},
-                             {QStringLiteral("renames"), QVariant()}};
-        QVariantMap params{{QStringLiteral("items"), a.items},
+                             {QStringLiteral("renames"), QVariant()},
+                             {QStringLiteral("groupfolders"), false}};
+        QVariantMap params{{QStringLiteral("groupfolders"), a.groupFolders},
+                           {QStringLiteral("items"), a.items},
                            {QStringLiteral("namemap"), a.namemap},
                            {QStringLiteral("slices"), a.slices},
                            {QStringLiteral("twodranges"), a.twodranges},

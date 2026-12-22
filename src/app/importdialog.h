@@ -84,8 +84,21 @@ public:
     explicit ImportDialog(Document* doc, QWidget* parent = nullptr);
     ~ImportDialog() override;
 
+    // the file imported (the first, if several)
     QString fileName() const;
     void setFileName(const QString& name);
+    // (Feusz, dataset hierarchy H2) the files imported: one, or several
+    // in quotes ("a.csv" "b.csv"), each read the same way
+    QStringList fileNames() const;
+    void setFileNames(const QStringList& names);
+    // (Feusz, dataset hierarchy H2) the folder the datasets go to, with
+    // $BASENAME, $FILENAME and $DIRNAME standing for each file's
+    // ($BASENAME by default; empty: the top level)
+    QString folder() const;
+    void setFolder(const QString& folder);
+    // the folder datasets from `file` go to ("" the top level), or empty
+    // with `problem` set if it is not a valid folder
+    QString folderFor(const QString& file, QString* problem = nullptr) const;
     // Veusz guessImportTab(): the tab reading files of this extension
     void guessTab();
     QTabWidget* tabs() const { return m_tabs; }
@@ -110,8 +123,11 @@ private:
     // Veusz slotClipButtonClicked(): the file "{clipboard}"
     void useClipboard();
     bool readsClipboard() const;
-    // Veusz getPrefixSuffix()
-    QString substituted(const QString& text) const;
+    // Veusz getPrefixSuffix(): $FILENAME (and, Feusz, $BASENAME and
+    // $DIRNAME) of `file`
+    QString substituted(const QString& text, const QString& file) const;
+    // (Feusz) the document's folders offered in the Folder box
+    void updateFolders();
 
     std::unique_ptr<CommandInterface> m_ci;
     QComboBox* m_file;
@@ -121,6 +137,9 @@ private:
     QComboBox* m_prefix;
     QComboBox* m_suffix;
     QComboBox* m_tags;
+    QComboBox* m_folder;
+    QLabel* m_fileCount;
+    QLabel* m_target;
     QPushButton* m_import;
     QStringList m_result;
     DialogHistory* m_history = nullptr;

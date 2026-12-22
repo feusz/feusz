@@ -94,8 +94,12 @@ const std::vector<Key>& keys() {
         // whether the tutorial has been offered (Veusz ask_tutorial)
         {"ask_tutorial", QMetaType::Bool, false},
         // how the data navigator groups datasets (Veusz navtree_grouping:
-        // none, filename, type, size or tags)
-        {"navtree_grouping", QMetaType::QString, QStringLiteral("filename")},
+        // none, filename, type, size or tags; Feusz' folder, the default,
+        // dataset hierarchy H2)
+        {"navtree_grouping", QMetaType::QString, QStringLiteral("folder")},
+        // (Feusz, dataset hierarchy H2) the data editor's sheets: one for
+        // each "folder" or each "tag"
+        {"dataeditor_sheets", QMetaType::QString, QStringLiteral("folder")},
         // the toolbar buttons running the action last chosen from their
         // menus (Veusz menugrp_<name>)
         {"menugrp_FileNewMenu.group", QMetaType::QString, QString()},

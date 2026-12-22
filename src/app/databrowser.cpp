@@ -2,6 +2,7 @@
 #include "databrowser.h"
 
 #include "core/clipboard.h"
+#include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/datasetedit.h"
 #include "core/datasetrename.h"
@@ -20,6 +21,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QClipboard>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -37,10 +39,12 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSignalBlocker>
+#include <QStyle>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -54,6 +58,57 @@ enum Column { Name, Dims, Type, Size, Tags, ColumnCount };
 // the dataset a row is (empty for a group), and a group's file
 constexpr int kNameRole = Qt::UserRole;
 constexpr int kFileRole = Qt::UserRole + 1;
+// (Feusz, dataset hierarchy H2) the folder a row is, by its path
+constexpr int kFolderRole = Qt::UserRole + 2;
+
+// (Feusz, dataset hierarchy H2) the list, where datasets and folders
+// dragged onto a folder (a dataset's, or the top level below the rows)
+// are moved into it
+class DatasetTree : public QTreeWidget {
+public:
+    using QTreeWidget::QTreeWidget;
+    // (datasets, folders, the folder they go to)
+    std::function<void(const QStringList&, const QStringList&, const QString&)> moved;
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* e) override {
+        if (e->source() == this && moved)
+            e->acceptProposedAction();
+        else
+            e->ignore();
+    }
+    void dragMoveEvent(QDragMoveEvent* e) override {
+        if (e->source() == this && moved)
+            e->acceptProposedAction();
+        else
+            e->ignore();
+    }
+    void dropEvent(QDropEvent* e) override {
+        if (e->source() != this || !moved) {
+            e->ignore();
+            return;
+        }
+        // (the rows stay: the document changes, and the list is rebuilt)
+        e->setDropAction(Qt::CopyAction);
+        e->accept();
+        QString to;
+        if (const QTreeWidgetItem* target = itemAt(e->position().toPoint())) {
+            to = target->data(0, kFolderRole).toString();
+            if (to.isEmpty())
+                to = datapath::folderOf(target->data(0, kNameRole).toString());
+        }
+        QStringList names, folders;
+        for (const QTreeWidgetItem* i : selectedItems()) {
+            if (const QString f = i->data(0, kFolderRole).toString(); !f.isEmpty())
+                folders << f;
+            else if (const QString n = i->data(0, kNameRole).toString(); !n.isEmpty())
+                names << n;
+        }
+        const auto f = moved;
+        QMetaObject::invokeMethod(
+            this, [f, names, folders, to] { f(names, folders, to); }, Qt::QueuedConnection);
+    }
+};
 
 // Veusz datasetLinkFile(): "/" if not linked to a file
 QString linkFile(const DatasetEntry& e) {
@@ -221,7 +276,7 @@ QString DataBrowser::typeName(const Dataset& ds) {
 }
 
 DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
-    : QWidget(parent), m_doc(doc), m_view(new QTreeWidget), m_checkable(checkable) {
+    : QWidget(parent), m_doc(doc), m_view(new DatasetTree), m_checkable(checkable) {
     m_view->setObjectName(QStringLiteral("DatasetList"));
     m_grouping = Preferences::instance().value(QStringLiteral("navtree_grouping")).toString();
 
@@ -231,7 +286,9 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
     m_groupButton->setToolTip(tr("Group datasets with property given"));
     auto* groupMenu = new QMenu(m_groupButton);
     auto* groups = new QActionGroup(groupMenu);
+    // (Feusz, dataset hierarchy H2: Folder)
     const std::pair<const char*, QString> kinds[] = {{"none", tr("None")},
+                                                     {"folder", tr("Folder")},
                                                      {"filename", tr("Filename")},
                                                      {"type", tr("Type")},
                                                      {"size", tr("Size")},
@@ -278,6 +335,16 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
     connect(del, &QAction::triggered, this, &DataBrowser::deleteSelected);
     m_view->addAction(del);
     if (!checkable) {
+        // (Feusz, dataset hierarchy H2) datasets and folders dragged into
+        // folders
+        m_view->setDragEnabled(true);
+        m_view->setAcceptDrops(true);
+        m_view->setDropIndicatorShown(true);
+        m_view->setDragDropMode(QAbstractItemView::DragDrop);
+        static_cast<DatasetTree*>(m_view)->moved =
+            [this](const QStringList& names, const QStringList& folders, const QString& to) {
+                moveToFolder(names, folders, to);
+            };
         // Feusz (dataset_editor.md E9): F2 renames, in the row
         m_view->setEditTriggers(QAbstractItemView::EditKeyPressed);
         auto* rename = new QAction(tr("&Rename"), m_view);
@@ -319,15 +386,41 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
 
     connect(m_doc, &Document::changed, this, &DataBrowser::rebuild);
     connect(m_view, &QTreeWidget::itemSelectionChanged, this, &DataBrowser::emitSelected);
+    // (the folders closed stay closed as the list is rebuilt)
+    connect(m_view, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) {
+        if (const QString f = item->data(Name, kFolderRole).toString(); !f.isEmpty())
+            m_collapsed.insert(f);
+    });
+    connect(m_view, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
+        m_collapsed.remove(item->data(Name, kFolderRole).toString());
+    });
     connect(m_view, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         const QString was = item->data(Name, kNameRole).toString();
-        if (!m_checkable && column == Name && !was.isEmpty() && item->text(Name) != was) {
+        const QString folder = item->data(Name, kFolderRole).toString();
+        // (Feusz, dataset hierarchy H2) in the Folder grouping, rows show
+        // the names in their folders: what is typed is taken from there
+        // ("x", "sub/x", "../x" or "/x")
+        const QString shown = m_grouping == QLatin1String("folder")
+                                  ? datapath::leafOf(was.isEmpty() ? folder : was)
+                                  : was;
+        if (!m_checkable && column == Name && (!was.isEmpty() || !folder.isEmpty()) &&
+            item->text(Name) != shown) {
+            const QString from = was.isEmpty() ? folder : was;
+            const QString base =
+                m_grouping == QLatin1String("folder") ? datapath::folderOf(from) : QString();
+            const QString typed = item->text(Name);
             // (after the editor is done: renaming rebuilds the list)
-            const QString to = item->text(Name);
             QMetaObject::invokeMethod(
                 this,
-                [this, was, to] {
-                    if (!renameDataset(was, to))
+                [this, from, base, typed, dataset = !was.isEmpty()] {
+                    // (the new name is checked as it is used)
+                    const std::optional<QString> to = datapath::resolve(typed, base);
+                    bool done = false;
+                    if (!to || typed.contains(QLatin1Char('`')))
+                        emit errorMessage(tr("'%1' is not a valid name").arg(typed));
+                    else
+                        done = dataset ? renameDataset(from, *to) : renameFolder(from, *to);
+                    if (!done)
                         rebuild(); // (the old name back)
                 },
                 Qt::QueuedConnection);
@@ -335,7 +428,7 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
         }
         if (!m_checkable || column != Name || was.isEmpty())
             return;
-        const QString name = item->text(Name);
+        const QString name = was;
         m_checked.removeAll(name);
         if (item->checkState(Name) == Qt::Checked)
             m_checked << name;
@@ -378,13 +471,79 @@ QStringList DataBrowser::selectedNames() const {
     return names;
 }
 
+QStringList DataBrowser::selectedFolders() const {
+    QStringList out;
+    for (const QTreeWidgetItem* i : m_view->selectedItems())
+        if (const QString f = i->data(Name, kFolderRole).toString(); !f.isEmpty())
+            out << f;
+    out.sort();
+    return out;
+}
+
+QString DataBrowser::askFolder(const QString& title, bool* ok) {
+    QStringList folders{QStringLiteral("/")};
+    QStringList names;
+    for (const auto& kv : m_doc->datasets())
+        names << kv.first;
+    folders << datapath::folders(names);
+    return QInputDialog::getItem(this, title, tr("Folder (/ for the top level):"), folders, 0,
+                                 true, ok);
+}
+
+bool DataBrowser::moveToFolder(const QStringList& names, const QStringList& folders,
+                               const QString& folder) {
+    try {
+        const QString to = datapath::canonical(folder);
+        // (a dataset in a folder moved too goes with its folder; a folder
+        // already there or moved into itself stays)
+        DatasetRenames renames;
+        QStringList moving;
+        for (const QString& f : folders) {
+            const QString dest = datapath::joined(to, datapath::leafOf(f));
+            if (dest == f || datapath::isWithin(to, f) || to == f)
+                continue;
+            const DatasetRenames r = folderRenames(*m_doc, f, dest);
+            renames.insert(renames.end(), r.begin(), r.end());
+            moving << f;
+        }
+        QStringList loose;
+        for (const QString& n : names)
+            if (std::none_of(moving.begin(), moving.end(),
+                             [&](const QString& f) { return datapath::isWithin(n, f); }))
+                loose << n;
+        const DatasetRenames r = moveRenames(*m_doc, loose, to);
+        renames.insert(renames.end(), r.begin(), r.end());
+        if (renames.empty())
+            return false;
+        applyRenames(*m_doc, renames, true, tr("move datasets"));
+        emit message(tr("%n dataset(s) moved to %1", nullptr, int(renames.size()))
+                         .arg(to.isEmpty() ? tr("the top level") : to));
+        return true;
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+        return false;
+    }
+}
+
+bool DataBrowser::renameFolder(const QString& from, const QString& to) {
+    if (datapath::canonical(to) == from)
+        return false;
+    try {
+        applyRenames(*m_doc, folderRenames(*m_doc, from, to), true, tr("rename folder"));
+        return true;
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+        return false;
+    }
+}
+
 void DataBrowser::select(const QStringList& names) {
     {
         const QSignalBlocker block(m_view);
         m_view->clearSelection();
         QTreeWidgetItem* first = nullptr;
         for (QTreeWidgetItem* item : datasetItems()) {
-            if (names.contains(item->text(Name))) {
+            if (names.contains(item->data(Name, kNameRole).toString())) {
                 item->setSelected(true);
                 if (!first)
                     first = item;
@@ -410,8 +569,9 @@ void DataBrowser::setCheckedNames(const QStringList& names) {
     const QSignalBlocker block(m_view);
     for (QTreeWidgetItem* item : datasetItems()) {
         if (m_checkable)
-            item->setCheckState(Name,
-                                names.contains(item->text(Name)) ? Qt::Checked : Qt::Unchecked);
+            item->setCheckState(Name, names.contains(item->data(Name, kNameRole).toString())
+                                          ? Qt::Checked
+                                          : Qt::Unchecked);
     }
 }
 
@@ -450,23 +610,62 @@ void DataBrowser::rebuild() {
     const QString filter = m_filter->text();
     const QBrush dim(m_view->palette().color(QPalette::Disabled, QPalette::Text));
     const std::set<QString> used = referencedDatasets(*m_doc);
+    // Veusz datasetFilterOut(): the text in its name, size, type, file or
+    // tags
+    QStringList kept;
     for (const auto& [name, entry] : m_doc->datasets()) {
-        const Dataset& ds = *entry.dataset;
-        const QString size = sizeText(*m_doc->evaluated(name));
-        const QString file = linkFile(entry);
-        // Veusz datasetFilterOut(): the text in its name, size, type,
-        // file or tags
         if (!filter.isEmpty()) {
-            bool keep = name.contains(filter) || size.contains(filter) ||
-                        typeName(ds).contains(filter) || file.contains(filter);
+            const Dataset& ds = *entry.dataset;
+            bool keep = name.contains(filter) || sizeText(*m_doc->evaluated(name)).contains(filter) ||
+                        typeName(ds).contains(filter) || linkFile(entry).contains(filter);
             for (const QString& t : entry.tags)
                 keep = keep || t.contains(filter);
             if (!keep)
                 continue;
         }
+        kept << name;
+    }
+    // (Feusz, dataset hierarchy H2) the Folder grouping: the folders of
+    // the names as a tree, before the datasets in each, open unless
+    // closed before
+    const bool byFolder = m_grouping == QLatin1String("folder");
+    std::map<QString, QTreeWidgetItem*> folderItems;
+    if (byFolder) {
+        std::map<QString, int> counts;
+        for (const QString& n : kept)
+            for (QString f = datapath::folderOf(n); !f.isEmpty(); f = datapath::folderOf(f))
+                ++counts[f];
+        const QIcon folderIcon = style()->standardIcon(QStyle::SP_DirIcon);
+        // (sorted: each folder after the one it is in)
+        for (const QString& f : datapath::folders(kept)) {
+            QTreeWidgetItem* parent = folderItems[datapath::folderOf(f)];
+            auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_view);
+            item->setText(Name, datapath::leafOf(f));
+            item->setIcon(Name, folderIcon);
+            item->setData(Name, kFolderRole, f);
+            item->setToolTip(Name, f);
+            item->setText(Size, tr("%n dataset(s)", nullptr, counts[f]));
+            item->setForeground(Size, dim);
+            Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+            if (!m_checkable)
+                flags |= Qt::ItemIsEditable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled;
+            item->setFlags(flags);
+            folderItems[f] = item;
+        }
+        folderItems.erase(QString());
+    }
+    for (const QString& name : kept) {
+        const DatasetEntry& entry = m_doc->datasets().at(name);
+        const Dataset& ds = *entry.dataset;
+        const QString size = sizeText(*m_doc->evaluated(name));
+        const QString file = linkFile(entry);
         const DatasetAppearance look = datasetAppearance(*m_doc, name, &used);
         QList<QTreeWidgetItem*> parents;
-        if (m_grouping == QLatin1String("filename"))
+        if (byFolder)
+            parents << (folderItems.count(datapath::folderOf(name))
+                            ? folderItems.at(datapath::folderOf(name))
+                            : nullptr);
+        else if (m_grouping == QLatin1String("filename"))
             parents << groupItem(file, file);
         else if (m_grouping == QLatin1String("type"))
             parents << groupItem(typeName(ds), QString());
@@ -482,7 +681,7 @@ void DataBrowser::rebuild() {
         for (QTreeWidgetItem* parent : parents) {
             auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_view);
             item->setData(Name, kNameRole, name);
-            item->setText(Name, name);
+            item->setText(Name, byFolder ? datapath::leafOf(name) : name);
             item->setText(Dims, ds.dimensions() < 0 ? tr("nD") : QString::number(ds.dimensions()));
             item->setText(Type, ds.dataType());
             item->setText(Size, size);
@@ -503,7 +702,9 @@ void DataBrowser::rebuild() {
         m_view->addTopLevelItem(g);
         g->setExpanded(true);
     }
-    m_view->setRootIsDecorated(!groups.empty());
+    for (const auto& [f, item] : folderItems)
+        item->setExpanded(!m_collapsed.contains(f));
+    m_view->setRootIsDecorated(!groups.empty() || !folderItems.empty());
     // the selection again, once the items are in the view (an item in a
     // group not yet added cannot be selected)
     QTreeWidgetItem* current = nullptr;
@@ -566,9 +767,45 @@ QMenu* DataBrowser::createContextMenu() {
     const bool canPaste = clip && clip->hasFormat(QLatin1String(kDataMimeType));
     // (Feusz, dataset_editor.md §8.3: a table as text)
     const bool canPasteText = !canPaste && !m_checkable && clip && clip->hasText();
-    if (names.isEmpty() && files.isEmpty() && !canPaste && !canPasteText)
+    const QStringList folders = m_checkable ? QStringList() : selectedFolders();
+    if (names.isEmpty() && files.isEmpty() && folders.isEmpty() && !canPaste && !canPasteText)
         return nullptr;
     auto* menu = new QMenu(this);
+    if (names.isEmpty() && !folders.isEmpty()) {
+        // (Feusz, dataset hierarchy H2) the folders: their datasets
+        QStringList inside, linked;
+        for (const auto& [n, entry] : m_doc->datasets())
+            if (std::any_of(folders.begin(), folders.end(),
+                            [&](const QString& f) { return datapath::isWithin(n, f); })) {
+                inside << n;
+                if (entry.link && !linked.contains(entry.link->filename()))
+                    linked << entry.link->filename();
+            }
+        if (folders.size() == 1)
+            menu->addAction(tr("Rename"), QKeySequence(Qt::Key_F2), this, [this] {
+                    if (QTreeWidgetItem* item = m_view->currentItem())
+                        m_view->editItem(item, Name);
+                })->setObjectName(QStringLiteral("FolderRename"));
+        menu->addAction(tr("Move to…"), this, [this, folders] {
+                bool ok = false;
+                const QString to = askFolder(tr("Move folders"), &ok);
+                if (ok)
+                    moveToFolder({}, folders, to);
+            })->setObjectName(QStringLiteral("FolderMove"));
+        menu->addAction(tr("Delete"), this, &DataBrowser::deleteSelected)
+            ->setObjectName(QStringLiteral("FolderDelete"));
+        menu->addAction(tr("Select datasets"), this, [this, inside] { select(inside); })
+            ->setObjectName(QStringLiteral("FolderSelect"));
+        if (!linked.isEmpty()) {
+            menu->addSeparator();
+            menu->addAction(tr("Reload linked files"), this,
+                            [this, linked] { emit reloadRequested(linked); })
+                ->setObjectName(QStringLiteral("FolderReload"));
+        }
+        if (canPaste)
+            menu->addAction(tr("Paste"), this, &DataBrowser::paste);
+        return menu;
+    }
     if (names.isEmpty()) {
         if (!files.isEmpty())
             fileMenu(menu, files);
@@ -603,6 +840,14 @@ QMenu* DataBrowser::createContextMenu() {
     if (names.size() == 1)
         menu->addAction(tr("Rename"), QKeySequence(Qt::Key_F2), this, &DataBrowser::editName);
     menu->addAction(tr("Delete"), this, &DataBrowser::deleteSelected);
+    // (Feusz, dataset hierarchy H2)
+    if (!m_checkable)
+        menu->addAction(tr("Move to folder…"), this, [this, names] {
+                bool ok = false;
+                const QString to = askFolder(tr("Move datasets"), &ok);
+                if (ok)
+                    moveToFolder(names, {}, to);
+            })->setObjectName(QStringLiteral("DataMoveToFolder"));
 
     // linking
     QStringList unlinkFile, unlinkRelation;
@@ -751,7 +996,9 @@ void DataBrowser::fileMenu(QMenu* menu, const QStringList& files) {
 
 void DataBrowser::editName() {
     QTreeWidgetItem* item = m_view->currentItem();
-    if (!item || !item->isSelected() || item->data(Name, kNameRole).toString().isEmpty())
+    if (!item || !item->isSelected() ||
+        (item->data(Name, kNameRole).toString().isEmpty() &&
+         item->data(Name, kFolderRole).toString().isEmpty()))
         return;
     m_view->editItem(item, Name);
 }
@@ -831,6 +1078,12 @@ void DataBrowser::deleteSelected() {
     OperationDatasetsSet::Datasets sets;
     for (const QString& n : selectedNames())
         sets[n] = nullptr;
+    // (Feusz, dataset hierarchy H2) a folder: the datasets in it
+    const QStringList folders = selectedFolders();
+    for (const auto& kv : m_doc->datasets())
+        if (std::any_of(folders.begin(), folders.end(),
+                        [&](const QString& f) { return datapath::isWithin(kv.first, f); }))
+            sets[kv.first] = nullptr;
     if (sets.empty())
         return;
     // Feusz (dataset_editor.md §7.4): told what uses them first

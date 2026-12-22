@@ -173,12 +173,14 @@ public:
     // ImportFile(filename, descriptor, useblocks=False, linked=False,
     // prefix='', suffix='', ignoretext=False, encoding='utf_8',
     // renames=None); the file is looked up on the import path.
+    // (Feusz, dataset hierarchy H2) blockfolders=True: each block's
+    // datasets in a folder "block1", ..., not named "x_1", ...
     QStringList ImportFile(const QString& filename, const QString& descriptor,
                            bool useblocks = false, bool linked = false,
                            const QString& prefix = {}, const QString& suffix = {},
                            bool ignoretext = false,
                            const QString& encoding = QStringLiteral("utf_8"),
-                           const QVariantMap& renames = {});
+                           const QVariantMap& renames = {}, bool blockfolders = false);
     // ImportFileCSV(filename, readrows, delimiter, skipwhitespace,
     // textdelimiter, encoding, headerignore, rowsignore, blanksaredata,
     // numericlocale, dateformat, headermode, dsprefix, dssuffix, prefix,
@@ -260,6 +262,9 @@ public:
         QString prefix, suffix;
         QVariantMap renames;
         bool linked = false;
+        // (Feusz, dataset hierarchy H2) groupfolders=True: groups as
+        // folders, "grp/x"
+        bool groupFolders = false;
     };
     QStringList ImportFileHDF5(const QString& filename, const Hdf5Import& args);
 

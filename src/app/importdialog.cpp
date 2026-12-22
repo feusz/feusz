@@ -2,6 +2,7 @@
 #include "importdialog.h"
 
 #include "core/commandinterface.h"
+#include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -272,6 +273,13 @@ public:
         m_blocks->setToolTip(tr("If this is selected, blank lines or the word \"no\" are used to "
                                 "separate the file into blocks. An underscore followed by the "
                                 "block number is added to the dataset names"));
+        // (Feusz, dataset hierarchy H2)
+        m_blockFolders = new QCheckBox(tr("Blocks into &subfolders"), this);
+        m_blockFolders->setObjectName(QStringLiteral("BlockFolders"));
+        m_blockFolders->setToolTip(tr("Each block's datasets go to a folder of its own, "
+                                      "\"block1/x\", \"block2/x\"..., not named \"x_1\", "
+                                      "\"x_2\"..."));
+        connect(m_blocks, &QCheckBox::toggled, m_blockFolders, &QWidget::setEnabled);
         m_ignoreText = new QCheckBox(tr("I&gnore text lines"), this);
         m_ignoreText->setObjectName(QStringLiteral("IgnoreText"));
         m_ignoreText->setToolTip(tr("Ignores lines consisting of text when importing the data. "
@@ -300,6 +308,7 @@ public:
         auto* checks = new QHBoxLayout;
         checks->addWidget(m_ignoreText);
         checks->addWidget(m_blocks);
+        checks->addWidget(m_blockFolders);
         checks->addStretch();
         layout->addLayout(checks);
         reset();
@@ -311,6 +320,8 @@ public:
     QString fileFilter() const override { return tr("Text data"); }
     void reset() override {
         m_blocks->setChecked(false);
+        m_blockFolders->setChecked(true);
+        m_blockFolders->setEnabled(false);
         m_ignoreText->setChecked(true);
         m_descriptor->setEditText(QString());
     }
@@ -332,7 +343,8 @@ public:
     QStringList import(CommandInterface& ci, const Args& a) override {
         const QStringList names =
             ci.ImportFile(a.filename, m_descriptor->currentText(), m_blocks->isChecked(), a.linked,
-                          a.prefix, a.suffix, m_ignoreText->isChecked(), a.encoding);
+                          a.prefix, a.suffix, m_ignoreText->isChecked(), a.encoding, {},
+                          m_blocks->isChecked() && m_blockFolders->isChecked());
         // failures in conversion
         QStringList lines;
         const QHash<QString, int>& invalid = ci.lastInvalidConversions();
@@ -354,6 +366,7 @@ public:
 private:
     QComboBox* m_descriptor;
     QCheckBox* m_blocks;
+    QCheckBox* m_blockFolders;
     QCheckBox* m_ignoreText;
     QPlainTextEdit* m_preview;
 };
@@ -1333,10 +1346,17 @@ public:
         ol->addRow(tr("Import as date/time"), m_onedDate);
         // ... 2D numbers
         m_twod = new TwoDOptions(false, this);
+        // (Feusz, dataset hierarchy H2)
+        m_groupFolders = new QCheckBox(tr("Keep &groups as folders"), this);
+        m_groupFolders->setObjectName(QStringLiteral("GroupFolders"));
+        m_groupFolders->setToolTip(tr("Datasets in groups go to folders of the groups' names, "
+                                      "\"grp/x\", not named \"x\""));
+        m_groupFolders->setChecked(true);
 
         auto* layout = new QVBoxLayout(this);
         layout->addWidget(m_status);
         layout->addWidget(m_tree, 1);
+        layout->addWidget(m_groupFolders);
         layout->addWidget(m_textGroup);
         layout->addWidget(m_onedGroup);
         layout->addWidget(m_twod);
@@ -1383,6 +1403,7 @@ public:
         args.prefix = a.prefix;
         args.suffix = a.suffix;
         args.linked = a.linked;
+        args.groupFolders = m_groupFolders->isChecked();
         const QStringList names = ci.ImportFileHDF5(a.filename, args);
         return {tr("Import complete (%1 datasets)").arg(names.size())};
     }
@@ -1448,6 +1469,7 @@ private:
     QGroupBox* m_onedGroup;
     QComboBox* m_onedDate;
     TwoDOptions* m_twod;
+    QCheckBox* m_groupFolders;
 };
 
 // Veusz dialog_fits.ImportTabFITS
@@ -1625,6 +1647,20 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     m_suffix->setToolTip(tr("Suffix to append to each dataset name imported,\n"
                             "or enter $FILENAME to have filename appended"));
     m_tags->setToolTip(tr("Enter a list of tags to apply to the imported datasets"));
+    // (Feusz, dataset hierarchy H2) the folder the datasets go to
+    m_folder = editableCombo({QStringLiteral("$BASENAME"), QString(), QStringLiteral("$FILENAME"),
+                              QStringLiteral("$DIRNAME"), QStringLiteral("$DIRNAME/$BASENAME")},
+                             QStringLiteral("Folder"), this);
+    m_folder->setToolTip(tr("The folder the datasets go to (empty for the top level, \"/\" "
+                            "between folders in folders):\n$BASENAME is the file's name without "
+                            "its extension, $FILENAME with it,\n$DIRNAME the name of the folder "
+                            "the file is in"));
+    m_fileCount = new QLabel(this);
+    m_fileCount->setObjectName(QStringLiteral("FileCount"));
+    m_fileCount->hide();
+    m_target = new QLabel(this);
+    m_target->setObjectName(QStringLiteral("ImportTarget"));
+    m_target->setWordWrap(true);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Reset | QDialogButtonBox::Close, this);
     m_import = buttons->addButton(tr("&Import"), QDialogButtonBox::ApplyRole);
@@ -1635,6 +1671,7 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     fileLabel->setBuddy(m_file);
     top->addWidget(fileLabel);
     top->addWidget(m_file, 1);
+    top->addWidget(m_fileCount);
     top->addWidget(browse);
     top->addWidget(clip);
 
@@ -1646,11 +1683,14 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
         shared->addWidget(l, r, c);
         shared->addWidget(w, r, c + 1);
     };
-    shared->addWidget(m_linked, 0, 0, 1, 2);
-    add(1, 0, tr("Character &encoding"), m_encoding);
+    add(0, 0, tr("F&older"), m_folder);
     add(0, 2, tr("&Prefix"), m_prefix);
-    add(1, 2, tr("Suffi&x"), m_suffix);
     add(0, 4, tr("&Tag"), m_tags);
+    shared->addWidget(m_linked, 1, 0, 1, 2);
+    add(1, 2, tr("Suffi&x"), m_suffix);
+    add(1, 4, tr("Character &encoding"), m_encoding);
+    shared->addWidget(m_target, 2, 0, 1, 6);
+    shared->setColumnStretch(1, 1);
     shared->setColumnStretch(3, 1);
     shared->setColumnStretch(5, 1);
 
@@ -1668,6 +1708,8 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     for (QComboBox* c : {m_file, m_prefix, m_suffix, m_tags, m_encoding})
         m_history->add(c);
     m_history->add(m_linked);
+    // (its text only: its entries come from the document)
+    m_history->addText(m_folder);
     for (int i = 0; i < 4; ++i)
         m_history->addAll(m_tabs->widget(i), m_tabs->widget(i)->objectName());
     // Veusz import_lasttab
@@ -1683,6 +1725,11 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
             updatePreview();
     });
     connect(m_file, &QComboBox::editTextChanged, this, &ImportDialog::updatePreview);
+    connect(m_folder, &QComboBox::editTextChanged, this, &ImportDialog::updatePreview);
+    connect(doc, &Document::changed, this, [this] {
+        updateFolders();
+        updatePreview();
+    });
     connect(m_encoding, &QComboBox::currentIndexChanged, this, &ImportDialog::updatePreview);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
         Preferences::instance().setValue(QStringLiteral("import_lasttab"), index);
@@ -1696,6 +1743,7 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     connect(buttons->button(QDialogButtonBox::Reset), &QPushButton::clicked, this,
             &ImportDialog::reset);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    updateFolders();
     reset();
     updateCompleter();
 }
@@ -1703,11 +1751,79 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
 ImportDialog::~ImportDialog() = default;
 
 QString ImportDialog::fileName() const {
-    return m_file->currentText();
+    const QStringList names = fileNames();
+    return names.isEmpty() ? QString() : names.front();
 }
 
 void ImportDialog::setFileName(const QString& name) {
     m_file->setEditText(name);
+}
+
+QStringList ImportDialog::fileNames() const {
+    const QString text = m_file->currentText().trimmed();
+    if (!text.startsWith(QLatin1Char('"')))
+        return text.isEmpty() ? QStringList() : QStringList{m_file->currentText()};
+    // (as Qt's file dialog writes several: "a.csv" "b.csv")
+    static const QRegularExpression quoted(QStringLiteral("\"([^\"]*)\""));
+    QStringList out;
+    for (auto it = quoted.globalMatch(text); it.hasNext();)
+        if (const QString n = it.next().captured(1); !n.isEmpty())
+            out << n;
+    return out;
+}
+
+void ImportDialog::setFileNames(const QStringList& names) {
+    if (names.size() == 1) {
+        setFileName(names.front());
+        return;
+    }
+    QStringList quoted;
+    for (const QString& n : names)
+        quoted << QLatin1Char('"') + n + QLatin1Char('"');
+    setFileName(quoted.join(QLatin1Char(' ')));
+}
+
+QString ImportDialog::folder() const {
+    return m_folder->currentText();
+}
+
+void ImportDialog::setFolder(const QString& folder) {
+    m_folder->setEditText(folder);
+}
+
+QString ImportDialog::folderFor(const QString& file, QString* problem) const {
+    QString text = substituted(folder(), file).trimmed();
+    // (a folder may be written "runs/")
+    while (text.endsWith(datapath::kSeparator))
+        text.chop(1);
+    if (text.trimmed().isEmpty())
+        return {};
+    if (const QString why = datapath::nameProblem(text); !why.isEmpty()) {
+        if (problem)
+            *problem = why;
+        return {};
+    }
+    return datapath::canonical(text);
+}
+
+void ImportDialog::updateFolders() {
+    // the variables, then the document's folders
+    QStringList names;
+    for (const auto& kv : m_ci->document().datasets())
+        names << kv.first;
+    QStringList items{QStringLiteral("$BASENAME"), QString(), QStringLiteral("$FILENAME"),
+                      QStringLiteral("$DIRNAME"), QStringLiteral("$DIRNAME/$BASENAME")};
+    items << datapath::folders(names);
+    QStringList now;
+    for (int i = 0; i < m_folder->count(); ++i)
+        now << m_folder->itemText(i);
+    if (now == items)
+        return;
+    const QString text = m_folder->currentText();
+    const QSignalBlocker block(m_folder);
+    m_folder->clear();
+    m_folder->addItems(items);
+    m_folder->setEditText(text);
 }
 
 void ImportDialog::reset() {
@@ -1718,6 +1834,7 @@ void ImportDialog::reset() {
     m_prefix->setEditText(QString());
     m_suffix->setEditText(QString());
     m_tags->setEditText(QString());
+    m_folder->setEditText(QStringLiteral("$BASENAME"));
     static_cast<ImportTab*>(m_tabs->currentWidget())->reset();
     updatePreview();
 }
@@ -1765,7 +1882,8 @@ void ImportDialog::browse() {
             dir = current.absolutePath();
     }
     QFileDialog fd(this, tr("Browse data file"), dir);
-    fd.setFileMode(QFileDialog::ExistingFile);
+    // (Feusz, dataset hierarchy H2: several, each read the same way)
+    fd.setFileMode(QFileDialog::ExistingFiles);
     fd.setNameFilters(filters);
     if (const QString last = prefs.value(QStringLiteral("import_filterbrowse")).toString();
         filters.contains(last))
@@ -1774,7 +1892,11 @@ void ImportDialog::browse() {
         return;
     prefs.setValue(QStringLiteral("dirname_import"), fd.directory().absolutePath());
     prefs.setValue(QStringLiteral("import_filterbrowse"), fd.selectedNameFilter());
-    DialogHistory::addToHistory(m_file, QDir::toNativeSeparators(fd.selectedFiles().front()));
+    QStringList files;
+    for (const QString& f : fd.selectedFiles())
+        files << QDir::toNativeSeparators(f);
+    setFileNames(files);
+    DialogHistory::addToHistory(m_file, m_file->currentText());
     guessTab();
 }
 
@@ -1796,17 +1918,32 @@ void ImportDialog::updateCompleter() {
     completer->setCaseSensitivity(Qt::CaseSensitive);
 }
 
+namespace {
+
+// the local files dropped (none if any is not one)
+QStringList droppedFiles(const QMimeData* mime) {
+    QStringList out;
+    for (const QUrl& u : mime->urls()) {
+        if (!u.isLocalFile())
+            return {};
+        out << QDir::toNativeSeparators(u.toLocalFile());
+    }
+    return out;
+}
+
+} // namespace
+
 void ImportDialog::dragEnterEvent(QDragEnterEvent* event) {
-    const QList<QUrl> urls = event->mimeData()->urls();
-    if (urls.size() == 1 && urls.front().isLocalFile())
+    if (!droppedFiles(event->mimeData()).isEmpty())
         event->acceptProposedAction();
 }
 
 void ImportDialog::dropEvent(QDropEvent* event) {
-    const QList<QUrl> urls = event->mimeData()->urls();
-    if (urls.size() != 1 || !urls.front().isLocalFile())
+    const QStringList files = droppedFiles(event->mimeData());
+    if (files.isEmpty())
         return;
-    DialogHistory::addToHistory(m_file, QDir::toNativeSeparators(urls.front().toLocalFile()));
+    setFileNames(files);
+    DialogHistory::addToHistory(m_file, m_file->currentText());
     guessTab();
     event->acceptProposedAction();
 }
@@ -1827,41 +1964,101 @@ void ImportDialog::updatePreview() {
     std::optional<ClipboardText> clip;
     if (readsClipboard())
         clip.emplace(QGuiApplication::clipboard()->text());
-    m_import->setEnabled(!name.isEmpty() && tab->preview(name, m_encoding->currentText()));
+    const bool previewed = !name.isEmpty() && tab->preview(name, m_encoding->currentText());
+
+    // (Feusz, dataset hierarchy H2) how many files, and where they go
+    const QStringList files = readsClipboard() ? QStringList{name} : fileNames();
+    m_fileCount->setText(tr("%n file(s)", nullptr, int(files.size())));
+    m_fileCount->setVisible(files.size() > 1);
+    bool ok = true;
+    QString target;
+    QString problem;
+    const QString first = files.isEmpty() ? QString() : files.front();
+    const QString to = folderFor(first, &problem);
+    if (!problem.isEmpty()) {
+        ok = false;
+        target = tr("The folder cannot be used: %1").arg(problem);
+    } else if (files.size() > 1 && !folder().contains(QLatin1Char('$'))) {
+        ok = false;
+        target = tr("Several files need a folder for each, such as $BASENAME, or each would "
+                    "replace the datasets of the one before");
+    } else if (files.size() > 1) {
+        target = tr("The datasets of each file go to a folder of its own, such as '%1'").arg(to);
+    } else if (to.isEmpty()) {
+        target = tr("The datasets go to the top level");
+    } else {
+        int there = 0;
+        for (const auto& kv : m_ci->document().datasets())
+            there += datapath::isWithin(kv.first, to) ? 1 : 0;
+        target = there ? tr("The datasets go to the folder '%1', which has %n dataset(s): "
+                            "those of the same names are replaced",
+                            nullptr, there)
+                             .arg(to)
+                       : tr("The datasets go to the folder '%1'").arg(to);
+    }
+    m_target->setText(target);
+    m_import->setEnabled(previewed && ok);
 }
 
-QString ImportDialog::substituted(const QString& text) const {
+QString ImportDialog::substituted(const QString& text, const QString& file) const {
     // Veusz cleanDatasetName() of the file's name
-    QString f = QFileInfo(fileName()).fileName();
-    f = f.replace(QLatin1Char('`'), QLatin1Char('_')).trimmed();
-    return QString(text).replace(QStringLiteral("$FILENAME"), f);
+    const auto clean = [](QString n) { return n.replace(QLatin1Char('`'), QLatin1Char('_')).trimmed(); };
+    // ((Feusz) the clipboard: "clipboard")
+    const bool clip = file == clipboardFileName();
+    const QFileInfo info(file);
+    const QString name = clip ? QStringLiteral("clipboard") : clean(info.fileName());
+    const QString base = clip ? name : clean(info.completeBaseName());
+    const QString dir = clip ? name : clean(info.absoluteDir().dirName());
+    return QString(text)
+        .replace(QStringLiteral("$FILENAME"), name)
+        .replace(QStringLiteral("$BASENAME"), base)
+        .replace(QStringLiteral("$DIRNAME"), dir);
 }
 
 void ImportDialog::doImport() {
-    // Veusz slotImport()
+    // Veusz slotImport(); (Feusz, dataset hierarchy H2) each file, into its
+    // folder (put before the prefix: the import commands and their links
+    // are Veusz'), several in one undo step
     auto* tab = static_cast<ImportTab*>(m_tabs->currentWidget());
-    ImportTab::Args a;
     std::optional<ClipboardText> clip;
-    if (readsClipboard()) {
+    const bool fromClipboard = readsClipboard();
+    if (fromClipboard)
         clip.emplace(QGuiApplication::clipboard()->text());
-        a.filename = clipboardFileName();
-        a.linked = false;
-    } else {
-        a.filename = QFileInfo(fileName()).absoluteFilePath();
-        a.linked = m_linked->isChecked();
-    }
-    a.encoding = m_encoding->currentText();
-    a.prefix = substituted(m_prefix->currentText());
-    a.suffix = substituted(m_suffix->currentText());
+    const QStringList files = fromClipboard ? QStringList{clipboardFileName()} : fileNames();
     m_ci->setImportTags(m_tags->currentText().split(QLatin1Char(' '), Qt::SkipEmptyParts));
+    Document& doc = m_ci->document();
     QStringList lines;
+    // (one: its command's own undo step, "import CSV data"...)
+    const bool batch = files.size() > 1;
+    if (batch)
+        doc.beginBatch(tr("import %n file(s)", nullptr, int(files.size())));
     try {
-        lines = tab->import(*m_ci, a);
+        for (const QString& file : files) {
+            ImportTab::Args a;
+            a.filename = fromClipboard ? file : QFileInfo(file).absoluteFilePath();
+            a.linked = !fromClipboard && m_linked->isChecked();
+            a.encoding = m_encoding->currentText();
+            QString problem;
+            const QString to = folderFor(file, &problem);
+            if (!problem.isEmpty())
+                throw Error(tr("The folder cannot be used: %1").arg(problem));
+            a.prefix = (to.isEmpty() ? QString() : to + datapath::kSeparator) +
+                       substituted(m_prefix->currentText(), file);
+            a.suffix = substituted(m_suffix->currentText(), file);
+            const QStringList read = tab->import(*m_ci, a);
+            if (files.size() > 1)
+                lines << QFileInfo(file).fileName() + QLatin1Char(':');
+            lines << read;
+        }
     } catch (const Error& e) {
+        if (batch)
+            doc.abortBatch();
         m_ci->setImportTags({});
         tab->showError(e.message());
         return;
     }
+    if (batch)
+        doc.endBatch();
     m_ci->setImportTags({});
     m_result = lines;
     tab->showResult(lines);
