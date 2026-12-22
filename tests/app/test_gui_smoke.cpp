@@ -1289,10 +1289,14 @@ private slots:
         QCOMPARE(feusz::binding::targetPaths(*b),
                  (QStringList{QStringLiteral("../xy1/yData"), QStringLiteral("../xy2/yData")}));
         // (the binding chosen, to give it its values)
-        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/dataset")));
-        ci.Set(QStringLiteral("/page1/graph1/binding1/dataset"), QStringLiteral("names"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/values")));
+        ci.Set(QStringLiteral("/page1/graph1/binding1/values"), QStringLiteral("names"));
         QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
         QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("b"));
+        // (how Values reads, beside it)
+        QTRY_VERIFY(w.findChild<QLabel*>(QStringLiteral("ValuesReading")) &&
+                    w.findChild<QLabel*>(QStringLiteral("ValuesReading"))->text() ==
+                        QStringLiteral("dataset: 2 value(s)"));
         // the targets with their values now
         QTRY_COMPARE(w.findChildren<QLabel*>(QStringLiteral("TargetValue")).size(), 2);
         QStringList now;
@@ -1305,7 +1309,7 @@ private slots:
                QVariant::fromValue(feusz::PyTuple{{QStringLiteral("../xy2/yData"),
                                                    QStringLiteral("../xy1/yData")}}));
         QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("a"));
-        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/dataset")));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/values")));
         menu.reset(props->settingMenu(QStringLiteral("/page1/graph1/binding1/targets")));
         menu->findChild<QAction*>(QStringLiteral("SortTargets"))->trigger();
         QCOMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
@@ -1318,7 +1322,7 @@ private slots:
         menu.reset(props->settingMenu(QStringLiteral("/page1/graph1/xy1/yData")));
         QVERIFY(!menu->findChild<QAction*>(QStringLiteral("BindSetting")));
         menu->findChild<QAction*>(QStringLiteral("GoToBinding"))->trigger();
-        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/dataset")));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/values")));
         w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
         QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
         menu.reset(props->settingMenu(QStringLiteral("/page1/graph1/xy1/yData")));

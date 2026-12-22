@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/dataset.h"
+#include "core/error.h"
 
 #include <QString>
 #include <QStringList>
@@ -176,6 +177,15 @@ public:
     // Veusz' text functions (DATA, SETTING, BASENAME, ...), or Veusz'
     // "* Evaluation error ... *" text.
     virtual QString evaluateText(const Document& doc, const QString& expr) = 0;
+
+    // (Feusz, a binding's Values) The items of `expr`, giving texts (or
+    // anything shown as text), evaluated in the document's context; a
+    // text is one item. Throws feusz::Error.
+    virtual QStringList evaluateTexts(const Document& doc, const QString& expr) {
+        (void)doc;
+        (void)expr;
+        throw Error(QStringLiteral("Expressions need Python"));
+    }
 
     // Dataset plugins (Veusz DatasetPlugin and DatasetPluginManager).
     virtual bool hasDatasetPlugin(const QString& name) = 0;

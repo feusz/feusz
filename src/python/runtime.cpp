@@ -745,6 +745,28 @@ public:
         }
     }
 
+    QStringList evaluateTexts(const Document& doc, const QString& expr) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
+        nb::tuple r;
+        try {
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate_texts")(
+                toPyStr(expr), customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        if (!r[1].is_none())
+            throw Error(toQString(r[1]));
+        QStringList out;
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            out << toQString(h);
+        return out;
+    }
+
     bool hasDatasetPlugin(const QString& name) override {
         QString error;
         if (!initialize(&error))

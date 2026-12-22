@@ -205,6 +205,45 @@ void CommandInterface::Set(const QString& settingPath, const QVariant& value) {
     Setting* s = m_doc.resolveSetting(currentWidget(), settingPath);
     m_doc.applyOperation(OperationSettingSet::value(s->path(), value));
     convertOldColorSetting(*s);
+    convertOldBindingSetting(*s);
+}
+
+void CommandInterface::convertOldBindingSetting(Setting& s) {
+    // (colour design §2) a binding's values were a dataset or a list, as
+    // "Values from" said: now one field, Values, as X data
+    Widget* w = s.widget();
+    const QString name = s.spec().name;
+    if (!w || !s.spec().hidden || w->typeName() != QLatin1String("binding") ||
+        (name != QLatin1String("dataset") && name != QLatin1String("list")))
+        return;
+    const Setting* mode = w->settings().setting(QStringLiteral("mode"));
+    const bool list = mode && mode->value().toString() == QLatin1String("list");
+    if (list != (name == QLatin1String("list")))
+        return;
+    QString text;
+    if (list) {
+        // (each item quoted: a text as it is)
+        QStringList items;
+        QVariantList values;
+        pySequence(s.value(), &values);
+        for (const QVariant& v : values) {
+            const QString t = v.toString();
+            if (t.trimmed().isEmpty())
+                continue;
+            items << (t.contains(QLatin1Char('\'')) ? QStringLiteral("\"%1\"").arg(t)
+                                                    : QStringLiteral("'%1'").arg(t));
+        }
+        text = items.join(QStringLiteral(", "));
+    } else {
+        text = s.value().toString().trimmed();
+    }
+    auto op = std::make_unique<OperationMultiple>(QStringLiteral("convert binding setting"));
+    if (Setting* to = w->settings().setting(QStringLiteral("values")))
+        op->add(OperationSettingSet::value(to->path(), text));
+    op->add(OperationSettingSet::reset(s.path()));
+    if (mode && !mode->isDefault())
+        op->add(OperationSettingSet::reset(mode->path()));
+    m_doc.applyOperation(std::move(op));
 }
 
 void CommandInterface::convertOldColorSetting(Setting& s) {

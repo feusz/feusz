@@ -102,46 +102,171 @@ std::vector<Setting*> targets(const Document& doc, const Widget& b) {
     return out;
 }
 
-QStringList values(const Document& doc, const Widget& b, QString* problem) {
-    if (settingText(b, QStringLiteral("mode")) == QLatin1String("list")) {
-        QStringList l = stringItems(b.settings().setting(QStringLiteral("list"))->value());
-        // (the empty item the list starts as is no value)
-        if (l.size() == 1 && l[0].trimmed().isEmpty())
-            l.clear();
-        if (l.isEmpty() && problem)
-            *problem = tr("The list of values is empty");
-        return l;
-    }
-    const Setting* ds = b.settings().setting(QStringLiteral("dataset"));
-    const QString name = ds ? ds->value().toString().trimmed() : QString();
-    if (name.isEmpty()) {
-        if (problem)
-            *problem = tr("No dataset chosen");
-        return {};
-    }
-    std::shared_ptr<const Dataset> d;
-    {
-        const SettingWidgetScope scope(ds);
-        if (doc.scopedDataset(name))
-            d = doc.scopedEvaluated(name);
-    }
-    if (!d) {
-        if (problem)
-            *problem = tr("No dataset '%1' (or its values cannot be computed)").arg(name);
-        return {};
-    }
+namespace {
+
+// The items of a list "a, b, 'c, d'": split at the commas outside quotes
+// and brackets; `split` is set if there was such a comma
+QStringList topLevelItems(const QString& text, bool* split) {
     QStringList out;
-    if (const auto* t = dynamic_cast<const DatasetText*>(d.get()))
+    QString cur;
+    int depth = 0;
+    QChar quote;
+    *split = false;
+    for (const QChar c : text) {
+        if (!quote.isNull()) {
+            cur += c;
+            if (c == quote)
+                quote = QChar();
+            continue;
+        }
+        if (c == QLatin1Char('\'') || c == QLatin1Char('"'))
+            quote = c;
+        else if (c == QLatin1Char('(') || c == QLatin1Char('[') || c == QLatin1Char('{'))
+            ++depth;
+        else if ((c == QLatin1Char(')') || c == QLatin1Char(']') || c == QLatin1Char('}')) &&
+                 depth > 0)
+            --depth;
+        else if (c == QLatin1Char(',') && depth == 0) {
+            *split = true;
+            out << cur.trimmed();
+            cur.clear();
+            continue;
+        }
+        cur += c;
+    }
+    out << cur.trimmed();
+    return out;
+}
+
+// A text in quotes, 'red' or "red": the text inside
+std::optional<QString> quoted(const QString& t) {
+    if (t.size() >= 2 && (t.front() == QLatin1Char('\'') || t.front() == QLatin1Char('"')) &&
+        t.back() == t.front())
+        return t.mid(1, t.size() - 2);
+    return std::nullopt;
+}
+
+QStringList datasetValues(const Dataset& d, bool* ok) {
+    QStringList out;
+    *ok = true;
+    if (const auto* t = dynamic_cast<const DatasetText*>(&d))
         out = t->data();
-    else if (const auto* dt = dynamic_cast<const DatasetDateTime*>(d.get()))
+    else if (const auto* dt = dynamic_cast<const DatasetDateTime*>(&d))
         for (double v : dt->data())
             out << dateFloatToString(v);
-    else if (const auto* d1 = dynamic_cast<const Dataset1D*>(d.get()))
+    else if (const auto* d1 = dynamic_cast<const Dataset1D*>(&d))
         for (double v : d1->data())
             out << uiFloatToString(v);
-    else if (problem)
-        *problem = tr("Dataset '%1' is not one-dimensional").arg(name);
+    else
+        *ok = false;
     return out;
+}
+
+} // namespace
+
+ValuesReading readValues(const Document& doc, const Widget& b) {
+    // (one field, as X data: a dataset's name, a list, one number or text,
+    // or an expression)
+    ValuesReading r;
+    const Setting* vs = b.settings().setting(QStringLiteral("values"));
+    const QString text = vs ? vs->value().toString().trimmed() : QString();
+    if (text.isEmpty()) {
+        r.problem = tr("No values given");
+        return r;
+    }
+    const SettingWidgetScope scope(vs);
+    // a dataset's name
+    if (doc.scopedDataset(text)) {
+        r.kind = ValuesKind::Dataset;
+        const auto d = doc.scopedEvaluated(text);
+        bool ok = false;
+        if (d)
+            r.values = datasetValues(*d, &ok);
+        if (!d)
+            r.problem = tr("The values of dataset '%1' cannot be computed").arg(text);
+        else if (!ok)
+            r.problem = tr("Dataset '%1' is not one-dimensional").arg(text);
+        return r;
+    }
+    // a list (quoted items texts as they are)
+    bool split = false;
+    const QStringList items = topLevelItems(text, &split);
+    if (split) {
+        r.kind = ValuesKind::List;
+        for (const QString& i : items)
+            if (!i.isEmpty())
+                r.values << quoted(i).value_or(i);
+        return r;
+    }
+    if (const auto q = quoted(text)) {
+        r.kind = ValuesKind::Text;
+        r.values << *q;
+        return r;
+    }
+    bool number = false;
+    text.toDouble(&number);
+    if (number || isIdentifier(text)) {
+        // (a name that is no dataset: a text, such as a colour)
+        r.kind = number ? ValuesKind::Number : ValuesKind::Text;
+        r.values << text;
+        return r;
+    }
+    // an expression: numbers, else texts; a text if it is none
+    if (ExpressionEvaluator* ev = expressionEvaluator()) {
+        QStringList log;
+        if (const auto d1 = evaluateDataset1D(doc, text, log)) {
+            r.kind = ValuesKind::Expression;
+            for (double v : d1->data())
+                r.values << uiFloatToString(v);
+            return r;
+        }
+        try {
+            r.values = ev->evaluateTexts(doc, text);
+            r.kind = ValuesKind::Expression;
+            if (r.values.isEmpty())
+                r.problem = tr("The expression gives no values");
+            return r;
+        } catch (const Error& e) {
+            // (not an expression: a text, unless it looks like one)
+            if (text.contains(QLatin1Char('(')) || text.contains(QLatin1Char('['))) {
+                r.kind = ValuesKind::Expression;
+                r.problem = tr("The expression cannot be evaluated: %1").arg(e.message());
+                return r;
+            }
+        }
+    } else if (text.contains(QLatin1Char('(')) || text.contains(QLatin1Char('['))) {
+        r.kind = ValuesKind::Expression;
+        r.problem = tr("Expressions need Python");
+        return r;
+    }
+    r.kind = ValuesKind::Text;
+    r.values << text;
+    return r;
+}
+
+QString describe(const ValuesReading& r) {
+    switch (r.kind) {
+    case ValuesKind::None:
+        return {};
+    case ValuesKind::Dataset:
+        return QCoreApplication::translate("Binding", "dataset: %n value(s)", nullptr, int(r.values.size()));
+    case ValuesKind::List:
+        return QCoreApplication::translate("Binding", "list: %n value(s)", nullptr, int(r.values.size()));
+    case ValuesKind::Number:
+        return tr("a number");
+    case ValuesKind::Text:
+        return tr("a text");
+    case ValuesKind::Expression:
+        return QCoreApplication::translate("Binding", "expression: %n value(s)", nullptr, int(r.values.size()));
+    }
+    return {};
+}
+
+QStringList values(const Document& doc, const Widget& b, QString* problem) {
+    ValuesReading r = readValues(doc, b);
+    if (problem && !r.problem.isEmpty())
+        *problem = r.problem;
+    return r.problem.isEmpty() ? r.values : QStringList();
 }
 
 const Widget* bindingOf(const Document& doc, const Setting& setting) {

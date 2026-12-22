@@ -1292,6 +1292,28 @@ def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     except Exception as e:
         return '* Evaluation error: %s *' % _latex_escape(str(e))
 
+def evaluate_texts(expr, imports, definitions, trusted):
+    """(Feusz, a binding's Values) the items of an expression giving
+    texts, in the document's context (an untrusted document's must pass
+    the allow-list): a text is one item. Returns (items, error or None)."""
+    ctx = dict(_context(bool(trusted), tuple(map(tuple, imports)),
+                        tuple(map(tuple, definitions)))[0])
+    try:
+        code = _compile(expr.strip(), trusted, _allowed_names(ctx))
+        out = eval(code, ctx)
+        if isinstance(out, (str, bytes)) or not hasattr(out, '__iter__'):
+            out = [out]
+        items = []
+        for x in out:
+            if hasattr(x, '__iter__') and not isinstance(x, (str, bytes)):
+                raise RuntimeError('Number of dimensions is not 1')
+            items.append(x.decode() if isinstance(x, bytes) else str(x))
+        return (items, None)
+    except UnsafeExpression as e:
+        return ([], 'unsafe expression: %s' % e)
+    except Exception as e:
+        return ([], str(e))
+
 def _get_spacing(data):
     """Veusz getSpacing(): (min, max, step, number of steps) of values on a
     regular grid, some of which may be missing."""
@@ -1751,6 +1773,6 @@ def _with_limits(f):
     return limited
 
 for _name in ('evaluate1d', 'evaluate_function', 'evaluate_grid', 'evaluate_text',
-              'evaluate2d', 'dataset_plugin'):
+              'evaluate_texts', 'evaluate2d', 'dataset_plugin'):
     globals()[_name] = _with_limits(globals()[_name])
 del _name

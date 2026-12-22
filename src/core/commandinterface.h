@@ -307,6 +307,8 @@ private:
     // (Feusz) An older file's Color/palette or paletteInvert, just set:
     // as the colours "auto:<palette>" instead
     void convertOldColorSetting(Setting& s);
+    // (Feusz) An older binding's dataset or list, just set: as Values
+    void convertOldBindingSetting(Setting& s);
     Document& m_doc;
     QString m_currentPath = QStringLiteral("/");
     QStringList m_importPath;

@@ -38,6 +38,21 @@ std::vector<Setting*> targets(const Document& doc, const Widget& binding);
 // none to be had
 QStringList values(const Document& doc, const Widget& binding, QString* problem = nullptr);
 
+// (one field, Values, as X data) How a binding's Values reads: the whole
+// text a dataset's name; a list "a, b, c" (commas outside quotes and
+// brackets; 'quoted' items texts as they are); one number; a name that
+// is no dataset, or a 'quoted' text: that text; else a Python expression
+// giving numbers or texts (a text if it cannot be evaluated)
+enum class ValuesKind { None, Dataset, List, Number, Text, Expression };
+struct ValuesReading {
+    ValuesKind kind = ValuesKind::None;
+    QStringList values;
+    QString problem;
+};
+ValuesReading readValues(const Document& doc, const Widget& binding);
+// What a reading is, for the editor ("list: 3 values")
+QString describe(const ValuesReading& reading);
+
 // The binding that sets `setting` (the first in tree order), or nullptr
 const Widget* bindingOf(const Document& doc, const Setting& setting);
 // The path to a setting from a binding that is (or would be) a child of

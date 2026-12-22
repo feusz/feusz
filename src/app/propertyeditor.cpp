@@ -738,6 +738,28 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
         return withTextBox(path, combo, [combo] { return combo->currentText(); }, sp.readonly);
     }
 
+    if (sp.cls == QLatin1String("BindingValues")) {
+        // (Feusz, colour design §2) one field, as X data: a dataset's name
+        // (listed), a list, a number or text, or an expression; how it
+        // reads shown beside it
+        auto* box = new QWidget;
+        auto* layout = new QHBoxLayout(box);
+        layout->setContentsMargins(0, 0, 0, 0);
+        QComboBox* combo = datasetCombo(path, sp, text);
+        layout->addWidget(combo, 1);
+        auto* reading = new QLabel;
+        reading->setObjectName(QStringLiteral("ValuesReading"));
+        if (const Widget* b = s->widget()) {
+            const binding::ValuesReading r = binding::readValues(*m_doc, *b);
+            reading->setText(r.problem.isEmpty() ? binding::describe(r) : r.problem);
+            reading->setToolTip(r.values.join(QStringLiteral(", ")));
+            if (!r.problem.isEmpty())
+                reading->setStyleSheet(QStringLiteral("color: #c00000"));
+        }
+        layout->addWidget(reading);
+        return box;
+    }
+
     if (sp.cls == QLatin1String("Dataset") || sp.cls == QLatin1String("DatasetExtended")) {
         QComboBox* combo = datasetCombo(path, sp, text);
         markMissingDataset(combo, text, sp.cls == QLatin1String("DatasetExtended"));

@@ -652,7 +652,7 @@ private slots:
                  QStringLiteral("../graph1/xy1/PlotLine/color"));
 
         ci.Add(QStringLiteral("binding"));
-        ci.Set(QStringLiteral("binding1/dataset"), QStringLiteral("names"));
+        ci.Set(QStringLiteral("binding1/values"), QStringLiteral("names"));
         ci.Set(QStringLiteral("binding1/targets"),
                QVariant::fromValue(PyTuple{{QStringLiteral("../xy1/PlotLine/color"),
                                             QStringLiteral("../xy2/PlotLine/color"),
@@ -679,30 +679,27 @@ private slots:
 
         // numbers, distances and booleans from a list
         ci.Add(QStringLiteral("binding"));
-        ci.Set(QStringLiteral("binding2/mode"), QStringLiteral("list"));
-        ci.Set(QStringLiteral("binding2/list"),
-               QVariant::fromValue(PyTuple{{QStringLiteral("2pt"), QStringLiteral("1")}}));
+        ci.Set(QStringLiteral("binding2/values"), QStringLiteral("2pt, 1"));
         ci.Set(QStringLiteral("binding2/targets"),
                QVariant::fromValue(PyTuple{{QStringLiteral("../xy1/PlotLine/width"),
                                             QStringLiteral("../xy2/MarkerFill/hide")}}));
         QCOMPARE(text(QStringLiteral("xy1/PlotLine/width")), QStringLiteral("2pt"));
         QCOMPARE(text(QStringLiteral("xy2/MarkerFill/hide")), QStringLiteral("True"));
         // a value that does not fit: that target keeps its own
-        ci.Set(QStringLiteral("binding2/list"),
-               QVariant::fromValue(PyTuple{{QStringLiteral("wide"), QStringLiteral("0")}}));
+        ci.Set(QStringLiteral("binding2/values"), QStringLiteral("wide, 0"));
         QCOMPARE(text(QStringLiteral("xy1/PlotLine/width")), QStringLiteral("2pt"));
         QCOMPARE(text(QStringLiteral("xy2/MarkerFill/hide")), QStringLiteral("False"));
         QVERIFY(binding::problems(doc, *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding2")))
                     .join(u'\n')
                     .contains(QStringLiteral("cannot take")));
-        // a binding of a binding: binding3 chooses binding1's dataset
+        // a binding of a binding: binding3 chooses binding1's dataset (a
+        // dataset's name quoted: the text)
         ci.SetDataText(QStringLiteral("other"), QVariantList{QStringLiteral("cyan")});
         ci.Add(QStringLiteral("binding"));
-        ci.Set(QStringLiteral("binding3/mode"), QStringLiteral("list"));
-        ci.Set(QStringLiteral("binding3/list"), QVariant::fromValue(PyTuple{{QStringLiteral("other")}}));
+        ci.Set(QStringLiteral("binding3/values"), QStringLiteral("'other'"));
         ci.Set(QStringLiteral("binding3/targets"),
-               QVariant::fromValue(PyTuple{{QStringLiteral("../binding1/dataset")}}));
-        QCOMPARE(text(QStringLiteral("binding1/dataset")), QStringLiteral("other"));
+               QVariant::fromValue(PyTuple{{QStringLiteral("../binding1/values")}}));
+        QCOMPARE(text(QStringLiteral("binding1/values")), QStringLiteral("other"));
         QCOMPARE(text(QStringLiteral("xy1/PlotLine/color")), QStringLiteral("cyan"));
         // a setting bound twice: the first binding wins
         ci.Set(QStringLiteral("binding2/targets"),
@@ -745,7 +742,7 @@ private slots:
         ci.To(QStringLiteral("/page1/graph1"));
         ci.Set(QStringLiteral("binding3/targets"),
                QVariant::fromValue(PyTuple{{QStringLiteral("../main/Color/value")}}));
-        ci.Set(QStringLiteral("binding3/list"), QVariant::fromValue(PyTuple{{QStringLiteral("0.25")}}));
+        ci.Set(QStringLiteral("binding3/values"), QStringLiteral("0.25"));
         QCOMPARE(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/main/Color/value"))
                      ->value()
                      .toDouble(),
@@ -754,23 +751,57 @@ private slots:
         // bindings setting one another's values: neither sets anything
         ci.Add(QStringLiteral("binding"), {{QStringLiteral("name"), QStringLiteral("loopA")}});
         ci.Add(QStringLiteral("binding"), {{QStringLiteral("name"), QStringLiteral("loopB")}});
-        for (const char* n : {"loopA", "loopB"})
-            ci.Set(QLatin1String(n) + QStringLiteral("/mode"), QStringLiteral("list"));
-        ci.Set(QStringLiteral("loopA/list"), QVariant::fromValue(PyTuple{{QStringLiteral("a")}}));
-        ci.Set(QStringLiteral("loopB/list"), QVariant::fromValue(PyTuple{{QStringLiteral("b")}}));
+        ci.Set(QStringLiteral("loopA/values"), QStringLiteral("a"));
+        ci.Set(QStringLiteral("loopB/values"), QStringLiteral("b"));
         ci.Set(QStringLiteral("loopA/targets"),
-               QVariant::fromValue(PyTuple{{QStringLiteral("../loopB/list")}}));
-        QCOMPARE(text(QStringLiteral("loopB/list")), QStringLiteral("a"));
+               QVariant::fromValue(PyTuple{{QStringLiteral("../loopB/values")}}));
+        QCOMPARE(text(QStringLiteral("loopB/values")), QStringLiteral("a"));
         ci.Set(QStringLiteral("loopB/targets"),
-               QVariant::fromValue(PyTuple{{QStringLiteral("../loopA/list")}}));
+               QVariant::fromValue(PyTuple{{QStringLiteral("../loopA/values")}}));
         const Widget* loopA = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/loopA"));
         QCOMPARE(binding::inLoops(doc).size(), size_t(2));
         QVERIFY(binding::problems(doc, *loopA).join(u'\n').contains(QStringLiteral("it sets nothing")));
-        QCOMPARE(text(QStringLiteral("loopA/list")), QStringLiteral("a"));
-        QCOMPARE(text(QStringLiteral("loopB/list")), QStringLiteral("a"));
+        QCOMPARE(text(QStringLiteral("loopA/values")), QStringLiteral("a"));
+        QCOMPARE(text(QStringLiteral("loopB/values")), QStringLiteral("a"));
         // (a binding of a loop's setting from outside is no loop)
         QVERIFY(!binding::inLoops(doc).count(
             doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding3"))));
+
+        // how Values reads, as X data: a dataset, a list, one number or
+        // text, quoted texts as they are
+        const Widget* b3 = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding3"));
+        const auto reads = [&](const QString& v) {
+            ci.Set(QStringLiteral("binding3/values"), v);
+            return binding::readValues(doc, *b3);
+        };
+        binding::ValuesReading r = reads(QStringLiteral("names"));
+        QCOMPARE(int(r.kind), int(binding::ValuesKind::Dataset));
+        QCOMPARE(r.values, QStringList{QStringLiteral("green")});
+        r = reads(QStringLiteral("red, 'names', \"a, b\", (1, 2)"));
+        QCOMPARE(int(r.kind), int(binding::ValuesKind::List));
+        QCOMPARE(r.values, (QStringList{QStringLiteral("red"), QStringLiteral("names"),
+                                        QStringLiteral("a, b"), QStringLiteral("(1, 2)")}));
+        QCOMPARE(int(reads(QStringLiteral("1.5")).kind), int(binding::ValuesKind::Number));
+        r = reads(QStringLiteral("red"));
+        QCOMPARE(int(r.kind), int(binding::ValuesKind::Text));
+        QCOMPARE(r.values, QStringList{QStringLiteral("red")});
+        QCOMPARE(reads(QStringLiteral("'names'")).values, QStringList{QStringLiteral("names")});
+        QVERIFY(!reads(QString()).problem.isEmpty());
+        QVERIFY(!binding::describe(reads(QStringLiteral("a, b"))).isEmpty());
+
+        // older bindings' "Values from", Dataset and Values: as Values
+        ci.Add(QStringLiteral("binding"), {{QStringLiteral("name"), QStringLiteral("old1")}});
+        ci.Set(QStringLiteral("old1/dataset"), QStringLiteral("names"));
+        QCOMPARE(text(QStringLiteral("old1/values")), QStringLiteral("names"));
+        QVERIFY(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/old1/dataset"))->isDefault());
+        ci.Add(QStringLiteral("binding"), {{QStringLiteral("name"), QStringLiteral("old2")}});
+        ci.Set(QStringLiteral("old2/mode"), QStringLiteral("list"));
+        ci.Set(QStringLiteral("old2/list"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("names"), QStringLiteral("it's")}}));
+        QCOMPARE(text(QStringLiteral("old2/values")), QStringLiteral("'names', \"it's\""));
+        QVERIFY(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/old2/mode"))->isDefault());
+        QCOMPARE(binding::readValues(doc, *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/old2"))).values,
+                 (QStringList{QStringLiteral("names"), QStringLiteral("it's")}));
     }
 
     // (Feusz) links following widgets renamed and moved in the user

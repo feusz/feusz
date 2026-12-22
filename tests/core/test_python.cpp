@@ -2,6 +2,7 @@
 // The embedded Python runtime: running documents that are Python
 // programs, and evaluating dataset expressions. (The Veusz examples are
 // compared with Veusz in test_golden.)
+#include "core/binding.h"
 #include "core/commandinterface.h"
 #include "core/dataset.h"
 #include "core/document.h"
@@ -607,6 +608,37 @@ private slots:
     }
 
     // plan §6: expressions of untrusted documents only compute
+    void bindingValues() {
+        // (Feusz, colour design §2) a binding's Values as an expression:
+        // numbers, or texts
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("binding"));
+        const Widget* b = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding1"));
+        QVERIFY(b);
+        const auto reads = [&](const QString& v) {
+            ci.Set(QStringLiteral("/page1/graph1/binding1/values"), v);
+            return binding::readValues(doc, *b);
+        };
+        binding::ValuesReading r = reads(QStringLiteral("linspace(0, 1, 3)"));
+        QCOMPARE(int(r.kind), int(binding::ValuesKind::Expression));
+        QCOMPARE(r.values, (QStringList{QStringLiteral("0"), QStringLiteral("0.5"), QStringLiteral("1")}));
+        r = reads(QStringLiteral("['red', 'blue']"));
+        QCOMPARE(int(r.kind), int(binding::ValuesKind::Expression));
+        QCOMPARE(r.values, (QStringList{QStringLiteral("red"), QStringLiteral("blue")}));
+        // (an untrusted document's must pass the allow-list)
+        r = reads(QStringLiteral("__import__('os').getcwd()"));
+        QVERIFY2(r.problem.contains(QLatin1String("unsafe")), qPrintable(r.problem));
+        // (not an expression: a text)
+        r = reads(QStringLiteral("dark red"));
+        QCOMPARE(int(r.kind), int(binding::ValuesKind::Text));
+        QCOMPARE(r.values, QStringList{QStringLiteral("dark red")});
+    }
+
     void untrusted() {
         QCOMPARE(untrustedError(QStringLiteral("sqrt(abs(x)) + sum(x)*pi")), QStringLiteral("evaluated"));
         QCOMPARE(untrustedError(QStringLiteral("where(x > 1, x, nan)")), QStringLiteral("evaluated"));

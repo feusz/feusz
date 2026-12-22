@@ -102,7 +102,8 @@ QString renamed(const QString& text, const QString& from, const QString& to, boo
 
 bool isDatasetSetting(const QString& cls) {
     return cls == QLatin1String("Dataset") || cls == QLatin1String("DatasetExtended") ||
-           cls == QLatin1String("DatasetOrStr") || cls == QLatin1String("Datasets");
+           cls == QLatin1String("DatasetOrStr") || cls == QLatin1String("Datasets") ||
+           cls == QLatin1String("BindingValues");
 }
 
 // Each setting that holds dataset names, with the setting whose value it
