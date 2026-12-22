@@ -5,6 +5,7 @@
 // them by any spelling.
 #include "core/commandinterface.h"
 #include "core/datapath.h"
+#include "core/dataset.h"
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -233,6 +234,49 @@ private slots:
         QVERIFY(again.dataset(QStringLiteral("run/block2/p_y")));
     }
 
+    // (Feusz, dataset hierarchy H5) a CSV file's rows split into folders
+    // by a column's values; kept by the link
+    void csvSplitByColumn() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QFile f(tmp.filePath(QStringLiteral("s.csv")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("sample,x,+-,name\nA,1,0.1,p\nB,2,0.2,q\nA,3,0.3,r\na/b,4,0.4,s\n");
+        f.close();
+        Document doc;
+        LoadResult r = loadCommandScript(
+            doc,
+            QStringLiteral("ImportFileCSV('s.csv', dsprefix='run/', linked=True, "
+                           "splitcolumn='sample')\n"),
+            tmp.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QStringList names;
+        for (const auto& kv : doc.datasets())
+            names << kv.first;
+        QCOMPARE(names, (QStringList{QStringLiteral("run/A/name"), QStringLiteral("run/A/x"),
+                                     QStringLiteral("run/B/name"), QStringLiteral("run/B/x"),
+                                     QStringLiteral("run/a_b/name"), QStringLiteral("run/a_b/x")}));
+        const auto* ax = dynamic_cast<const Dataset1D*>(doc.dataset(QStringLiteral("run/A/x")).get());
+        QVERIFY(ax);
+        QCOMPARE(ax->data(), (Column{1, 3}));
+        QCOMPARE(*ax->serr(), (Column{0.1, 0.3}));
+        const auto* bn =
+            dynamic_cast<const DatasetText*>(doc.dataset(QStringLiteral("run/B/name")).get());
+        QVERIFY(bn);
+        QCOMPARE(bn->data(), QStringList{QStringLiteral("q")});
+        const QString saved = documentSaveText(doc, tmp.path());
+        QVERIFY2(saved.contains(QLatin1String("splitcolumn='sample'")), qPrintable(saved));
+        Document again;
+        QVERIFY(loadCommandScript(again, saved, tmp.path()).ok);
+        QVERIFY(again.dataset(QStringLiteral("run/a_b/x")));
+        // a column that is not there
+        Document none;
+        QVERIFY(!loadCommandScript(none, QStringLiteral("ImportFileCSV('s.csv', splitcolumn='z')\n"),
+                                   tmp.path())
+                     .ok ||
+                none.datasets().empty());
+    }
+
     // (Feusz, dataset hierarchy H3) widgets' effective data scopes, and
     // names resolved in them
     void dataScopes() {
@@ -433,6 +477,78 @@ private slots:
                                                {QStringLiteral("c/x"), QStringLiteral("a/x")}},
                                               true, QStringLiteral("swap")));
         QCOMPARE(names(), QStringLiteral("a/b/y a/x c/x d/y z"));
+    }
+
+    // (Feusz, dataset hierarchy H5) the folder commands: listing, renaming,
+    // moving and deleting, references and data scopes following, one undo
+    // step each; names as written in a widget's scope
+    void folderCommands() {
+        Document doc;
+        CommandInterface ci(doc);
+        for (const char* n : {"run1/x", "run1/sub/y", "run2/x", "t"})
+            ci.SetData(QLatin1String(n), QVariantList{1.0});
+        QCOMPARE(ci.GetDatasets().size(), 4);
+        QCOMPARE(ci.GetDatasets(QStringLiteral("run1")),
+                 (QStringList{QStringLiteral("run1/sub/y"), QStringLiteral("run1/x")}));
+        QCOMPARE(ci.GetDatasets(QStringLiteral("/run1"), false),
+                 QStringList{QStringLiteral("run1/x")});
+        QCOMPARE(ci.GetDatasets(QString(), false), QStringList{QStringLiteral("t")});
+        QCOMPARE(ci.GetFolders(), (QStringList{QStringLiteral("run1"), QStringLiteral("run1/sub"),
+                                               QStringLiteral("run2")}));
+        QCOMPARE(ci.GetFolders(QString(), false),
+                 (QStringList{QStringLiteral("run1"), QStringLiteral("run2")}));
+        QCOMPARE(ci.GetFolders(QStringLiteral("run1")), QStringList{QStringLiteral("run1/sub")});
+
+        ci.To(ci.Add(QStringLiteral("page"), {{QStringLiteral("name"), QStringLiteral("p")}}));
+        ci.To(ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}}));
+        ci.Set(QStringLiteral("dataScope"), QStringLiteral("run1"));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("a")},
+                                      {QStringLiteral("xData"), QStringLiteral("x")},
+                                      {QStringLiteral("yData"), QStringLiteral("`/run2/x`")}});
+        QCOMPARE(ci.DatasetReference(QStringLiteral("run1/sub/y"), QStringLiteral("/p/g/a")),
+                 QStringLiteral("sub/y"));
+        QCOMPARE(ci.DatasetReference(QStringLiteral("t"), QStringLiteral("/p/g")),
+                 QStringLiteral("/t"));
+        QCOMPARE(ci.DatasetReference(QStringLiteral("t"), QStringLiteral("/p")),
+                 QStringLiteral("t"));
+
+        // renamed: the scope follows, the relative name stays
+        ci.RenameFolder(QStringLiteral("run1"), QStringLiteral("old/run1"));
+        QVERIFY(doc.dataset(QStringLiteral("old/run1/sub/y")));
+        QCOMPARE(ci.Get(QStringLiteral("/p/g/dataScope")).toString(),
+                 QStringLiteral("old/run1"));
+        QCOMPARE(ci.Get(QStringLiteral("/p/g/a/xData")).toString(), QStringLiteral("x"));
+        doc.undo();
+        QVERIFY(doc.dataset(QStringLiteral("run1/x")));
+        QCOMPARE(ci.Get(QStringLiteral("/p/g/dataScope")).toString(), QStringLiteral("run1"));
+
+        // moved: the reference follows
+        ci.MoveDatasets({QStringLiteral("run2/x")}, QStringLiteral("/run3"));
+        QVERIFY(doc.dataset(QStringLiteral("run3/x")) && !doc.dataset(QStringLiteral("run2/x")));
+        QCOMPARE(ci.Get(QStringLiteral("/p/g/a/yData")).toString(), QStringLiteral("`/run3/x`"));
+        doc.undo();
+        QVERIFY(doc.dataset(QStringLiteral("run2/x")));
+
+        // deleted, in one step
+        ci.DeleteFolder(QStringLiteral("run1"));
+        QCOMPARE(ci.GetDatasets(), (QStringList{QStringLiteral("run2/x"), QStringLiteral("t")}));
+        doc.undo();
+        QCOMPARE(ci.GetDatasets().size(), 4);
+        QVERIFY_THROWS_EXCEPTION(Error, ci.DeleteFolder(QStringLiteral("nothing")));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.DeleteFolder(QString()));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.RenameFolder(QStringLiteral("run1"),
+                                                        QStringLiteral("run1/in")));
+
+        // in a script
+        // (as typed in the console)
+        ScriptRunner run(doc, ScriptRunner::Live{});
+        auto statement = [](const char* text) {
+            return parseCommandScript(QString::fromLatin1(text)).front();
+        };
+        QCOMPARE(run.run(statement("GetFolders('run1')")).toStringList(),
+                 QStringList{QStringLiteral("run1/sub")});
+        run.run(statement("MoveDatasets(('t',), folder='run2')"));
+        QVERIFY(doc.dataset(QStringLiteral("run2/t")));
     }
 
     // a Veusz document with an HDF5-style name: its widgets' references

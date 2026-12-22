@@ -12,6 +12,7 @@
 #include "core/linkedfile.h"
 #include "core/operations.h"
 #include "core/preferences.h"
+#include "core/readhdf5.h"
 #include "core/setting.h"
 #include "core/spec.h"
 #include "core/widget.h"
@@ -644,6 +645,36 @@ bool DataBrowser::useAsDataScope(const QString& folder) {
     return true;
 }
 
+bool DataBrowser::exportHdf5(const QStringList& names, const QString& filename) {
+    std::map<QString, std::shared_ptr<const Dataset>> datasets;
+    for (const QString& n : names)
+        if (const auto ds = m_doc->dataset(n))
+            datasets[n] = ds;
+    QSaveFile f(filename);
+    try {
+        if (!f.open(QIODevice::WriteOnly))
+            throw Error(f.errorString());
+        writeDatasetsHdf5(datasets, f);
+        if (!f.commit())
+            throw Error(f.errorString());
+    } catch (const Error& e) {
+        f.cancelWriting();
+        emit errorMessage(tr("Could not write %1: %2").arg(filename, e.message()));
+        return false;
+    }
+    emit message(tr("%n dataset(s) written to %1", nullptr, int(datasets.size()))
+                     .arg(QFileInfo(filename).fileName()));
+    return true;
+}
+
+void DataBrowser::askExportHdf5(const QStringList& names, const QString& base) {
+    const QString fn = QFileDialog::getSaveFileName(
+        this, tr("Export datasets"), base + QStringLiteral(".h5"),
+        tr("HDF5 files (*.h5 *.hdf5 *.hdf);;All files (*)"));
+    if (!fn.isEmpty())
+        exportHdf5(names, fn);
+}
+
 void DataBrowser::rebuild() {
     const QSignalBlocker block(m_view);
     const QStringList selected = selectedNames();
@@ -858,6 +889,11 @@ QMenu* DataBrowser::createContextMenu() {
             ->setObjectName(QStringLiteral("FolderDelete"));
         menu->addAction(tr("Select datasets"), this, [this, inside] { select(inside); })
             ->setObjectName(QStringLiteral("FolderSelect"));
+        // ((Feusz, dataset hierarchy H5) as groups)
+        if (hdf5Supported())
+            menu->addAction(tr("Export as HDF5…"), this, [this, inside, folders] {
+                    askExportHdf5(inside, datapath::leafOf(folders.front()));
+                })->setObjectName(QStringLiteral("FolderExportHdf5"));
         // (Feusz, dataset hierarchy H4)
         if (folders.size() == 1) {
             QAction* use = menu->addAction(tr("Use as data scope of selected widgets"), this,
@@ -985,6 +1021,12 @@ QMenu* DataBrowser::createContextMenu() {
         if (!f.open(QIODevice::WriteOnly) || f.write(csv.toUtf8()) < 0 || !f.commit())
             emit errorMessage(tr("Could not write %1: %2").arg(fn, f.errorString()));
     })->setObjectName(QStringLiteral("DataExportCsv"));
+    // ((Feusz, dataset hierarchy H5) all kinds, the folders as groups)
+    if (hdf5Supported())
+        menu->addAction(tr("Export as HDF5…"), this, [this, names] {
+                askExportHdf5(names, names.size() == 1 ? datapath::leafOf(names.front())
+                                                       : QStringLiteral("datasets"));
+            })->setObjectName(QStringLiteral("DataExportHdf5"));
 
     // the settings it could be used in
     if (names.size() == 1) {

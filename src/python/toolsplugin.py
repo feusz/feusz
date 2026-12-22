@@ -537,26 +537,32 @@ class WidgetsClone(ToolsPlugin):
                 idx1 += 1
                 idx2 += 1
 
-        def walkNodes(node, dsname, dsrepl):
+        def walkNodes(node, dsname, dsrepl, wpath=None):
             """Walk nodes, changing datasets."""
             if node.type == 'setting':
+                # (Feusz, dataset hierarchy H5) the names as written in
+                # the widget's data scope
+                old = ifc.DatasetReference(dsname, wpath) if dsname else dsname
+                new = ifc.DatasetReference(dsrepl, wpath) if dsrepl else dsrepl
                 if node.settingtype in (
                         'dataset', 'dataset-extended',
                         'dataset-or-floatlist', 'dataset-or-str'):
                     # handle single datasets
-                    if node.val == dsname:
-                        node.val = dsrepl
+                    if node.val in (dsname, old):
+                        node.val = new
                 elif node.settingtype == 'dataset-multi':
                     # settings with multiple datasets
                     out = list(node.val)
                     for i, v in enumerate(out):
-                        if v == dsname:
-                            out[i] = dsrepl
+                        if v in (dsname, old):
+                            out[i] = new
                     if tuple(out) != node.val:
                         node.val = out
             else:
+                if node.type == 'widget':
+                    wpath = node.path
                 for c in node.children:
-                    walkNodes(c, dsname, dsrepl)
+                    walkNodes(c, dsname, dsrepl, wpath)
 
         # get names of replacement datasets
         ds1repl = expanddatasets(fields['ds1repl'])
@@ -585,6 +591,61 @@ class WidgetsClone(ToolsPlugin):
                 walkNodes(newwidget, fields['ds1'], ds1r)
             if fields['ds2']:
                 walkNodes(newwidget, fields['ds2'], ds2r)
+
+class WidgetsCloneFolders(ToolsPlugin):
+    """(Feusz, dataset hierarchy H5) Take a widget and children and clone
+    them, a clone for each folder: its data scope."""
+
+    menu = (_('Widgets'), _('Clone for folders'))
+    name = 'Clone widgets for folders'
+    description_short = _('Clones a widget and its children for folders of datasets')
+    description_full = _('Take a widget and its children and clone it for each folder, '
+                         'the clone reading the datasets of the folder (its data scope).\n'
+                         'Hint: Use a "*" in a folder name to match several folders, e.g. run*')
+
+    def __init__(self):
+        """Construct plugin."""
+        self.fields = [
+            field.FieldWidget(
+                "widget", descr=_("Clone widget"),
+                default=""),
+            field.FieldTextMulti(
+                'folders', descr=_("Folders"),
+                default=['']),
+            field.FieldBool(
+                "names", descr=_("Build new names from folders"),
+                default=True),
+        ]
+
+    def apply(self, ifc, fields):
+        """Do the cloning."""
+        allfolders = ifc.GetFolders()
+        folders = []
+        for f in fields['folders']:
+            f = f.strip().strip('/')
+            if not f:
+                continue
+            if not any(c in f for c in '*?['):
+                if f not in allfolders:
+                    raise ToolsPluginException(_("No folder '%s'") % f)
+                folders.append(f)
+            else:
+                folders += sorted(fnmatch.filter(allfolders, f))
+        if not folders:
+            raise ToolsPluginException(_('No folders given'))
+
+        widget = ifc.Root.fromPath(fields['widget'])
+        if 'dataScope' not in widget.childnames_settings:
+            raise ToolsPluginException(
+                _("A %s widget has no data scope") % widget.widgettype)
+        for f in folders:
+            newname = None
+            if fields['names']:
+                newname = widget.name + ' ' + f.replace('/', '_')
+            newwidget = widget.Clone(widget.parent, newname=newname)
+            # from the top level: the same folder whatever the parent's
+            newwidget.dataScope.val = '/' + f
+
 
 class FontSize(ToolsPlugin):
     """Increase or decrease the font size."""
@@ -674,6 +735,7 @@ toolspluginregistry += [
     ColorsSwap,
     TextReplace,
     WidgetsClone,
+    WidgetsCloneFolders,
     FontSizeIncrease,
     FontSizeDecrease,
 ]

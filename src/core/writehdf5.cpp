@@ -2,6 +2,7 @@
 #include "core/readhdf5.h"
 
 #include "core/dataset.h"
+#include "core/datapath.h"
 #include "core/error.h"
 
 #ifdef FEUSZ_HAVE_HDF5
@@ -10,6 +11,9 @@
 #include <QDateTime>
 #include <QTemporaryDir>
 #include <QFileInfo>
+
+#include <functional>
+#include <map>
 
 namespace feusz {
 namespace {
@@ -38,6 +42,14 @@ void attribute(hid_t parent, const char* name, hid_t type, const void* value) {
     Id space(H5Screate(H5S_SCALAR), H5Sclose);
     Id attr(H5Acreate2(parent, name, type, space.get(), H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
     check(attr && H5Awrite(attr.get(), type, value) >= 0);
+}
+
+void attribute(hid_t parent, const char* name, const Column& values) {
+    const hsize_t n = values.size();
+    Id space(H5Screate_simple(1, &n, nullptr), H5Sclose);
+    Id attr(H5Acreate2(parent, name, H5T_NATIVE_DOUBLE, space.get(), H5P_DEFAULT, H5P_DEFAULT),
+            H5Aclose);
+    check(attr && H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, values.data()) >= 0);
 }
 
 void attribute(hid_t parent, const char* name, const QByteArray& value) {
@@ -155,13 +167,55 @@ void writeContents(hid_t file, const Vszh5Document& doc) {
         strings(tags.get(), key(tag).constData(), names);
 }
 
-} // namespace
+// (Feusz, dataset hierarchy H5) one dataset of a plain file, as
+// ImportFileHDF5 reads it
+void writePlain(hid_t parent, const QString& leaf, const Dataset& dataset) {
+    const QByteArray name = key(leaf);
+    if (const auto* nd = dynamic_cast<const DatasetND*>(&dataset)) {
+        const std::vector<hsize_t> dims(nd->shape().begin(), nd->shape().end());
+        array(parent, name.constData(), H5T_NATIVE_DOUBLE, dims, nd->data().data());
+    } else if (const auto* date = dynamic_cast<const DatasetDateTime*>(&dataset)) {
+        numbers(parent, name.constData(), date->data());
+        Id ds(H5Dopen2(parent, name.constData(), H5P_DEFAULT), H5Dclose);
+        check(bool(ds));
+        attribute(ds.get(), "vsz_convert_datetime", "veusz");
+    } else if (const auto* one = dynamic_cast<const Dataset1D*>(&dataset)) {
+        numbers(parent, name.constData(), one->data());
+        const std::pair<const char*, const std::optional<Column>*> errors[] = {
+            {" (+-)", &one->serr()}, {" (-)", &one->nerr()}, {" (+)", &one->perr()}};
+        for (const auto& [suffix, err] : errors)
+            if (*err)
+                numbers(parent, (name + suffix).constData(), **err);
+    } else if (const auto* two = dynamic_cast<const Dataset2D*>(&dataset)) {
+        Column values;
+        for (const Column& row : two->rows())
+            values.insert(values.end(), row.begin(), row.end());
+        const Id ds = array(parent, name.constData(), H5T_NATIVE_DOUBLE,
+                            {hsize_t(two->rowCount()), hsize_t(two->columnCount())},
+                            values.data());
+        for (const auto& [prefix, a] : {std::pair{"vsz_x", &two->xAxis()},
+                                        std::pair{"vsz_y", &two->yAxis()}}) {
+            const QByteArray p(prefix);
+            if (a->range)
+                attribute(ds.get(), (p + "range").constData(),
+                          Column{a->range->first, a->range->second});
+            if (a->edge)
+                attribute(ds.get(), (p + "edge").constData(), *a->edge);
+            if (a->cent)
+                attribute(ds.get(), (p + "cent").constData(), *a->cent);
+        }
+    } else if (const auto* text = dynamic_cast<const DatasetText*>(&dataset)) {
+        strings(parent, name.constData(), text->data());
+    } else {
+        throw Error(QStringLiteral("Cannot write dataset '%1' to HDF5").arg(leaf));
+    }
+}
 
-void writeVszh5Document(const Vszh5Document& doc, QIODevice& output) {
-    // HDF5 requires a seekable path. Only publish the finished file after
-    // flushing and closing HDF5, keeping memory use independent of file size.
-    // Stage on the destination volume when writing a file. A small system
-    // temporary partition must not limit the size of a scientific document.
+// HDF5 requires a seekable path. Only publish the finished file after
+// flushing and closing HDF5, keeping memory use independent of file size.
+// Stage on the destination volume when writing a file. A small system
+// temporary partition must not limit the size of a scientific document.
+void staged(QIODevice& output, const std::function<void(hid_t)>& contents) {
     const auto* target = qobject_cast<QFileDevice*>(&output);
     const QString base = target ? QFileInfo(target->fileName()).absolutePath() : QDir::tempPath();
     QTemporaryDir dir(QDir(base).filePath(QStringLiteral(".feusz-XXXXXX")));
@@ -172,7 +226,7 @@ void writeVszh5Document(const Vszh5Document& doc, QIODevice& output) {
     hdf5::quietErrors(); // (a full disk is an error to report, not to print)
     Id file(H5Fcreate(path.constData(), H5F_ACC_EXCL, H5P_DEFAULT, H5P_DEFAULT), H5Fclose);
     check(bool(file));
-    writeContents(file.get(), doc);
+    contents(file.get());
     check(H5Fflush(file.get(), H5F_SCOPE_GLOBAL) >= 0);
     check(file.reset() >= 0);
     if (!source.open(QIODevice::ReadOnly))
@@ -187,9 +241,37 @@ void writeVszh5Document(const Vszh5Document& doc, QIODevice& output) {
     }
 }
 
+} // namespace
+
+void writeDatasetsHdf5(const std::map<QString, std::shared_ptr<const Dataset>>& datasets,
+                       QIODevice& output) {
+    staged(output, [&](hid_t file) {
+        // the groups made, by folder
+        std::map<QString, Id> groups;
+        std::function<hid_t(const QString&)> groupOf = [&](const QString& folder) -> hid_t {
+            if (folder.isEmpty())
+                return file;
+            if (auto it = groups.find(folder); it != groups.end())
+                return it->second.get();
+            const hid_t parent = groupOf(datapath::folderOf(folder));
+            return groups.emplace(folder, group(parent, key(datapath::leafOf(folder)).constData()))
+                .first->second.get();
+        };
+        for (const auto& [name, dataset] : datasets)
+            writePlain(groupOf(datapath::folderOf(name)), datapath::leafOf(name), *dataset);
+    });
+}
+
+void writeVszh5Document(const Vszh5Document& doc, QIODevice& output) {
+    staged(output, [&](hid_t file) { writeContents(file, doc); });
+}
+
 } // namespace feusz
 #else
 namespace feusz {
+void writeDatasetsHdf5(const std::map<QString, std::shared_ptr<const Dataset>>&, QIODevice&) {
+    throw Error(QStringLiteral("Feusz was built without HDF5 support"));
+}
 void writeVszh5Document(const Vszh5Document&, QIODevice&) {
     throw Error(QStringLiteral("Feusz was built without HDF5 support"));
 }

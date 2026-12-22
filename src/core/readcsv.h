@@ -27,6 +27,10 @@ struct CsvOptions {
     QString dateFormat = QStringLiteral("YYYY-MM-DD|T|hh:mm:ss");
     QString headerMode = QStringLiteral("multi"); // "multi", "1st" or "none"
     QString prefix, suffix;
+    // (Feusz, dataset hierarchy H5) the column whose values split the
+    // rows into folders: "x" is "<value>/x" (after the prefix's folders);
+    // the column itself is left out. "" for none.
+    QString splitColumn;
 };
 
 // Python csv.reader() (excel dialect, not strict) over `text`, which has

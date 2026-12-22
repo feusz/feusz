@@ -398,6 +398,15 @@ public:
                                      QStringLiteral("DateFormat"), this);
         m_headerMode = choiceCombo({tr("Multiple"), tr("1st row"), tr("None")},
                                    QStringLiteral("HeaderMode"), this);
+        // ((Feusz, dataset hierarchy H5) a folder for each value of a
+        // column)
+        m_split = new QComboBox(this);
+        m_split->setObjectName(QStringLiteral("SplitColumn"));
+        m_split->setEditable(true);
+        m_split->setInsertPolicy(QComboBox::NoInsert);
+        m_split->setToolTip(tr("The rows are split into folders by the values of this "
+                               "column: \"x\" read into \"<value>/x\" (empty: not "
+                               "split)"));
         m_preview = new QTableWidget(this);
         m_preview->setObjectName(QStringLiteral("CsvPreview"));
         m_preview->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -441,6 +450,7 @@ public:
         row(bg, 3, tr("Ignore rows after h&eaders"), m_headerIgnore);
         bg->addWidget(m_blanks, 4, 0);
         bg->addWidget(help, 4, 1);
+        row(bg, 5, tr("S&plit by column"), m_split);
         auto* locale = new QGroupBox(tr("Locale"), this);
         auto* lg = new QGridLayout(locale);
         row(lg, 0, tr("&Numerics"), m_locale);
@@ -482,6 +492,7 @@ public:
         m_locale->setCurrentIndex(0);
         m_dateFormat->setEditText(QStringLiteral("YYYY-MM-DD|T|hh:mm:ss"));
         m_headerMode->setCurrentIndex(0);
+        m_split->setEditText(QString());
     }
     // Veusz getCSVDelimiter(): with friendly names
     QString delimiter() const { return csvDelimiter(m_delimiter->currentText()); }
@@ -520,6 +531,15 @@ public:
         for (int r = 0; r < int(rows.size()); ++r)
             for (int c = 0; c < int(rows[size_t(r)].size()); ++c)
                 t->setItem(r, c, new QTableWidgetItem(rows[size_t(r)][c]));
+        // (the columns to split by: the first row's names)
+        const QString split = m_split->currentText();
+        m_split->clear();
+        m_split->addItem(QString());
+        if (!rows.empty())
+            for (const QString& h : rows.front())
+                if (!h.trimmed().isEmpty())
+                    m_split->addItem(h.trimmed());
+        m_split->setEditText(split);
         return true;
     }
     QStringList import(CommandInterface& ci, const Args& a) override {
@@ -538,6 +558,7 @@ public:
         o.headerMode = QLatin1String(modes[m_headerMode->currentIndex()]);
         o.prefix = a.prefix;
         o.suffix = a.suffix;
+        o.splitColumn = m_split->currentText().trimmed();
         args.encoding = a.encoding;
         args.linked = a.linked;
         return datasetInfo(ci.document(), ci.ImportFileCSV(a.filename, args), a);
@@ -565,6 +586,7 @@ private:
     QComboBox* m_locale;
     QComboBox* m_dateFormat;
     QComboBox* m_headerMode;
+    QComboBox* m_split;
     QTableWidget* m_preview;
 };
 

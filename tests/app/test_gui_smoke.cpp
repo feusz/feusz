@@ -1195,6 +1195,88 @@ private slots:
         return out;
     }
 
+    // (Feusz, dataset hierarchy H5) the data browser exports datasets, or
+    // a folder, as HDF5 with the folders as groups
+    void dataExportHdf5() {
+        if (!feusz::hdf5Supported())
+            QSKIP("no HDF5");
+        feusz::Document doc;
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("run1/x"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("run1/sub/y"), QVariantList{3.0});
+        ci.SetData(QStringLiteral("t"), QVariantList{4.0});
+        DataBrowser browser(&doc);
+        browser.setGrouping(QStringLiteral("folder"));
+        browser.select({QStringLiteral("t")});
+        std::unique_ptr<QMenu> menu(browser.createContextMenu());
+        QVERIFY(menu->findChild<QAction*>(QStringLiteral("DataExportHdf5")));
+        QTemporaryDir tmp;
+        const QString fn = tmp.filePath(QStringLiteral("run1.h5"));
+        QVERIFY(browser.exportHdf5({QStringLiteral("run1/x"), QStringLiteral("run1/sub/y")}, fn));
+        feusz::Document back;
+        const auto r = feusz::loadCommandScript(
+            back, QStringLiteral("ImportFileHDF5('run1.h5', ['/'], groupfolders=True)\n"),
+            tmp.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QVERIFY(back.dataset(QStringLiteral("run1/sub/y")));
+        QVERIFY(back.dataset(QStringLiteral("run1/x")));
+        QVERIFY(!back.dataset(QStringLiteral("t")));
+    }
+
+    // (Feusz, dataset hierarchy H5) Clone for folders: a clone for each
+    // folder, its data scope set; Clone for datasets writes the names as
+    // the clone's scope reads them
+    void cloneForFolders() {
+        MainWindow w;
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        for (const char* n : {"run1/x", "run1/y", "run2/x", "run2/y", "run3/x", "run3/y",
+                              "run1/y2"})
+            ci.SetData(QLatin1String(n), QVariantList{1.0, 2.0});
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}});
+        ci.Set(QStringLiteral("/page1/g/dataScope"), QStringLiteral("run1"));
+        ci.To(QStringLiteral("/page1/g"));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("p")},
+                                      {QStringLiteral("xData"), QStringLiteral("x")},
+                                      {QStringLiteral("yData"), QStringLiteral("y")}});
+        // (the plugins run directly: a problem fails the test, rather
+        // than waiting in a message box)
+        const auto run = [&](const QString& plugin, const QVariantMap& fields) {
+            QVariantMap f = fields;
+            f.insert(QStringLiteral("currentwidget"), QStringLiteral("/"));
+            try {
+                feusz::expressionEvaluator()->toolsPlugin(doc, plugin, f);
+            } catch (const feusz::Error& e) {
+                return e.message();
+            }
+            return QStringLiteral("Done");
+        };
+        QCOMPARE(run(QStringLiteral("Clone widgets for folders"),
+                     {{QStringLiteral("widget"), QStringLiteral("/page1/g")},
+                      {QStringLiteral("folders"), QVariantList{QStringLiteral("run[23]")}}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g run2/dataScope")).toString(),
+                 QStringLiteral("/run2"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g run3/dataScope")).toString(),
+                 QStringLiteral("/run3"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g run3/p/xData")).toString(), QStringLiteral("x"));
+        doc.undo();
+        QCOMPARE(ci.GetChildren(QStringLiteral("/page1")).size(), 2); // (graph1, g)
+
+        // datasets picked from the top level, written in the scope
+        QCOMPARE(run(QStringLiteral("Clone widgets for datasets"),
+                     {{QStringLiteral("widget"), QStringLiteral("/page1/g/p")},
+                      {QStringLiteral("ds1"), QStringLiteral("run1/y")},
+                      {QStringLiteral("ds1repl"), QVariantList{QStringLiteral("run1/y2"),
+                                                               QStringLiteral("run2/y")}}}),
+                 QStringLiteral("Done"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/p run1_y2/yData")).toString(),
+                 QStringLiteral("y2"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/g/p run2_y/yData")).toString(),
+                 QStringLiteral("/run2/y"));
+    }
+
     // (Feusz, dataset hierarchy H4) the data browser marks the selected
     // widget's data scope, and sets it from a folder's menu
     void dataScopeFromBrowser() {
@@ -4376,11 +4458,14 @@ private slots:
         // a plain dataset: its values edited; used as the xy's data
         browser->select({QStringLiteral("a")});
         std::unique_ptr<QMenu> menu(browser->createContextMenu());
-        QCOMPARE(texts(menu.get()),
-                 QStringList({QStringLiteral("Edit data"), QStringLiteral("Rename"),
-                              QStringLiteral("Delete"), QStringLiteral("Move to folder…"),
-                              QStringLiteral("Tags"), QStringLiteral("Copy"),
-                              QStringLiteral("Export as CSV…"), QStringLiteral("Use as")}));
+        QStringList expected{QStringLiteral("Edit data"), QStringLiteral("Rename"),
+                             QStringLiteral("Delete"), QStringLiteral("Move to folder…"),
+                             QStringLiteral("Tags"), QStringLiteral("Copy"),
+                             QStringLiteral("Export as CSV…")};
+        if (feusz::hdf5Supported())
+            expected << QStringLiteral("Export as HDF5…");
+        expected << QStringLiteral("Use as");
+        QCOMPARE(texts(menu.get()), expected);
         QSignalSpy editData(browser, &DataBrowser::editDataRequested);
         find(menu.get(), QStringLiteral("Edit data"))->trigger();
         QCOMPARE(editData.size(), 1);

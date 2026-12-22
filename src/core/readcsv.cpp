@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/readcsv.h"
 
+#include "core/datapath.h"
 #include "core/dates.h"
 #include "core/error.h"
 #include "core/pyrepr.h"
@@ -464,6 +465,90 @@ private:
     std::map<QString, QVariantList> m_data;
 };
 
+// (Feusz, dataset hierarchy H5) a folder name for a key value
+QString folderForValue(QString v) {
+    v.replace(QLatin1Char('/'), QLatin1Char('_'));
+    v.remove(QLatin1Char('`'));
+    v = v.trimmed();
+    if (v.isEmpty())
+        return QStringLiteral("_");
+    if (v == QLatin1String(".") || v == QLatin1String(".."))
+        return QStringLiteral("_") + v;
+    return v;
+}
+
+// the rows `rows` of a 1D dataset (those there)
+std::shared_ptr<const Dataset> selectRows(const Dataset& ds, const std::vector<size_t>& rows) {
+    auto pick = [&](const Column& c) {
+        Column out;
+        for (size_t i : rows)
+            if (i < c.size())
+                out.push_back(c[i]);
+        return out;
+    };
+    auto pickOpt = [&](const std::optional<Column>& c) -> std::optional<Column> {
+        if (!c)
+            return std::nullopt;
+        return pick(*c);
+    };
+    if (const auto* d = dynamic_cast<const DatasetDateTime*>(&ds))
+        return std::make_shared<DatasetDateTime>(pick(d->data()));
+    if (const auto* t = dynamic_cast<const DatasetText*>(&ds)) {
+        QStringList out;
+        for (size_t i : rows)
+            if (qsizetype(i) < t->data().size())
+                out << t->data()[qsizetype(i)];
+        return std::make_shared<DatasetText>(out);
+    }
+    if (const auto* n = dynamic_cast<const Dataset1D*>(&ds))
+        return Dataset1D::raw(pick(n->data()), pickOpt(n->serr()), pickOpt(n->nerr()),
+                              pickOpt(n->perr()));
+    return nullptr;
+}
+
+std::map<QString, std::shared_ptr<const Dataset>>
+splitByColumn(std::map<QString, std::shared_ptr<const Dataset>> read, const QString& keyName) {
+    const auto it = read.find(keyName);
+    if (it == read.end())
+        throw Error(QStringLiteral("No column '%1' to split by").arg(keyName));
+    const std::shared_ptr<const Dataset> key = it->second;
+    read.erase(it);
+    // the key's values, as folder names, in the order they first come
+    std::vector<QString> values;
+    if (const auto* t = dynamic_cast<const DatasetText*>(key.get())) {
+        for (const QString& v : t->data())
+            values.push_back(folderForValue(v));
+    } else if (const auto* n = dynamic_cast<const Dataset1D*>(key.get())) {
+        for (double v : n->data())
+            values.push_back(folderForValue(std::isfinite(v) ? QString::number(v, 'g', 15)
+                                                             : QStringLiteral("nan")));
+    } else if (const auto* d = dynamic_cast<const DatasetDateTime*>(key.get())) {
+        for (double v : d->data())
+            values.push_back(folderForValue(dateFloatToString(v)));
+    } else {
+        throw Error(QStringLiteral("Cannot split by column '%1'").arg(keyName));
+    }
+    std::vector<QString> order;
+    std::map<QString, std::vector<size_t>> groups;
+    for (size_t i = 0; i < values.size(); ++i) {
+        auto& g = groups[values[i]];
+        if (g.empty())
+            order.push_back(values[i]);
+        g.push_back(i);
+    }
+    std::map<QString, std::shared_ptr<const Dataset>> out;
+    for (const auto& [name, ds] : read) {
+        if (!selectRows(*ds, {})) { // (not 1D: as it is)
+            out[name] = ds;
+            continue;
+        }
+        for (const QString& v : order)
+            out[datapath::joined(datapath::joined(datapath::folderOf(name), v),
+                                 datapath::leafOf(name))] = selectRows(*ds, groups[v]);
+    }
+    return out;
+}
+
 } // namespace
 
 std::map<QString, std::shared_ptr<const Dataset>> readCsv(const QString& text,
@@ -474,7 +559,10 @@ std::map<QString, std::shared_ptr<const Dataset>> readCsv(const QString& text,
     CsvReader r(options);
     r.readData(text);
     r.finish();
-    return r.datasets();
+    if (options.splitColumn.trimmed().isEmpty())
+        return r.datasets();
+    return splitByColumn(r.datasets(), options.prefix + options.splitColumn.trimmed() +
+                                           options.suffix);
 }
 
 } // namespace feusz

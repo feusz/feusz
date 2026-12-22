@@ -9,6 +9,8 @@
 #include "core/clipboard.h"
 #include "core/derived.h"
 #include "core/document.h"
+#include "core/datapath.h"
+#include "core/datasetrename.h"
 #include "core/error.h"
 #include "core/importplugins.h"
 #include "core/linkedfile.h"
@@ -60,6 +62,16 @@ QString CommandInterface::Add(const QString& widgetType, const KwArgs& kwargs) {
 }
 
 namespace {
+
+// (Feusz, dataset hierarchy H5) a folder argument: from the top level
+// ("/a" is "a"), "" the top level
+QString folderArg(const QString& folder) {
+    const QString f = datapath::canonical(folder);
+    if (!f.isEmpty())
+        if (const QString problem = datapath::nameProblem(f); !problem.isEmpty())
+            throw Error(problem);
+    return f;
+}
 std::map<std::pair<QString, QString>, WidgetAction>& widgetActions() {
     static std::map<std::pair<QString, QString>, WidgetAction> actions;
     return actions;
@@ -731,7 +743,9 @@ QStringList CommandInterface::ImportFileCSV(const QString& filename, const CsvIm
             {QStringLiteral("prefix"), QString()},
             {QStringLiteral("suffix"), QString()},
             {QStringLiteral("tags"), QVariant()},
-            {QStringLiteral("renames"), QVariant()}};
+            {QStringLiteral("renames"), QVariant()},
+            // (Feusz, dataset hierarchy H5)
+            {QStringLiteral("splitcolumn"), QString()}};
         const CsvOptions& c = a.csv;
         const QVariantMap params{
             {QStringLiteral("readrows"), c.readRows},
@@ -749,7 +763,8 @@ QStringList CommandInterface::ImportFileCSV(const QString& filename, const CsvIm
             {QStringLiteral("encoding"), a.encoding},
             {QStringLiteral("prefix"), c.prefix},
             {QStringLiteral("suffix"), c.suffix},
-            {QStringLiteral("renames"), noneIfEmpty(a.renames)}};
+            {QStringLiteral("renames"), noneIfEmpty(a.renames)},
+            {QStringLiteral("splitcolumn"), c.splitColumn}};
         link = std::make_shared<LinkedFile>(
             QStringLiteral("ImportFileCSV"), QStringList{QStringLiteral("filename")}, defaults,
             params,
@@ -1127,11 +1142,59 @@ void CommandInterface::TagDatasets(const QString& tag, const QVariant& datasets)
     m_doc.applyOperation(std::make_unique<OperationDataTag>(tag, names));
 }
 
-QStringList CommandInterface::GetDatasets() const {
+QStringList CommandInterface::GetDatasets(const QString& folder, bool recursive) const {
+    const QString f = folderArg(folder);
     QStringList names;
     for (const auto& kv : m_doc.datasets())
-        names << kv.first;
+        if (recursive ? datapath::isWithin(kv.first, f) : datapath::folderOf(kv.first) == f)
+            names << kv.first;
     return names;
+}
+
+QStringList CommandInterface::GetFolders(const QString& folder, bool recursive) const {
+    const QString f = folderArg(folder);
+    QStringList out;
+    for (const QString& g : datapath::folders(GetDatasets()))
+        if (g != f && (recursive ? datapath::isWithin(g, f) : datapath::folderOf(g) == f))
+            out << g;
+    return out;
+}
+
+void CommandInterface::RenameFolder(const QString& oldname, const QString& newname) {
+    const QString from = folderArg(oldname), to = folderArg(newname);
+    if (from.isEmpty())
+        throw Error(QStringLiteral("The top level cannot be renamed"));
+    if (from == to)
+        return;
+    applyRenames(m_doc, folderRenames(m_doc, from, to), true, QStringLiteral("rename folder"),
+                 {{from, to}});
+}
+
+void CommandInterface::MoveDatasets(const QStringList& names, const QString& folder) {
+    QStringList keys;
+    for (const QString& n : names)
+        keys << datapath::canonical(n);
+    const DatasetRenames renames = moveRenames(m_doc, keys, folderArg(folder));
+    if (!renames.empty())
+        applyRenames(m_doc, renames, true, QStringLiteral("move datasets"));
+}
+
+QString CommandInterface::DatasetReference(const QString& name, const QString& widget) const {
+    return scopedReference(*m_doc.resolveWidget(currentWidget(), widget),
+                           datapath::canonical(name));
+}
+
+void CommandInterface::DeleteFolder(const QString& folder) {
+    const QString f = folderArg(folder);
+    if (f.isEmpty())
+        throw Error(QStringLiteral("The top level cannot be deleted"));
+    OperationDatasetsSet::Datasets gone;
+    for (const QString& n : GetDatasets(f))
+        gone[n] = nullptr;
+    if (gone.empty())
+        throw Error(QStringLiteral("No folder '%1'").arg(f));
+    m_doc.applyOperation(
+        std::make_unique<OperationDatasetsSet>(std::move(gone), QStringLiteral("delete folder")));
 }
 
 } // namespace feusz

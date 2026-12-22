@@ -375,6 +375,52 @@ private slots:
         QVERIFY(!r.warnings.isEmpty());
     }
 
+    // (Feusz, dataset hierarchy H5) datasets written as a plain file, the
+    // folders as groups, read back the same with groupfolders
+    void exportedDatasets() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        std::map<QString, std::shared_ptr<const Dataset>> out;
+        out[QStringLiteral("run1/x")] = std::make_shared<Dataset1D>(
+            Column{1, 2, 3}, Column{0.1, 0.2, 0.3}, std::nullopt, std::nullopt);
+        out[QStringLiteral("run1/sub/y")] = std::make_shared<Dataset1D>(
+            Column{4, 5}, std::nullopt, Column{-1, -2}, Column{1, 2});
+        out[QStringLiteral("run2/name")] =
+            std::make_shared<DatasetText>(QStringList{QStringLiteral("a"), QStringLiteral("b")});
+        out[QStringLiteral("when")] = std::make_shared<DatasetDateTime>(Column{0, 86400});
+        out[QStringLiteral("run2/img")] = std::make_shared<Dataset2D>(
+            std::vector<Column>{{1, 2}, {3, 4}, {5, 6}}, Dataset2D::Range(0, 2),
+            Dataset2D::Range(10, 13), std::nullopt, std::nullopt, std::nullopt, std::nullopt);
+        {
+            QFile f(tmp.filePath(QStringLiteral("out.h5")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            writeDatasetsHdf5(out, f);
+        }
+        Document doc;
+        LoadResult r = loadCommandScript(
+            doc, QStringLiteral("ImportFileHDF5('out.h5', ['/'], groupfolders=True)\n"),
+            tmp.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QStringList names;
+        for (const auto& kv : doc.datasets())
+            names << kv.first;
+        QCOMPARE(names, (QStringList{QStringLiteral("run1/sub/y"), QStringLiteral("run1/x"),
+                                     QStringLiteral("run2/img"), QStringLiteral("run2/name"),
+                                     QStringLiteral("when")}));
+        QCOMPARE(oneD(doc, QStringLiteral("run1/x"))->data(), (Column{1, 2, 3}));
+        QCOMPARE(*oneD(doc, QStringLiteral("run1/x"))->serr(), (Column{0.1, 0.2, 0.3}));
+        QCOMPARE(*oneD(doc, QStringLiteral("run1/sub/y"))->nerr(), (Column{-1, -2}));
+        QCOMPARE(*oneD(doc, QStringLiteral("run1/sub/y"))->perr(), (Column{1, 2}));
+        QCOMPARE(data<DatasetText>(doc, QStringLiteral("run2/name"))->data(),
+                 (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        QCOMPARE(data<DatasetDateTime>(doc, QStringLiteral("when"))->data(), (Column{0, 86400}));
+        const auto* img = data<Dataset2D>(doc, QStringLiteral("run2/img"));
+        QVERIFY(img);
+        QCOMPARE(img->rows()[2], (Column{5, 6}));
+        QCOMPARE(img->xAxis().range, std::optional(Dataset2D::Range(0, 2)));
+        QCOMPARE(img->yAxis().range, std::optional(Dataset2D::Range(10, 13)));
+    }
+
     void documentRoundTrip() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());

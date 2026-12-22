@@ -73,6 +73,10 @@ public:
     // the data scope of the selected widgets set to `folder`, one undo
     // step; whether it was
     bool useAsDataScope(const QString& folder);
+    // (Feusz, dataset hierarchy H5) datasets `names` written to the HDF5
+    // file `filename`, their folders as groups; whether they were (else
+    // errorMessage())
+    bool exportHdf5(const QStringList& names, const QString& filename);
     // Veusz checkedDatasets() / setCheckedDatasets(): sorted names of the
     // checked datasets that exist; checks kept while the list is rebuilt
     QStringList checkedNames() const;
@@ -131,6 +135,7 @@ private:
     QStringList m_widgets;     // (the widgets selected in the tree)
     QString m_scope;           // (the data scope of the first)
     void markScope();
+    void askExportHdf5(const QStringList& names, const QString& base);
     // (Feusz, dataset hierarchy H2) a folder asked for (the top level "/")
     QString askFolder(const QString& title, bool* ok);
     bool m_checkable;

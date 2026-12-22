@@ -48,6 +48,19 @@ class TestModule(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             doc.SetData(" / ", [1])
 
+    def test_folder_commands(self):
+        # (Feusz, dataset hierarchy H5)
+        doc = feusz.Document()
+        doc.SetData("run1/x", [1, 2])
+        doc.SetData("run2/x", [3, 4])
+        self.assertEqual(list(doc.GetFolders()), ["run1", "run2"])
+        self.assertEqual(list(doc.GetDatasets(folder="run2")), ["run2/x"])
+        doc.RenameFolder("run2", "old/run2")
+        self.assertEqual(list(doc.GetDatasets("old", recursive=True)), ["old/run2/x"])
+        doc.MoveDatasets(["run1/x"], "old")
+        doc.DeleteFolder("old/run2")
+        self.assertEqual(list(doc.GetDatasets()), ["old/x"])
+
     def test_drawing(self):
         doc = self.make()
         svg = doc.svg()

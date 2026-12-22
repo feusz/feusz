@@ -277,7 +277,24 @@ public:
     // Veusz findFileOnImportPath(): the first readable file
     // <dir>/<filename>, or `filename` unchanged.
     QString findFileOnImportPath(const QString& filename) const;
-    QStringList GetDatasets() const;
+    // (Feusz, dataset hierarchy H5) the datasets in `folder` ("" the top
+    // level; all, as Veusz, by default), in its subfolders too if
+    // `recursive`; their full names
+    QStringList GetDatasets(const QString& folder = {}, bool recursive = true) const;
+    // (Feusz, dataset hierarchy H5) the folders in `folder`, sorted; their
+    // full names
+    QStringList GetFolders(const QString& folder = {}, bool recursive = true) const;
+    // (Feusz, dataset hierarchy H5) folder `oldname` renamed (moved)
+    // `newname`, datasets `names` moved into `folder`, the datasets of
+    // `folder` deleted: one undo step each; references and data scopes
+    // follow
+    void RenameFolder(const QString& oldname, const QString& newname);
+    void MoveDatasets(const QStringList& names, const QString& folder);
+    void DeleteFolder(const QString& folder);
+    // (Feusz, dataset hierarchy H5) dataset `name` (from the top level) as
+    // written in the data scope of widget `widget`: for plugins writing
+    // names into settings
+    QString DatasetReference(const QString& name, const QString& widget = QStringLiteral(".")) const;
 
     // For the import dialog (not commands): tags the datasets imported
     // from files get (Veusz ImportParamsBase tags), and the values the

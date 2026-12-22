@@ -54,4 +54,12 @@ Vszh5Document readVszh5Document(const QString& filename);
 
 void writeVszh5Document(const Vszh5Document& doc, QIODevice& output);
 
+// (Feusz, dataset hierarchy H5) `datasets` (by their names) as a plain
+// HDF5 file, as ImportFileHDF5 reads it back: folders as groups ("a/x" is
+// /a/x), errors as "x (+-)", "x (+)" and "x (-)", dates converted from
+// Veusz' ("vsz_convert_datetime"), 2D ranges as vsz_ attributes. Throws
+// feusz::Error if one cannot be written, or without HDF5.
+void writeDatasetsHdf5(const std::map<QString, std::shared_ptr<const Dataset>>& datasets,
+                       QIODevice& output);
+
 } // namespace feusz

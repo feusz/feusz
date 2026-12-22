@@ -557,6 +557,9 @@ CommandClass classify(const QString& f) {
         QStringLiteral("Set"),            QStringLiteral("SetToReference"),
         QStringLiteral("Remove"),         QStringLiteral("Rename"),
         QStringLiteral("CloneWidget"),    QStringLiteral("MoveWidget"),
+        // (Feusz, dataset hierarchy H5)
+        QStringLiteral("RenameFolder"),   QStringLiteral("MoveDatasets"),
+        QStringLiteral("DeleteFolder"),
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
         QStringLiteral("SetDataRange"),   QStringLiteral("ImportString"),
         QStringLiteral("SetData2D"),      QStringLiteral("ImportString2D"),
@@ -582,6 +585,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("GetChildren"),   QStringLiteral("GetColormap"),
         QStringLiteral("GetData"),       QStringLiteral("GetDataType"),
         QStringLiteral("GetDatasets"),   QStringLiteral("List"),
+        QStringLiteral("GetFolders"),    QStringLiteral("DatasetReference"),
         QStringLiteral("NodeChildren"),  QStringLiteral("NodeType"),
         QStringLiteral("ResolveReference"), QStringLiteral("SettingType"),
         QStringLiteral("WidgetType"),    QStringLiteral("ReloadData")};
@@ -914,7 +918,9 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
                     QStringLiteral("dateformat"), QStringLiteral("headermode"),
                     QStringLiteral("dsprefix"), QStringLiteral("dssuffix"),
                     QStringLiteral("prefix"), QStringLiteral("renames"),
-                    QStringLiteral("linked")});
+                    QStringLiteral("linked"),
+                    // (Feusz, dataset hierarchy H5)
+                    QStringLiteral("splitcolumn")});
         strict(a);
         CommandInterface::CsvImport c;
         CsvOptions& o = c.csv;
@@ -938,6 +944,7 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
             o.prefix = prefix + QLatin1Char('_');
         c.renames = a.optionalDict(QStringLiteral("renames"));
         c.linked = a.optionalBool(QStringLiteral("linked"), false);
+        o.splitColumn = a.optionalString(QStringLiteral("splitcolumn"));
         ci.ImportFileCSV(a.requiredString(QStringLiteral("filename")), c);
     } else if (f == QLatin1String("ImportStringND")) {
         Args a(st, {QStringLiteral("dataset"), QStringLiteral("dstring"), QStringLiteral("shape"),
@@ -1074,6 +1081,30 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         Args a(st, {QStringLiteral("tag"), QStringLiteral("datasets")});
         strict(a);
         ci.TagDatasets(a.requiredString(QStringLiteral("tag")), a.required(QStringLiteral("datasets")));
+    } else if (f == QLatin1String("RenameFolder")) {
+        // (Feusz, dataset hierarchy H5)
+        Args a(st, {QStringLiteral("oldname"), QStringLiteral("newname")});
+        strict(a);
+        ci.RenameFolder(a.requiredString(QStringLiteral("oldname")),
+                        a.requiredString(QStringLiteral("newname")));
+    } else if (f == QLatin1String("MoveDatasets")) {
+        Args a(st, {QStringLiteral("names"), QStringLiteral("folder")});
+        strict(a);
+        const QVariant v = a.required(QStringLiteral("names"));
+        QStringList names;
+        QVariantList items;
+        if (v.typeId() == QMetaType::QString)
+            names << v.toString();
+        else if (pySequence(v, &items))
+            for (const QVariant& n : items)
+                names << n.toString();
+        else
+            throw Error(QStringLiteral("MoveDatasets() needs a list of dataset names"));
+        ci.MoveDatasets(names, a.requiredString(QStringLiteral("folder")));
+    } else if (f == QLatin1String("DeleteFolder")) {
+        Args a(st, {QStringLiteral("folder")});
+        strict(a);
+        ci.DeleteFolder(a.requiredString(QStringLiteral("folder")));
     }
     return {};
 }
@@ -1099,8 +1130,19 @@ QVariant query(Document& doc, CommandInterface& ci, const ScriptStatement& st, b
         Args a(st, {QStringLiteral("where")});
         return ci.GetChildren(a.optionalString(QStringLiteral("where"), QStringLiteral(".")));
     }
-    if (f == QLatin1String("GetDatasets"))
-        return ci.GetDatasets();
+    if (f == QLatin1String("DatasetReference")) {
+        Args a(st, {QStringLiteral("name"), QStringLiteral("widget")});
+        return ci.DatasetReference(a.requiredString(QStringLiteral("name")),
+                                   a.optionalString(QStringLiteral("widget"), QStringLiteral(".")));
+    }
+    if (f == QLatin1String("GetDatasets") || f == QLatin1String("GetFolders")) {
+        // ((Feusz, dataset hierarchy H5) a folder, recursive)
+        Args a(st, {QStringLiteral("folder"), QStringLiteral("recursive")});
+        const QString folder = a.optionalString(QStringLiteral("folder"), QString());
+        const bool recursive = a.optionalBool(QStringLiteral("recursive"), true);
+        return f == QLatin1String("GetDatasets") ? ci.GetDatasets(folder, recursive)
+                                                 : ci.GetFolders(folder, recursive);
+    }
     if (f == QLatin1String("SettingType")) {
         Args a(st, {QStringLiteral("setting_path")});
         return ci.SettingType(a.requiredString(QStringLiteral("setting_path")));
@@ -1326,7 +1368,9 @@ QStringList ScriptRunner::knownCommands() {
           // unsafe_commands
           "Export", "Print", "Save",
           // (later Veusz; Veusz #432)
-          "MoveWidget"})
+          "MoveWidget",
+          // (Feusz, dataset hierarchy H5)
+          "GetFolders", "RenameFolder", "MoveDatasets", "DeleteFolder", "DatasetReference"})
         out << QString::fromLatin1(c);
     return out;
 }
