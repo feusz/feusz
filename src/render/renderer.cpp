@@ -645,7 +645,7 @@ private:
         xa->computePlottedRange();
         ya->computePlottedRange();
         const QStringList autoNames = autoColorNames(w);
-        m_ctx.setAutoColor(autoNames.value(0, QStringLiteral("foreground")));
+        m_ctx.setAutoColor(autoNames.value(0, QStringLiteral("foreground")), autoPlace(w));
         QString why;
         PickSet pick;
         if (w.typeName() == QLatin1String("function") || w.typeName() == QLatin1String("fit"))
@@ -727,7 +727,7 @@ private:
                 drawBarKeySymbol(m_ctx, out, p, num, x, y, width, height, autoNames);
                 return {};
             }
-            m_ctx.setAutoColor(autoNames.value(0, QStringLiteral("foreground")));
+            m_ctx.setAutoColor(autoNames.value(0, QStringLiteral("foreground")), autoPlace(p));
             QString why;
             if (p.typeName() == QLatin1String("function") || p.typeName() == QLatin1String("fit") ||
                 p.typeName() == QLatin1String("implicit"))
@@ -761,8 +761,15 @@ private:
                                                    : 1);
         const AutoColors colors(m_ctx, plotters);
         for (const auto& [w, n] : plotters)
-            if (colors.contains(*w))
+            if (colors.contains(*w)) {
                 m_autoNames[w] = colors.names(*w);
+                m_autoPlaces[w] = colors.place(*w);
+            }
+    }
+
+    std::optional<AutoPlace> autoPlace(const Widget& w) const {
+        const auto it = m_autoPlaces.find(&w);
+        return it == m_autoPlaces.end() ? std::nullopt : it->second;
     }
 
     QStringList autoColorNames(const Widget& w) const {
@@ -937,6 +944,7 @@ private:
     std::map<const Widget*, QString> m_unknownRange;
     std::map<const Widget*, QString> m_unknownLabels; // label-mode axis -> plotter
     std::map<const Widget*, QStringList> m_autoNames;
+    std::map<const Widget*, std::optional<AutoPlace>> m_autoPlaces;
 };
 
 } // namespace

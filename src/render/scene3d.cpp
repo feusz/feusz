@@ -100,7 +100,7 @@ public:
                         m_skipped << c->typeName() + QStringLiteral(" (on an axis not drawn)");
                     continue;
                 }
-                m_ctx.setAutoColor(autoColors.name(*c));
+                m_ctx.setAutoColor(autoColors.name(*c), autoColors.place(*c));
                 QString why;
                 Object* obj = plotterObject3D(m_target, *c, lookup(), why);
                 m_ctx.setAutoColor(QStringLiteral("foreground"));

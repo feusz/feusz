@@ -644,22 +644,27 @@ void PaletteDialog::rename(const QString& to) {
                                                   renamed(m_doc->customs(Kind::Colormap))));
     op->add(std::make_unique<OperationCustomsSet>(Kind::Palette,
                                                   renamed(m_doc->customs(Kind::Palette))));
-    // the settings that name it (palettes, colour maps, and those of the
-    // style sheet) name it still
-    QStringList paths;
+    // the settings that name it (palettes, colour maps, colours of an
+    // element's palette "auto:<name>", and those of the style sheet) name
+    // it still
+    std::vector<std::pair<QString, QString>> changes;
     std::function<void(const Widget&)> walk = [&](const Widget& w) {
         w.settings().forEachSetting([&](const Setting* s) {
+            if (s->state().reference)
+                return;
             const QString cls = s->spec().cls;
-            if ((cls == QLatin1String("Palette") || cls == QLatin1String("Colormap")) &&
-                !s->state().reference && s->value().toString() == from)
-                paths << s->path();
+            const QString v = s->value().toString();
+            if ((cls == QLatin1String("Palette") || cls == QLatin1String("Colormap")) && v == from)
+                changes.emplace_back(s->path(), unique);
+            else if (cls == QLatin1String("Color") && render::elementPalette(v) == from)
+                changes.emplace_back(s->path(), QStringLiteral("auto:") + unique);
         });
         for (const auto& c : w.children())
             walk(*c);
     };
     walk(*m_doc->root());
-    for (const QString& p : paths)
-        op->add(OperationSettingSet::value(p, unique));
+    for (const auto& [p, v] : changes)
+        op->add(OperationSettingSet::value(p, v));
     m_doc->applyOperation(std::move(op));
     m_updating = false;
     refreshList();

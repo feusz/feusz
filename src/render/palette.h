@@ -6,6 +6,7 @@
 #pragma once
 
 #include "render/colormap.h"
+#include "render/style.h"
 
 #include <QByteArray>
 #include <QColor>
@@ -153,13 +154,22 @@ public:
     QString name(const Widget& w, int slot = 0) const;
     // All of a plotter's colour names
     QStringList names(const Widget& w) const;
+    // Where a slot of a plotter stands (for "auto:<palette>")
+    std::optional<AutoPlace> place(const Widget& w, int slot = 0) const;
 
 private:
     std::map<const Widget*, QStringList> m_names;
+    std::map<const Widget*, std::vector<AutoPlace>> m_places;
 };
 
 // The colour names a plotter's "auto" colours stand for now, numbered
 // among its graph's plotters as when drawn (empty if it is no plotter)
 QStringList autoColorNames(const Document& doc, const Widget& plotter);
+
+// The palette an element's colour "auto:<palette>" names, or empty if
+// the colour is no such thing
+QString elementPalette(const QString& color);
+// The colour name of a plotter's place on another palette
+QString autoPaletteColorName(const Document& doc, const Widget& plotter, const QString& palette);
 
 } // namespace feusz::render

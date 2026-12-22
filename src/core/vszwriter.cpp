@@ -50,6 +50,13 @@ QString settingSaveText(const Setting& s, const QString& rootname, bool saveAll,
     QString text = settingSaveTextImpl(s, rootname, saveAll);
     if (dialect == Dialect::Veusz && s.spec().feuszOnly && !text.isEmpty())
         text = commentedForVeusz(text);
+    // ((Feusz, colour design §1) an element's own palette, "auto:<name>":
+    // "auto" for Veusz, then the palette for Feusz)
+    else if (dialect == Dialect::Veusz && s.spec().cls == QLatin1String("Color") &&
+             !s.state().reference && s.state().value &&
+             s.state().value->toString().startsWith(QLatin1String("auto:"), Qt::CaseInsensitive))
+        text = QStringLiteral("Set('%1', 'auto')\n").arg(rootname + s.spec().name) +
+               commentedForVeusz(text);
     return text;
 }
 

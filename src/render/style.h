@@ -89,6 +89,16 @@ struct BrushStyle {
     QString gradientColor = QStringLiteral("white");
 };
 
+// (Feusz, colour design §1) where a series stands among the automatic
+// colours: its number of all those of its palette, or its own place
+// (Color/value, 0..1), and which of its colours (a bar's datasets)
+struct AutoPlace {
+    int index = 0;
+    int count = 1;
+    std::optional<double> fraction;
+    int slot = 0;
+};
+
 class Context {
 public:
     Context(const Document& doc, QSizeF pageSize);
@@ -105,15 +115,25 @@ public:
     // "auto" is the automatic colour of the widget being drawn. (Feusz,
     // Veusz #597) "%{{ expr }}%" is the colour named by the expression's
     // text, as in labels, e.g. SETTING('/page1/graph1/xy1/color').
+    // (Feusz) "auto:<palette>" is the colour of the same place on that
+    // palette (an element's own palette).
     QColor color(const QString& name) const {
         if (name.contains(QLatin1String("%{{")))
             return expressionColor(name);
+        if (name.startsWith(QLatin1String("auto:"), Qt::CaseInsensitive))
+            return m_colors.get(autoPaletteName(name.mid(5).trimmed()));
         return m_colors.get(name.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0 ? m_auto
                                                                                           : name);
     }
     QColor expressionColor(const QString& name) const;
     // Veusz Widget.autoColor(): the colour "auto" stands for
-    void setAutoColor(const QString& name) { m_auto = name; }
+    void setAutoColor(const QString& name, std::optional<AutoPlace> place = std::nullopt) {
+        m_auto = name;
+        m_place = place;
+    }
+    // The colour name of the widget's place on another palette (its own
+    // automatic colour if it has none); in palette.cpp
+    QString autoPaletteName(const QString& palette) const;
 
     // Font metrics for laying out text (real fonts unless changed)
     const TextMetrics& metrics() const { return *m_metrics; }
@@ -156,6 +176,7 @@ private:
     DocColors m_colors;
     const TextMetrics* m_metrics;
     QString m_auto = QStringLiteral("foreground");
+    std::optional<AutoPlace> m_place;
 };
 
 // A setting of a group, as a typed value (the defaults of Veusz apply if

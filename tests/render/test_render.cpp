@@ -3489,6 +3489,58 @@ private slots:
         QCOMPARE(markers[1]->stroke->width, 2 * markers[0]->stroke->width); // scaleLine
     }
 
+    // (Feusz, colour design §1) an element's own palette, "auto:<name>":
+    // the series' place on that palette (here as if it were the series'
+    // palette); saved for Veusz as "auto"
+    void elementPalettes() {
+        const auto fills = [](const QString& extra, Document& doc) {
+            std::vector<QColor> out;
+            QString script = QStringLiteral(
+                "Set('width', '10cm')\nSet('height', '5cm')\n"
+                "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                "Set('min', 0.0)\nSet('max', 3.0)\nTo('..')\n"
+                "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n");
+            for (int i = 1; i <= 3; ++i)
+                script += QStringLiteral("Add('xy', name='p%1', autoadd=False)\nTo('p%1')\n"
+                                         "Set('xData', [%1.0])\nSet('yData', [0.5])\n"
+                                         "Set('marker', 'square')\nSet('PlotLine/hide', True)\n")
+                              .arg(i) +
+                          extra + QStringLiteral("To('..')\n");
+            if (!loadCommandScript(doc, script).ok)
+                return out;
+            const DisplayList list = renderTest(doc, *pages(doc)[0]).list.expanded();
+            for (const Item& item : list.items())
+                if (const auto* p = std::get_if<PathItem>(&item);
+                    p && p->fill && p->path.boundingRect().width() < 20)
+                    out.push_back(p->fill->color);
+            return out;
+        };
+        Document own, series;
+        const auto a = fills(QStringLiteral("Set('MarkerFill/color', 'auto:viridis')\n"), own);
+        const auto b = fills(QStringLiteral("Set('Color/palette', 'viridis')\n"), series);
+        QCOMPARE(a.size(), size_t(3));
+        QCOMPARE(a, b);
+        QVERIFY(a[0] != a[1] && a[1] != a[2]);
+        // (as the colour it is, made fixed)
+        const QString fixed = autoPaletteColorName(
+            own, *own.resolveWidget(nullptr, QStringLiteral("/page1/graph1/p2")),
+            QStringLiteral("viridis"));
+        QCOMPARE(Context(own, QSizeF(1, 1)).color(fixed), a[1]);
+        // (the line keeps the series' palette, the theme)
+        const QString veusz = documentSaveText(own, {}, LinkedData::Linked, Dialect::Veusz);
+        QVERIFY(veusz.contains(QStringLiteral("Set('MarkerFill/color', 'auto')\n#feusz: "
+                                              "Set('MarkerFill/color', 'auto:viridis')")));
+        Document back;
+        QVERIFY(loadCommandScript(back, veusz).ok);
+        QCOMPARE(back.resolveSetting(nullptr, QStringLiteral("/page1/graph1/p2/MarkerFill/color"))
+                     ->value()
+                     .toString(),
+                 QStringLiteral("auto:viridis"));
+    }
+
     // (Feusz, colour design §1) the marker borders coloured by the Color
     // dataset with their own map, the fills by theirs (Veusz #765)
     void coloredMarkerBorders() {

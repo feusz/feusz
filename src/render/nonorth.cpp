@@ -999,7 +999,7 @@ QStringList drawNonOrthGraph(Context& ctx, DisplayList& out, const Widget& graph
             continue;
         QString why;
         if (autoColors.contains(c)) {
-            ctx.setAutoColor(autoColors.name(c));
+            ctx.setAutoColor(autoColors.name(c), autoColors.place(c));
             PickSet pick;
             why = c.typeName() == QLatin1String("nonorthpoint")
                       ? drawPoint(ctx, out, *g, c, bounds, &pick)

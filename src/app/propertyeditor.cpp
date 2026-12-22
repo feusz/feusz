@@ -1464,8 +1464,10 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
     const bool havePoints = ms.points && !ms.points->value().toString().trimmed().isEmpty();
     mode = havePoints && ms.colorMap->value().toString() != QLatin1String("none")
                ? ColorMode::Points
-           : ms.palette && s->value().toString() == QLatin1String("auto") ? ColorMode::Series
-                                                                           : ColorMode::Fixed;
+           : ms.palette && (s->value().toString() == QLatin1String("auto") ||
+                            !render::elementPalette(s->value().toString()).isEmpty())
+               ? ColorMode::Series
+               : ColorMode::Fixed;
     other = mode == ColorMode::Points   ? ms.colorMap
             : mode == ColorMode::Series ? ms.palette
                                         : nullptr;
@@ -1509,7 +1511,8 @@ void PropertyEditor::setColorMode(const QString& path, ColorMode mode) {
             continue;
         }
         const ColorModeSettings ms = colorModeSettings(*m_doc, *s);
-        const bool isAuto = s->value().toString() == QLatin1String("auto");
+        const bool isAuto = s->value().toString() == QLatin1String("auto") ||
+                            !render::elementPalette(s->value().toString()).isEmpty();
         auto set = [&](const Setting* t, const QString& v) {
             if (t && t->value().toString() != v)
                 multi->add(OperationSettingSet::value(t->path(), v));
@@ -1519,15 +1522,21 @@ void PropertyEditor::setColorMode(const QString& path, ColorMode mode) {
             if (ms.colorMap)
                 set(ms.colorMap, QStringLiteral("none"));
             if (isAuto) {
-                // (the colour it has now)
+                // (the colour it has now: its series', or of the same place
+                // on its own palette)
                 const QStringList now = render::autoColorNames(*m_doc, *s->widget());
-                set(s, now.isEmpty() ? QStringLiteral("foreground") : now.front());
+                QString name = now.isEmpty() ? QStringLiteral("foreground") : now.front();
+                if (const QString pal = render::elementPalette(s->value().toString());
+                    !pal.isEmpty())
+                    name = render::autoPaletteColorName(*m_doc, *s->widget(), pal);
+                set(s, name);
             }
             break;
         case ColorMode::Series:
             if (ms.colorMap)
                 set(ms.colorMap, QStringLiteral("none"));
-            set(s, QStringLiteral("auto"));
+            if (!isAuto)
+                set(s, QStringLiteral("auto"));
             break;
         case ColorMode::Points:
             if (ms.colorMap && ms.colorMap->value().toString() == QLatin1String("none")) {
@@ -1563,8 +1572,29 @@ QWidget* PropertyEditor::colorEditor(const QString& path, const QString& text) {
     Setting* other = nullptr;
     if (QToolButton* modeButton = colorModeButton(path, mode, other)) {
         layout->addWidget(modeButton);
+        if (mode == ColorMode::Series) {
+            // (Series: the element's palette; first the series' own)
+            auto* combo = new QComboBox;
+            combo->setObjectName(QStringLiteral("ElementPalette"));
+            combo->setIconSize(settingIconSize(QStringLiteral("Palette")));
+            const QString series = other->value().toString();
+            combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), series),
+                           tr("series (%1)").arg(series), QStringLiteral("auto"));
+            for (const QString& n : render::paletteNames(*m_doc))
+                combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
+                               QStringLiteral("auto:") + n);
+            const int at = combo->findData(text);
+            combo->setCurrentIndex(at < 0 ? 0 : at);
+            combo->setToolTip(tr("The palette of this colour: the series' (Color → Palette), "
+                                 "or another at the series' place"));
+            connect(combo, &QComboBox::activated, this, [this, path, combo](int i) {
+                commit(path, combo->itemData(i).toString());
+            });
+            layout->addWidget(combo, 1);
+            return box;
+        }
         if (other) {
-            // (Series, Points: the palette or colour map instead)
+            // (Points: the colour map instead)
             QWidget* e = makeEditor(other);
             e->setToolTip(other->spec().usertext);
             layout->addWidget(e, 1);

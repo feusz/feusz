@@ -450,10 +450,14 @@ int Palette::steps() const {
     return 0;
 }
 
-QStringList autoColorNames(const Document& doc, const Widget& plotter) {
+namespace {
+
+// The plotter's graph's automatic colours, and its context
+std::optional<AutoColors> graphAutoColors(const Context& ctx, const Widget& plotter) {
+    const Document& doc = ctx.document();
     const Widget* graph = plotter.parent();
     if (!graph)
-        return {};
+        return std::nullopt;
     // (as renderer.cpp, nonorth.cpp and scene3d.cpp number them)
     const QString gt = graph->typeName();
     auto counts = [&](const Widget& c) -> int {
@@ -470,9 +474,24 @@ QStringList autoColorNames(const Document& doc, const Widget& plotter) {
     for (const auto& c : graph->children())
         if (const int n = counts(*c))
             plotters.emplace_back(c.get(), n);
+    return AutoColors(ctx, plotters);
+}
+
+} // namespace
+
+QStringList autoColorNames(const Document& doc, const Widget& plotter) {
     const Context ctx(doc, QSizeF(1, 1));
-    const AutoColors colors(ctx, plotters);
-    return colors.contains(plotter) ? colors.names(plotter) : QStringList();
+    const auto colors = graphAutoColors(ctx, plotter);
+    return colors && colors->contains(plotter) ? colors->names(plotter) : QStringList();
+}
+
+QString autoPaletteColorName(const Document& doc, const Widget& plotter, const QString& palette) {
+    Context ctx(doc, QSizeF(1, 1));
+    const auto colors = graphAutoColors(ctx, plotter);
+    if (!colors || !colors->contains(plotter))
+        return QStringLiteral("foreground");
+    ctx.setAutoColor(colors->name(plotter), colors->place(plotter));
+    return ctx.autoPaletteName(palette);
 }
 
 QString colorName(const QColor& c) {
@@ -571,8 +590,13 @@ AutoColors::AutoColors(const Context& ctx,
             it = palettes.emplace(key, Palette(doc, ctx.colors(), key.first, key.second)).first;
         const Palette& p = it->second;
         QStringList& names = m_names[u.w];
+        std::vector<AutoPlace>& places = m_places[u.w];
         for (int i = 0; i < u.nslots; ++i) {
+            AutoPlace place;
+            place.slot = i;
             if (u.choice.value) {
+                place.fraction = *u.choice.value;
+                places.push_back(place);
                 // (a bar's datasets step on from the value)
                 const double f = *u.choice.value;
                 names << (i == 0 || !p.discrete() ? p.fractionName(f)
@@ -580,6 +604,9 @@ AutoColors::AutoColors(const Context& ctx,
                                                                         p.steps() - 1) + i,
                                                                p.steps()));
             } else {
+                place.index = next[key];
+                place.count = counts[key];
+                places.push_back(place);
                 names << p.autoName(next[key]++, counts[key]);
             }
         }
@@ -596,6 +623,34 @@ QString AutoColors::name(const Widget& w, int slot) const {
 QStringList AutoColors::names(const Widget& w) const {
     const auto it = m_names.find(&w);
     return it == m_names.end() ? QStringList() : it->second;
+}
+
+std::optional<AutoPlace> AutoColors::place(const Widget& w, int slot) const {
+    const auto it = m_places.find(&w);
+    if (it == m_places.end() || slot < 0 || size_t(slot) >= it->second.size())
+        return std::nullopt;
+    return it->second[size_t(slot)];
+}
+
+QString elementPalette(const QString& color) {
+    return color.startsWith(QLatin1String("auto:"), Qt::CaseInsensitive) ? color.mid(5).trimmed()
+                                                                          : QString();
+}
+
+QString Context::autoPaletteName(const QString& palette) const {
+    // (not a series: as "auto")
+    if (!m_place || palette.isEmpty())
+        return m_auto;
+    const Palette p(m_doc, m_colors, palette, false);
+    const AutoPlace& a = *m_place;
+    if (a.fraction) {
+        // (as AutoColors: a bar's datasets step on from the value)
+        const double f = *a.fraction;
+        if (a.slot == 0 || !p.discrete())
+            return p.fractionName(f);
+        return p.autoName(std::min(int(f * p.steps()), p.steps() - 1) + a.slot, p.steps());
+    }
+    return p.autoName(a.index, a.count);
 }
 
 } // namespace feusz::render
