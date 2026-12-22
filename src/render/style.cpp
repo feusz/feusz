@@ -210,6 +210,10 @@ DocColors::DocColors(const Document& doc) {
     }
 }
 
+QColor DocColors::parse(const QString& name) {
+    return makeColor(name.trimmed());
+}
+
 QString DocColors::indexName(int index) const {
     if (m_maxTheme <= 0)
         return QStringLiteral("foreground");

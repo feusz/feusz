@@ -1097,6 +1097,128 @@ private slots:
                  QStringLiteral("theme:default1"));
     }
 
+    // (Feusz, colour design §1.3.4) palette definitions: blending, the
+    // Veusz colormap made, kept in the document, files of other programs
+    void paletteDefs() {
+        using Space = PaletteDef::Space;
+        PaletteDef def;
+        def.stops = {{0, QColor(Qt::black)}, {1, QColor(Qt::white)}};
+        QCOMPARE(def.colorAt(0.5).red(), 128); // (sRGB, as Veusz)
+        QCOMPARE(def.colorAt(-1), QColor(Qt::black));
+        // evenly spaced sRGB stops exactly; others sampled
+        QCOMPARE(def.colorMap().size(), size_t(2));
+        def.space = Space::OKLab;
+        // (OKLab: perceptual middle grey is lighter than sRGB's 50%)
+        QVERIFY(def.colorAt(0.5).red() < 128 && def.colorAt(0.5).red() > 80);
+        QCOMPARE(def.colorMap().size(), size_t(64));
+        // OKLCH round the hues: red to blue goes through magenta the short
+        // way, through yellow and green the long way
+        PaletteDef hues;
+        hues.stops = {{0, QColor(Qt::red)}, {1, QColor(Qt::blue)}};
+        hues.space = Space::OKLCH;
+        const QColor shortWay = hues.colorAt(0.5);
+        hues.space = Space::OKLCHLong;
+        const QColor longWay = hues.colorAt(0.5);
+        QVERIFY(shortWay.green() < shortWay.red() && shortWay.green() < shortWay.blue());
+        QVERIFY(longWay.green() > longWay.blue());
+        hues.space = Space::HSV;
+        QCOMPARE(hues.colorAt(0.5).hsvHue(), 300);
+        // inverted
+        QCOMPARE(def.inverted().colorAt(0), QColor(Qt::white));
+        // steps
+        PaletteDef steps;
+        steps.discrete = true;
+        steps.stops = {{0, QColor(Qt::red)}, {1, QColor(Qt::green)}};
+        QCOMPARE(steps.colorMap().front(), (std::array<int, 4>{-1, 0, 0, 0}));
+        QCOMPARE(PaletteDef::fromColorMap(steps.colorMap()), steps);
+
+        // as a dict and as JSON
+        def.start = 0.2;
+        def.end = 0.7;
+        def.stops[1].color = QColor(255, 0, 0, 128);
+        QCOMPARE(PaletteDef::fromVariant(def.toVariant()), def);
+        QVERIFY(!PaletteDef::fromVariant(QVariantMap{{QStringLiteral("stops"), 1}}));
+        const auto json = PaletteDef::fromJson(def.toJson(QStringLiteral("mine")));
+        QVERIFY(json);
+        QCOMPARE(json->first, QStringLiteral("mine"));
+        QCOMPARE(json->second, def);
+
+        // in a document: the colormap for Veusz, the palette for Feusz
+        Document doc;
+        CommandInterface ci(doc);
+        ci.AddCustom(QStringLiteral("colormap"), QStringLiteral("mine"), def.colorMapValue());
+        ci.AddCustom(QStringLiteral("palette"), QStringLiteral("mine"), def.toVariant());
+        QCOMPARE(documentPaletteDef(doc, QStringLiteral("mine")), def);
+        QVERIFY(!documentPaletteDef(doc, QStringLiteral("viridis")));
+        QCOMPARE(colorMap(doc, QStringLiteral("mine"), false), def.colorMap());
+        // its range spreads automatic colours
+        const DocColors colors(doc);
+        const Palette mine(doc, colors, QStringLiteral("mine"), false);
+        QCOMPARE(mine.autoName(0, 2), colorName(colorOfFraction(0.2, def.colorMap())));
+        QCOMPARE(mine.autoName(1, 2), colorName(colorOfFraction(0.7, def.colorMap())));
+        // saved: commented out for Veusz, read back by Feusz
+        const QString veusz = customsSaveText(doc, Dialect::Veusz);
+        QVERIFY(veusz.contains(QStringLiteral("AddCustom('colormap', 'mine', ((0, 0, 0, 255), ")));
+        QVERIFY(veusz.contains(QLatin1String(kFeuszCommentPrefix) +
+                               QStringLiteral("AddCustom('palette', 'mine', {")));
+        QVERIFY(customsSaveText(doc).contains(QStringLiteral("\nAddCustom('palette', 'mine', {")));
+        Document back;
+        QVERIFY(loadCommandScript(back, veusz).ok);
+        QCOMPARE(documentPaletteDef(back, QStringLiteral("mine")), def);
+        // a colormap changed elsewhere: the palette no longer counts
+        ci.AddCustom(QStringLiteral("colormap"), QStringLiteral("mine"),
+                     steps.colorMapValue(), QStringLiteral("replace"));
+        QCOMPARE(documentPaletteDef(doc, QStringLiteral("mine")), steps);
+        QVERIFY_THROWS_EXCEPTION(Error, ci.AddCustom(QStringLiteral("palette"),
+                                                     QStringLiteral("x"), QStringLiteral("no")));
+        ci.RemoveCustom(QStringLiteral("mine")); // (the colormap first)
+        ci.RemoveCustom(QStringLiteral("mine"));
+        QVERIFY(doc.customs(CustomKind::Palette).empty());
+
+        // GIMP and ParaView files
+        QTemporaryDir tmp;
+        const QString gpl = tmp.filePath(QStringLiteral("p.gpl"));
+        {
+            QFile f(gpl);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("GIMP Palette\nName: Warm\nColumns: 0\n#\n255   0   0\tRed\n"
+                    "255 128   0 Orange\n");
+        }
+        ImportedPalettes got = importPalettes(gpl);
+        QCOMPARE(got.error, QString());
+        QCOMPARE(got.palettes.size(), size_t(1));
+        QCOMPARE(got.palettes[0].first, QStringLiteral("Warm"));
+        QVERIFY(got.palettes[0].second.discrete);
+        QCOMPARE(got.palettes[0].second.stops[1].color, QColor(255, 128, 0));
+        const QString pv = tmp.filePath(QStringLiteral("pv.json"));
+        {
+            QFile f(pv);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"([{"Name": "Cool", "ColorSpace": "Lab",
+                        "RGBPoints": [-1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 0, 0]}])");
+        }
+        got = importPalettes(pv);
+        QCOMPARE(got.error, QString());
+        QCOMPARE(got.palettes[0].first, QStringLiteral("Cool"));
+        QCOMPARE(got.palettes[0].second.space, Space::OKLab);
+        QCOMPARE(got.palettes[0].second.stops[1].place, 0.5);
+        QCOMPARE(got.palettes[0].second.stops[2].color, QColor(Qt::red));
+        const QString bad = tmp.filePath(QStringLiteral("bad.json"));
+        {
+            QFile f(bad);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[1, 2]");
+        }
+        QVERIFY(!importPalettes(bad).error.isEmpty());
+
+        // previews as others see them
+        QCOMPARE(simulateVision(Qt::red, QString()), QColor(Qt::red));
+        const QColor grey = simulateVision(Qt::red, QStringLiteral("greyscale"));
+        QVERIFY(grey.red() == grey.green() && grey.green() == grey.blue());
+        const QColor protan = simulateVision(Qt::red, QStringLiteral("protanopia"));
+        QVERIFY(protan.red() < 200);
+    }
+
     void dashes() {
         QVERIFY(dashPattern(QStringLiteral("solid")).empty());
         QCOMPARE(dashPattern(QStringLiteral("dash3")), (std::vector<double>{8, 8}));

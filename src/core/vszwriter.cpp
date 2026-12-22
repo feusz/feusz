@@ -176,7 +176,7 @@ static QString documentHeader(const Document& doc) {
 QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData linked,
                          Dialect dialect) {
     QString text = documentHeader(doc);
-    text += dataSaveText(doc, saveDir, linked);
+    text += dataSaveText(doc, saveDir, linked, dialect);
     text += widgetSaveText(*doc.root(), false, dialect);
     return text;
 }
@@ -189,7 +189,7 @@ static bool scriptTag(const QString& tag) {
 }
 
 static QString dataScript(const Document& doc, const QString& saveDir, LinkedData linked,
-                          Vszh5Document* h5, bool nativeND) {
+                          Vszh5Document* h5, bool nativeND, Dialect dialect) {
     // Veusz Document.saveToFile(): linked files, then datasets sorted by
     // name, dataset tags, then custom definitions.
     QString text;
@@ -247,12 +247,13 @@ static QString dataScript(const Document& doc, const QString& saveDir, LinkedDat
         if (isCustom(stmt))
             emitStatement(stmt);
 
-    text += customsSaveText(doc);
+    text += customsSaveText(doc, dialect);
     return text;
 }
 
-QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData linked) {
-    return dataScript(doc, saveDir, linked, nullptr, false);
+QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData linked,
+                     Dialect dialect) {
+    return dataScript(doc, saveDir, linked, nullptr, false, dialect);
 }
 
 void saveDocumentFile(const Document& doc, const QString& filename) {
@@ -269,7 +270,7 @@ void saveDocumentFile(const Document& doc, const QString& filename) {
         h5.veuszVersion = doc.spec().veuszVersion();
         h5.script = documentHeader(doc);
         h5.script += dataScript(doc, info.absolutePath(), LinkedData::Linked, &h5,
-                                ext == QLatin1String("fszh5"));
+                                ext == QLatin1String("fszh5"), dialectOfFile(filename));
         h5.script += widgetSaveText(*doc.root(), false, dialectOfFile(filename));
         writeVszh5Document(h5, file);
     } else {
@@ -283,19 +284,25 @@ void saveDocumentFile(const Document& doc, const QString& filename) {
         throw failed();
 }
 
-QString customsSaveText(const Document& doc) {
+QString customsSaveText(const Document& doc, Dialect dialect) {
     // Veusz Evaluate.saveCustomDefinitions()
     using Kind = Document::CustomKind;
     const std::pair<Kind, const char*> kinds[] = {{Kind::Import, "import"},
                                                   {Kind::Definition, "definition"},
                                                   {Kind::Color, "color"},
-                                                  {Kind::Colormap, "colormap"}};
+                                                  {Kind::Colormap, "colormap"},
+                                                  {Kind::Palette, "palette"}};
     QString text;
     for (const auto& [kind, ctype] : kinds)
-        for (const auto& [name, value] : doc.customs(kind))
-            text += QStringLiteral("AddCustom(%1, %2, %3)\n")
-                        .arg(pyReprString(QString::fromLatin1(ctype)), pyReprString(name),
-                             pyRepr(value));
+        for (const auto& [name, value] : doc.customs(kind)) {
+            const QString line = QStringLiteral("AddCustom(%1, %2, %3)\n")
+                                     .arg(pyReprString(QString::fromLatin1(ctype)),
+                                          pyReprString(name), pyRepr(value));
+            // (Feusz' palettes: comments for Veusz, which reads the
+            // colormap of the same name)
+            text += kind == Kind::Palette && dialect == Dialect::Veusz ? commentedForVeusz(line)
+                                                                       : line;
+        }
     return text;
 }
 
@@ -325,7 +332,7 @@ QString customsFileText(const Document& doc) {
                         ? QStringLiteral("dev")
                         : QCoreApplication::applicationVersion(),
                     QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)) +
-           customsSaveText(doc);
+           customsSaveText(doc, Dialect::Veusz);
 }
 
 } // namespace feusz

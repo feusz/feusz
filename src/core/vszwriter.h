@@ -48,12 +48,14 @@ QStringList feuszOnlyFeatures(const Document& doc);
 // so the text needs no file (plan §7.5: a plot copied to Word).
 enum class LinkedData { Linked, Embedded };
 QString dataSaveText(const Document& doc, const QString& saveDir = {},
-                     LinkedData linked = LinkedData::Linked);
+                     LinkedData linked = LinkedData::Linked, Dialect dialect = Dialect::Feusz);
 
 // Veusz Evaluate.saveCustomDefinitions(): AddCustom() commands for the
-// custom definitions (imports, definitions, colors, colormaps)
-QString customsSaveText(const Document& doc);
-// Veusz Evaluate.saveCustomFile(): a file of the custom definitions
+// custom definitions (imports, definitions, colors, colormaps; Feusz'
+// palettes, as comments for Veusz)
+QString customsSaveText(const Document& doc, Dialect dialect = Dialect::Feusz);
+// Veusz Evaluate.saveCustomFile(): a file of the custom definitions (.vsz,
+// so for Veusz)
 QString customsFileText(const Document& doc);
 
 // Veusz exportStyleSheet(): every setting of the document's stylesheet

@@ -223,7 +223,7 @@ private:
     int m_compatLevel = 0;
     QStringList m_preserved;
     std::map<QString, DatasetEntry> m_data;
-    CustomList m_customs[4];
+    CustomList m_customs[kCustomKinds];
     bool m_trusted = false;
     QString m_fileName;
     // Values of derived datasets. They depend only on the datasets, the

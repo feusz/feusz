@@ -202,6 +202,15 @@ private:
     Kind m_kind;
 };
 
+QAbstractTableModel* makeCustomModel(Document* doc, CustomKind kind, QObject* parent) {
+    return new CustomItemModel(doc, kind, parent);
+}
+
+bool removeCustomRow(QAbstractTableModel* model, int row) {
+    auto* m = qobject_cast<CustomItemModel*>(model);
+    return m && m->remove(row);
+}
+
 CustomDialog::CustomDialog(Document* doc, QWidget* parent) : QDialog(parent), m_doc(doc) {
     setObjectName(QStringLiteral("CustomDialog"));
     setWindowTitle(tr("Custom definitions"));
@@ -223,16 +232,13 @@ CustomDialog::CustomDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
             "and list of symbols to import (comma-separated or \"*\" for all symbols). A blank "
             "list of symbols will import the module with its name."),
          QStringLiteral("ImportView")},
-        {Kind::Color, tr("Colors"),
-         tr("Add user-defined colors. The definition of a color is an RGB value, e.g. #102030 "
-            "or another color name."),
-         QStringLiteral("ColorView")},
         {Kind::Colormap, tr("Colormaps"),
          tr("Define colormaps as (C1, C2, …) where CX is a color specified as (R,G,B) or "
             "(R,G,B,A), where R,G,B and A are integers between 0 and 255 (red, green, blue and "
-            "alpha). Specify a stepped colormap using (-1,0,0,0) as the first entry."),
+            "alpha). Specify a stepped colormap using (-1,0,0,0) as the first entry. Palettes "
+            "and named colors are edited in Edit → Colors and palettes."),
          QStringLiteral("ColormapView")}};
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < m_views.size(); ++i) {
         auto* page = new QWidget(m_tabs);
         auto* help = new QLabel(tabs[i].help, page);
         help->setWordWrap(true);

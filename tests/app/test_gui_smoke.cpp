@@ -23,6 +23,7 @@
 #include "aboutdialog.h"
 #include "capturedialog.h"
 #include "customdialog.h"
+#include "palettedialog.h"
 #include "datacreate2ddialog.h"
 #include "datacreatedialog.h"
 #include "dataeditor.h"
@@ -64,6 +65,9 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QListWidget>
+#include <QTableWidget>
 #include <QDataStream>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -7249,6 +7253,98 @@ private slots:
         prefs.reset(QStringLiteral("customdialog_recent"));
         feusz::app::CustomDialog d4(&third);
         QVERIFY(!d4.findChild<QPushButton*>(QStringLiteral("RecentFiles"))->isEnabled());
+    }
+
+    // (Feusz, colour design §1.3.4) Colors and palettes: palettes added,
+    // edited (one undo step each), renamed and removed; the theme's colours
+    // as theme1, …; files and the library; named colours moved here from
+    // the custom definitions
+    void paletteDialog() {
+        {
+            MainWindow w;
+            w.findChild<QAction*>(QStringLiteral("EditPalettes"))->trigger();
+            QVERIFY(w.findChild<feusz::app::PaletteDialog*>());
+        }
+        using Kind = feusz::CustomKind;
+        feusz::Document doc;
+        QVERIFY(feusz::loadCommandScript(doc, QStringLiteral("Set('colorTheme', 'default-latest')\n")).ok);
+        feusz::app::PaletteDialog d(&doc);
+        QCOMPARE(d.current(), QStringLiteral("theme"));
+        QVERIFY(!d.findChild<QPushButton*>(QStringLiteral("PaletteRemove"))->isEnabled());
+        auto* stops = d.findChild<QTableWidget*>(QStringLiteral("PaletteStops"));
+        QVERIFY(stops->rowCount() > 1);
+
+        // the theme: its first colour replaced
+        stops->item(0, 1)->setText(QStringLiteral("#ff0000"));
+        QCOMPARE(doc.customs(Kind::Color).front(),
+                 (std::pair{QStringLiteral("theme1"), QVariant(QStringLiteral("#ff0000ff"))}));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("edit palette"));
+        // (not a colour: put back)
+        stops->item(1, 1)->setText(QStringLiteral("nonsense"));
+        QVERIFY(stops->item(1, 1)->text().startsWith(QLatin1Char('#')));
+
+        // a copy of viridis (named apart from the built-in one)
+        d.findChild<QComboBox*>(QStringLiteral("PaletteSource"))->setCurrentText(
+            QStringLiteral("viridis"));
+        d.findChild<QPushButton*>(QStringLiteral("PaletteAdd"))->click();
+        QCOMPARE(d.current(), QStringLiteral("viridis_2"));
+        QCOMPARE(doc.customs(Kind::Colormap).size(), size_t(1));
+        QCOMPARE(doc.customs(Kind::Palette).size(), size_t(1));
+        QCOMPARE(feusz::render::colorMap(doc, QStringLiteral("viridis_2"), false),
+                 feusz::render::colorMap(doc, QStringLiteral("viridis"), false));
+        // blended in OKLab: sampled, the definition kept
+        auto* space = d.findChild<QComboBox*>(QStringLiteral("PaletteSpace"));
+        space->setCurrentIndex(space->findData(int(feusz::render::PaletteDef::Space::OKLab)));
+        auto def = feusz::render::documentPaletteDef(doc, QStringLiteral("viridis_2"));
+        QVERIFY(def);
+        QCOMPARE(def->space, feusz::render::PaletteDef::Space::OKLab);
+        QCOMPARE(feusz::render::colorMap(doc, QStringLiteral("viridis_2"), false).size(),
+                 size_t(64));
+        d.findChild<QDoubleSpinBox*>(QStringLiteral("RangeStart"))->setValue(0.3);
+        QCOMPARE(feusz::render::documentPaletteDef(doc, QStringLiteral("viridis_2"))->start, 0.3);
+        doc.undo();
+        QCOMPARE(feusz::render::documentPaletteDef(doc, QStringLiteral("viridis_2"))->start, 0.1);
+        QCOMPARE(d.findChild<QDoubleSpinBox*>(QStringLiteral("RangeStart"))->value(), 0.1);
+        // stops: removed, even, inverted, discrete
+        const int n = stops->rowCount();
+        stops->selectRow(1);
+        d.findChild<QPushButton*>(QStringLiteral("StopRemove"))->click();
+        QCOMPARE(stops->rowCount(), n - 1);
+        QCOMPARE(feusz::render::documentPaletteDef(doc, QStringLiteral("viridis_2"))->stops.size(),
+                 size_t(n - 1));
+        const QColor first = stops->item(0, 1)->data(Qt::UserRole).value<QColor>();
+        d.findChild<QPushButton*>(QStringLiteral("PaletteInvert"))->click();
+        QCOMPARE(stops->item(stops->rowCount() - 1, 1)->data(Qt::UserRole).value<QColor>(), first);
+        d.findChild<QComboBox*>(QStringLiteral("PaletteKind"))->setCurrentIndex(1);
+        QVERIFY(feusz::render::documentPaletteDef(doc, QStringLiteral("viridis_2"))->discrete);
+        QVERIFY(!space->isEnabled());
+
+        // renamed, saved to the library and added back, removed
+        auto* name = d.findChild<QLineEdit*>(QStringLiteral("PaletteName"));
+        name->setText(QStringLiteral("mine"));
+        emit name->editingFinished();
+        QCOMPARE(d.current(), QStringLiteral("mine"));
+        QCOMPARE(doc.customs(Kind::Palette).front().first, QStringLiteral("mine"));
+        QDir(feusz::app::PaletteDialog::libraryDir()).removeRecursively();
+        QCOMPARE(d.saveToLibrary(), QString());
+        const auto lib = feusz::app::PaletteDialog::libraryPalettes();
+        QCOMPARE(lib.size(), size_t(1));
+        QCOMPARE(lib[0].first, QStringLiteral("mine"));
+        QCOMPARE(d.importFile(lib[0].second), QString());
+        QCOMPARE(d.current(), QStringLiteral("mine_2"));
+        QCOMPARE(feusz::render::documentPaletteDef(doc, QStringLiteral("mine_2")),
+                 feusz::render::documentPaletteDef(doc, QStringLiteral("mine")));
+        d.findChild<QPushButton*>(QStringLiteral("PaletteRemove"))->click();
+        QVERIFY(!feusz::render::documentPaletteDef(doc, QStringLiteral("mine_2")));
+        QCOMPARE(doc.customs(Kind::Palette).size(), size_t(1));
+        QDir(feusz::app::PaletteDialog::libraryDir()).removeRecursively();
+        QVERIFY(!d.importFile(QStringLiteral("/no/such.gpl")).isEmpty());
+
+        // named colours: here, no longer among the custom definitions
+        QVERIFY(d.findChild<QTableView*>(QStringLiteral("ColorView")));
+        feusz::app::CustomDialog custom(&doc);
+        QVERIFY(!custom.findChild<QTableView*>(QStringLiteral("ColorView")));
+        QVERIFY(custom.findChild<QTableView*>(QStringLiteral("ColormapView")));
     }
 
     // Veusz DataCreateDialog: ranges (linked or as values), parametric

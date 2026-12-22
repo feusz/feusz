@@ -138,7 +138,7 @@ std::unique_ptr<Document> Document::snapshot() const {
     out->m_compatLevel = m_compatLevel;
     out->m_preserved = m_preserved;
     out->m_data = m_data;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kCustomKinds; ++i)
         out->m_customs[i] = m_customs[i];
     out->m_trusted = m_trusted;
     out->m_fileName = m_fileName;

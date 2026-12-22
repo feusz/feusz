@@ -1232,7 +1232,8 @@ void clearDocument(Document& doc) {
     while (!doc.datasets().empty())
         doc.replaceDatasetEntry(doc.datasets().begin()->first, std::nullopt);
     for (auto kind : {Document::CustomKind::Import, Document::CustomKind::Definition,
-                      Document::CustomKind::Color, Document::CustomKind::Colormap})
+                      Document::CustomKind::Color, Document::CustomKind::Colormap,
+                      Document::CustomKind::Palette})
         doc.replaceCustoms(kind, {});
     doc.setPreservedStatements({});
 }

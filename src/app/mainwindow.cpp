@@ -26,6 +26,7 @@
 #include "aboutdialog.h"
 #include "capturedialog.h"
 #include "customdialog.h"
+#include "palettedialog.h"
 #include "datacreate2ddialog.h"
 #include "datacreatedialog.h"
 #include "dataeditor.h"
@@ -894,6 +895,19 @@ void MainWindow::createActions() {
         d->activateWindow();
     });
     custom->setObjectName(QStringLiteral("EditCustom"));
+    // (Feusz, colour design §1.3.4) palettes and named colours
+    QAction* palettes = edit->addAction(tr("Colors and palettes…"), this, [this] {
+        auto* d = findChild<PaletteDialog*>();
+        if (!d) {
+            d = m_session->make<PaletteDialog>(this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+        }
+        d->show();
+        d->raise();
+        d->activateWindow();
+    });
+    palettes->setObjectName(QStringLiteral("EditPalettes"));
+    palettes->setStatusTip(tr("Edit the document's palettes and named colors"));
     // Veusz edit.stylesheet
     QAction* styles = edit->addAction(tr("Default styles…"), this, [this] {
         auto* d = findChild<StylesheetDialog*>();

@@ -49,6 +49,9 @@ class DocColors {
 public:
     explicit DocColors(const Document& doc);
     QColor get(const QString& name) const;
+    // A colour written as Veusz does ("#rrggbbaa" with alpha last, or a
+    // name), without the document's names
+    static QColor parse(const QString& name);
     // Veusz Colors.getIndex(): the automatic colour number `index` (from 1)
     QString indexName(int index) const;
     // the number of automatic colours before they start again

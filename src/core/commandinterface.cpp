@@ -518,10 +518,16 @@ void CommandInterface::AddCustom(const QString& ctype, const QString& name, cons
         kind = Kind::Color;
     else if (ctype == QLatin1String("colormap"))
         kind = Kind::Colormap;
+    else if (ctype == QLatin1String("palette"))
+        kind = Kind::Palette; // (Feusz)
     else
         throw Error(QStringLiteral("Invalid type"));
     if (kind == Kind::Colormap)
         checkColormap(val);
+    else if (kind == Kind::Palette) {
+        if (val.metaType().id() != QMetaType::QVariantMap)
+            throw Error(QStringLiteral("Value should be a dict"));
+    }
     else if (val.metaType().id() != QMetaType::QString)
         throw Error(QStringLiteral("Value should be string"));
     if (mode != QLatin1String("appendalways") && mode != QLatin1String("append") &&
@@ -546,7 +552,7 @@ void CommandInterface::AddCustom(const QString& ctype, const QString& name, cons
 // Veusz CommandInterface.RemoveCustom()
 void CommandInterface::RemoveCustom(const QString& name) {
     using Kind = Document::CustomKind;
-    for (Kind kind : {Kind::Import, Kind::Definition, Kind::Color, Kind::Colormap}) {
+    for (Kind kind : {Kind::Import, Kind::Definition, Kind::Color, Kind::Colormap, Kind::Palette}) {
         Document::CustomList list = m_doc.customs(kind);
         auto it = std::find_if(list.begin(), list.end(),
                                [&](const auto& p) { return p.first == name; });

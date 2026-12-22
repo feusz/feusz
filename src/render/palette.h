@@ -7,10 +7,14 @@
 
 #include "render/colormap.h"
 
+#include <QByteArray>
+#include <QColor>
 #include <QString>
+#include <QVariant>
 #include <QStringList>
 
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -34,6 +38,72 @@ inline const QString kThemePalettePrefix = QStringLiteral("theme:");
 constexpr double kSeriesStart = 0.1;
 constexpr double kSeriesEnd = 0.9;
 
+// (Feusz, colour design §1.3.4) How a palette is made: colours at
+// places 0..1 along it ("stops"), the colour space they are blended in,
+// whether it is steps (its colours in turn, places unused) and the part
+// automatic colours spread over. Kept in a document as a custom "palette"
+// (toVariant()) beside the Veusz colormap of the same name (colorMap()),
+// and in the user's library as JSON files.
+struct PaletteDef {
+    // Blending: Veusz' sRGB; OKLab; OKLCH the short or long way round the
+    // hues; HSV the short way
+    enum class Space { SRGB, OKLab, OKLCH, OKLCHLong, HSV };
+    struct Stop {
+        double place = 0;
+        QColor color;
+        bool operator==(const Stop& o) const { return place == o.place && color == o.color; }
+    };
+
+    std::vector<Stop> stops;
+    Space space = Space::SRGB;
+    bool discrete = false;
+    double start = kSeriesStart, end = kSeriesEnd;
+
+    bool operator==(const PaletteDef& o) const = default;
+
+    // The colour at a place 0..1 (continuous palettes)
+    QColor colorAt(double place) const;
+    // The stops in reverse (their places mirrored)
+    PaletteDef inverted() const;
+    // The Veusz colormap: discrete ones and evenly spaced sRGB stops
+    // exactly, others sampled at 64 places
+    ColorMap colorMap() const;
+    // As a Veusz colormap definition: ((R, G, B, A), ...)
+    QVariant colorMapValue() const;
+    // From a Veusz colormap (evenly spaced sRGB stops, or steps)
+    static PaletteDef fromColorMap(const ColorMap& map);
+
+    // {'stops': ((place, '#rrggbbaa'), ...), 'space': 'oklab',
+    // 'discrete': False, 'range': (0.1, 0.9)}; nullopt if not that
+    QVariant toVariant() const;
+    static std::optional<PaletteDef> fromVariant(const QVariant& v);
+    // The JSON of the library files ({"name": ..., and toVariant()'s})
+    QByteArray toJson(const QString& name) const;
+    static std::optional<std::pair<QString, PaletteDef>> fromJson(const QByteArray& json);
+
+    static QString spaceName(Space s);
+    static std::optional<Space> spaceOf(const QString& name);
+};
+
+// The definition of a document's palette: its custom "palette" if it
+// still makes the colormap of that name, else made from the colormap;
+// nullopt if the document has no colormap of that name
+std::optional<PaletteDef> documentPaletteDef(const Document& doc, const QString& name);
+
+// Palettes in other programs' files: GIMP palettes (.gpl, discrete) and
+// ParaView colour maps (JSON, "RGBPoints"); (name, palette) pairs, or an
+// error message
+struct ImportedPalettes {
+    std::vector<std::pair<QString, PaletteDef>> palettes;
+    QString error;
+};
+ImportedPalettes importPalettes(const QString& filename);
+
+// Colour vision deficiency simulation (Machado et al. 2009, full
+// severity) for previews: "protanopia", "deuteranopia", "tritanopia",
+// "greyscale"; other names leave the colour as it is
+QColor simulateVision(const QColor& c, const QString& kind);
+
 class Palette {
 public:
     // The palette of that name: "theme", "theme:<colour theme>" or a colour
@@ -50,6 +120,8 @@ public:
     QString autoName(int index, int count) const;
     // The colour name at a fraction 0..1 along the palette (clipped)
     QString fractionName(double fraction) const;
+    // The part of a continuous palette automatic colours spread over
+    std::pair<double, double> seriesRange() const { return {m_start, m_end}; }
 
 private:
     const DocColors& m_colors;
@@ -57,6 +129,7 @@ private:
     QStringList m_themeColors; // a named theme's colours
     ColorMap m_map;            // a colour map
     bool m_discrete = false;
+    double m_start = kSeriesStart, m_end = kSeriesEnd;
 };
 
 // The names users can choose: "theme", the colour themes, then the
