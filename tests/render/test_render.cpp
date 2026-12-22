@@ -1001,10 +1001,6 @@ private slots:
         const Palette theme(doc, colors, QStringLiteral("theme"), false);
         QVERIFY(theme.discrete());
         QCOMPARE(theme.autoName(1, 5), colors.indexName(2));
-        // a named theme, with its own colours
-        const Palette black(doc, colors, QStringLiteral("theme:black"), false);
-        QCOMPARE(black.steps(), 1);
-        QCOMPARE(black.autoName(3, 5), QStringLiteral("black"));
         // a continuous map: spread over 0.1..0.9, one series in the middle
         const Palette v(doc, colors, QStringLiteral("viridis"), false);
         QVERIFY(!v.discrete());
@@ -1020,8 +1016,9 @@ private slots:
         QCOMPARE(steps.steps(), 5);
         QCOMPARE(steps.autoName(5, 9), steps.autoName(0, 9));
         QVERIFY(steps.autoName(0, 9) != steps.autoName(1, 9));
-        QVERIFY(paletteNames(doc).startsWith(QStringLiteral("theme")));
-        QVERIFY(paletteNames(doc).contains(QStringLiteral("theme:default1")));
+        // (the colour theme is "auto"'s, not a palette)
+        QVERIFY(!paletteNames(doc).contains(QStringLiteral("theme")));
+        QVERIFY(!paletteNames(doc).contains(QStringLiteral("theme:default1")));
         QVERIFY(paletteNames(doc).contains(QStringLiteral("viridis")));
 
         // ("-<palette>": reversed)
@@ -1138,15 +1135,29 @@ private slots:
         QCOMPARE(mcolor("MarkerLine/color"), QStringLiteral("foreground")); // (not following it)
         QVERIFY(mdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/m/color"))->spec().hidden);
         Document fdoc;
-        QVERIFY(loadCommandScript(fdoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
-                                                       "To('page1')\nAdd('graph', name='graph1')\n"
-                                                       "To('graph1')\nAdd('function', name='f')\n"
-                                                       "Set('f/Color/palette', 'theme:default1')\n"))
-                    .ok);
+        const LoadResult fload = loadCommandScript(
+            fdoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
+                                 "To('page1')\nAdd('graph', name='graph1')\n"
+                                 "To('graph1')\nAdd('function', name='f')\n"
+                                 "Set('f/Color/palette', 'theme:default1')\n"
+                                 "Add('bar', name='b')\n"
+                                 "Set('b/BarFill/fills', [('solid', 'auto:-theme:black', False), "
+                                 "('solid', 'auto:viridis', False)])\n"
+                                 "Add('xy', name='xy')\n"
+                                 "Set('xy/PlotLine/color', 'auto:theme')\n"));
+        QVERIFY2(fload.ok, qPrintable(fload.error));
+        // (older Feusz files' colour theme palettes: "auto")
         QCOMPARE(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/f/color"))
                      ->value()
                      .toString(),
-                 QStringLiteral("auto:theme:default1"));
+                 QStringLiteral("auto"));
+        QCOMPARE(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy/PlotLine/color"))
+                     ->toUIText(),
+                 QStringLiteral("auto"));
+        const QString fills =
+            pyRepr(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/b/BarFill/fills"))->value());
+        QVERIFY2(!fills.contains(QLatin1String("theme")) && fills.contains(QLatin1String("auto:viridis")),
+                 qPrintable(fills));
     }
 
     // (Feusz, colour design §1.3.4) palette definitions: blending, the

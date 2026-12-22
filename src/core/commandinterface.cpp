@@ -161,6 +161,36 @@ QVariant withColorsReplaced(const QVariant& v, const QString& from, const QStrin
     return items;
 }
 
+// (colour design §1) The colours of a palette of the colour theme,
+// "auto:theme" or "auto:theme:<name>" (reversed too), older Feusz files
+// name: "auto", the theme's colour
+QVariant withThemePalettesAsAuto(const QVariant& v, bool& changed) {
+    if (v.typeId() == QMetaType::QString) {
+        QString pal = v.toString().trimmed();
+        if (!pal.startsWith(QLatin1String("auto:")))
+            return v;
+        pal = pal.mid(5).trimmed();
+        if (pal.startsWith(QLatin1Char('-')))
+            pal = pal.mid(1).trimmed();
+        if (pal != QLatin1String("theme") && !pal.startsWith(QLatin1String("theme:")))
+            return v;
+        changed = true;
+        return QStringLiteral("auto");
+    }
+    QVariantList items;
+    if (!pySequence(v, &items))
+        return v;
+    bool any = false;
+    for (QVariant& i : items)
+        i = withThemePalettesAsAuto(i, any);
+    if (!any)
+        return v;
+    changed = true;
+    if (v.userType() == qMetaTypeId<PyTuple>())
+        return QVariant::fromValue(PyTuple{items});
+    return items;
+}
+
 // The colour settings of a widget's own (not those following others)
 void ownColorSettings(SettingsGroup& g, std::vector<Setting*>& out) {
     for (const auto& node : g.children()) {
@@ -206,6 +236,14 @@ void CommandInterface::Set(const QString& settingPath, const QVariant& value) {
     m_doc.applyOperation(OperationSettingSet::value(s->path(), value));
     convertOldColorSetting(*s);
     convertOldBindingSetting(*s);
+    if (const QString& cls = s->spec().cls; cls == QLatin1String("Color") ||
+                                             cls == QLatin1String("FillSet") ||
+                                             cls == QLatin1String("LineSet")) {
+        bool changed = false;
+        const QVariant v = withThemePalettesAsAuto(s->value(), changed);
+        if (changed)
+            m_doc.applyOperation(OperationSettingSet::value(s->path(), v));
+    }
 }
 
 void CommandInterface::convertOldBindingSetting(Setting& s) {
@@ -273,7 +311,9 @@ void CommandInterface::convertOldColorSetting(Setting& s) {
     const QVariant v = s.value();
     if (name == QLatin1String("palette")) {
         const QString pal = v.toString().trimmed();
-        if (!pal.isEmpty() && pal != QLatin1String("theme"))
+        // (a colour theme's: "auto" as it is)
+        if (!pal.isEmpty() && pal != QLatin1String("theme") &&
+            !pal.startsWith(QLatin1String("theme:")))
             replaceColors(QStringLiteral("auto"), QStringLiteral("auto:") + pal);
     } else {
         // (the theme is never reversed)

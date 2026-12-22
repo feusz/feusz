@@ -1020,8 +1020,7 @@ public:
         // palette, "auto:<palette>")
         QStringList fillColors = colors.names();
         for (const QString& p : render::paletteNames(doc))
-            if (p != render::kThemePalette)
-                fillColors << QStringLiteral("auto:") + p;
+            fillColors << QStringLiteral("auto:") + p;
         // (in the order of Veusz BrushExtended)
         const std::pair<QString, QWidget*> rows[] = {
             {tr("Style"), combo(QStringLiteral("FillStyleExtended"), styles, false, 0)},
@@ -1687,30 +1686,26 @@ QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString&
     auto* combo = new QComboBox;
     combo->setObjectName(QStringLiteral("ElementPalette"));
     combo->setIconSize(settingIconSize(QStringLiteral("Palette")));
-    // (the palettes; not "theme": "auto" is Veusz' automatic colour of
-    // the theme, a fixed choice)
+    // (the palettes; the colour theme is "auto"'s, a fixed choice)
     for (const QString& n : render::paletteNames(*m_doc))
-        if (n != render::kThemePalette)
-            combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
-                           QStringLiteral("auto:") + n);
+        combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
+                       QStringLiteral("auto:") + n);
     if (combo->findData(QStringLiteral("auto:") + pal) < 0)
         combo->addItem(pal, QStringLiteral("auto:") + pal); // (an unknown name)
     combo->setCurrentIndex(combo->findData(QStringLiteral("auto:") + pal));
     combo->setToolTip(tr("The palette of this colour: the series' place on it, among the "
                          "graph's series using it, or Color mapping → Series value"));
-    // (the document's theme is never reversed)
     auto* invert = new QToolButton;
     invert->setObjectName(QStringLiteral("PaletteInvert"));
     invert->setText(QStringLiteral("⇄"));
     invert->setAutoRaise(true);
     invert->setCheckable(true);
     invert->setChecked(reversed);
-    invert->setEnabled(!pal.isEmpty() && pal != render::kThemePalette);
+    invert->setEnabled(!pal.isEmpty());
     invert->setToolTip(tr("Reverse the palette"));
     connect(combo, &QComboBox::activated, this, [this, path, combo, invert](int i) {
         QString v = combo->itemData(i).toString();
-        if (invert->isChecked() && v.startsWith(QLatin1String("auto:")) &&
-            v != QLatin1String("auto:") + render::kThemePalette)
+        if (invert->isChecked() && v.startsWith(QLatin1String("auto:")))
             v = QStringLiteral("auto:-") + v.mid(5);
         commit(path, v);
     });
@@ -1898,9 +1893,8 @@ QWidget* PropertyEditor::styleSetEditor(const QString& path, const Setting& s) {
         addAuto(QStringLiteral("auto"), tr("Automatic"), QIcon());
         autoMenu->addSeparator();
         for (const QString& pal : render::paletteNames(*m_doc))
-            if (pal != render::kThemePalette)
-                addAuto(QStringLiteral("auto:") + pal, pal,
-                        settingIcon(*m_doc, QStringLiteral("Palette"), pal));
+            addAuto(QStringLiteral("auto:") + pal, pal,
+                    settingIcon(*m_doc, QStringLiteral("Palette"), pal));
         color->setMenu(autoMenu);
         if (const QString pal = render::elementPalette(now); !pal.isEmpty())
             color->setIcon(settingIcon(*m_doc, QStringLiteral("Palette"), pal));

@@ -89,32 +89,8 @@ CustomList without(CustomList list, const QString& name) {
     return list;
 }
 
-// The document's colour theme as a palette (its custom theme colours
-// included)
-PaletteDef themeDef(const Document& doc) {
-    const render::DocColors colors(doc);
-    PaletteDef def;
-    def.discrete = true;
-    const int n = colors.themeCount();
-    for (int i = 0; i < n; ++i)
-        def.stops.push_back({n > 1 ? double(i) / (n - 1) : 0.,
-                             colors.get(QStringLiteral("theme%1").arg(i + 1))});
-    return def;
-}
-
 // The definition of any palette name (render::paletteNames())
 PaletteDef anyDef(const Document& doc, const QString& name) {
-    if (name == render::kThemePalette)
-        return themeDef(doc);
-    if (name.startsWith(render::kThemePalettePrefix)) {
-        PaletteDef def;
-        def.discrete = true;
-        const QStringList c = render::colorThemeColors(name.mid(render::kThemePalettePrefix.size()));
-        for (qsizetype i = 0; i < c.size(); ++i)
-            def.stops.push_back({c.size() > 1 ? double(i) / double(c.size() - 1) : 0.,
-                                 render::DocColors::parse(c[i])});
-        return def;
-    }
     if (auto def = render::documentPaletteDef(doc, name))
         return *def;
     return PaletteDef::fromColorMap(render::colorMap(doc, name, false));
@@ -299,12 +275,7 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
     connect(m_list, &QListWidget::currentRowChanged, this, [this] { showCurrent(); });
     connect(add, &QPushButton::clicked, this, [this] {
         const QString src = m_source->currentText();
-        QString base = src.startsWith(render::kThemePalettePrefix)
-                           ? src.mid(render::kThemePalettePrefix.size())
-                           : src;
-        if (base == render::kThemePalette)
-            base = QStringLiteral("palette");
-        addPalette(base, anyDef(*m_doc, src));
+        addPalette(src, anyDef(*m_doc, src));
     });
     connect(m_remove, &QPushButton::clicked, this, &PaletteDialog::removeCurrent);
     connect(import, &QPushButton::clicked, this, [this] {
@@ -461,15 +432,14 @@ void PaletteDialog::showCurrent() {
     const QString name = current();
     if (name.isEmpty())
         return;
-    const bool theme = name == render::kThemePalette;
     m_def = anyDef(*m_doc, name);
     const bool updating = m_updating;
     m_updating = true;
-    m_name->setText(theme ? tr("(the document's color theme)") : name);
-    m_name->setEnabled(!theme);
-    m_remove->setEnabled(!theme);
+    m_name->setText(name);
+    m_name->setEnabled(true);
+    m_remove->setEnabled(true);
     m_kind->setCurrentIndex(m_def.discrete ? 1 : 0);
-    m_kind->setEnabled(!theme);
+    m_kind->setEnabled(true);
     m_space->setCurrentIndex(m_space->findData(int(m_def.space)));
     m_space->setEnabled(!m_def.discrete);
     m_start->setValue(m_def.start);
@@ -591,7 +561,7 @@ QString PaletteDialog::addPalette(const QString& name, const PaletteDef& def) {
 
 void PaletteDialog::rename(const QString& to) {
     const QString from = current();
-    if (from.isEmpty() || from == render::kThemePalette || to.isEmpty() || to == from)
+    if (from.isEmpty() || to.isEmpty() || to == from)
         return;
     const QString unique = uniqueName(to);
     auto renamed = [&](CustomList list) {
@@ -638,7 +608,7 @@ void PaletteDialog::rename(const QString& to) {
 
 void PaletteDialog::removeCurrent() {
     const QString name = current();
-    if (name.isEmpty() || name == render::kThemePalette)
+    if (name.isEmpty())
         return;
     m_updating = true;
     auto op = std::make_unique<OperationMultiple>(QStringLiteral("remove palette"));

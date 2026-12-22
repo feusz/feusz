@@ -29,9 +29,11 @@ namespace feusz::render {
 class Context;
 class DocColors;
 
-// The palette that is the document's colour theme (Veusz' "auto")
+// The document's colour theme as a palette, for Veusz' "auto" only (not
+// among the palettes)
 inline const QString kThemePalette = QStringLiteral("theme");
-// Prefix of the palettes that are a named colour theme ("theme:default1")
+// Prefix of the palettes of a named colour theme ("theme:default1") older
+// Feusz files name: read as "auto"
 inline const QString kThemePalettePrefix = QStringLiteral("theme:");
 
 // The part of a continuous palette that automatic colours spread over,
@@ -107,8 +109,8 @@ QColor simulateVision(const QColor& c, const QString& kind);
 
 class Palette {
 public:
-    // The palette of that name: "theme", "theme:<colour theme>" or a colour
-    // map (grey for an unknown name, as Veusz' maps); reversed if `invert`
+    // The palette of that name: "theme" (the document's colour theme) or a
+    // colour map (grey for an unknown name, as Veusz' maps); reversed if `invert`
     // (and again if the name starts with "-")
     Palette(const Document& doc, const DocColors& colors, const QString& name, bool invert);
 
@@ -128,14 +130,13 @@ public:
 private:
     const DocColors& m_colors;
     bool m_theme = false;      // the document's theme (DocColors::indexName)
-    QStringList m_themeColors; // a named theme's colours
     ColorMap m_map;            // a colour map
     bool m_discrete = false;
     double m_start = kSeriesStart, m_end = kSeriesEnd;
 };
 
-// The names users can choose: "theme", the colour themes, then the
-// colour maps
+// The palettes users can choose: the colour maps (the colour theme is
+// "auto"'s, not a palette)
 QStringList paletteNames(const Document& doc);
 
 // "#rrggbbaa" for a colour (Veusz' notation, which DocColors reads)

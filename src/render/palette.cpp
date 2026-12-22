@@ -425,15 +425,8 @@ Palette::Palette(const Document& doc, const DocColors& colors, const QString& pa
         name = name.mid(1).trimmed();
         invert = !invert;
     }
-    if (name.isEmpty() || name == kThemePalette) {
+    if (name.isEmpty() || name == kThemePalette || name.startsWith(kThemePalettePrefix)) {
         m_theme = true;
-        m_discrete = true;
-    } else if (name.startsWith(kThemePalettePrefix)) {
-        m_themeColors = colorThemeColors(name.mid(kThemePalettePrefix.size()));
-        if (m_themeColors.isEmpty())
-            m_theme = true;
-        else if (invert)
-            std::reverse(m_themeColors.begin(), m_themeColors.end());
         m_discrete = true;
     } else {
         m_map = colorMap(doc, name, invert);
@@ -451,8 +444,6 @@ Palette::Palette(const Document& doc, const DocColors& colors, const QString& pa
 int Palette::steps() const {
     if (m_theme)
         return std::max(m_colors.themeCount(), 1);
-    if (!m_themeColors.isEmpty())
-        return int(m_themeColors.size());
     if (m_discrete)
         return int(m_map.size()) - 1;
     return 0;
@@ -510,8 +501,6 @@ QString colorName(const QColor& c) {
 QString Palette::autoName(int index, int count) const {
     if (m_theme)
         return m_colors.indexName(index + 1);
-    if (!m_themeColors.isEmpty())
-        return m_themeColors[index % m_themeColors.size()];
     if (m_discrete) {
         const int n = steps();
         if (n <= 0)
@@ -527,7 +516,7 @@ QString Palette::fractionName(double fraction) const {
     if (!std::isfinite(fraction))
         return QStringLiteral("transparent");
     fraction = std::clamp(fraction, 0., 1.);
-    if (m_theme || !m_themeColors.isEmpty()) {
+    if (m_theme) {
         const int n = steps();
         return autoName(std::min(int(fraction * n), n - 1), n);
     }
@@ -535,11 +524,7 @@ QString Palette::fractionName(double fraction) const {
 }
 
 QStringList paletteNames(const Document& doc) {
-    QStringList names{kThemePalette};
-    for (const QString& t : colorThemeNames())
-        names << kThemePalettePrefix + t;
-    names << colorMapNames(doc);
-    return names;
+    return colorMapNames(doc);
 }
 
 namespace {
