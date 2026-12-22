@@ -393,7 +393,7 @@ void PropertyEditor::rebuild() {
             }
         } else {
             auto* s = static_cast<Setting*>(node.get());
-            if (s->spec().hidden)
+            if (s->spec().hidden || hiddenByColorMode(*s))
                 continue;
             // (a tab of a group: all its settings; Veusz PropertyList with
             // showformatting)
@@ -539,7 +539,8 @@ void PropertyEditor::addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& 
             if (othersHave(static_cast<SettingsGroup*>(node.get())->relativePath(), nullptr))
                 addGroup(item, *static_cast<SettingsGroup*>(node.get()));
         } else if (const auto* s = static_cast<Setting*>(node.get());
-                   !s->spec().hidden && othersHave(s->relativePath(), &s->spec().cls)) {
+                   !s->spec().hidden && !hiddenByColorMode(*s) &&
+                   othersHave(s->relativePath(), &s->spec().cls)) {
             addSetting(item, static_cast<Setting*>(node.get()));
         }
     }
@@ -585,7 +586,8 @@ void PropertyEditor::addGroupedSetting(QTreeWidgetItem* parentItem, const Settin
         if (node->isGroup())
             continue;
         auto* s = static_cast<Setting*>(node.get());
-        if (s->spec().hidden || !othersHave(s->relativePath(), &s->spec().cls))
+        if (s->spec().hidden || hiddenByColorMode(*s) ||
+            !othersHave(s->relativePath(), &s->spec().cls))
             continue;
         if (!first) {
             first = addSetting(parentItem, s);
@@ -1426,9 +1428,10 @@ QWidget* PropertyEditor::multiLineEditor(const QString& path, const QString& tex
 
 namespace {
 
-// The settings that give a colour setting its modes: the series' palette
-// (Color/palette) and the element's colour map with the points' values
-// (MarkerFill/colorMap, Color/points); nullptr if it has none
+// The settings that give a colour setting its modes: the series' place on
+// its palette (paletteValue: the widget has series palettes) and the
+// element's colour map with the points' values (MarkerFill/colorMap,
+// Color/points); nullptr if it has none
 struct ColorModeSettings {
     Setting* palette = nullptr;
     Setting* colorMap = nullptr;
@@ -1447,7 +1450,7 @@ ColorModeSettings colorModeSettings(const Document& doc, const Setting& color) {
             return nullptr;
         }
     };
-    out.palette = find(QStringLiteral("Color/palette"));
+    out.palette = find(QStringLiteral("paletteValue"));
     const QString rel = color.relativePath();
     const qsizetype slash = rel.lastIndexOf(QLatin1Char('/'));
     if (slash > 0) {
@@ -1479,9 +1482,7 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
                             !render::elementPalette(s->value().toString()).isEmpty())
                ? ColorMode::Series
                : ColorMode::Fixed;
-    other = mode == ColorMode::Points   ? ms.colorMap
-            : mode == ColorMode::Series ? ms.palette
-                                        : nullptr;
+    other = mode == ColorMode::Points ? ms.colorMap : nullptr;
     auto* button = new QToolButton;
     button->setObjectName(QStringLiteral("ColorMode"));
     button->setAutoRaise(true);
@@ -1502,7 +1503,7 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
     add(ColorMode::Fixed, tr("Fixed"), tr("Fixed: this colour"), true);
     if (ms.palette)
         add(ColorMode::Series, tr("Series"),
-            tr("Series: the series' place on its palette (Color → Palette, Value)"), true);
+            tr("Series: the series' place on a palette (Palette value)"), true);
     if (ms.colorMap)
         add(ColorMode::Points,
             havePoints ? tr("Points") : tr("Points (choose Color → Points first)"),
@@ -1552,7 +1553,7 @@ void PropertyEditor::setColorMode(const QString& path, ColorMode mode) {
         case ColorMode::Points:
             if (ms.colorMap && ms.colorMap->value().toString() == QLatin1String("none")) {
                 // (the series' palette if it is a colour map, else Veusz')
-                const QString pal = ms.palette ? ms.palette->value().toString() : QString();
+                const QString pal = render::seriesPalette(*s->widget());
                 set(ms.colorMap, render::colorMapNames(*m_doc).contains(pal) ? pal
                                                                              : QStringLiteral("grey"));
             }
@@ -1584,24 +1585,7 @@ QWidget* PropertyEditor::colorEditor(const QString& path, const QString& text) {
     if (QToolButton* modeButton = colorModeButton(path, mode, other)) {
         layout->addWidget(modeButton);
         if (mode == ColorMode::Series) {
-            // (Series: the element's palette; first the series' own)
-            auto* combo = new QComboBox;
-            combo->setObjectName(QStringLiteral("ElementPalette"));
-            combo->setIconSize(settingIconSize(QStringLiteral("Palette")));
-            const QString series = other->value().toString();
-            combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), series),
-                           tr("series (%1)").arg(series), QStringLiteral("auto"));
-            for (const QString& n : render::paletteNames(*m_doc))
-                combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
-                               QStringLiteral("auto:") + n);
-            const int at = combo->findData(text);
-            combo->setCurrentIndex(at < 0 ? 0 : at);
-            combo->setToolTip(tr("The palette of this colour: the series' (Color → Palette), "
-                                 "or another at the series' place"));
-            connect(combo, &QComboBox::activated, this, [this, path, combo](int i) {
-                commit(path, combo->itemData(i).toString());
-            });
-            layout->addWidget(combo, 1);
+            layout->addWidget(seriesPaletteEditor(path, text), 1);
             return box;
         }
         if (other) {
@@ -1634,6 +1618,108 @@ QWidget* PropertyEditor::colorEditor(const QString& path, const QString& text) {
     });
     layout->addWidget(button);
     return box;
+}
+
+QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString& text) {
+    // (colour design §1) Series: the palette of this colour. The main
+    // colour gives the series' palette: "auto" the document's theme,
+    // "auto:<palette>" another; others are the series' colour ("auto") or
+    // the series' place on another palette. "auto:-<palette>" reversed.
+    auto* box = new QWidget;
+    auto* layout = new QHBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    Setting* s = nullptr;
+    try {
+        s = m_doc->resolveSetting(nullptr, path);
+    } catch (const Error&) {
+        return box;
+    }
+    const bool main = s->relativePath() == QLatin1String("color");
+    QString pal = render::elementPalette(text);
+    const bool reversed = pal.startsWith(QLatin1Char('-'));
+    if (reversed)
+        pal = pal.mid(1).trimmed();
+    auto* combo = new QComboBox;
+    combo->setObjectName(QStringLiteral("ElementPalette"));
+    combo->setIconSize(settingIconSize(QStringLiteral("Palette")));
+    if (main) {
+        combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), render::kThemePalette),
+                       render::kThemePalette, QStringLiteral("auto"));
+    } else {
+        const QString series = render::seriesPalette(*s->widget());
+        combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), series),
+                       tr("series (%1)").arg(series), QStringLiteral("auto"));
+    }
+    for (const QString& n : render::paletteNames(*m_doc))
+        if (!(main && n == render::kThemePalette))
+            combo->addItem(settingIcon(*m_doc, QStringLiteral("Palette"), n), n,
+                           QStringLiteral("auto:") + n);
+    const int at =
+        combo->findData(pal.isEmpty() ? QStringLiteral("auto") : QStringLiteral("auto:") + pal);
+    combo->setCurrentIndex(at < 0 ? 0 : at);
+    combo->setToolTip(main ? tr("The series' palette: its colour is its place there (Palette value)")
+                           : tr("The palette of this colour: the series' colour, or the series' "
+                                "place on another palette"));
+    // (the document's theme is never reversed)
+    auto* invert = new QToolButton;
+    invert->setObjectName(QStringLiteral("PaletteInvert"));
+    invert->setText(QStringLiteral("⇄"));
+    invert->setAutoRaise(true);
+    invert->setCheckable(true);
+    invert->setChecked(reversed);
+    invert->setEnabled(!pal.isEmpty() && pal != render::kThemePalette);
+    invert->setToolTip(tr("Reverse the palette"));
+    connect(combo, &QComboBox::activated, this, [this, path, combo, invert](int i) {
+        QString v = combo->itemData(i).toString();
+        if (invert->isChecked() && v.startsWith(QLatin1String("auto:")) &&
+            v != QLatin1String("auto:") + render::kThemePalette)
+            v = QStringLiteral("auto:-") + v.mid(5);
+        commit(path, v);
+    });
+    connect(invert, &QToolButton::toggled, this, [this, path, pal](bool on) {
+        commit(path, (on ? QStringLiteral("auto:-") : QStringLiteral("auto:")) + pal);
+    });
+    layout->addWidget(combo, 1);
+    layout->addWidget(invert);
+    return box;
+}
+
+bool PropertyEditor::hiddenByColorMode(const Setting& s) const {
+    // (colour design §1) a colour and its colour map are one choice: the
+    // colour map is chosen in the colour's row (Points), and its Invert
+    // shown with it; the series' place on its palette only for an
+    // automatic main colour and no points' colours
+    const QString name = s.spec().name;
+    const Widget* w = s.widget();
+    if (!w || (name != QLatin1String("paletteValue") && name != QLatin1String("colorMap") &&
+               name != QLatin1String("colorMapInvert")))
+        return false;
+    auto find = [&](const QString& rel) -> Setting* {
+        try {
+            return m_doc->resolveSetting(w, rel);
+        } catch (const Error&) {
+            return nullptr;
+        }
+    };
+    const bool havePoints = [&] {
+        const Setting* p = find(QStringLiteral("Color/points"));
+        return p && !p->value().toString().trimmed().isEmpty();
+    }();
+    if (name == QLatin1String("paletteValue")) {
+        const Setting* main = find(QStringLiteral("color"));
+        const QString c = main ? main->value().toString() : QStringLiteral("auto");
+        return havePoints || !(c == QLatin1String("auto") || !render::elementPalette(c).isEmpty());
+    }
+    const QString rel = s.relativePath();
+    const QString group = rel.left(rel.lastIndexOf(QLatin1Char('/')) + 1);
+    const Setting* color = group.isEmpty() ? nullptr : find(group + QStringLiteral("color"));
+    if (!color || colorModeSettings(*m_doc, *color).colorMap == nullptr)
+        return false;
+    if (name == QLatin1String("colorMap"))
+        return true;
+    const Setting* map = find(group + QStringLiteral("colorMap"));
+    return !(havePoints && map && map->value().toString() != QLatin1String("none"));
 }
 
 QWidget* PropertyEditor::styleSetEditor(const QString& path, const Setting& s) {

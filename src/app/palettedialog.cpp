@@ -658,6 +658,9 @@ void PaletteDialog::rename(const QString& to) {
                 changes.emplace_back(s->path(), unique);
             else if (cls == QLatin1String("Color") && render::elementPalette(v) == from)
                 changes.emplace_back(s->path(), QStringLiteral("auto:") + unique);
+            else if (cls == QLatin1String("Color") &&
+                     render::elementPalette(v) == QLatin1Char('-') + from)
+                changes.emplace_back(s->path(), QStringLiteral("auto:-") + unique);
         });
         for (const auto& c : w.children())
             walk(*c);

@@ -138,6 +138,8 @@ private:
     // Veusz setting/controls.py Color: a list of the document's colours
     // and a button for any colour
     QWidget* colorEditor(const QString& path, const QString& text);
+    QWidget* seriesPaletteEditor(const QString& path, const QString& text);
+    bool hiddenByColorMode(const Setting& s) const;
     // (Feusz, colour design §1) the mode of a colour setting: a fixed
     // colour, the series' palette ("auto"), or the element's colour map
     // of the points' values

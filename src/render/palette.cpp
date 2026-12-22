@@ -415,8 +415,16 @@ QColor simulateVision(const QColor& c, const QString& kind) {
 // --------------------------------------------------------------------------
 // Palettes in use
 
-Palette::Palette(const Document& doc, const DocColors& colors, const QString& name, bool invert)
+Palette::Palette(const Document& doc, const DocColors& colors, const QString& paletteName,
+                 bool reversed)
     : m_colors(colors) {
+    // ("-<palette>", as in "auto:-<palette>": reversed)
+    QString name = paletteName;
+    bool invert = reversed;
+    if (name.startsWith(QLatin1Char('-'))) {
+        name = name.mid(1).trimmed();
+        invert = !invert;
+    }
     if (name.isEmpty() || name == kThemePalette) {
         m_theme = true;
         m_discrete = true;
@@ -543,20 +551,66 @@ struct PaletteChoice {
     std::optional<double> value; // Color/value scaled to 0..1
 };
 
+// The first colour "auto:<palette>" in a value (in a bar's fills or lines
+// too), or empty
+QString firstElementPalette(const QVariant& v) {
+    if (v.typeId() == QMetaType::QString)
+        return elementPalette(v.toString());
+    QVariantList items;
+    if (!pySequence(v, &items))
+        return {};
+    for (const QVariant& i : items)
+        if (QString p = firstElementPalette(i); !p.isEmpty())
+            return p;
+    return {};
+}
+
+QString firstElementPalette(const SettingsGroup& g) {
+    for (const auto& node : g.children()) {
+        QString p;
+        if (node->isGroup()) {
+            p = firstElementPalette(*static_cast<const SettingsGroup*>(node.get()));
+        } else {
+            const auto& s = *static_cast<const Setting*>(node.get());
+            const QString& cls = s.spec().cls;
+            if (cls == QLatin1String("Color") || cls == QLatin1String("FillSet") ||
+                cls == QLatin1String("LineSet"))
+                p = firstElementPalette(s.value());
+        }
+        if (!p.isEmpty())
+            return p;
+    }
+    return {};
+}
+
+// (colour design §1) The series' palette is that of its main colour:
+// Main → Color ("auto" the document's theme, "auto:<palette>" another,
+// "auto:-<palette>" reversed), or for plotters with none (a bar) their
+// first colour "auto:<palette>"; at its place Palette value, scaled by
+// Color → Min val, Max val and Scaling
 PaletteChoice paletteChoice(const Widget& w) {
     PaletteChoice c;
-    const SettingsGroup* g = w.settings().group(QStringLiteral("Color"));
-    if (!g)
-        return c;
-    const QString name = settingString(*g, QStringLiteral("palette"), kThemePalette).trimmed();
+    const Setting* main = w.settings().findSetting(QStringLiteral("color"));
+    QString name = main && main->spec().cls == QLatin1String("Color")
+                       ? elementPalette(main->value().toString())
+                       : firstElementPalette(w.settings());
+    if (name.startsWith(QLatin1Char('-'))) {
+        c.invert = true;
+        name = name.mid(1).trimmed();
+    }
     if (!name.isEmpty())
         c.name = name;
-    c.invert = settingBool(*g, QStringLiteral("paletteInvert"));
-    if (const auto v = g->findSetting(QStringLiteral("value")) ? floatOrAuto(*g, QStringLiteral("value"))
-                                                                : std::nullopt)
-        c.value = applyScaling(*v, settingString(*g, QStringLiteral("scaling"), QStringLiteral("linear")),
-                               settingNumber(*g, QStringLiteral("min"), 0),
-                               settingNumber(*g, QStringLiteral("max"), 1));
+    if (const auto v = w.settings().findSetting(QStringLiteral("paletteValue"))
+                           ? floatOrAuto(w.settings(), QStringLiteral("paletteValue"))
+                           : std::nullopt) {
+        const SettingsGroup* g = w.settings().group(QStringLiteral("Color"));
+        c.value = g ? applyScaling(*v,
+                                   settingString(*g, QStringLiteral("scaling"),
+                                                 QStringLiteral("linear")),
+                                   settingNumber(*g, QStringLiteral("min"), 0),
+                                   settingNumber(*g, QStringLiteral("max"), 1))
+                    : *v;
+    }
     return c;
 }
 
@@ -631,6 +685,11 @@ std::optional<AutoPlace> AutoColors::place(const Widget& w, int slot) const {
     if (it == m_places.end() || slot < 0 || size_t(slot) >= it->second.size())
         return std::nullopt;
     return it->second[size_t(slot)];
+}
+
+QString seriesPalette(const Widget& plotter) {
+    const PaletteChoice c = paletteChoice(plotter);
+    return c.invert ? QStringLiteral("-") + c.name : c.name;
 }
 
 QString elementPalette(const QString& color) {

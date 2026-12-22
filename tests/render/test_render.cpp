@@ -1024,8 +1024,14 @@ private slots:
         QVERIFY(paletteNames(doc).contains(QStringLiteral("theme:default1")));
         QVERIFY(paletteNames(doc).contains(QStringLiteral("viridis")));
 
+        // ("-<palette>": reversed)
+        QCOMPARE(Palette(doc, colors, QStringLiteral("-viridis"), false).autoName(0, 2),
+                 Palette(doc, colors, QStringLiteral("viridis"), true).autoName(0, 2));
+
         // in a graph: the theme's plotters are numbered without those on
-        // other palettes; a value places a series itself
+        // other palettes; a value places a series itself (set here as
+        // older files did, Color/palette and Color/value: read as the main
+        // colour "auto:<palette>" and paletteValue)
         QVERIFY(loadCommandScript(
                     doc, QStringLiteral(
                              "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
@@ -1074,27 +1080,40 @@ private slots:
         // saved as Feusz' own settings (comments for Veusz, which then
         // takes the theme's colours); a function has them too
         const Widget& b = *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/b"));
-        QVERIFY(widgetSaveText(b).contains(QStringLiteral("Set('Color/palette', 'viridis')")));
+        QCOMPARE(seriesPalette(b), QStringLiteral("viridis"));
+        QVERIFY(widgetSaveText(b).contains(QStringLiteral("Set('color', 'auto:viridis')")));
+        QVERIFY(!widgetSaveText(b).contains(QStringLiteral("Color/palette")));
         QVERIFY(widgetSaveText(b, false, Dialect::Veusz)
-                    .contains(QLatin1String(kFeuszCommentPrefix) +
-                              QStringLiteral("Set('Color/palette', 'viridis')")));
-        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/Color/value")));
+                    .contains(QStringLiteral("Set('color', 'auto')\n") +
+                              QLatin1String(kFeuszCommentPrefix) +
+                              QStringLiteral("Set('color', 'auto:viridis')")));
+        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/paletteValue")));
+        QVERIFY(!feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/Color/value")));
         Document reread;
         QVERIFY(loadCommandScript(reread, documentSaveText(doc)).ok);
-        QCOMPARE(reread.resolveSetting(nullptr, QStringLiteral("/page1/graph1/e/Color/value"))
+        QCOMPARE(reread.resolveSetting(nullptr, QStringLiteral("/page1/graph1/e/paletteValue"))
                      ->value()
                      .toDouble(),
                  5.0);
+        // (a reversed palette, from older files' Color/paletteInvert)
+        Document idoc;
+        QVERIFY(loadCommandScript(idoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
+                                                       "To('page1')\nAdd('graph', name='graph1')\n"
+                                                       "To('graph1')\nAdd('xy', name='i')\n"
+                                                       "Set('i/Color/palette', 'viridis')\n"
+                                                       "Set('i/Color/paletteInvert', True)\n"))
+                    .ok);
+        QCOMPARE(idoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/i/color"))
+                     ->value()
+                     .toString(),
+                 QStringLiteral("auto:-viridis"));
         Document fdoc;
         QVERIFY(loadCommandScript(fdoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
                                                        "To('page1')\nAdd('graph', name='graph1')\n"
                                                        "To('graph1')\nAdd('function', name='f')\n"
                                                        "Set('f/Color/palette', 'theme:default1')\n"))
                     .ok);
-        QCOMPARE(settingString(*fdoc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/f"))
-                                   ->settings()
-                                   .group(QStringLiteral("Color")),
-                               QStringLiteral("palette")),
+        QCOMPARE(seriesPalette(*fdoc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/f"))),
                  QStringLiteral("theme:default1"));
     }
 

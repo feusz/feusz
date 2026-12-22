@@ -1658,10 +1658,14 @@ private slots:
         auto* mode = color->findChild<QToolButton*>(QStringLiteral("ColorMode"));
         QVERIFY(mode);
         QCOMPARE(mode->text(), QStringLiteral("S"));
-        // (its element's palette: the series' own)
+        // (the main colour: the series' palette, the theme; its place
+        // there beside it, Palette value)
         auto* own = color->findChild<QComboBox*>(QStringLiteral("ElementPalette"));
         QVERIFY(own);
-        QCOMPARE(own->currentText(), QStringLiteral("series (theme)"));
+        QCOMPARE(own->currentText(), QStringLiteral("theme"));
+        QCOMPARE(own->findText(QStringLiteral("series (theme)")), -1);
+        QVERIFY(!color->findChild<QToolButton*>(QStringLiteral("PaletteInvert"))->isEnabled());
+        QVERIFY(editorOf(w, xy + QStringLiteral("paletteValue")));
         own->setCurrentIndex(own->findText(QStringLiteral("viridis")));
         emit own->activated(own->currentIndex());
         QTRY_COMPARE(doc.resolveSetting(nullptr, xy + QStringLiteral("color"))->value().toString(),
@@ -1670,6 +1674,21 @@ private slots:
                          ->findChild<QComboBox*>(QStringLiteral("ElementPalette"))
                          ->currentText(),
                      QStringLiteral("viridis"));
+        // (reversed)
+        auto* invert = editorOf(w, xy + QStringLiteral("color"))
+                           ->findChild<QToolButton*>(QStringLiteral("PaletteInvert"));
+        QVERIFY(invert->isEnabled() && !invert->isChecked());
+        invert->click();
+        QTRY_COMPARE(doc.resolveSetting(nullptr, xy + QStringLiteral("color"))->value().toString(),
+                     QStringLiteral("auto:-viridis"));
+        QTRY_VERIFY(editorOf(w, xy + QStringLiteral("color"))
+                        ->findChild<QToolButton*>(QStringLiteral("PaletteInvert"))
+                        ->isChecked());
+        QCOMPARE(editorOf(w, xy + QStringLiteral("color"))
+                     ->findChild<QComboBox*>(QStringLiteral("ElementPalette"))
+                     ->currentText(),
+                 QStringLiteral("viridis"));
+        doc.undo();
         doc.undo();
         QTRY_VERIFY(editorOf(w, xy + QStringLiteral("color"))
                         ->findChild<QComboBox*>(QStringLiteral("ElementPalette"))
@@ -1684,6 +1703,7 @@ private slots:
                          ->findChild<QToolButton*>(QStringLiteral("ColorMode"))
                          ->text(),
                      QStringLiteral("F"));
+        QVERIFY(!editorOf(w, xy + QStringLiteral("paletteValue"))); // (no palette)
         doc.undo();
         QTRY_COMPARE(editorOf(w, xy + QStringLiteral("color"))
                          ->findChild<QToolButton*>(QStringLiteral("ColorMode"))
@@ -1715,6 +1735,10 @@ private slots:
             return editorOf(w, p)->findChild<QToolButton*>(QStringLiteral("ColorMode"));
         };
         QVERIFY(!modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeP"))->isEnabled());
+        // (the colour map is chosen in the colour's row, and its Invert
+        // shown in Points only)
+        QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMap")));
+        QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMapInvert")));
         doc.applyOperation(feusz::OperationSettingSet::value(xy + QStringLiteral("Color/points"),
                                                              QStringLiteral("b")));
         QTRY_COMPARE(modeOf(fill)->text(), QStringLiteral("P")); // (Veusz' grey map)
@@ -1728,6 +1752,10 @@ private slots:
                      QStringLiteral("grey"));
         QTRY_COMPARE(modeOf(fill)->text(), QStringLiteral("P"));
         QCOMPARE(editorOf(w, fill)->findChild<QComboBox*>()->currentText(), QStringLiteral("grey"));
+        QVERIFY(!editorOf(w, xy + QStringLiteral("MarkerFill/colorMap")));
+        QVERIFY(editorOf(w, xy + QStringLiteral("MarkerFill/colorMapInvert")));
+        // (the points' colours: no series' place)
+        QVERIFY(!editorOf(w, xy + QStringLiteral("paletteValue")));
         modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeS"))->trigger();
         QTRY_COMPARE(doc.resolveSetting(nullptr, xy + QStringLiteral("MarkerFill/colorMap"))
                          ->value()
@@ -6074,9 +6102,9 @@ private slots:
         QVERIFY(props);
         QTreeWidgetItem* color = item(props, xy + QStringLiteral("Color/points"));
         QVERIFY(color);
-        // (min, max, scaling and Feusz' hideOutside, Veusz #383, palette,
-        // paletteInvert and value)
-        QCOMPARE(color->childCount(), 7);
+        // (min, max, scaling and Feusz' hideOutside, Veusz #383; the
+        // series' palette is its main colour's, among the formatting)
+        QCOMPARE(color->childCount(), 4);
         QVERIFY(!color->isExpanded());
         QVERIFY(props->rootIsDecorated());
         // (no column titles, as Veusz)
@@ -7499,7 +7527,7 @@ private slots:
             ci.To(ci.Add(QStringLiteral("page")));
             ci.To(ci.Add(QStringLiteral("graph")));
             ci.Add(QStringLiteral("xy"));
-            ci.Set(QStringLiteral("xy1/Color/palette"), QStringLiteral("viridis_2"));
+            ci.Set(QStringLiteral("xy1/color"), QStringLiteral("auto:-viridis_2"));
             ci.Set(QStringLiteral("xy1/MarkerFill/colorMap"), QStringLiteral("viridis_2"));
             ci.Set(QStringLiteral("xy1/PlotLine/color"), QStringLiteral("auto:viridis_2"));
             ci.Set(QStringLiteral("/StyleSheet/xy/MarkerFill/colorMap"),
@@ -7513,7 +7541,7 @@ private slots:
         QCOMPARE(doc.customs(Kind::Palette).front().first, QStringLiteral("mine"));
         // (the settings follow it)
         for (const char* p :
-             {"/page1/graph1/xy1/Color/palette", "/page1/graph1/xy1/MarkerFill/colorMap",
+             {"/page1/graph1/xy1/MarkerFill/colorMap",
               "/StyleSheet/xy/MarkerFill/colorMap"})
             QCOMPARE(doc.resolveSetting(nullptr, QLatin1String(p))->value().toString(),
                      QStringLiteral("mine"));
@@ -7521,6 +7549,10 @@ private slots:
                      ->value()
                      .toString(),
                  QStringLiteral("auto:mine"));
+        QCOMPARE(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy1/color"))
+                     ->value()
+                     .toString(),
+                 QStringLiteral("auto:-mine"));
         QDir(feusz::app::PaletteDialog::libraryDir()).removeRecursively();
         QCOMPARE(d.saveToLibrary(), QString());
         const auto lib = feusz::app::PaletteDialog::libraryPalettes();

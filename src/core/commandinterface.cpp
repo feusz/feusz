@@ -135,9 +135,118 @@ void CommandInterface::To(const QString& where) {
 
 QString CommandInterface::CurrentPath() const { return currentWidget()->path(); }
 
+namespace {
+
+// A value with its colours `from` (in lists too) as `to`
+QVariant withColorsReplaced(const QVariant& v, const QString& from, const QString& to,
+                            bool& changed) {
+    if (v.typeId() == QMetaType::QString) {
+        if (v.toString().trimmed().compare(from, Qt::CaseInsensitive) != 0)
+            return v;
+        changed = true;
+        return to;
+    }
+    QVariantList items;
+    if (!pySequence(v, &items))
+        return v;
+    bool any = false;
+    for (QVariant& i : items)
+        i = withColorsReplaced(i, from, to, any);
+    if (!any)
+        return v;
+    changed = true;
+    if (v.userType() == qMetaTypeId<PyTuple>())
+        return QVariant::fromValue(PyTuple{items});
+    return items;
+}
+
+// The colour settings of a widget's own (not those following others)
+void ownColorSettings(SettingsGroup& g, std::vector<Setting*>& out) {
+    for (const auto& node : g.children()) {
+        if (node->isGroup()) {
+            ownColorSettings(*static_cast<SettingsGroup*>(node.get()), out);
+            continue;
+        }
+        auto* s = static_cast<Setting*>(node.get());
+        const QString& cls = s->spec().cls;
+        if (cls != QLatin1String("Color") && cls != QLatin1String("FillSet") &&
+            cls != QLatin1String("LineSet"))
+            continue;
+        if (s->state().reference || (s->isDefault() && !s->effectiveDefault().ref.isEmpty()))
+            continue;
+        out.push_back(s);
+    }
+}
+
+// The palette a widget's main colour names ("auto:<palette>"), or for
+// widgets without one the first such colour; empty for the theme
+QString seriesPaletteOf(Widget& w) {
+    std::vector<Setting*> colors;
+    if (Setting* main = w.settings().findSetting(QStringLiteral("color")))
+        colors.push_back(main);
+    else
+        ownColorSettings(w.settings(), colors);
+    for (Setting* c : colors) {
+        QVariantList items{c->value()};
+        while (!items.isEmpty()) {
+            const QVariant v = items.takeFirst();
+            QVariantList inner;
+            if (v.typeId() == QMetaType::QString) {
+                if (v.toString().startsWith(QLatin1String("auto:"), Qt::CaseInsensitive))
+                    return v.toString().mid(5).trimmed();
+            } else if (pySequence(v, &inner)) {
+                items = inner + items;
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 void CommandInterface::Set(const QString& settingPath, const QVariant& value) {
     Setting* s = m_doc.resolveSetting(currentWidget(), settingPath);
     m_doc.applyOperation(OperationSettingSet::value(s->path(), value));
+    convertOldPaletteSetting(*s);
+}
+
+void CommandInterface::convertOldPaletteSetting(Setting& s) {
+    // (colour design §1) the series' palette, its reversal and its place
+    // were Color/palette, Color/paletteInvert and Color/value; now the
+    // main colour "auto:<palette>" ("auto:-<palette>") and paletteValue
+    if (!s.spec().hidden || !s.parentGroup() || s.parentGroup()->name() != QLatin1String("Color"))
+        return;
+    Widget* w = s.widget();
+    const QString name = s.spec().name;
+    if (!w || (name != QLatin1String("palette") && name != QLatin1String("paletteInvert") &&
+               name != QLatin1String("value")))
+        return;
+    auto op = std::make_unique<OperationMultiple>(QStringLiteral("convert palette setting"));
+    auto replaceColors = [&](const QString& from, const QString& to) {
+        std::vector<Setting*> colors;
+        ownColorSettings(w->settings(), colors);
+        for (Setting* c : colors) {
+            bool changed = false;
+            const QVariant v = withColorsReplaced(c->value(), from, to, changed);
+            if (changed)
+                op->add(OperationSettingSet::value(c->path(), v));
+        }
+    };
+    const QVariant v = s.value();
+    if (name == QLatin1String("palette")) {
+        const QString pal = v.toString().trimmed();
+        if (!pal.isEmpty() && pal != QLatin1String("theme"))
+            replaceColors(QStringLiteral("auto"), QStringLiteral("auto:") + pal);
+    } else if (name == QLatin1String("paletteInvert")) {
+        // (the theme is never reversed)
+        const QString pal = seriesPaletteOf(*w);
+        if (v.toBool() && !pal.isEmpty() && !pal.startsWith(QLatin1Char('-')))
+            replaceColors(QStringLiteral("auto:") + pal, QStringLiteral("auto:-") + pal);
+    } else if (Setting* to = w->settings().findSetting(QStringLiteral("paletteValue"))) {
+        op->add(OperationSettingSet::value(to->path(), v));
+    }
+    op->add(OperationSettingSet::reset(s.path()));
+    m_doc.applyOperation(std::move(op));
 }
 
 void CommandInterface::SetToReference(const QString& settingPath, const QString& reference) {

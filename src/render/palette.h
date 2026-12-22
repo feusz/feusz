@@ -109,6 +109,7 @@ class Palette {
 public:
     // The palette of that name: "theme", "theme:<colour theme>" or a colour
     // map (grey for an unknown name, as Veusz' maps); reversed if `invert`
+    // (and again if the name starts with "-")
     Palette(const Document& doc, const DocColors& colors, const QString& name, bool invert);
 
     // The colours are steps, not a gradient
@@ -143,9 +144,9 @@ QString colorName(const QColor& c);
 // Veusz setupAutoColor(), with palettes: the colours "auto" stands for in
 // the plotters of one graph. Each plotter takes its count of colours (a bar
 // one per dataset). Plotters on the document's theme are numbered in
-// order, as Veusz; the others by palette (Color/palette, Color/
-// paletteInvert), or at their own place (Color/value scaled by Color/min,
-// max and scaling).
+// order, as Veusz; the others by palette (that of their main colour,
+// "auto:<palette>"), or at their own place (paletteValue scaled by
+// Color/min, max and scaling).
 class AutoColors {
 public:
     AutoColors(const Context& ctx, const std::vector<std::pair<const Widget*, int>>& plotters);
@@ -166,8 +167,11 @@ private:
 // among its graph's plotters as when drawn (empty if it is no plotter)
 QStringList autoColorNames(const Document& doc, const Widget& plotter);
 
-// The palette an element's colour "auto:<palette>" names, or empty if
-// the colour is no such thing
+// The palette of a plotter's series (that of its main colour; "theme"
+// if none, "-<palette>" reversed)
+QString seriesPalette(const Widget& plotter);
+// The palette an element's colour "auto:<palette>" names ("-<palette>"
+// reversed, as "auto:-<palette>"), or empty if the colour is no such thing
 QString elementPalette(const QString& color);
 // The colour name of a plotter's place (of a slot: a bar's dataset) on
 // another palette
