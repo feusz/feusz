@@ -1144,13 +1144,19 @@ private slots:
                                  "Set('b/BarFill/fills', [('solid', 'auto:-theme:black', False), "
                                  "('solid', 'auto:viridis', False)])\n"
                                  "Add('xy', name='xy')\n"
-                                 "Set('xy/PlotLine/color', 'auto:theme')\n"));
+                                 "Set('xy/PlotLine/color', 'auto:theme')\n"
+                                 "Add('implicit', name='i')\n"
+                                 "Set('i/Color/palette', 'viridis')\n"));
         QVERIFY2(fload.ok, qPrintable(fload.error));
         // (older Feusz files' colour theme palettes: "auto")
         QCOMPARE(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/f/color"))
                      ->value()
                      .toString(),
                  QStringLiteral("auto"));
+        // (the implicit plotter's too, as the others')
+        QCOMPARE(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/i/color"))->toUIText(),
+                 QStringLiteral("auto:viridis"));
+        QVERIFY(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/i/Color/palette"))->spec().hidden);
         QCOMPARE(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy/PlotLine/color"))
                      ->toUIText(),
                  QStringLiteral("auto"));

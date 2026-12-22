@@ -53,7 +53,7 @@
       "usertext": "Color",
       "descr": "Master color",
       "formatting": true,
-      "hidden": false,
+      "hidden": true,
       "readonly": false,
       "vallist": [],
       "uitext": "auto"
@@ -272,38 +272,12 @@
       "items": [
        {
         "kind": "setting",
-        "name": "palette",
-        "class": "Palette",
-        "typename": "str",
-        "default": "theme",
-        "usertext": "Palette",
-        "descr": "Where the automatic color comes from: theme is the document's color theme, numbered across the graph (as Veusz); another color theme or a color map is shared out among the graph's series that use it (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "uitext": "theme"
-       },
-       {
-        "kind": "setting",
-        "name": "paletteInvert",
-        "class": "Bool",
-        "typename": "bool",
-        "default": false,
-        "usertext": "Invert palette",
-        "descr": "Take the palette's colors in reverse order (Feusz)",
-        "formatting": false,
-        "hidden": false,
-        "readonly": false,
-        "uitext": "False"
-       },
-       {
-        "kind": "setting",
         "name": "value",
         "class": "FloatOrAuto",
         "typename": "float-or-auto",
         "default": "Auto",
-        "usertext": "Palette value",
-        "descr": "The place of this series on its palette, scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
+        "usertext": "Series value",
+        "descr": "The place of this series on its palette (the parts' automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)",
         "formatting": false,
         "hidden": false,
         "readonly": false,
@@ -317,13 +291,39 @@
        },
        {
         "kind": "setting",
+        "name": "palette",
+        "class": "Palette",
+        "typename": "str",
+        "default": "theme",
+        "usertext": "Palette",
+        "descr": "Where the automatic color comes from: theme is the document's color theme, numbered across the graph (as Veusz); another color theme or a color map is shared out among the graph's series that use it; replaced by the colors auto:<palette>, read from older files (Feusz)",
+        "formatting": false,
+        "hidden": true,
+        "readonly": false,
+        "uitext": "theme"
+       },
+       {
+        "kind": "setting",
+        "name": "paletteInvert",
+        "class": "Bool",
+        "typename": "bool",
+        "default": false,
+        "usertext": "Invert palette",
+        "descr": "Take the palette's colors in reverse order; replaced by the colors auto:<palette>, read from older files (Feusz)",
+        "formatting": false,
+        "hidden": true,
+        "readonly": false,
+        "uitext": "False"
+       },
+       {
+        "kind": "setting",
         "name": "min",
         "class": "Float",
         "typename": "float",
         "default": {
          "float": "0.0"
         },
-        "usertext": "Min val",
+        "usertext": "Min value",
         "descr": "Minimum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -344,7 +344,7 @@
         "default": {
          "float": "1.0"
         },
-        "usertext": "Max val",
+        "usertext": "Max value",
         "descr": "Maximum of the palette value (Feusz)",
         "formatting": false,
         "hidden": false,
@@ -363,7 +363,7 @@
         "class": "Choice",
         "typename": "choice",
         "default": "linear",
-        "usertext": "Scaling",
+        "usertext": "Value scaling",
         "descr": "Scaling to transform the palette value to a place on the palette (Feusz)",
         "formatting": false,
         "hidden": false,

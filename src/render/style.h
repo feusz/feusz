@@ -38,11 +38,6 @@ std::optional<double> distanceToPt(const QString& text, double maxdim);
 // `current` is not a distance), e.g. "1.25cm"
 QString distanceFromPt(double pt, const QString& current, double maxdim);
 
-// Veusz colour themes (document/colors.py colorthemes): their names, and
-// the colours of one (empty if there is none of that name)
-QStringList colorThemeNames();
-QStringList colorThemeColors(const QString& theme);
-
 // Veusz document colours (document/colors.py): named colours, "#rrggbb",
 // "#rrggbbaa", themeN of the document's colour theme, foreground,
 // background, transparent, and the document's AddCustom colours.

@@ -164,10 +164,16 @@ QVariant withColorsReplaced(const QVariant& v, const QString& from, const QStrin
 // (colour design §1) The colours of a palette of the colour theme,
 // "auto:theme" or "auto:theme:<name>" (reversed too), older Feusz files
 // name: "auto", the theme's colour
+// The settings holding colours (single, or in a bar's lines or fills)
+bool isColorClass(const QString& cls) {
+    return cls == QLatin1String("Color") || cls == QLatin1String("FillSet") ||
+           cls == QLatin1String("LineSet");
+}
+
 QVariant withThemePalettesAsAuto(const QVariant& v, bool& changed) {
     if (v.typeId() == QMetaType::QString) {
         QString pal = v.toString().trimmed();
-        if (!pal.startsWith(QLatin1String("auto:")))
+        if (!pal.startsWith(QLatin1String("auto:"), Qt::CaseInsensitive))
             return v;
         pal = pal.mid(5).trimmed();
         if (pal.startsWith(QLatin1Char('-')))
@@ -199,9 +205,7 @@ void ownColorSettings(SettingsGroup& g, std::vector<Setting*>& out) {
             continue;
         }
         auto* s = static_cast<Setting*>(node.get());
-        const QString& cls = s->spec().cls;
-        if (cls != QLatin1String("Color") && cls != QLatin1String("FillSet") &&
-            cls != QLatin1String("LineSet"))
+        if (!isColorClass(s->spec().cls))
             continue;
         if (s->state().reference || (s->isDefault() && !s->effectiveDefault().ref.isEmpty()))
             continue;
@@ -233,17 +237,15 @@ QString seriesPaletteOf(Widget& w) {
 
 void CommandInterface::Set(const QString& settingPath, const QVariant& value) {
     Setting* s = m_doc.resolveSetting(currentWidget(), settingPath);
-    m_doc.applyOperation(OperationSettingSet::value(s->path(), value));
+    // (older Feusz files' colours of a colour theme's palette: "auto")
+    QVariant v = value;
+    if (isColorClass(s->spec().cls)) {
+        bool changed = false;
+        v = withThemePalettesAsAuto(value, changed);
+    }
+    m_doc.applyOperation(OperationSettingSet::value(s->path(), v));
     convertOldColorSetting(*s);
     convertOldBindingSetting(*s);
-    if (const QString& cls = s->spec().cls; cls == QLatin1String("Color") ||
-                                             cls == QLatin1String("FillSet") ||
-                                             cls == QLatin1String("LineSet")) {
-        bool changed = false;
-        const QVariant v = withThemePalettesAsAuto(s->value(), changed);
-        if (changed)
-            m_doc.applyOperation(OperationSettingSet::value(s->path(), v));
-    }
 }
 
 void CommandInterface::convertOldBindingSetting(Setting& s) {

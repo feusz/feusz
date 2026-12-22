@@ -154,16 +154,6 @@ QColor makeColor(const QString& name) {
 
 } // namespace
 
-QStringList colorThemeNames() {
-    QStringList names = colorThemes().keys();
-    names.sort();
-    return names;
-}
-
-QStringList colorThemeColors(const QString& theme) {
-    return colorThemes().value(theme);
-}
-
 DocColors::DocColors(const Document& doc) {
     m_colors = {{QStringLiteral("foreground"), QStringLiteral("#000000")},
                 {QStringLiteral("background"), QStringLiteral("#ffffff")},

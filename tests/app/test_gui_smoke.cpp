@@ -6165,6 +6165,8 @@ private slots:
         // (3B) Apply to the other parts, with both widgets selected: in
         // each, from its own setting
         ci.Set(QStringLiteral("/page1/graph1/xy2/PlotLine/color"), QStringLiteral("blue"));
+        // (xy1's marker fill in Points: from the line, no colour map, Fixed)
+        ci.Set(QStringLiteral("/page1/graph1/xy1/MarkerFill/colorMap"), QStringLiteral("viridis"));
         w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
         w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("add"));
         QVERIFY(tabs->showGroup(QStringLiteral("PlotLine")));
@@ -6175,6 +6177,8 @@ private slots:
         }
         QCOMPARE(text(QStringLiteral("/page1/graph1/xy1/MarkerLine/color")), QStringLiteral("red"));
         QCOMPARE(text(QStringLiteral("/page1/graph1/xy2/MarkerLine/color")), QStringLiteral("blue"));
+        QCOMPARE(text(QStringLiteral("/page1/graph1/xy1/MarkerFill/color")), QStringLiteral("red"));
+        QCOMPARE(text(QStringLiteral("/page1/graph1/xy1/MarkerFill/colorMap")), QStringLiteral("none"));
         QCOMPARE(text(QStringLiteral("/page1/graph1/xy2/ErrorBarLine/color")),
                  QStringLiteral("blue"));
         QCOMPARE(w.document()->undoDescription(), QStringLiteral("apply to the other parts"));
@@ -7604,6 +7608,9 @@ private slots:
         // renamed, saved to the library and added back, removed
         auto* name = d.findChild<QLineEdit*>(QStringLiteral("PaletteName"));
         name->setText(QStringLiteral("mine"));
+        emit name->editingFinished();
+        // (no name read as reversed or as the colour theme's)
+        name->setText(QStringLiteral("-theme:mine"));
         emit name->editingFinished();
         QCOMPARE(d.current(), QStringLiteral("mine"));
         QCOMPARE(doc.customs(Kind::Palette).front().first, QStringLiteral("mine"));

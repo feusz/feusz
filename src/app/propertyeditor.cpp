@@ -1457,11 +1457,11 @@ QWidget* PropertyEditor::multiLineEditor(const QString& path, const QString& tex
 namespace {
 
 // The settings that give a colour setting its modes: the series' place on
-// its palette (Color/value: the widget has series palettes) and the
+// its palette (Color/value: the widget's colours may be a palette's) and the
 // element's colour map with the points' values (MarkerFill/colorMap,
 // Color/points); nullptr if it has none
 struct ColorModeSettings {
-    Setting* palette = nullptr;
+    Setting* seriesValue = nullptr;
     Setting* colorMap = nullptr;
     Setting* points = nullptr;
 };
@@ -1478,7 +1478,7 @@ ColorModeSettings colorModeSettings(const Document& doc, const Setting& color) {
             return nullptr;
         }
     };
-    out.palette = find(QStringLiteral("Color/value"));
+    out.seriesValue = find(QStringLiteral("Color/value"));
     const QString rel = color.relativePath();
     const qsizetype slash = rel.lastIndexOf(QLatin1Char('/'));
     if (slash > 0) {
@@ -1503,7 +1503,7 @@ int colorModeOf(const Setting& color, const ColorModeSettings& ms) {
         return 2;
     // (Series: a palette's colours, "auto:<palette>"; "auto", Veusz' own
     // automatic colours of the theme, is a fixed choice)
-    if (ms.palette && !render::elementPalette(color.value().toString()).isEmpty())
+    if (ms.seriesValue && !render::elementPalette(color.value().toString()).isEmpty())
         return 1;
     return 0;
 }
@@ -1530,7 +1530,7 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
         return nullptr;
     }
     const ColorModeSettings ms = colorModeSettings(*m_doc, *s);
-    if (!ms.palette && !ms.colorMap)
+    if (!ms.seriesValue && !ms.colorMap)
         return nullptr;
     mode = ColorMode(colorModeOf(*s, ms));
     other = mode == ColorMode::Points ? ms.colorMap : nullptr;
@@ -1552,7 +1552,7 @@ QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mod
             button->setToolTip(tip);
     };
     add(ColorMode::Fixed, tr("Fixed"), tr("Fixed: this colour"), true);
-    if (ms.palette)
+    if (ms.seriesValue)
         add(ColorMode::Series, tr("Series"),
             tr("Series: the series' place on a palette (Color mapping → Series value)"), true);
     if (ms.colorMap)
@@ -1752,6 +1752,10 @@ void PropertyEditor::applyToOtherParts(const QString& settingPath) {
                 const Setting* b = to.findSetting(QLatin1String(n));
                 if (a && b && (b->value() != a->value() || (b->isDefault() && !a->isDefault())))
                     op->add(OperationSettingSet::value(b->path(), a->value()));
+                // (from a part with no colour map: no longer Points)
+                else if (!a && b && QLatin1String(n) == QLatin1String("colorMap") &&
+                         colorModeOf(*o, colorModeSettings(*m_doc, *o)) == 2)
+                    op->add(OperationSettingSet::value(b->path(), QStringLiteral("none")));
             }
         }
     }

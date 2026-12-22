@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // (Feusz, design "colour fields" §1) Palettes: the colours the automatic
-// colour "auto" of plotters is taken from. A palette is a colour theme
-// (discrete: the k-th colour, starting again after the last) or a colour
-// map (continuous: a fraction along the map; stepped maps are discrete).
+// colours "auto:<palette>" of plotters are taken from: a colour map
+// (continuous: a fraction along the map; stepped maps are discrete: the
+// k-th step, starting again after the last). Internally also the
+// document's colour theme, Veusz' "auto".
 #pragma once
 
 #include "render/colormap.h"

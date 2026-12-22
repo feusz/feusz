@@ -527,8 +527,23 @@ void PaletteDialog::commit(const PaletteDef& def) {
     updatePreview();
 }
 
+namespace {
+
+// A name for a palette: not "-<name>", a palette reversed, nor the colour
+// theme's names
+QString paletteBaseName(const QString& base) {
+    QString b = base.trimmed();
+    while (b.startsWith(QLatin1Char('-')))
+        b = b.mid(1).trimmed();
+    if (b.startsWith(render::kThemePalettePrefix))
+        b = b.mid(render::kThemePalettePrefix.size()).trimmed();
+    return b.isEmpty() ? QStringLiteral("palette") : b;
+}
+
+} // namespace
+
 QString PaletteDialog::uniqueName(const QString& base) const {
-    const QString b = base.trimmed().isEmpty() ? QStringLiteral("palette") : base.trimmed();
+    const QString b = paletteBaseName(base);
     QStringList taken = render::paletteNames(*m_doc);
     taken << render::kThemePalette;
     if (!taken.contains(b))
@@ -561,8 +576,12 @@ QString PaletteDialog::addPalette(const QString& name, const PaletteDef& def) {
 
 void PaletteDialog::rename(const QString& to) {
     const QString from = current();
-    if (from.isEmpty() || to.isEmpty() || to == from)
+    if (from.isEmpty() || to.trimmed().isEmpty())
         return;
+    if (paletteBaseName(to) == from) {
+        m_name->setText(from); // (as it is)
+        return;
+    }
     const QString unique = uniqueName(to);
     auto renamed = [&](CustomList list) {
         for (auto& c : list)
