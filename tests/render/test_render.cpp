@@ -3489,6 +3489,41 @@ private slots:
         QCOMPARE(markers[1]->stroke->width, 2 * markers[0]->stroke->width); // scaleLine
     }
 
+    // (Feusz, colour design §1) the marker borders coloured by the Color
+    // dataset with their own map, the fills by theirs (Veusz #765)
+    void coloredMarkerBorders() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc,
+                    QStringLiteral(
+                        "Set('width', '10cm')\nSet('height', '5cm')\n"
+                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                        "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                        "Add('axis', name='x', autoadd=False)\nTo('x')\n"
+                        "Set('min', 0.0)\nSet('max', 3.0)\nTo('..')\n"
+                        "Add('axis', name='y', autoadd=False)\nTo('y')\n"
+                        "Set('direction', 'vertical')\nSet('min', 0.0)\nSet('max', 1.0)\nTo('..')\n"
+                        "Add('xy', name='p', autoadd=False)\nTo('p')\n"
+                        "Set('xData', [1.0, 2.0])\nSet('yData', [0.5, 0.5])\n"
+                        "Set('marker', 'square')\nSet('PlotLine/hide', True)\n"
+                        "Set('Color/points', [0.0, 10.0])\nSet('Color/max', 10.0)\n"
+                        "Set('MarkerFill/colorMap', 'none')\nSet('MarkerFill/color', 'red')\n"
+                        "Set('MarkerLine/colorMap', 'grey')\nSet('MarkerLine/colorMapInvert', True)\n"))
+                    .ok);
+        const RenderResult page = renderTest(doc, *pages(doc)[0]);
+        QCOMPARE(page.skippedTypes, QStringList{});
+        std::vector<const PathItem*> markers;
+        for (const Item& item : page.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item);
+                p && p->stroke && p->fill && p->path.boundingRect().width() < 20)
+                markers.push_back(p);
+        QCOMPARE(markers.size(), size_t(2));
+        QCOMPARE(markers[0]->stroke->color, QColor(255, 255, 255)); // (inverted)
+        QCOMPARE(markers[1]->stroke->color, QColor(0, 0, 0));
+        QCOMPARE(markers[0]->fill->color, QColor(Qt::red));
+        QCOMPARE(markers[1]->fill->color, QColor(Qt::red));
+    }
+
     // (Feusz, plan §8.3) a 2D line coloured by the Color dataset, as Veusz
     // colours 3D lines: segment i in the colour of value i
     void coloredLine() {

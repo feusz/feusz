@@ -158,4 +158,8 @@ private:
     std::map<const Widget*, QStringList> m_names;
 };
 
+// The colour names a plotter's "auto" colours stand for now, numbered
+// among its graph's plotters as when drawn (empty if it is no plotter)
+QStringList autoColorNames(const Document& doc, const Widget& plotter);
+
 } // namespace feusz::render

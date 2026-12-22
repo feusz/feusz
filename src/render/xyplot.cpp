@@ -732,12 +732,20 @@ void drawPointMarkers(const Context& ctx, DisplayList& out, const Widget& w, con
             dataColors(ctx, w, thinned(*cvals, thin), cmapname,
                        settingBool(mf, QStringLiteral("colorMapInvert")), (1 - c.alphaF()) * 100);
     }
+    // ((Feusz, colour design §1) the borders too, with their own map)
+    std::vector<QColor> lineColors;
+    const QString lineMap = settingString(ml, QStringLiteral("colorMap"), QStringLiteral("none"));
+    const bool lineColored = cvals && style.stroke && lineMap != QLatin1String("none");
+    if (lineColored)
+        lineColors = dataColors(ctx, w, thinned(*cvals, thin), lineMap,
+                                settingBool(ml, QStringLiteral("colorMapInvert")),
+                                (1 - style.stroke->color.alphaF()) * 100);
     const Vec scales = sizes ? thinned(*sizes, thin) : Vec();
     const bool scaleLine = settingBool(ml, QStringLiteral("scaleLine"), true);
     const Vec xs = thinned(x, thin), ys = thinned(y, thin);
     if (!names || names->isEmpty()) {
         plotMarkers(out, xs, ys, style, clip, sizes ? &scales : nullptr, scaleLine,
-                    colored ? &colors : nullptr);
+                    colored ? &colors : nullptr, lineColored ? &lineColors : nullptr);
         return;
     }
     // (Feusz, plan §8.4) a marker for each point: the points drawn by
@@ -758,7 +766,7 @@ void drawPointMarkers(const Context& ctx, DisplayList& out, const Widget& w, con
         MarkerStyle st = style;
         st.name = name;
         Vec px, py, pscale;
-        std::vector<QColor> pcolors;
+        std::vector<QColor> pcolors, plines;
         for (size_t i : rows) {
             px.push_back(xs[i]);
             py.push_back(ys[i]);
@@ -766,9 +774,11 @@ void drawPointMarkers(const Context& ctx, DisplayList& out, const Widget& w, con
                 pscale.push_back(scales[i]);
             if (colored && i < colors.size())
                 pcolors.push_back(colors[i]);
+            if (lineColored && i < lineColors.size())
+                plines.push_back(lineColors[i]);
         }
         plotMarkers(out, px, py, st, clip, sizes ? &pscale : nullptr, scaleLine,
-                    colored ? &pcolors : nullptr);
+                    colored ? &pcolors : nullptr, lineColored ? &plines : nullptr);
     }
 }
 

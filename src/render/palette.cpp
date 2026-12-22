@@ -4,6 +4,9 @@
 #include "core/document.h"
 #include "core/pyrepr.h"
 #include "core/widget.h"
+#include "render/barplot.h"
+#include "render/plotters.h"
+#include "render/plotters3d.h"
 #include "render/style.h"
 
 #include <QFile>
@@ -445,6 +448,31 @@ int Palette::steps() const {
     if (m_discrete)
         return int(m_map.size()) - 1;
     return 0;
+}
+
+QStringList autoColorNames(const Document& doc, const Widget& plotter) {
+    const Widget* graph = plotter.parent();
+    if (!graph)
+        return {};
+    // (as renderer.cpp, nonorth.cpp and scene3d.cpp number them)
+    const QString gt = graph->typeName();
+    auto counts = [&](const Widget& c) -> int {
+        const QString t = c.typeName();
+        if (gt == QLatin1String("nonorthgraph"))
+            return t == QLatin1String("nonorthpoint") || t == QLatin1String("nonorthfunc") ? 1 : 0;
+        if (gt == QLatin1String("graph3d"))
+            return d3::isPlotter3D(c) ? 1 : 0;
+        if (!isPlotter(c))
+            return 0;
+        return t == QLatin1String("bar") ? barAutoColors(doc, c) : 1;
+    };
+    std::vector<std::pair<const Widget*, int>> plotters;
+    for (const auto& c : graph->children())
+        if (const int n = counts(*c))
+            plotters.emplace_back(c.get(), n);
+    const Context ctx(doc, QSizeF(1, 1));
+    const AutoColors colors(ctx, plotters);
+    return colors.contains(plotter) ? colors.names(plotter) : QStringList();
 }
 
 QString colorName(const QColor& c) {

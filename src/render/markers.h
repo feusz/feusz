@@ -62,11 +62,13 @@ void setMarkerFill(const Context& ctx, MarkerStyle& style, const SettingsGroup& 
 
 // Veusz plotMarkers(): markers at the points inside `clip` (if given),
 // each scaled by `scaling` if given, and filled with `colors` if given
-// (as many markers as colours at most).
+// (as many markers as colours at most). (Feusz) Their borders drawn
+// in `lineColors` if given.
 void plotMarkers(DisplayList& out, const std::vector<double>& x, const std::vector<double>& y,
                  const MarkerStyle& style, const std::optional<QRectF>& clip = std::nullopt,
                  const std::vector<double>* scaling = nullptr, bool scaleLine = true,
-                 const std::vector<QColor>* colors = nullptr);
+                 const std::vector<QColor>* colors = nullptr,
+                 const std::vector<QColor>* lineColors = nullptr);
 
 // Veusz qtloops plotLinesToPainter(): the lines (x1, y1)-(x2, y2) within
 // `clip` grown by the line width

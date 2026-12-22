@@ -1413,11 +1413,164 @@ QWidget* PropertyEditor::multiLineEditor(const QString& path, const QString& tex
     return edit;
 }
 
+namespace {
+
+// The settings that give a colour setting its modes: the series' palette
+// (Color/palette) and the element's colour map with the points' values
+// (MarkerFill/colorMap, Color/points); nullptr if it has none
+struct ColorModeSettings {
+    Setting* palette = nullptr;
+    Setting* colorMap = nullptr;
+    Setting* points = nullptr;
+};
+
+ColorModeSettings colorModeSettings(const Document& doc, const Setting& color) {
+    ColorModeSettings out;
+    const Widget* w = color.widget();
+    if (!w || color.spec().cls != QLatin1String("Color"))
+        return out;
+    auto find = [&](const QString& rel) -> Setting* {
+        try {
+            return doc.resolveSetting(w, rel);
+        } catch (const Error&) {
+            return nullptr;
+        }
+    };
+    out.palette = find(QStringLiteral("Color/palette"));
+    const QString rel = color.relativePath();
+    const qsizetype slash = rel.lastIndexOf(QLatin1Char('/'));
+    if (slash > 0) {
+        out.points = find(QStringLiteral("Color/points"));
+        out.colorMap = out.points ? find(rel.left(slash) + QStringLiteral("/colorMap")) : nullptr;
+        if (!out.colorMap)
+            out.points = nullptr;
+    }
+    return out;
+}
+
+} // namespace
+
+QToolButton* PropertyEditor::colorModeButton(const QString& path, ColorMode& mode,
+                                             Setting*& other) {
+    Setting* s = nullptr;
+    try {
+        s = m_doc->resolveSetting(nullptr, path);
+    } catch (const Error&) {
+        return nullptr;
+    }
+    const ColorModeSettings ms = colorModeSettings(*m_doc, *s);
+    if (!ms.palette && !ms.colorMap)
+        return nullptr;
+    const bool havePoints = ms.points && !ms.points->value().toString().trimmed().isEmpty();
+    mode = havePoints && ms.colorMap->value().toString() != QLatin1String("none")
+               ? ColorMode::Points
+           : ms.palette && s->value().toString() == QLatin1String("auto") ? ColorMode::Series
+                                                                           : ColorMode::Fixed;
+    other = mode == ColorMode::Points   ? ms.colorMap
+            : mode == ColorMode::Series ? ms.palette
+                                        : nullptr;
+    auto* button = new QToolButton;
+    button->setObjectName(QStringLiteral("ColorMode"));
+    button->setAutoRaise(true);
+    button->setPopupMode(QToolButton::InstantPopup);
+    static const char* const letters[] = {"F", "S", "P"};
+    button->setText(QLatin1String(letters[int(mode)]));
+    auto* menu = new QMenu(button);
+    auto add = [&](ColorMode m, const QString& text, const QString& tip, bool enabled) {
+        QAction* a = menu->addAction(text, this, [this, path, m] { setColorMode(path, m); });
+        a->setCheckable(true);
+        a->setChecked(m == mode);
+        a->setEnabled(enabled);
+        a->setToolTip(tip);
+        a->setObjectName(QStringLiteral("ColorMode") + QLatin1String(letters[int(m)]));
+        if (m == mode)
+            button->setToolTip(tip);
+    };
+    add(ColorMode::Fixed, tr("Fixed"), tr("Fixed: this colour"), true);
+    if (ms.palette)
+        add(ColorMode::Series, tr("Series"),
+            tr("Series: the series' place on its palette (Color → Palette, Value)"), true);
+    if (ms.colorMap)
+        add(ColorMode::Points,
+            havePoints ? tr("Points") : tr("Points (choose Color → Points first)"),
+            tr("Points: each point's value (Color → Points) on this colour map"), havePoints);
+    menu->setToolTipsVisible(true);
+    button->setMenu(menu);
+    return button;
+}
+
+void PropertyEditor::setColorMode(const QString& path, ColorMode mode) {
+    auto multi = std::make_unique<OperationMultiple>(tr("change colour mode"));
+    for (const QString& p : QStringList{path} + otherSettingPaths(path)) {
+        Setting* s = nullptr;
+        try {
+            s = m_doc->resolveSetting(nullptr, p);
+        } catch (const Error&) {
+            continue;
+        }
+        const ColorModeSettings ms = colorModeSettings(*m_doc, *s);
+        const bool isAuto = s->value().toString() == QLatin1String("auto");
+        auto set = [&](const Setting* t, const QString& v) {
+            if (t && t->value().toString() != v)
+                multi->add(OperationSettingSet::value(t->path(), v));
+        };
+        switch (mode) {
+        case ColorMode::Fixed:
+            if (ms.colorMap)
+                set(ms.colorMap, QStringLiteral("none"));
+            if (isAuto) {
+                // (the colour it has now)
+                const QStringList now = render::autoColorNames(*m_doc, *s->widget());
+                set(s, now.isEmpty() ? QStringLiteral("foreground") : now.front());
+            }
+            break;
+        case ColorMode::Series:
+            if (ms.colorMap)
+                set(ms.colorMap, QStringLiteral("none"));
+            set(s, QStringLiteral("auto"));
+            break;
+        case ColorMode::Points:
+            if (ms.colorMap && ms.colorMap->value().toString() == QLatin1String("none")) {
+                // (the series' palette if it is a colour map, else Veusz')
+                const QString pal = ms.palette ? ms.palette->value().toString() : QString();
+                set(ms.colorMap, render::colorMapNames(*m_doc).contains(pal) ? pal
+                                                                             : QStringLiteral("grey"));
+            }
+            break;
+        }
+    }
+    if (multi->isEmpty())
+        return;
+    auto shared = std::make_shared<std::unique_ptr<Operation>>(std::move(multi));
+    QMetaObject::invokeMethod(
+        this,
+        [this, shared] {
+            try {
+                m_doc->applyOperation(std::move(*shared));
+            } catch (const Error& e) {
+                emit errorMessage(e.message());
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 QWidget* PropertyEditor::colorEditor(const QString& path, const QString& text) {
     auto* box = new QWidget;
     auto* layout = new QHBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
+    ColorMode mode = ColorMode::Fixed;
+    Setting* other = nullptr;
+    if (QToolButton* modeButton = colorModeButton(path, mode, other)) {
+        layout->addWidget(modeButton);
+        if (other) {
+            // (Series, Points: the palette or colour map instead)
+            QWidget* e = makeEditor(other);
+            e->setToolTip(other->spec().usertext);
+            layout->addWidget(e, 1);
+            return box;
+        }
+    }
 
     QStringList names = m_colors->names();
     if (!names.contains(text))

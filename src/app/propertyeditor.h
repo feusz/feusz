@@ -138,6 +138,12 @@ private:
     // Veusz setting/controls.py Color: a list of the document's colours
     // and a button for any colour
     QWidget* colorEditor(const QString& path, const QString& text);
+    // (Feusz, colour design §1) the mode of a colour setting: a fixed
+    // colour, the series' palette ("auto"), or the element's colour map
+    // of the points' values
+    enum class ColorMode { Fixed, Series, Points };
+    QToolButton* colorModeButton(const QString& path, ColorMode& mode, Setting*& other);
+    void setColorMode(const QString& path, ColorMode mode);
     // an editable list (Veusz controls Choice with free text)
     // (`made`: a combo box of its own to use, e.g. a DatasetPicker)
     QComboBox* textCombo(const QString& path, const QStringList& items, const QString& text,

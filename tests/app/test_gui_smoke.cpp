@@ -1650,12 +1650,35 @@ private slots:
         auto* yAxis = qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("yAxis")));
         QCOMPARE(comboItems(yAxis), QStringList{QStringLiteral("y")});
 
-        // colours: the document's, with swatches
+        // (Feusz, colour design §1) an automatic colour: in Series mode,
+        // its palette shown; Fixed gives it the colour it has now
+        feusz::Document& doc = *w.document();
         QWidget* color = editorOf(w, xy + QStringLiteral("color"));
         QVERIFY(color);
+        auto* mode = color->findChild<QToolButton*>(QStringLiteral("ColorMode"));
+        QVERIFY(mode);
+        QCOMPARE(mode->text(), QStringLiteral("S"));
+        QCOMPARE(color->findChild<QComboBox*>()->currentText(), QStringLiteral("theme"));
+        QVERIFY(!mode->menu()->findChild<QAction*>(QStringLiteral("ColorModeP"))); // (no map)
+        mode->menu()->findChild<QAction*>(QStringLiteral("ColorModeF"))->trigger();
+        QTRY_COMPARE(doc.resolveSetting(nullptr, xy + QStringLiteral("color"))->value().toString(),
+                     QStringLiteral("black")); // (a new document's one-colour theme)
+        QTRY_COMPARE(editorOf(w, xy + QStringLiteral("color"))
+                         ->findChild<QToolButton*>(QStringLiteral("ColorMode"))
+                         ->text(),
+                     QStringLiteral("F"));
+        doc.undo();
+        QTRY_COMPARE(editorOf(w, xy + QStringLiteral("color"))
+                         ->findChild<QToolButton*>(QStringLiteral("ColorMode"))
+                         ->text(),
+                     QStringLiteral("S"));
+        doc.redo();
+        // colours: the document's, with swatches
+        QTRY_VERIFY(editorOf(w, xy + QStringLiteral("color"))->findChild<QComboBox*>() &&
+                    editorOf(w, xy + QStringLiteral("color"))->findChild<QComboBox*>()->currentText() ==
+                        QStringLiteral("black"));
+        color = editorOf(w, xy + QStringLiteral("color"));
         auto* colors = color->findChild<QComboBox*>();
-        QVERIFY(colors);
-        QCOMPARE(colors->currentText(), QStringLiteral("auto"));
         QCOMPARE(colors->itemText(0), QStringLiteral("auto"));
         QVERIFY(comboItems(colors).contains(QStringLiteral("theme1")));
         QVERIFY(!colors->itemIcon(colors->findText(QStringLiteral("red"))).isNull());
@@ -1666,6 +1689,35 @@ private slots:
         QTRY_COMPARE(
             editorOf(w, xy + QStringLiteral("color"))->findChild<QComboBox*>()->currentText(),
             QStringLiteral("red"));
+        // Points: the element's colour map, once the points' values are
+        // chosen; Series again: the map off
+        const QString fill = xy + QStringLiteral("MarkerFill/color");
+        w.findChild<feusz::app::FormattingTabs*>()->showGroup(QStringLiteral("MarkerFill"));
+        QTRY_VERIFY(editorOf(w, fill));
+        auto modeOf = [&](const QString& p) {
+            return editorOf(w, p)->findChild<QToolButton*>(QStringLiteral("ColorMode"));
+        };
+        QVERIFY(!modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeP"))->isEnabled());
+        doc.applyOperation(feusz::OperationSettingSet::value(xy + QStringLiteral("Color/points"),
+                                                             QStringLiteral("b")));
+        QTRY_COMPARE(modeOf(fill)->text(), QStringLiteral("P")); // (Veusz' grey map)
+        doc.applyOperation(feusz::OperationSettingSet::value(xy + QStringLiteral("MarkerFill/colorMap"),
+                                                             QStringLiteral("none")));
+        QTRY_COMPARE(modeOf(fill)->text(), QStringLiteral("F")); // (red, from color above)
+        modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeP"))->trigger();
+        QTRY_COMPARE(doc.resolveSetting(nullptr, xy + QStringLiteral("MarkerFill/colorMap"))
+                         ->value()
+                         .toString(),
+                     QStringLiteral("grey"));
+        QTRY_COMPARE(modeOf(fill)->text(), QStringLiteral("P"));
+        QCOMPARE(editorOf(w, fill)->findChild<QComboBox*>()->currentText(), QStringLiteral("grey"));
+        modeOf(fill)->menu()->findChild<QAction*>(QStringLiteral("ColorModeS"))->trigger();
+        QTRY_COMPARE(doc.resolveSetting(nullptr, xy + QStringLiteral("MarkerFill/colorMap"))
+                         ->value()
+                         .toString(),
+                     QStringLiteral("none"));
+        QTRY_COMPARE(modeOf(fill)->text(), QStringLiteral("S"));
+        QCOMPARE(doc.resolveSetting(nullptr, fill)->value().toString(), QStringLiteral("auto"));
 
         // style choices with Veusz' icons; distances in points
         auto iconOf = [&](const QString& setting, const QString& value) {

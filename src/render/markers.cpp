@@ -154,7 +154,7 @@ QPainterPath scalePath(const QPainterPath& path, double scale) {
 void plotMarkers(DisplayList& out, const std::vector<double>& x, const std::vector<double>& y,
                  const MarkerStyle& style, const std::optional<QRectF>& clip,
                  const std::vector<double>* scaling, bool scaleLine,
-                 const std::vector<QColor>* colors) {
+                 const std::vector<QColor>* colors, const std::vector<QColor>* lineColors) {
     if (style.name == QLatin1String("none"))
         return;
     std::optional<Stroke> stroke = style.stroke;
@@ -182,10 +182,14 @@ void plotMarkers(DisplayList& out, const std::vector<double>& x, const std::vect
         n = std::min(n, scaling->size());
     if (colors)
         n = std::min(n, colors->size());
+    if (!stroke)
+        lineColors = nullptr;
+    if (lineColors)
+        n = std::min(n, lineColors->size());
     QPointF last(-1e6, -1e6);
     // (Feusz) markers alike but for their place (and fill colour): one
     // item holding the shape once, not a path each
-    if (!scaling && !(!colors && shape->fill && style.patternFill)) {
+    if (!scaling && !lineColors && !(!colors && shape->fill && style.patternFill)) {
         std::vector<QPointF> points;
         std::vector<QColor> pointColors;
         points.reserve(n);
@@ -208,6 +212,8 @@ void plotMarkers(DisplayList& out, const std::vector<double>& x, const std::vect
             continue;
         QPainterPath p = path;
         std::optional<Stroke> s = stroke;
+        if (lineColors)
+            s->color = (*lineColors)[i];
         if (scaling) {
             const double k = (*scaling)[i];
             p = scaleLine ? QTransform::fromScale(k, k).map(path) : scalePath(path, k);
