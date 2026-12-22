@@ -12,6 +12,7 @@
 #include <QVariant>
 
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace feusz {
@@ -48,6 +49,10 @@ Widget* placeFor(const Document& doc, const std::vector<const Setting*>& setting
 // A setting's value as a binding gives it a text; throws feusz::Error
 // if the text cannot be one
 QVariant convertedValue(const Setting& target, const QString& text);
+
+// The bindings that set one another's settings in a loop (each is in
+// the loop through the bindings that set its settings): they set nothing
+std::set<const Widget*> inLoops(const Document& doc);
 
 // What is wrong with a binding, for its user: targets not found, bound by
 // an earlier binding, values that do not fit, too few values

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <set>
 
 namespace feusz::binding {
@@ -196,8 +197,39 @@ QVariant convertedValue(const Setting& target, const QString& text) {
     return target.fromUIText(text);
 }
 
+std::set<const Widget*> inLoops(const Document& doc) {
+    // (b depends on the bindings that set b's own settings)
+    const std::vector<const Widget*> all = bindings(doc);
+    std::map<const Widget*, std::set<const Widget*>> setters;
+    for (const Widget* b : all)
+        for (const Setting* s : targets(doc, *b))
+            if (s && isBinding(*s->widget()) && s->widget() != b)
+                setters[s->widget()].insert(b);
+    std::set<const Widget*> out;
+    for (const Widget* b : all) {
+        // b in a loop: b reached from itself
+        std::set<const Widget*> seen;
+        std::vector<const Widget*> todo(setters[b].begin(), setters[b].end());
+        while (!todo.empty()) {
+            const Widget* w = todo.back();
+            todo.pop_back();
+            if (w == b) {
+                out.insert(b);
+                break;
+            }
+            if (seen.insert(w).second)
+                for (const Widget* s : setters[w])
+                    todo.push_back(s);
+        }
+    }
+    return out;
+}
+
 QStringList problems(const Document& doc, const Widget& b) {
     QStringList out;
+    if (inLoops(doc).count(&b))
+        out << tr("It sets, through other bindings, the settings it takes its values from: "
+                  "it sets nothing");
     QString why;
     const QStringList vals = values(doc, b, &why);
     if (!why.isEmpty())
@@ -249,6 +281,7 @@ std::unique_ptr<Operation> sync(Document& doc) {
     const std::vector<const Widget*> all = bindings(doc);
     if (all.empty())
         return nullptr;
+    const std::set<const Widget*> loops = inLoops(doc);
     auto op = std::make_unique<OperationMultiple>(QStringLiteral("bind settings"));
     // (a binding of another's settings: settled in a few rounds; a loop
     // stops after as many as there are bindings)
@@ -256,6 +289,8 @@ std::unique_ptr<Operation> sync(Document& doc) {
         bool changed = false;
         std::set<const Setting*> claimed;
         for (const Widget* b : all) {
+            if (loops.count(b))
+                continue;
             const std::vector<Setting*> tg = targets(doc, *b);
             const auto want = wanted(doc, *b, tg.size());
             for (size_t i = 0; i < tg.size(); ++i) {

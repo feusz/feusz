@@ -740,6 +740,37 @@ private slots:
         ci.Remove(QStringLiteral("/page1/graph1/binding2"));
         ci.Remove(QStringLiteral("/page1/graph1/binding1"));
         QCOMPARE(text(QStringLiteral("main/PlotLine/color")), QStringLiteral("cyan"));
+
+        // numbers to colours: through the series' place on its palette
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Set(QStringLiteral("binding3/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../main/Color/value")}}));
+        ci.Set(QStringLiteral("binding3/list"), QVariant::fromValue(PyTuple{{QStringLiteral("0.25")}}));
+        QCOMPARE(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/main/Color/value"))
+                     ->value()
+                     .toDouble(),
+                 0.25);
+
+        // bindings setting one another's values: neither sets anything
+        ci.Add(QStringLiteral("binding"), {{QStringLiteral("name"), QStringLiteral("loopA")}});
+        ci.Add(QStringLiteral("binding"), {{QStringLiteral("name"), QStringLiteral("loopB")}});
+        for (const char* n : {"loopA", "loopB"})
+            ci.Set(QLatin1String(n) + QStringLiteral("/mode"), QStringLiteral("list"));
+        ci.Set(QStringLiteral("loopA/list"), QVariant::fromValue(PyTuple{{QStringLiteral("a")}}));
+        ci.Set(QStringLiteral("loopB/list"), QVariant::fromValue(PyTuple{{QStringLiteral("b")}}));
+        ci.Set(QStringLiteral("loopA/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../loopB/list")}}));
+        QCOMPARE(text(QStringLiteral("loopB/list")), QStringLiteral("a"));
+        ci.Set(QStringLiteral("loopB/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../loopA/list")}}));
+        const Widget* loopA = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/loopA"));
+        QCOMPARE(binding::inLoops(doc).size(), size_t(2));
+        QVERIFY(binding::problems(doc, *loopA).join(u'\n').contains(QStringLiteral("it sets nothing")));
+        QCOMPARE(text(QStringLiteral("loopA/list")), QStringLiteral("a"));
+        QCOMPARE(text(QStringLiteral("loopB/list")), QStringLiteral("a"));
+        // (a binding of a loop's setting from outside is no loop)
+        QVERIFY(!binding::inLoops(doc).count(
+            doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding3"))));
     }
 
     // (Feusz) links following widgets renamed and moved in the user
