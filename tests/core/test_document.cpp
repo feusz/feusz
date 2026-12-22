@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/binding.h"
 #include "core/clipboard.h"
 #include "core/commandinterface.h"
 #include "core/document.h"
 #include "core/error.h"
 #include "core/operations.h"
 #include "core/pyrepr.h"
+#include "core/vszreader.h"
 #include "core/vszwriter.h"
 #include "core/widget.h"
 
@@ -623,6 +625,123 @@ private slots:
 
     // Veusz WidgetTreeView drag and drop: widgets moved into a parent that
     // holds them directly, at a row, as one step
+    // (Feusz, colour design §2) bindings: the n-th target takes the n-th
+    // value, after every change and in its undo step; too few values keep
+    // or cycle; bindings of bindings; targets following renames and moves
+    void bindings() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        for (int i = 0; i < 3; ++i)
+            ci.Add(QStringLiteral("xy"));
+        ci.SetDataText(QStringLiteral("names"), QVariantList{QStringLiteral("red"), QStringLiteral("blue")});
+        auto text = [&](const QString& p) {
+            return doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/") + p)->toUIText();
+        };
+        const Setting* c1 = doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy1/PlotLine/color"));
+        const Setting* c3 = doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy3/PlotLine/color"));
+        const QString before = text(QStringLiteral("xy3/PlotLine/color"));
+
+        // where a binding of them goes, and its paths from there
+        Widget* place = binding::placeFor(doc, {c1, c3});
+        QVERIFY(place);
+        QCOMPARE(place->path(), QStringLiteral("/page1/graph1"));
+        QCOMPARE(binding::pathFrom(*place, *c1), QStringLiteral("../xy1/PlotLine/color"));
+        QCOMPARE(binding::pathFrom(*doc.root()->child(QStringLiteral("page1")), *c1),
+                 QStringLiteral("../graph1/xy1/PlotLine/color"));
+
+        ci.Add(QStringLiteral("binding"));
+        ci.Set(QStringLiteral("binding1/dataset"), QStringLiteral("names"));
+        ci.Set(QStringLiteral("binding1/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../xy1/PlotLine/color"),
+                                            QStringLiteral("../xy2/PlotLine/color"),
+                                            QStringLiteral("../xy3/PlotLine/color")}}));
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/color")), QStringLiteral("red"));
+        QCOMPARE(text(QStringLiteral("xy2/PlotLine/color")), QStringLiteral("blue"));
+        QCOMPARE(text(QStringLiteral("xy3/PlotLine/color")), before); // (kept)
+        const Widget* b = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding1"));
+        QCOMPARE(binding::bindingOf(doc, *c1), b);
+        QVERIFY(!binding::bindingOf(doc, *doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy1/markerSize"))));
+        QVERIFY(binding::problems(doc, *b).join(u'\n').contains(QStringLiteral("2 values for 3 targets")));
+        // one undo step: the targets with the setting
+        doc.undo();
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/color")), before);
+        doc.redo();
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/color")), QStringLiteral("red"));
+
+        // cycling; the values changing
+        ci.Set(QStringLiteral("binding1/onShort"), QStringLiteral("cycle"));
+        QCOMPARE(text(QStringLiteral("xy3/PlotLine/color")), QStringLiteral("red"));
+        QVERIFY(binding::problems(doc, *b).isEmpty());
+        ci.SetDataText(QStringLiteral("names"), QVariantList{QStringLiteral("green")});
+        QCOMPARE(text(QStringLiteral("xy2/PlotLine/color")), QStringLiteral("green"));
+
+        // numbers, distances and booleans from a list
+        ci.Add(QStringLiteral("binding"));
+        ci.Set(QStringLiteral("binding2/mode"), QStringLiteral("list"));
+        ci.Set(QStringLiteral("binding2/list"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("2pt"), QStringLiteral("1")}}));
+        ci.Set(QStringLiteral("binding2/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../xy1/PlotLine/width"),
+                                            QStringLiteral("../xy2/MarkerFill/hide")}}));
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/width")), QStringLiteral("2pt"));
+        QCOMPARE(text(QStringLiteral("xy2/MarkerFill/hide")), QStringLiteral("True"));
+        // a value that does not fit: that target keeps its own
+        ci.Set(QStringLiteral("binding2/list"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("wide"), QStringLiteral("0")}}));
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/width")), QStringLiteral("2pt"));
+        QCOMPARE(text(QStringLiteral("xy2/MarkerFill/hide")), QStringLiteral("False"));
+        QVERIFY(binding::problems(doc, *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding2")))
+                    .join(u'\n')
+                    .contains(QStringLiteral("cannot take")));
+        // a binding of a binding: binding3 chooses binding1's dataset
+        ci.SetDataText(QStringLiteral("other"), QVariantList{QStringLiteral("cyan")});
+        ci.Add(QStringLiteral("binding"));
+        ci.Set(QStringLiteral("binding3/mode"), QStringLiteral("list"));
+        ci.Set(QStringLiteral("binding3/list"), QVariant::fromValue(PyTuple{{QStringLiteral("other")}}));
+        ci.Set(QStringLiteral("binding3/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../binding1/dataset")}}));
+        QCOMPARE(text(QStringLiteral("binding1/dataset")), QStringLiteral("other"));
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/color")), QStringLiteral("cyan"));
+        // a setting bound twice: the first binding wins
+        ci.Set(QStringLiteral("binding2/targets"),
+               QVariant::fromValue(PyTuple{{QStringLiteral("../xy1/PlotLine/color")}}));
+        QCOMPARE(text(QStringLiteral("xy1/PlotLine/color")), QStringLiteral("cyan"));
+        QVERIFY(binding::problems(doc, *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding2")))
+                    .join(u'\n')
+                    .contains(QStringLiteral("set by another binding")));
+
+        // saved: for Veusz, the values only (the binding as comments)
+        const QString veusz = documentSaveText(doc, {}, LinkedData::Linked, Dialect::Veusz);
+        QVERIFY(veusz.contains(QStringLiteral("#feusz: Add('binding'")));
+        QVERIFY(veusz.contains(QStringLiteral("Set('PlotLine/color', 'cyan')")));
+        Document back;
+        QVERIFY(loadCommandScript(back, documentSaveText(doc)).ok);
+        QCOMPARE(binding::bindings(back).size(), size_t(3));
+
+        // renamed and moved targets are followed (the user interface's
+        // operations)
+        doc.applyOperation(std::make_unique<OperationFollowLinks>(
+            std::make_unique<OperationWidgetRename>(QStringLiteral("/page1/graph1/xy1"),
+                                                    QStringLiteral("main"))));
+        QCOMPARE(binding::targetPaths(*b)[0], QStringLiteral("../main/PlotLine/color"));
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("graph"));
+        doc.applyOperation(std::make_unique<OperationFollowLinks>(std::make_unique<OperationWidgetMove>(
+            QStringLiteral("/page1/graph1/xy3"), QStringLiteral("/page1/graph2"), 0)));
+        QCOMPARE(binding::targetPaths(*b)[2], QStringLiteral("../../graph2/xy3/PlotLine/color"));
+        QCOMPARE(binding::targets(doc, *b)[2], c3);
+        doc.undo();
+        QCOMPARE(binding::targetPaths(*b)[2], QStringLiteral("../xy3/PlotLine/color"));
+
+        // removed: the targets keep their values
+        // (binding2, which also names it, first: it would take over)
+        ci.Remove(QStringLiteral("/page1/graph1/binding2"));
+        ci.Remove(QStringLiteral("/page1/graph1/binding1"));
+        QCOMPARE(text(QStringLiteral("main/PlotLine/color")), QStringLiteral("cyan"));
+    }
+
     // (Feusz) links following widgets renamed and moved in the user
     // interface (OperationFollowLinks); Veusz' Rename leaves them
     void linksFollowWidgets() {

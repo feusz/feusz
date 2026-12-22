@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/document.h"
 
+#include "core/binding.h"
 #include "core/datapath.h"
 #include "core/error.h"
 #include "core/expression.h"
@@ -185,6 +186,26 @@ std::unique_ptr<Widget> Document::makeWidget(const QString& type, const QString&
     return w;
 }
 
+namespace {
+
+// (Feusz, colour design §2) the bindings' targets brought up to date in
+// the same undo step as the change
+std::unique_ptr<Operation> withBindings(Document& doc, std::unique_ptr<Operation> op) {
+    std::unique_ptr<Operation> synced;
+    try {
+        synced = binding::sync(doc);
+    } catch (const Error&) {
+    }
+    if (!synced)
+        return op;
+    auto joined = std::make_unique<OperationMultiple>(op->description());
+    joined->addApplied(std::move(op));
+    joined->addApplied(std::move(synced));
+    return joined;
+}
+
+} // namespace
+
 QVariant Document::applyOperation(std::unique_ptr<Operation> op) {
     // (in a batch, listeners hear of the change once, at its end)
     if (m_batch) {
@@ -201,7 +222,7 @@ QVariant Document::applyOperation(std::unique_ptr<Operation> op) {
         emit changeAborted();
         throw;
     }
-    m_undo.push_back(std::move(op));
+    m_undo.push_back(withBindings(*this, std::move(op)));
     m_redo.clear();
     trimHistory();
     recordEdit();
@@ -224,7 +245,7 @@ QVariant Document::applyOperationJoined(std::unique_ptr<Operation> op) {
     m_undo.pop_back();
     auto joined = std::make_unique<OperationMultiple>(last->description());
     joined->addApplied(std::move(last));
-    joined->addApplied(std::move(op));
+    joined->addApplied(withBindings(*this, std::move(op)));
     m_undo.push_back(std::move(joined));
     m_redo.clear();
     trimHistory();
@@ -247,6 +268,11 @@ void Document::endBatch() {
     if (batch->isEmpty()) {
         emit changeAborted();
         return;
+    }
+    try {
+        if (auto synced = binding::sync(*this))
+            batch->addApplied(std::move(synced));
+    } catch (const Error&) {
     }
     m_undo.push_back(std::move(batch));
     m_redo.clear();

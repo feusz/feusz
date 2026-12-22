@@ -6,6 +6,7 @@ add_library(feusz_core STATIC
     widget.h widget.cpp
     document.h document.cpp
     operations.h operations.cpp
+    binding.h binding.cpp
     commandinterface.h commandinterface.cpp
     vszreader.h vszreader.cpp
     vszwriter.h vszwriter.cpp

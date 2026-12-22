@@ -24,6 +24,7 @@
 #include "capturedialog.h"
 #include "customdialog.h"
 #include "palettedialog.h"
+#include "core/binding.h"
 #include "datacreate2ddialog.h"
 #include "datacreatedialog.h"
 #include "dataeditor.h"
@@ -1244,6 +1245,89 @@ private slots:
         one->showPopup();
         QVERIFY(!one->applyButton()->isVisible());
         one->hidePopup();
+    }
+
+    // (Feusz, colour design §2) bindings from the user interface: made from
+    // a setting of several widgets; its targets shown with their values,
+    // sorted; a bound setting greyed, with Go to binding and Unbind; a text
+    // dataset of dataset names from the data browser
+    void bindingsInterface() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{2.0});
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        const auto get = [&](const char* p) { return ci.Get(QLatin1String(p)); };
+
+        // the names of a and b as a text dataset
+        auto* browser = w.findChild<DataBrowser*>();
+        browser->select({QStringLiteral("a"), QStringLiteral("b")});
+        std::unique_ptr<QMenu> dataMenu(browser->createContextMenu());
+        dataMenu->findChild<QAction*>(QStringLiteral("DataNamesDataset"))->trigger();
+        const auto* names =
+            dynamic_cast<const feusz::DatasetText*>(doc.dataset(QStringLiteral("names")).get());
+        QVERIFY(names);
+        QCOMPARE(names->data(), (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+
+        // bound from the menu of xy1's yData with xy2 chosen too
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("add"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        PropertyEditor* props = nullptr;
+        for (PropertyEditor* e : w.findChildren<PropertyEditor*>())
+            if (!w.findChild<feusz::app::FormattingTabs*>()->isAncestorOf(e))
+                props = e;
+        std::unique_ptr<QMenu> menu(props->settingMenu(QStringLiteral("/page1/graph1/xy1/yData")));
+        menu->findChild<QAction*>(QStringLiteral("BindSetting"))->trigger();
+        const feusz::Widget* b = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding1"));
+        QVERIFY(b);
+        QCOMPARE(feusz::binding::targetPaths(*b),
+                 (QStringList{QStringLiteral("../xy1/yData"), QStringLiteral("../xy2/yData")}));
+        // (the binding chosen, to give it its values)
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/dataset")));
+        ci.Set(QStringLiteral("/page1/graph1/binding1/dataset"), QStringLiteral("names"));
+        QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
+        QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("b"));
+        // the targets with their values now
+        QTRY_COMPARE(w.findChildren<QLabel*>(QStringLiteral("TargetValue")).size(), 2);
+        QStringList now;
+        for (QLabel* l : w.findChildren<QLabel*>(QStringLiteral("TargetValue")))
+            now << l->text();
+        now.sort();
+        QCOMPARE(now, (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+        // sorted in tree order
+        ci.Set(QStringLiteral("/page1/graph1/binding1/targets"),
+               QVariant::fromValue(feusz::PyTuple{{QStringLiteral("../xy2/yData"),
+                                                   QStringLiteral("../xy1/yData")}}));
+        QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("a"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/dataset")));
+        menu.reset(props->settingMenu(QStringLiteral("/page1/graph1/binding1/targets")));
+        menu->findChild<QAction*>(QStringLiteral("SortTargets"))->trigger();
+        QCOMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
+        QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
+
+        // a bound setting: greyed; Go to binding; Unbind keeps its value
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        QVERIFY(!editorOf(w, QStringLiteral("/page1/graph1/xy1/yData"))->isEnabled());
+        menu.reset(props->settingMenu(QStringLiteral("/page1/graph1/xy1/yData")));
+        QVERIFY(!menu->findChild<QAction*>(QStringLiteral("BindSetting")));
+        menu->findChild<QAction*>(QStringLiteral("GoToBinding"))->trigger();
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/binding1/dataset")));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")));
+        menu.reset(props->settingMenu(QStringLiteral("/page1/graph1/xy1/yData")));
+        menu->findChild<QAction*>(QStringLiteral("Unbind"))->trigger();
+        QCOMPARE(feusz::binding::targetPaths(*b), QStringList{QStringLiteral("../xy2/yData")});
+        QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
+        QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("a"));
+        QTRY_VERIFY(editorOf(w, QStringLiteral("/page1/graph1/xy1/yData")) &&
+                    editorOf(w, QStringLiteral("/page1/graph1/xy1/yData"))->isEnabled());
     }
 
     // (Feusz, dataset hierarchy H5) the data browser exports datasets, or
@@ -4512,6 +4596,7 @@ private slots:
         QStringList expected{QStringLiteral("Edit data"), QStringLiteral("Rename"),
                              QStringLiteral("Delete"), QStringLiteral("Move to folder…"),
                              QStringLiteral("Tags"), QStringLiteral("Copy"),
+                             QStringLiteral("Create text dataset of names"),
                              QStringLiteral("Export as CSV…")};
         if (feusz::hdf5Supported())
             expected << QStringLiteral("Export as HDF5…");
@@ -5800,7 +5885,7 @@ private slots:
         ci.Add(QStringLiteral("xy"));
         const QString xy = QStringLiteral("/page1/graph1/xy1/");
         w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
-        auto* tabs = w.findChild<FormattingTabs*>();
+        auto* tabs = w.findChild<feusz::app::FormattingTabs*>();
         QVERIFY(tabs);
         const QStringList groups = tabs->groups();
         QCOMPARE(groups.value(0), QString()); // (Main)

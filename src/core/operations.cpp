@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/operations.h"
 
+#include "core/binding.h"
 #include "core/datapath.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/pyrepr.h"
 #include "core/widget.h"
 
 #include <functional>
@@ -186,8 +188,31 @@ QVariant OperationFollowLinks::apply(Document& doc) {
             walk(c.get());
     };
     walk(doc.root());
+    // (Feusz) and the settings bindings set
+    std::vector<std::pair<Widget*, std::vector<Setting*>>> bound;
+    for (const Widget* b : binding::bindings(doc))
+        bound.emplace_back(const_cast<Widget*>(b), binding::targets(doc, *b));
     const QVariant result = m_inner->apply(doc);
     m_changed.clear();
+    m_retargeted.clear();
+    for (const auto& [b, was] : bound) {
+        const std::vector<Setting*> now = binding::targets(doc, *b);
+        QStringList paths = binding::targetPaths(*b);
+        bool changed = false;
+        for (size_t i = 0; i < was.size() && i < size_t(paths.size()); ++i)
+            if (was[i] && (i >= now.size() || now[i] != was[i]) && b->parent()) {
+                paths[qsizetype(i)] = binding::pathFrom(*b->parent(), *was[i]);
+                changed = true;
+            }
+        if (!changed)
+            continue;
+        Setting* s = b->settings().setting(QStringLiteral("targets"));
+        m_retargeted.push_back({s->path(), s->state()});
+        QVariantList items;
+        for (const QString& p : paths)
+            items << p;
+        s->setValue(QVariant::fromValue(PyTuple{items}));
+    }
     for (const Link& l : links) {
         if (l.setting->followReference(l.ref) == l.target)
             continue;
@@ -205,6 +230,9 @@ void OperationFollowLinks::revert(Document& doc) {
     for (auto it = m_changed.rbegin(); it != m_changed.rend(); ++it)
         if (Setting* s = doc.resolveSetting(nullptr, it->path))
             s->setReference(it->oldRef);
+    for (auto it = m_retargeted.rbegin(); it != m_retargeted.rend(); ++it)
+        if (Setting* s = doc.resolveSetting(nullptr, it->path))
+            s->restoreState(it->old);
     m_inner->revert(doc);
 }
 

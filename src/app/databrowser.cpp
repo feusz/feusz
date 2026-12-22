@@ -1004,6 +1004,19 @@ QMenu* DataBrowser::createContextMenu() {
             apply(std::make_unique<OperationDataTag>(tag, names));
     });
     menu->addAction(tr("Copy"), this, &DataBrowser::copySelected);
+    // (Feusz, colour design §2) a text dataset of their names, for a
+    // binding to give dataset settings
+    menu->addAction(tr("Create text dataset of names"), this, [this, names] {
+        QString name = QStringLiteral("names");
+        for (int i = 2; m_doc->dataset(name); ++i)
+            name = QStringLiteral("names%1").arg(i);
+        try {
+            m_doc->applyOperation(OperationDatasetsSet::one(
+                name, std::make_shared<const DatasetText>(names)));
+        } catch (const Error& e) {
+            emit errorMessage(e.message());
+        }
+    })->setObjectName(QStringLiteral("DataNamesDataset"));
     // (Feusz) the datasets written to a CSV file (Veusz #622)
     menu->addAction(tr("Export as CSV…"), this, [this, names] {
         const QString csv = datasetsCsv(*m_doc, names);

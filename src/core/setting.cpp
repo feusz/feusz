@@ -329,7 +329,8 @@ QVariant Setting::normalize(const QVariant& v) const {
             return v;
         invalid(sp, v);
     }
-    if (cls == QLatin1String("Datasets") || cls == QLatin1String("Strings"))
+    if (cls == QLatin1String("Datasets") || cls == QLatin1String("Strings") ||
+        cls == QLatin1String("BindingTargets"))
         return stringTuple(sp, v);
     if (cls == QLatin1String("FloatList")) {
         QVariantList items;
@@ -543,7 +544,8 @@ QVariant Setting::fromUIText(const QString& text) const {
         }
         return normalize(out);
     }
-    if (cls == QLatin1String("Datasets") || cls == QLatin1String("Strings")) {
+    if (cls == QLatin1String("Datasets") || cls == QLatin1String("Strings") ||
+        cls == QLatin1String("BindingTargets")) {
         QVariantList out;
         for (const QString& p : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
             out << p.trimmed();

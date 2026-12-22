@@ -380,6 +380,107 @@
      }
     ]
    }
+  },
+  "binding": {
+   "class": "Binding",
+   "description": "Give the settings of several widgets the values of a dataset or list in turn (Feusz)",
+   "allowusercreation": true,
+   "allowedparents": [
+    "page",
+    "graph",
+    "grid"
+   ],
+   "isplotter": false,
+   "compat_defaults": {},
+   "settings": {
+    "name": "Widget_binding",
+    "class": "Settings",
+    "usertext": "",
+    "pixmap": "",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "mode",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "dataset",
+      "usertext": "Values from",
+      "descr": "Take the values from a dataset (a number or a text each) or from the list here (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "dataset",
+       "list"
+      ],
+      "uitext": "dataset"
+     },
+     {
+      "kind": "setting",
+      "name": "dataset",
+      "class": "Dataset",
+      "typename": "dataset",
+      "default": "",
+      "usertext": "Dataset",
+      "descr": "The 1D dataset whose values the targets take in turn: numbers, or texts such as colors, marker names or dataset names (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "dimensions": 1,
+      "datatype": "all",
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "list",
+      "class": "Strings",
+      "typename": "str-multi",
+      "default": {
+       "tuple": [
+        ""
+       ]
+      },
+      "usertext": "Values",
+      "descr": "The values the targets take in turn, if from the list (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "targets",
+      "class": "BindingTargets",
+      "typename": "str-multi",
+      "default": {
+       "tuple": []
+      },
+      "usertext": "Targets",
+      "descr": "The settings that take the values, in order, as paths from here such as ../xy1/PlotLine/color (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "uitext": ""
+     },
+     {
+      "kind": "setting",
+      "name": "onShort",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "keep",
+      "usertext": "If values run short",
+      "descr": "Targets past the last value: keep their values (and warn), or take the values again from the first (Feusz)",
+      "formatting": false,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "keep",
+       "cycle"
+      ],
+      "uitext": "keep"
+     }
+    ]
+   }
   }
  },
  "widgets": {

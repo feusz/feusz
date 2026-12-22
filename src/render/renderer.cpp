@@ -164,6 +164,8 @@ public:
             drawColorBarWidget(w, parent);
             return;
         }
+        if (type == QLatin1String("binding"))
+            return; // (Feusz: sets others' settings, draws nothing)
         m_skipped.insert(type);
         drawChildren(w, bounds, outer);
     }

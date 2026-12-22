@@ -92,6 +92,8 @@ signals:
     // Feusz (dataset_editor.md §4): a dataset setting's "→" clicked:
     // datasets `names` to show in the Data mode (none if it names none)
     void showDataRequested(const QStringList& names);
+    // (Feusz) a widget to select, such as the binding setting a setting
+    void widgetRequested(const QString& path);
 
 protected:
     // (PR #840) Ctrl+B, I and U in the text editors
@@ -160,6 +162,10 @@ private:
     // `values` in turn: the n-th widget (the current first) the n-th
     // value, from the first again if fewer; one undo step
     void commitInTurn(const QString& settingPath, const QStringList& values);
+    // (Feusz, colour design §2) a binding of this setting of the widgets
+    // edited made (and asked for); the setting taken out of its binding
+    void bindSetting(const QString& settingPath);
+    void unbindSetting(const QString& settingPath);
     // Veusz controls Distance: the distance `text` in other units
     static QStringList distanceChoices(const QString& text, bool allowAuto, bool physical);
     // Veusz controls Axis: names of the axes up the tree from `s`
@@ -209,6 +215,7 @@ public:
 signals:
     void errorMessage(const QString& msg);
     void showDataRequested(const QStringList& names);
+    void widgetRequested(const QString& path);
 
 private:
     void loadTab(int index);

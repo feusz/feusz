@@ -134,7 +134,8 @@ const QList<InsertGroup>& insertGroups() {
     static const QList<InsertGroup> groups = {
         {QT_TRANSLATE_NOOP("MainWindow", "Base widgets"),
          {QStringLiteral("page"), QStringLiteral("graph"), QStringLiteral("grid"),
-          QStringLiteral("axis"), QStringLiteral("axis-broken"), QStringLiteral("axis-function")}},
+          QStringLiteral("axis"), QStringLiteral("axis-broken"), QStringLiteral("axis-function"),
+          QStringLiteral("binding")}},
         {QT_TRANSLATE_NOOP("MainWindow", "Plotting widgets"),
          {QStringLiteral("xy"), QStringLiteral("function"), QStringLiteral("implicit"),
           QStringLiteral("bar"), QStringLiteral("histo"), QStringLiteral("boxplot"),
@@ -564,6 +565,11 @@ void MainWindow::createDocks() {
     connect(m_properties, &PropertyEditor::showDataRequested, this, showData);
     connect(m_formatting, &FormattingTabs::errorMessage, this, &MainWindow::showError);
     connect(m_formatting, &FormattingTabs::showDataRequested, this, showData);
+    // (Feusz) Go to binding
+    connect(m_properties, &PropertyEditor::widgetRequested, this,
+            [this](const QString& path) { selectWidget(path, QStringLiteral("new")); });
+    connect(m_formatting, &FormattingTabs::widgetRequested, this,
+            [this](const QString& path) { selectWidget(path, QStringLiteral("new")); });
 
     m_data = new DataBrowser(document());
     connect(m_data, &DataBrowser::errorMessage, this, &MainWindow::showError);

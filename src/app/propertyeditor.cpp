@@ -4,6 +4,7 @@
 #include "backgroundwork.h"
 #include "datasetpicker.h"
 
+#include "core/binding.h"
 #include "core/commandinterface.h"
 #include "core/datapath.h"
 #include "core/dataset.h"
@@ -70,6 +71,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
+#include <numeric>
 
 namespace feusz::app {
 
@@ -258,6 +261,65 @@ bool PropertyEditor::othersHave(const QString& relPath, const QString* cls) cons
         }
     }
     return true;
+}
+
+void PropertyEditor::bindSetting(const QString& settingPath) {
+    std::vector<const Setting*> settings;
+    try {
+        settings.push_back(m_doc->resolveSetting(nullptr, settingPath));
+        for (const QString& p : otherSettingPaths(settingPath))
+            settings.push_back(m_doc->resolveSetting(nullptr, p));
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+        return;
+    }
+    Widget* place = binding::placeFor(*m_doc, settings);
+    if (!place) {
+        emit errorMessage(tr("No page, graph or grid holds these widgets for a binding"));
+        return;
+    }
+    QVariantList targets;
+    for (const Setting* s : settings)
+        targets << binding::pathFrom(*place, *s);
+    KwArgs kw{{QStringLiteral("targets"), QVariant::fromValue(PyTuple{targets})}};
+    const QString parentPath = place->path();
+    try {
+        const QString name = m_doc
+                                 ->applyOperation(std::make_unique<OperationWidgetAdd>(
+                                     parentPath, binding::kType, QString(), true, -1, kw))
+                                 .toString();
+        emit widgetRequested(parentPath == QLatin1String("/") ? parentPath + name
+                                                              : parentPath + QLatin1Char('/') + name);
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+    }
+}
+
+void PropertyEditor::unbindSetting(const QString& settingPath) {
+    const Setting* s = nullptr;
+    try {
+        s = m_doc->resolveSetting(nullptr, settingPath);
+    } catch (const Error&) {
+        return;
+    }
+    const Widget* b = s ? binding::bindingOf(*m_doc, *s) : nullptr;
+    if (!b)
+        return;
+    // (the value it has stays: the binding last gave it)
+    QVariantList kept;
+    const QStringList paths = binding::targetPaths(*b);
+    const std::vector<Setting*> resolved = binding::targets(*m_doc, *b);
+    for (qsizetype i = 0; i < paths.size(); ++i)
+        if (size_t(i) >= resolved.size() || resolved[size_t(i)] != s)
+            kept << paths[i];
+    try {
+        auto op = OperationSettingSet::value(
+            b->settings().setting(QStringLiteral("targets"))->path(),
+            QVariant::fromValue(PyTuple{kept}));
+        m_doc->applyOperation(std::move(op));
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
+    }
 }
 
 QStringList PropertyEditor::otherSettingPaths(const QString& settingPath) const {
@@ -495,15 +557,25 @@ QTreeWidgetItem* PropertyEditor::addSetting(QTreeWidgetItem* parentItem, Setting
     const QStringList links = referencePaths(*s);
     if (!links.isEmpty())
         tip += QLatin1Char('\n') + tr("Linked to: %1").arg(links.join(QStringLiteral(", ")));
+    // (Feusz, colour design §2) set by a binding: not edited here
+    const Widget* bound = binding::bindingOf(*m_doc, *s);
+    if (bound)
+        tip += QLatin1Char('\n') + tr("Set by the binding %1").arg(bound->path());
     item->setToolTip(0, tip);
     item->setData(0, kPathRole, s->path());
-    item->setData(0, kLinkRole, s->state().reference.has_value() && !s->isDefault());
+    item->setData(0, kLinkRole,
+                  (s->state().reference.has_value() && !s->isDefault()) || bound != nullptr);
     const bool multi = multivalued(*s);
     QFont f = item->font(0);
     f.setBold(!s->isDefault() || multi);
     f.setItalic(multi);
     item->setFont(0, f);
-    setItemWidget(item, 1, makeEditor(s));
+    QWidget* editor = makeEditor(s);
+    if (bound) {
+        editor->setEnabled(false);
+        editor->setToolTip(tr("Set by the binding %1").arg(bound->path()));
+    }
+    setItemWidget(item, 1, editor);
     return item;
 }
 
@@ -687,7 +759,8 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
     if (sp.cls == QLatin1String("LineSet") || sp.cls == QLatin1String("FillSet"))
         return styleSetEditor(path, *s);
 
-    if (sp.cls == QLatin1String("Datasets") || sp.cls == QLatin1String("Strings")) {
+    if (sp.cls == QLatin1String("Datasets") || sp.cls == QLatin1String("Strings") ||
+        sp.cls == QLatin1String("BindingTargets")) {
         QVariantList items;
         pySequence(s->value(), &items);
         QStringList values;
@@ -1200,6 +1273,22 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
         grid->addWidget(control, row, 0);
         grid->addWidget(add, row, 1);
         grid->addWidget(sub, row, 2);
+        if (sp.cls == QLatin1String("BindingTargets")) {
+            // (Feusz) the value each target has now, read only
+            QString now;
+            try {
+                const Setting* t = m_doc->resolveSetting(m_doc->resolveSetting(nullptr, path)->widget(),
+                                                         shown[row].trimmed());
+                now = t ? t->toUIText() : QString();
+            } catch (const Error&) {
+                now = shown[row].trimmed().isEmpty() ? QString() : tr("(not found)");
+            }
+            auto* value = new QLabel(now);
+            value->setObjectName(QStringLiteral("TargetValue"));
+            value->setEnabled(false); // (greyed)
+            value->setToolTip(tr("Its value now"));
+            grid->addWidget(value, row, 3);
+        }
     }
     grid->setColumnStretch(0, 1);
     return cell;
@@ -1873,6 +1962,66 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
         });
     }
 
+    // (Feusz, colour design §2) bindings: of this setting in the widgets
+    // edited, in the order they were chosen; the binding of this one
+    if (const Widget* bound = binding::bindingOf(*m_doc, *s)) {
+        menu->addSeparator();
+        const QString bindingPath = bound->path();
+        QAction* go = menu->addAction(tr("Go to binding"));
+        go->setObjectName(QStringLiteral("GoToBinding"));
+        connect(go, &QAction::triggered, this,
+                [this, bindingPath] { emit widgetRequested(bindingPath); });
+        QAction* unbind = menu->addAction(tr("Unbind (keep the value)"));
+        unbind->setObjectName(QStringLiteral("Unbind"));
+        connect(unbind, &QAction::triggered, this,
+                [this, settingPath] { unbindSetting(settingPath); });
+    } else if (!settingPath.startsWith(QLatin1String("/StyleSheet/")) && !m_others.isEmpty()) {
+        menu->addSeparator();
+        QAction* bind = menu->addAction(tr("Bind to dataset…"));
+        bind->setObjectName(QStringLiteral("BindSetting"));
+        bind->setToolTip(tr("Give this setting of the widgets chosen the values of a dataset "
+                            "in turn, from a binding widget"));
+        connect(bind, &QAction::triggered, this, [this, settingPath] { bindSetting(settingPath); });
+    }
+
+    // (Feusz) a binding's targets in the order of the widget tree
+    if (s->spec().cls == QLatin1String("BindingTargets")) {
+        menu->addSeparator();
+        QAction* sort = menu->addAction(tr("Sort in tree order"));
+        sort->setObjectName(QStringLiteral("SortTargets"));
+        connect(sort, &QAction::triggered, this, [this, settingPath] {
+            const Setting* t = m_doc->resolveSetting(nullptr, settingPath);
+            const Widget* b = t->widget();
+            // (each widget's place in the tree, depth first)
+            std::map<const Widget*, int> order;
+            std::function<void(const Widget&)> walk = [&](const Widget& w) {
+                order.emplace(&w, int(order.size()));
+                for (const auto& c : w.children())
+                    walk(*c);
+            };
+            walk(*m_doc->root());
+            const QStringList paths = binding::targetPaths(*b);
+            const std::vector<Setting*> resolved = binding::targets(*m_doc, *b);
+            std::vector<int> index(size_t(paths.size()));
+            std::iota(index.begin(), index.end(), 0);
+            auto key = [&](int i) {
+                const Setting* r = size_t(i) < resolved.size() ? resolved[size_t(i)] : nullptr;
+                return r ? order[r->widget()] : int(order.size()) + i;
+            };
+            std::stable_sort(index.begin(), index.end(),
+                             [&](int a, int c) { return key(a) < key(c); });
+            QVariantList sorted;
+            for (int i : index)
+                sorted << paths[i];
+            try {
+                m_doc->applyOperation(
+                    OperationSettingSet::value(settingPath, QVariant::fromValue(PyTuple{sorted})));
+            } catch (const Error& e) {
+                emit errorMessage(e.message());
+            }
+        });
+    }
+
     // Veusz actionUnlinkSetting(): a linked setting given its value
     if (!referencePaths(*s).isEmpty()) {
         menu->addSeparator();
@@ -1968,7 +2117,8 @@ void FormattingTabs::setWidgetPaths(const QStringList& paths) {
         }
         // (the tab of the same group, else the same place: Veusz)
         int index = int(m_groups.indexOf(shown));
-        if (index < 0)
+        // (none: a widget without formatting, a binding)
+        if (index < 0 && count() > 0)
             index = std::clamp(shownIndex, 0, int(count()) - 1);
         setCurrentIndex(index);
     }
@@ -2001,6 +2151,7 @@ void FormattingTabs::loadTab(int index) {
     auto* e = new PropertyEditor(m_doc, PropertyEditor::Mode::Formatting);
     connect(e, &PropertyEditor::errorMessage, this, &FormattingTabs::errorMessage);
     connect(e, &PropertyEditor::showDataRequested, this, &FormattingTabs::showDataRequested);
+    connect(e, &PropertyEditor::widgetRequested, this, &FormattingTabs::widgetRequested);
     m_editors[size_t(index)] = e;
     widget(index)->layout()->addWidget(e);
     e->setTab(m_paths, m_groups[index]);

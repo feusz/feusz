@@ -111,8 +111,14 @@ private:
     struct Changed {
         QString path, oldRef, newRef;
     };
+    // (Feusz) the targets of bindings, rewritten the same way
+    struct Retargeted {
+        QString path; // of the binding's targets setting
+        SettingState old;
+    };
     std::unique_ptr<Operation> m_inner;
     std::vector<Changed> m_changed;
+    std::vector<Retargeted> m_retargeted;
 };
 
 // Move a widget among its siblings, or to a new parent
