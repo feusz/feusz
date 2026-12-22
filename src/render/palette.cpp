@@ -544,66 +544,47 @@ QStringList paletteNames(const Document& doc) {
 
 namespace {
 
-// The palette settings of a plotter (none: the document's theme)
-struct PaletteChoice {
-    QString name = kThemePalette;
-    bool invert = false;
-    std::optional<double> value; // Color/value scaled to 0..1
-};
-
-// The first colour "auto:<palette>" in a value (in a bar's fills or lines
-// too), or empty
-QString firstElementPalette(const QVariant& v) {
-    if (v.typeId() == QMetaType::QString)
-        return elementPalette(v.toString());
+// The palettes a value's colours "auto:<palette>" name (in a bar's fills
+// or lines too), as written ("-<palette>" reversed)
+void elementPalettes(const QVariant& v, std::vector<QString>& out) {
+    if (v.typeId() == QMetaType::QString) {
+        if (const QString p = elementPalette(v.toString());
+            !p.isEmpty() && std::find(out.begin(), out.end(), p) == out.end())
+            out.push_back(p);
+        return;
+    }
     QVariantList items;
-    if (!pySequence(v, &items))
-        return {};
-    for (const QVariant& i : items)
-        if (QString p = firstElementPalette(i); !p.isEmpty())
-            return p;
-    return {};
+    if (pySequence(v, &items))
+        for (const QVariant& i : items)
+            elementPalettes(i, out);
 }
 
-QString firstElementPalette(const SettingsGroup& g) {
+void elementPalettes(const SettingsGroup& g, std::vector<QString>& out) {
     for (const auto& node : g.children()) {
-        QString p;
         if (node->isGroup()) {
-            p = firstElementPalette(*static_cast<const SettingsGroup*>(node.get()));
-        } else {
-            const auto& s = *static_cast<const Setting*>(node.get());
-            const QString& cls = s.spec().cls;
-            if (cls == QLatin1String("Color") || cls == QLatin1String("FillSet") ||
-                cls == QLatin1String("LineSet"))
-                p = firstElementPalette(s.value());
+            elementPalettes(*static_cast<const SettingsGroup*>(node.get()), out);
+            continue;
         }
-        if (!p.isEmpty())
-            return p;
+        const auto& s = *static_cast<const Setting*>(node.get());
+        const QString& cls = s.spec().cls;
+        if (cls == QLatin1String("Color") || cls == QLatin1String("FillSet") ||
+            cls == QLatin1String("LineSet"))
+            elementPalettes(s.value(), out);
     }
-    return {};
 }
 
-// (colour design §1) The series' palette is that of its parts' colours:
-// the first "auto:<palette>" ("auto:-<palette>" reversed), else the
-// document's theme ("auto"); at its place Color → Value, scaled by Min
-// val, Max val and Scaling
-PaletteChoice paletteChoice(const Widget& w) {
-    PaletteChoice c;
-    QString name = firstElementPalette(w.settings());
-    if (name.startsWith(QLatin1Char('-'))) {
-        c.invert = true;
-        name = name.mid(1).trimmed();
-    }
-    if (!name.isEmpty())
-        c.name = name;
+// A plotter's own place on its palettes, Color → Series value scaled by
+// Min, Max and Scaling (none: Auto)
+std::optional<double> seriesValue(const Widget& w) {
     const SettingsGroup* g = w.settings().group(QStringLiteral("Color"));
-    if (const auto v = g && g->findSetting(QStringLiteral("value"))
-                           ? floatOrAuto(*g, QStringLiteral("value"))
-                           : std::nullopt)
-        c.value = applyScaling(*v, settingString(*g, QStringLiteral("scaling"), QStringLiteral("linear")),
-                               settingNumber(*g, QStringLiteral("min"), 0),
-                               settingNumber(*g, QStringLiteral("max"), 1));
-    return c;
+    const auto v = g && g->findSetting(QStringLiteral("value"))
+                       ? floatOrAuto(*g, QStringLiteral("value"))
+                       : std::nullopt;
+    if (!v)
+        return std::nullopt;
+    return applyScaling(*v, settingString(*g, QStringLiteral("scaling"), QStringLiteral("linear")),
+                        settingNumber(*g, QStringLiteral("min"), 0),
+                        settingNumber(*g, QStringLiteral("max"), 1));
 }
 
 } // namespace
@@ -611,51 +592,44 @@ PaletteChoice paletteChoice(const Widget& w) {
 AutoColors::AutoColors(const Context& ctx,
                        const std::vector<std::pair<const Widget*, int>>& plotters) {
     const Document& doc = ctx.document();
-    // the plotters of each palette, in order, with their colour counts
+    // "auto", as Veusz: the theme's colours (Custom definitions → Colors,
+    // theme1, theme2, …) numbered over all the graph's plotters
+    const Palette theme(doc, ctx.colors(), kThemePalette, false);
     struct Use {
         const Widget* w;
         int nslots;
-        PaletteChoice choice;
+        std::vector<QString> palettes;
+        std::optional<double> value;
     };
     std::vector<Use> uses;
-    std::map<std::pair<QString, bool>, int> counts; // auto colours of each palette
+    // (colour design §1) "auto:<palette>": the series using a palette share
+    // it out among them, in order, or stand at their own place
+    std::map<QString, int> counts;
+    int index = 0;
     for (const auto& [w, nslots] : plotters) {
         if (nslots <= 0 || m_names.count(w))
             continue;
-        Use u{w, nslots, paletteChoice(*w)};
-        if (!u.choice.value)
-            counts[{u.choice.name, u.choice.invert}] += nslots;
-        m_names[w];
+        Use u{w, nslots, {}, seriesValue(*w)};
+        elementPalettes(w->settings(), u.palettes);
+        QStringList& names = m_names[w];
+        for (int i = 0; i < nslots; ++i)
+            names << theme.autoName(index++, 0);
+        if (!u.value)
+            for (const QString& p : u.palettes)
+                counts[p] += nslots;
         uses.push_back(std::move(u));
     }
-    std::map<std::pair<QString, bool>, int> next;
-    std::map<std::pair<QString, bool>, Palette> palettes;
+    std::map<QString, int> next;
     for (const Use& u : uses) {
-        const auto key = std::make_pair(u.choice.name, u.choice.invert);
-        auto it = palettes.find(key);
-        if (it == palettes.end())
-            it = palettes.emplace(key, Palette(doc, ctx.colors(), key.first, key.second)).first;
-        const Palette& p = it->second;
-        QStringList& names = m_names[u.w];
         std::vector<AutoPlace>& places = m_places[u.w];
         for (int i = 0; i < u.nslots; ++i) {
             AutoPlace place;
             place.slot = i;
-            if (u.choice.value) {
-                place.fraction = *u.choice.value;
-                places.push_back(place);
-                // (a bar's datasets step on from the value)
-                const double f = *u.choice.value;
-                names << (i == 0 || !p.discrete() ? p.fractionName(f)
-                                                  : p.autoName(std::min(int(f * p.steps()),
-                                                                        p.steps() - 1) + i,
-                                                               p.steps()));
-            } else {
-                place.index = next[key];
-                place.count = counts[key];
-                places.push_back(place);
-                names << p.autoName(next[key]++, counts[key]);
-            }
+            place.fraction = u.value;
+            if (!u.value)
+                for (const QString& p : u.palettes)
+                    place.palettes[p] = {next[p]++, counts[p]};
+            places.push_back(std::move(place));
         }
     }
 }
@@ -679,11 +653,6 @@ std::optional<AutoPlace> AutoColors::place(const Widget& w, int slot) const {
     return it->second[size_t(slot)];
 }
 
-QString seriesPalette(const Widget& plotter) {
-    const PaletteChoice c = paletteChoice(plotter);
-    return c.invert ? QStringLiteral("-") + c.name : c.name;
-}
-
 QString elementPalette(const QString& color) {
     return color.startsWith(QLatin1String("auto:"), Qt::CaseInsensitive) ? color.mid(5).trimmed()
                                                                           : QString();
@@ -696,13 +665,16 @@ QString Context::autoPaletteName(const QString& palette) const {
     const Palette p(m_doc, m_colors, palette, false);
     const AutoPlace& a = *m_place;
     if (a.fraction) {
-        // (as AutoColors: a bar's datasets step on from the value)
+        // (a bar's datasets step on from the value)
         const double f = *a.fraction;
         if (a.slot == 0 || !p.discrete())
             return p.fractionName(f);
         return p.autoName(std::min(int(f * p.steps()), p.steps() - 1) + a.slot, p.steps());
     }
-    return p.autoName(a.index, a.count);
+    const auto it = a.palettes.find(palette);
+    if (it == a.palettes.end())
+        return p.autoName(a.slot, 1);
+    return p.autoName(it->second.first, it->second.second);
 }
 
 } // namespace feusz::render

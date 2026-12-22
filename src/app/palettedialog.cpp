@@ -89,11 +89,6 @@ CustomList without(CustomList list, const QString& name) {
     return list;
 }
 
-bool isThemeColor(const QString& name) {
-    static const QRegularExpression re(QStringLiteral("^theme[1-9][0-9]*$"));
-    return re.match(name).hasMatch();
-}
-
 // The document's colour theme as a palette (its custom theme colours
 // included)
 PaletteDef themeDef(const Document& doc) {
@@ -155,7 +150,7 @@ std::vector<std::pair<QString, QString>> PaletteDialog::libraryPalettes() {
 
 PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), m_doc(doc) {
     setObjectName(QStringLiteral("PaletteDialog"));
-    setWindowTitle(tr("Colors and palettes"));
+    setWindowTitle(tr("Palettes"));
     resize(760, 520);
 
     auto* tabs = new QTabWidget(this);
@@ -193,7 +188,7 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
         for (const auto& [name, file] : palettes)
             libraryMenu->addAction(name, this, [this, f = file] {
                 if (const QString e = importFile(f); !e.isEmpty())
-                    QMessageBox::warning(this, tr("Colors and palettes"), e);
+                    QMessageBox::warning(this, tr("Palettes"), e);
             });
         libraryMenu->addSeparator();
         libraryMenu->addAction(tr("Open library folder"), this, [] {
@@ -293,33 +288,6 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
     columns->addLayout(form, 3);
     tabs->addTab(page, tr("Palettes"));
 
-    // ---- named colours (Veusz' custom colors)
-    auto* named = new QWidget(tabs);
-    auto* help = new QLabel(tr("Add user-defined colors. The definition of a color is an RGB "
-                               "value, e.g. #102030 or another color name. theme1, theme2, … "
-                               "replace the colors of the color theme."),
-                            named);
-    help->setWordWrap(true);
-    m_colors = makeCustomModel(m_doc, Kind::Color, this);
-    auto* view = new QTableView(named);
-    view->setObjectName(QStringLiteral("ColorView"));
-    view->setModel(m_colors);
-    view->horizontalHeader()->setStretchLastSection(true);
-    view->setSelectionMode(QAbstractItemView::SingleSelection);
-    auto* removeColor = new QPushButton(tr("&Remove"), named);
-    removeColor->setObjectName(QStringLiteral("NamedColorRemove"));
-    connect(removeColor, &QPushButton::clicked, this, [this, view] {
-        if (view->currentIndex().isValid())
-            removeCustomRow(m_colors, view->currentIndex().row());
-    });
-    auto* nl = new QVBoxLayout(named);
-    nl->addWidget(help);
-    nl->addWidget(view, 1);
-    auto* nb = new QHBoxLayout;
-    nb->addStretch();
-    nb->addWidget(removeColor);
-    nl->addLayout(nb);
-    tabs->addTab(named, tr("Named colors"));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
@@ -346,11 +314,11 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
         if (f.isEmpty())
             return;
         if (const QString e = importFile(f); !e.isEmpty())
-            QMessageBox::warning(this, tr("Colors and palettes"), e);
+            QMessageBox::warning(this, tr("Palettes"), e);
     });
     connect(toLibrary, &QPushButton::clicked, this, [this] {
         if (const QString e = saveToLibrary(); !e.isEmpty())
-            QMessageBox::warning(this, tr("Colors and palettes"), e);
+            QMessageBox::warning(this, tr("Palettes"), e);
     });
     connect(m_name, &QLineEdit::editingFinished, this, [this] { rename(m_name->text().trimmed()); });
     auto edited = [this] {
@@ -466,8 +434,6 @@ void PaletteDialog::refreshList() {
     const bool updating = m_updating;
     m_updating = true;
     m_list->clear();
-    auto* theme = new QListWidgetItem(tr("Color theme (theme1, theme2, …)"), m_list);
-    theme->setData(Qt::UserRole, render::kThemePalette);
     QStringList seen;
     for (const auto& [name, value] : m_doc->customs(Kind::Colormap)) {
         if (seen.contains(name))
@@ -477,9 +443,17 @@ void PaletteDialog::refreshList() {
         item->setData(Qt::UserRole, name);
     }
     m_updating = updating;
-    setCurrent(was.isEmpty() || (was != render::kThemePalette && !seen.contains(was))
-                   ? render::kThemePalette
-                   : was);
+    // (the document's colour theme, Veusz' automatic colours, is edited
+    // in Custom definitions → Colors, theme1, theme2, …)
+    setCurrent(seen.contains(was) ? was : seen.value(0));
+    const bool any = !seen.isEmpty();
+    for (QWidget* e : std::initializer_list<QWidget*>{m_name, m_remove, m_kind, m_space, m_stops})
+        e->setEnabled(any);
+    if (!any) {
+        m_name->clear();
+        m_stops->setRowCount(0);
+        m_preview->clear();
+    }
     showCurrent();
 }
 
@@ -570,19 +544,7 @@ void PaletteDialog::commit(const PaletteDef& def) {
     if (name.isEmpty() || def.stops.empty())
         return;
     m_updating = true;
-    if (name == render::kThemePalette) {
-        // the theme's colours as theme1, theme2, … named colours
-        CustomList colors;
-        for (const auto& c : m_doc->customs(Kind::Color))
-            if (!isThemeColor(c.first))
-                colors.push_back(c);
-        for (size_t i = 0; i < def.stops.size(); ++i)
-            colors.emplace_back(QStringLiteral("theme%1").arg(i + 1),
-                                render::colorName(def.stops[i].color));
-        auto op = std::make_unique<OperationMultiple>(QStringLiteral("edit palette"));
-        op->add(std::make_unique<OperationCustomsSet>(Kind::Color, std::move(colors)));
-        m_doc->applyOperation(std::move(op));
-    } else {
+    {
         auto op = std::make_unique<OperationMultiple>(QStringLiteral("edit palette"));
         op->add(std::make_unique<OperationCustomsSet>(
             Kind::Colormap, replaced(m_doc->customs(Kind::Colormap), name, def.colorMapValue())));

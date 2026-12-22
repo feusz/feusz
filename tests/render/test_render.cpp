@@ -1057,12 +1057,22 @@ private slots:
                 plotters.emplace_back(c.get(), 1);
         const Context ctx(doc, {});
         const AutoColors autos(ctx, plotters);
+        // ("auto", as Veusz: the theme's colours over all the plotters;
+        // "auto:viridis": the place among those naming viridis)
         auto named = [&](const char* name) {
-            return autos.name(*doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/") +
-                                                 QLatin1String(name)));
+            const Widget& w =
+                *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/") + QLatin1String(name));
+            const QString c =
+                doc.resolveSetting(&w, QStringLiteral("PlotLine/color"))->value().toString();
+            Context pc(doc, {});
+            pc.setAutoColor(autos.name(w), autos.place(w));
+            return c == QLatin1String("auto") ? autos.name(w)
+                                              : pc.autoPaletteName(elementPalette(c));
         };
         QCOMPARE(named("a"), colors.indexName(1));
-        QCOMPARE(named("c"), colors.indexName(2));
+        QCOMPARE(named("c"), colors.indexName(3));
+        QCOMPARE(autos.name(*doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/b"))),
+                 colors.indexName(2));
         QCOMPARE(named("b"), at(0.1));
         QCOMPARE(named("d"), at(0.9));
         QCOMPARE(named("e"), at(0.5));
@@ -1080,7 +1090,6 @@ private slots:
         // saved as Feusz' own settings (comments for Veusz, which then
         // takes the theme's colours); a function has them too
         const Widget& b = *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/b"));
-        QCOMPARE(seriesPalette(b), QStringLiteral("viridis"));
         // (Veusz' master colour, hidden: the parts follow it)
         QVERIFY(widgetSaveText(b).contains(QStringLiteral("Set('color', 'auto:viridis')")));
         QVERIFY(!widgetSaveText(b).contains(QStringLiteral("Color/palette")));
@@ -1134,8 +1143,10 @@ private slots:
                                                        "To('graph1')\nAdd('function', name='f')\n"
                                                        "Set('f/Color/palette', 'theme:default1')\n"))
                     .ok);
-        QCOMPARE(seriesPalette(*fdoc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/f"))),
-                 QStringLiteral("theme:default1"));
+        QCOMPARE(fdoc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/f/color"))
+                     ->value()
+                     .toString(),
+                 QStringLiteral("auto:theme:default1"));
     }
 
     // (Feusz, colour design §1.3.4) palette definitions: blending, the

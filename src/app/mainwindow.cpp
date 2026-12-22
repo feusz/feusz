@@ -901,8 +901,9 @@ void MainWindow::createActions() {
         d->activateWindow();
     });
     custom->setObjectName(QStringLiteral("EditCustom"));
-    // (Feusz, colour design §1.3.4) palettes and named colours
-    QAction* palettes = edit->addAction(tr("Colors and palettes…"), this, [this] {
+    // (Feusz, colour design §1.3.4) palettes (named colours and the
+    // colour theme: Custom definitions → Colors, as Veusz)
+    QAction* palettes = edit->addAction(tr("Palettes…"), this, [this] {
         auto* d = findChild<PaletteDialog*>();
         if (!d) {
             d = m_session->make<PaletteDialog>(this);

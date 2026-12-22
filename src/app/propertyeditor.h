@@ -140,7 +140,7 @@ private:
     QWidget* colorEditor(const QString& path, const QString& text);
     QWidget* seriesPaletteEditor(const QString& path, const QString& text);
     bool hiddenByColorMode(const Setting& s) const;
-    void applyToOtherParts(const QString& settingPath, const QStringList& targets);
+    void applyToOtherParts(const QString& settingPath);
     // (Feusz, colour design §1) the mode of a colour setting: a fixed
     // colour, the series' palette ("auto"), or the element's colour map
     // of the points' values

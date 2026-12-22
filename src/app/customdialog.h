@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Editing a document's custom definitions (Veusz dialogs/custom.py):
-// constants and functions, imports and colormaps, each a table with an
-// empty last row for new entries; saved to and loaded from files. (Feusz,
-// colour design §1.5: named colours are edited with the palettes,
-// PaletteDialog.)
+// constants and functions, imports, colors (the colour theme's too,
+// theme1, theme2, …: the automatic colours) and colormaps, each a table
+// with an empty last row for new entries; saved to and loaded from files.
 #pragma once
 
 #include "core/customs.h"
@@ -49,8 +48,8 @@ private:
 
     Document* m_doc;
     QTabWidget* m_tabs;
-    std::array<QTableView*, 3> m_views{};
-    std::array<CustomItemModel*, 3> m_models{};
+    std::array<QTableView*, 4> m_views{};
+    std::array<CustomItemModel*, 4> m_models{};
 };
 
 } // namespace feusz::app

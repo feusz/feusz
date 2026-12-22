@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -89,12 +90,12 @@ struct BrushStyle {
     QString gradientColor = QStringLiteral("white");
 };
 
-// (Feusz, colour design §1) where a series stands among the automatic
-// colours: its number of all those of its palette, or its own place
-// (Color/value, 0..1), and which of its colours (a bar's datasets)
+// (Feusz, colour design §1) where a series stands for its colours
+// "auto:<palette>": on each palette it names, its number of the series
+// naming it (index, count); or its own place (Color/value, 0..1); and
+// which of its colours (a bar's datasets)
 struct AutoPlace {
-    int index = 0;
-    int count = 1;
+    std::map<QString, std::pair<int, int>> palettes;
     std::optional<double> fraction;
     int slot = 0;
 };

@@ -74,7 +74,6 @@ private:
     QDoubleSpinBox* m_end;
     QComboBox* m_vision;
     QLabel* m_preview;
-    QAbstractTableModel* m_colors;
 };
 
 } // namespace feusz::app

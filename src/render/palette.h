@@ -142,11 +142,11 @@ QStringList paletteNames(const Document& doc);
 QString colorName(const QColor& c);
 
 // Veusz setupAutoColor(), with palettes: the colours "auto" stands for in
-// the plotters of one graph. Each plotter takes its count of colours (a bar
-// one per dataset). Plotters on the document's theme are numbered in
-// order, as Veusz; the others by palette (that of their parts' colours,
-// "auto:<palette>"), or at their own place (Color/value scaled by
-// Color/min, max and scaling).
+// the plotters of one graph, the theme's numbered over them all in order
+// (as Veusz; a bar takes one per dataset), and their places for the
+// colours "auto:<palette>": numbered among the plotters naming that
+// palette, or at their own place (Color/value scaled by Color/min, max
+// and scaling).
 class AutoColors {
 public:
     AutoColors(const Context& ctx, const std::vector<std::pair<const Widget*, int>>& plotters);
@@ -167,9 +167,6 @@ private:
 // among its graph's plotters as when drawn (empty if it is no plotter)
 QStringList autoColorNames(const Document& doc, const Widget& plotter);
 
-// The palette of a plotter's series (the first "auto:<palette>" of its
-// parts' colours; "theme" if none, "-<palette>" reversed)
-QString seriesPalette(const Widget& plotter);
 // The palette an element's colour "auto:<palette>" names ("-<palette>"
 // reversed, as "auto:-<palette>"), or empty if the colour is no such thing
 QString elementPalette(const QString& color);
