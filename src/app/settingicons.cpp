@@ -2,6 +2,7 @@
 #include "settingicons.h"
 
 #include "render/colormap.h"
+#include "render/palette.h"
 #include "render/displaylist.h"
 #include "render/markers.h"
 #include "render/painter.h"
@@ -124,7 +125,7 @@ QIcon makeIcon(const Document& doc, const QString& cls, const QString& value) {
 QSize settingIconSize(const QString& cls) {
     if (cls == QLatin1String("LineStyle"))
         return {24, 8};
-    if (cls == QLatin1String("Colormap"))
+    if (cls == QLatin1String("Colormap") || cls == QLatin1String("Palette"))
         return {32, 12};
     if (cls == QLatin1String("Marker") || cls == QLatin1String("Arrow"))
         return {16, 16};
@@ -140,6 +141,20 @@ QIcon settingIcon(const Document& doc, const QString& cls, const QString& value)
         const render::ColorMap cmap = render::colorMap(doc, value, false);
         for (int x = 0; x < size.width(); ++x) {
             const QColor c = render::colorOfFraction(double(x) / (size.width() - 1), cmap);
+            for (int y = 0; y < size.height(); ++y)
+                image.setPixelColor(x, y, c);
+        }
+        return QIcon(QPixmap::fromImage(image));
+    }
+    if (cls == QLatin1String("Palette")) {
+        // (Feusz) the palette along the icon, its steps if discrete
+        const QSize size = settingIconSize(cls);
+        QImage image(size, QImage::Format_ARGB32);
+        const render::DocColors colors(doc);
+        const render::Palette palette(doc, colors, value, false);
+        for (int x = 0; x < size.width(); ++x) {
+            const QColor c =
+                colors.get(palette.fractionName((double(x) + 0.5) / double(size.width())));
             for (int y = 0; y < size.height(); ++y)
                 image.setPixelColor(x, y, c);
         }

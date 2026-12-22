@@ -97,9 +97,9 @@ class BarDrawer {
 public:
     // (no axes for drawing key symbols)
     BarDrawer(const Context& ctx, DisplayList& out, const Widget& w, Axis* xa, Axis* ya,
-              const QRectF& posn, int autoIndex)
+              const QRectF& posn, QStringList autoNames)
         : m_ctx(ctx), m_out(out), m_w(w), m_s(w.settings()), m_posn(posn),
-          m_autoIndex(autoIndex), m_horz(direction(w) == QLatin1String("horizontal")),
+          m_autoNames(std::move(autoNames)), m_horz(direction(w) == QLatin1String("horizontal")),
           m_paxis(m_horz ? ya : xa), m_vaxis(m_horz ? xa : ya) {
         if (xa && ya)
             m_clip = QRectF(
@@ -196,8 +196,7 @@ private:
     QString autoColor(const QString& name, int dsnum) const {
         if (name.compare(QLatin1String("auto"), Qt::CaseInsensitive) != 0)
             return name;
-        return m_autoIndex < 0 ? QStringLiteral("foreground")
-                               : m_ctx.colors().indexName(m_autoIndex + dsnum + 1);
+        return m_autoNames.value(dsnum, QStringLiteral("foreground"));
     }
 
     // Veusz FillSet.returnBrushExtended(dsnum)
@@ -509,7 +508,7 @@ private:
     const Widget& m_w;
     const SettingsGroup& m_s;
     QRectF m_posn;
-    int m_autoIndex;
+    QStringList m_autoNames;
     bool m_horz;
     Axis* m_paxis; // the axis of the positions
     Axis* m_vaxis; // the axis of the lengths
@@ -579,10 +578,10 @@ int barAutoColors(const Document& doc, const Widget& bar) {
 }
 
 QString drawBar(const Context& ctx, DisplayList& out, const Widget& bar, Axis& xa, Axis& ya,
-                const QRectF& posn, int autoIndex) {
+                const QRectF& posn, const QStringList& autoNames) {
     xa.updateLocation(posn);
     ya.updateLocation(posn);
-    BarDrawer d(ctx, out, bar, &xa, &ya, posn, autoIndex);
+    BarDrawer d(ctx, out, bar, &xa, &ya, posn, autoNames);
     return d.draw();
 }
 
@@ -648,8 +647,8 @@ QStringList barKeyTexts(const Widget& bar) {
 }
 
 void drawBarKeySymbol(const Context& ctx, DisplayList& out, const Widget& bar, int number,
-                      double x, double y, double width, double height, int autoIndex) {
-    BarDrawer d(ctx, out, bar, nullptr, nullptr, QRectF(), autoIndex);
+                      double x, double y, double width, double height, const QStringList& autoNames) {
+    BarDrawer d(ctx, out, bar, nullptr, nullptr, QRectF(), autoNames);
     d.drawKeySymbol(number, x, y, width, height);
 }
 

@@ -5896,8 +5896,9 @@ private slots:
         QVERIFY(props);
         QTreeWidgetItem* color = item(props, xy + QStringLiteral("Color/points"));
         QVERIFY(color);
-        // (min, max, scaling and Feusz' hideOutside, Veusz #383)
-        QCOMPARE(color->childCount(), 4);
+        // (min, max, scaling and Feusz' hideOutside, Veusz #383, palette,
+        // paletteInvert and value)
+        QCOMPARE(color->childCount(), 7);
         QVERIFY(!color->isExpanded());
         QVERIFY(props->rootIsDecorated());
         // (no column titles, as Veusz)

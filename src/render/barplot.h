@@ -33,10 +33,10 @@ bool barRange(const Document& doc, const Widget& bar, const QString& dep,
 int barAutoColors(const Document& doc, const Widget& bar);
 
 // Draws `bar` against its axes in the bounds `posn`; its datasets take the
-// automatic colours from `autoIndex` on. Returns why Feusz cannot draw it
+// automatic colours `autoNames` (one each; "foreground" for the rest). Returns why Feusz cannot draw it
 // (nothing is drawn then), or an empty string.
 QString drawBar(const Context& ctx, DisplayList& out, const Widget& bar, Axis& xaxis, Axis& yaxis,
-                const QRectF& posn, int autoIndex);
+                const QRectF& posn, const QStringList& autoNames);
 
 // Veusz BarPlotter.getAxisLabels(): adds to `out` the labels of the bars
 // (positions in data coordinates) for an axis across them. False if Feusz
@@ -50,6 +50,7 @@ int barKeyCount(const Document& doc, const Widget& bar);
 QStringList barKeyTexts(const Widget& bar);
 // Veusz BarPlotter.drawKeySymbol(): the fill of dataset `number`
 void drawBarKeySymbol(const Context& ctx, DisplayList& out, const Widget& bar, int number,
-                      double x, double y, double width, double height, int autoIndex);
+                      double x, double y, double width, double height,
+                      const QStringList& autoNames);
 
 } // namespace feusz::render

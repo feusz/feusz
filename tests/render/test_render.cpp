@@ -24,6 +24,7 @@
 #include "render/markers.h"
 #include "render/numberformat.h"
 #include "render/painter.h"
+#include "render/palette.h"
 #include "render/picker.h"
 #include "render/recorder.h"
 #include "render/renderer.h"
@@ -985,6 +986,115 @@ private slots:
         QCOMPARE(d.get(QStringLiteral("theme2")), QColor(QStringLiteral("#00ff00")));
         QCOMPARE(d.get(QStringLiteral("theme20")), QColor(QStringLiteral("#0000ff")));
         QCOMPARE(d.get(QStringLiteral("theme21")), QColor(QStringLiteral("#e41a1c")));
+    }
+
+    // (Feusz, colour design §1) palettes: the colours "auto" takes
+    void palettes() {
+        Document doc;
+        QVERIFY(loadCommandScript(doc, QStringLiteral("Set('colorTheme', 'default-latest')\n")).ok);
+        const DocColors colors(doc);
+        const ColorMap viridis = colorMap(doc, QStringLiteral("viridis"), false);
+        auto at = [&](double f) { return colorName(colorOfFraction(f, viridis)); };
+
+        // the document's theme, as Veusz
+        const Palette theme(doc, colors, QStringLiteral("theme"), false);
+        QVERIFY(theme.discrete());
+        QCOMPARE(theme.autoName(1, 5), colors.indexName(2));
+        // a named theme, with its own colours
+        const Palette black(doc, colors, QStringLiteral("theme:black"), false);
+        QCOMPARE(black.steps(), 1);
+        QCOMPARE(black.autoName(3, 5), QStringLiteral("black"));
+        // a continuous map: spread over 0.1..0.9, one series in the middle
+        const Palette v(doc, colors, QStringLiteral("viridis"), false);
+        QVERIFY(!v.discrete());
+        QCOMPARE(v.autoName(0, 3), at(0.1));
+        QCOMPARE(v.autoName(1, 3), at(0.5));
+        QCOMPARE(v.autoName(2, 3), at(0.9));
+        QCOMPARE(v.autoName(0, 1), at(0.5));
+        QCOMPARE(v.fractionName(2), at(1));
+        QCOMPARE(Palette(doc, colors, QStringLiteral("viridis"), true).autoName(0, 3), at(0.9));
+        // a stepped map: its steps in turn
+        const Palette steps(doc, colors, QStringLiteral("grey-step5"), false);
+        QVERIFY(steps.discrete());
+        QCOMPARE(steps.steps(), 5);
+        QCOMPARE(steps.autoName(5, 9), steps.autoName(0, 9));
+        QVERIFY(steps.autoName(0, 9) != steps.autoName(1, 9));
+        QVERIFY(paletteNames(doc).startsWith(QStringLiteral("theme")));
+        QVERIFY(paletteNames(doc).contains(QStringLiteral("theme:default1")));
+        QVERIFY(paletteNames(doc).contains(QStringLiteral("viridis")));
+
+        // in a graph: the theme's plotters are numbered without those on
+        // other palettes; a value places a series itself
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                             "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                             "Add('axis', name='x', autoadd=False)\n"
+                             "Add('axis', name='y', autoadd=False)\n"
+                             "Set('y/direction', 'vertical')\n"
+                             "Add('xy', name='a', xData=[0.0, 1.0], yData=[0.0, 1.0])\n"
+                             "Add('xy', name='b', xData=[0.0, 1.0], yData=[1.0, 0.0])\n"
+                             "Set('b/Color/palette', 'viridis')\n"
+                             "Add('xy', name='c', xData=[0.0, 1.0], yData=[0.5, 0.5])\n"
+                             "Add('xy', name='d', xData=[0.0, 1.0], yData=[0.2, 0.2])\n"
+                             "Set('d/Color/palette', 'viridis')\n"
+                             "Add('xy', name='e', xData=[0.0, 1.0], yData=[0.8, 0.8])\n"
+                             "Set('e/Color/palette', 'viridis')\n"
+                             "Set('e/Color/value', 5.0)\nSet('e/Color/max', 10.0)\n"))
+                    .ok);
+        const Widget* graph = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1"));
+        QVERIFY(graph);
+        std::vector<std::pair<const Widget*, int>> plotters;
+        for (const auto& c : graph->children())
+            if (c->typeName() == QLatin1String("xy"))
+                plotters.emplace_back(c.get(), 1);
+        const Context ctx(doc, {});
+        const AutoColors autos(ctx, plotters);
+        auto named = [&](const char* name) {
+            return autos.name(*doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/") +
+                                                 QLatin1String(name)));
+        };
+        QCOMPARE(named("a"), colors.indexName(1));
+        QCOMPARE(named("c"), colors.indexName(2));
+        QCOMPARE(named("b"), at(0.1));
+        QCOMPARE(named("d"), at(0.9));
+        QCOMPARE(named("e"), at(0.5));
+
+        // drawn in those colours
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
+        QCOMPARE(r.skippedTypes, QStringList{});
+        std::set<QRgb> strokes;
+        for (const Item& item : r.list.items())
+            if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke)
+                strokes.insert(p->stroke->color.rgba());
+        for (const char* name : {"a", "b", "c", "d", "e"})
+            QVERIFY2(strokes.count(colors.get(named(name)).rgba()), name);
+
+        // saved as Feusz' own settings (comments for Veusz, which then
+        // takes the theme's colours); a function has them too
+        const Widget& b = *doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/b"));
+        QVERIFY(widgetSaveText(b).contains(QStringLiteral("Set('Color/palette', 'viridis')")));
+        QVERIFY(widgetSaveText(b, false, Dialect::Veusz)
+                    .contains(QLatin1String(kFeuszCommentPrefix) +
+                              QStringLiteral("Set('Color/palette', 'viridis')")));
+        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("/page1/graph1/e/Color/value")));
+        Document reread;
+        QVERIFY(loadCommandScript(reread, documentSaveText(doc)).ok);
+        QCOMPARE(reread.resolveSetting(nullptr, QStringLiteral("/page1/graph1/e/Color/value"))
+                     ->value()
+                     .toDouble(),
+                 5.0);
+        Document fdoc;
+        QVERIFY(loadCommandScript(fdoc, QStringLiteral("Add('page', name='page1', autoadd=False)\n"
+                                                       "To('page1')\nAdd('graph', name='graph1')\n"
+                                                       "To('graph1')\nAdd('function', name='f')\n"
+                                                       "Set('f/Color/palette', 'theme:default1')\n"))
+                    .ok);
+        QCOMPARE(settingString(*fdoc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/f"))
+                                   ->settings()
+                                   .group(QStringLiteral("Color")),
+                               QStringLiteral("palette")),
+                 QStringLiteral("theme:default1"));
     }
 
     void dashes() {

@@ -15,6 +15,7 @@ add_library(feusz_render STATIC
     beziers.h beziers.cpp
     errorbars.h errorbars.cpp
     colormap.h colormap.cpp colormaps.inc
+    palette.h palette.cpp
     data2d.h data2d.cpp
     image.h image.cpp
     picture.h picture.cpp

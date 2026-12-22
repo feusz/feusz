@@ -19,6 +19,7 @@
 #include "core/widget.h"
 #include "icons.h"
 #include "render/colormap.h"
+#include "render/palette.h"
 #include "render/style.h"
 #include "settingicons.h"
 #include "textformat.h"
@@ -612,6 +613,15 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
     if (sp.cls == QLatin1String("Colormap")) {
         // Veusz controls Colormap: the maps, with previews
         QComboBox* combo = textCombo(path, render::colorMapNames(*m_doc), text);
+        combo->setIconSize(settingIconSize(sp.cls));
+        for (int i = 0; i < combo->count(); ++i)
+            combo->setItemIcon(i, settingIcon(*m_doc, sp.cls, combo->itemText(i)));
+        return combo;
+    }
+
+    if (sp.cls == QLatin1String("Palette")) {
+        // (Feusz) the palettes, with previews
+        QComboBox* combo = textCombo(path, render::paletteNames(*m_doc), text);
         combo->setIconSize(settingIconSize(sp.cls));
         for (int i = 0; i < combo->count(); ++i)
             combo->setItemIcon(i, settingIcon(*m_doc, sp.cls, combo->itemText(i)));

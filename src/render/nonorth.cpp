@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/nonorth.h"
+#include "render/palette.h"
 
 #include "render/axisticks.h"
 #include "render/clip.h"
@@ -983,12 +984,12 @@ QStringList drawNonOrthGraph(Context& ctx, DisplayList& out, const Widget& graph
     g->drawAxes(out);
 
     // automatic colours, in order of the children
-    std::map<const Widget*, int> autoIndex;
-    int count = 0;
+    std::vector<std::pair<const Widget*, int>> plotters;
     for (const auto& c : graph.children())
         if (c->typeName() == QLatin1String("nonorthpoint") ||
             c->typeName() == QLatin1String("nonorthfunc"))
-            autoIndex[c.get()] = count++;
+            plotters.emplace_back(c.get(), 1);
+    const AutoColors autoColors(ctx, plotters);
 
     QStringList skipped;
     const auto& children = graph.children();
@@ -997,8 +998,8 @@ QStringList drawNonOrthGraph(Context& ctx, DisplayList& out, const Widget& graph
         if (hidden(c.settings()))
             continue;
         QString why;
-        if (const auto ai = autoIndex.find(&c); ai != autoIndex.end()) {
-            ctx.setAutoColor(ctx.colors().indexName(ai->second + 1));
+        if (autoColors.contains(c)) {
+            ctx.setAutoColor(autoColors.name(c));
             PickSet pick;
             why = c.typeName() == QLatin1String("nonorthpoint")
                       ? drawPoint(ctx, out, *g, c, bounds, &pick)

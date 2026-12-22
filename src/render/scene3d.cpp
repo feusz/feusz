@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/scene3d.h"
+#include "render/palette.h"
 
 #include "core/setting.h"
 #include "core/widget.h"
@@ -68,11 +69,11 @@ public:
 
         // Veusz setupAutoColor(): plotters take the automatic colours in
         // order, starting again in each graph
-        std::map<const Widget*, int> autoIndex;
-        int count = 0;
+        std::vector<std::pair<const Widget*, int>> plotters;
         for (const auto& c : m_w.children())
             if (isPlotter3D(*c))
-                autoIndex[c.get()] = count++;
+                plotters.emplace_back(c.get(), 1);
+        const AutoColors autoColors(m_ctx, plotters);
 
         // build 3d scene from children
         for (const auto& c : m_w.children()) {
@@ -99,7 +100,7 @@ public:
                         m_skipped << c->typeName() + QStringLiteral(" (on an axis not drawn)");
                     continue;
                 }
-                m_ctx.setAutoColor(m_ctx.colors().indexName(autoIndex.at(c.get()) + 1));
+                m_ctx.setAutoColor(autoColors.name(*c));
                 QString why;
                 Object* obj = plotterObject3D(m_target, *c, lookup(), why);
                 m_ctx.setAutoColor(QStringLiteral("foreground"));

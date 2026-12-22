@@ -17,6 +17,7 @@
 #include "render/implicit.h"
 #include "render/key.h"
 #include "render/nonorth.h"
+#include "render/palette.h"
 #include "render/plotters.h"
 #include "render/scene3d.h"
 #include "render/shapes.h"
@@ -641,16 +642,14 @@ private:
         }
         xa->computePlottedRange();
         ya->computePlottedRange();
-        const auto it = m_autoIndex.find(&w);
-        m_ctx.setAutoColor(it == m_autoIndex.end() ? QStringLiteral("foreground")
-                                                   : m_ctx.colors().indexName(it->second + 1));
+        const QStringList autoNames = autoColorNames(w);
+        m_ctx.setAutoColor(autoNames.value(0, QStringLiteral("foreground")));
         QString why;
         PickSet pick;
         if (w.typeName() == QLatin1String("function") || w.typeName() == QLatin1String("fit"))
             why = drawFunction(m_ctx, m_out, w, *xa, *ya, posn, &pick);
         else if (w.typeName() == QLatin1String("bar"))
-            why =
-                drawBar(m_ctx, m_out, w, *xa, *ya, posn, it == m_autoIndex.end() ? -1 : it->second);
+            why = drawBar(m_ctx, m_out, w, *xa, *ya, posn, autoNames);
         else if (w.typeName() == QLatin1String("vectorfield"))
             why = drawVectorField(m_ctx, m_out, w, *xa, *ya, posn);
         else if (w.typeName() == QLatin1String("contour"))
@@ -721,14 +720,12 @@ private:
     void drawKeyWidget(const Widget& w, const QRectF& posn) {
         auto symbol = [this](DisplayList& out, const Widget& p, int num, double x, double y,
                              double width, double height) -> QString {
-            const auto it = m_autoIndex.find(&p);
-            const int index = it == m_autoIndex.end() ? -1 : it->second;
+            const QStringList autoNames = autoColorNames(p);
             if (p.typeName() == QLatin1String("bar")) {
-                drawBarKeySymbol(m_ctx, out, p, num, x, y, width, height, index);
+                drawBarKeySymbol(m_ctx, out, p, num, x, y, width, height, autoNames);
                 return {};
             }
-            m_ctx.setAutoColor(index < 0 ? QStringLiteral("foreground")
-                                         : m_ctx.colors().indexName(index + 1));
+            m_ctx.setAutoColor(autoNames.value(0, QStringLiteral("foreground")));
             QString why;
             if (p.typeName() == QLatin1String("function") || p.typeName() == QLatin1String("fit") ||
                 p.typeName() == QLatin1String("implicit"))
@@ -751,18 +748,24 @@ private:
     }
 
     // Veusz Graph.draw() setupAutoColor(): plotters take the automatic
-    // colours in order, starting again in each graph
+    // colours in order, starting again in each graph (Feusz: from their
+    // palettes)
     void numberAutoColors(const Widget& graph) {
-        int count = 0;
-        for (const auto& c : graph.children()) {
-            if (!isPlotter(*c))
-                continue;
-            const int n =
-                c->typeName() == QLatin1String("bar") ? barAutoColors(m_ctx.document(), *c) : 1;
-            if (n > 0 && !m_autoIndex.count(c.get()))
-                m_autoIndex[c.get()] = count;
-            count += n;
-        }
+        std::vector<std::pair<const Widget*, int>> plotters;
+        for (const auto& c : graph.children())
+            if (isPlotter(*c) && !m_autoNames.count(c.get()))
+                plotters.emplace_back(c.get(), c->typeName() == QLatin1String("bar")
+                                                   ? barAutoColors(m_ctx.document(), *c)
+                                                   : 1);
+        const AutoColors colors(m_ctx, plotters);
+        for (const auto& [w, n] : plotters)
+            if (colors.contains(*w))
+                m_autoNames[w] = colors.names(*w);
+    }
+
+    QStringList autoColorNames(const Widget& w) const {
+        const auto it = m_autoNames.find(&w);
+        return it == m_autoNames.end() ? QStringList() : it->second;
     }
 
     // Veusz Graph.draw(): margins, aspect ratio, background and border;
@@ -931,7 +934,7 @@ private:
     std::map<const Widget*, std::unique_ptr<Axis>> m_axes;
     std::map<const Widget*, QString> m_unknownRange;
     std::map<const Widget*, QString> m_unknownLabels; // label-mode axis -> plotter
-    std::map<const Widget*, int> m_autoIndex;
+    std::map<const Widget*, QStringList> m_autoNames;
 };
 
 } // namespace
