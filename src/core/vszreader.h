@@ -24,12 +24,22 @@
 #include <stdexcept>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace feusz {
 
 class CommandInterface;
 class Document;
+
+// Call after checking the literal type. QVariant::toInt can silently truncate.
+inline std::optional<int> scriptInt(const QVariant& value) {
+    const qlonglong n = value.toLongLong();
+    if (!std::in_range<int>(n))
+        return std::nullopt;
+    return int(n);
+}
 
 // One positional or keyword argument of a parsed call.
 struct ScriptArg {

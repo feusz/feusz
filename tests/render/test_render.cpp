@@ -1705,6 +1705,18 @@ private slots:
         QVERIFY(!exportLists({}, pdf).isEmpty());
     }
 
+    void pngEncoding() {
+        class FailedBuffer final : public QBuffer {
+            qint64 writeData(const char*, qint64) override { return -1; }
+        } failed;
+        QImage image(2, 2, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(!writePng(image, failed));
+        QBuffer buffer;
+        QVERIFY(writePng(image, buffer));
+        QCOMPARE(QImage::fromData(buffer.data(), "PNG").pixelColor(0, 0), QColor(Qt::red));
+    }
+
     // Veusz ExportDialog: file names for each page, and lists of pages
     void exportNamesAndPages() {
         const QString t = QStringLiteral("a_%PAGE00%_%PAGE%_%PAGE000%_%PAGENAME%.png");
@@ -4088,6 +4100,23 @@ private slots:
         QVERIFY(std::abs(studentTQuantile(0.8413447460685429, 10) - 1.052562415257336) < 1e-9);
         QVERIFY(std::abs(studentTQuantile(0.025, 1) + 12.706204736174705) < 1e-8);
         QVERIFY(std::abs(studentTQuantile(0.5, 3)) < 1e-12);
+    }
+
+    void weightedFitScale() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        const auto result = loadCommandScript(doc, QStringLiteral(
+            "SetData('xd', [0, 1, 2])\n"
+            "SetData('yd', [-1e160, 0, 1e160], symerr=[1e150, 1e150, 1e150])\n"
+            "Add('page')\nTo('page1')\nAdd('graph')\nTo('graph1')\n"
+            "Add('fit', xData='xd', yData='yd', function='a+0*x', values={'a':0.0})\n"));
+        QVERIFY2(result.ok, qPrintable(result.error));
+        const auto st = fitStatistics(doc, QStringLiteral("/page1/graph1/fit1"));
+        QVERIFY(std::abs(st.chisqr / 2e20 - 1.) < 1e-12);
+        QVERIFY(std::abs(st.rsquared) < 1e-12);
+#endif
     }
 
     // (Feusz, plan §8.4) a fit's statistics, named as lmfit's, and its

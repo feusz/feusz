@@ -14,6 +14,8 @@
 #include <QPainter>
 #include <QPdfWriter>
 #include <QSaveFile>
+#include <QDir>
+#include <QHash>
 
 #include <algorithm>
 #include <cmath>
@@ -179,6 +181,31 @@ QString exportFileName(const QString& templ, int page, const QString& pageName,
                 QStringLiteral("%1").arg(page, 3, 10, QLatin1Char('0')));
     out.replace(QLatin1String("%PAGENAME%"), pageName);
     return out;
+}
+
+bool writePng(const QImage& image, QIODevice& output) {
+    return output.open(QIODevice::WriteOnly) && image.save(&output, "PNG");
+}
+
+QString checkExportPaths(const std::vector<std::pair<QString, int>>& files) {
+    QHash<QString, int> seen;
+    for (const auto& [path, page] : files) {
+        const QFileInfo info(path);
+        const QString parent = info.dir().canonicalPath();
+        QString key = parent.isEmpty() ? info.absoluteFilePath()
+                                       : QDir(parent).filePath(info.fileName());
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        // Protect new files on typically case-insensitive volumes.
+        key = key.toCaseFolded();
+#endif
+        const auto it = seen.constFind(key);
+        if (it != seen.cend())
+            return QStringLiteral("Pages %1 and %2 would write the same file '%3'. "
+                                  "Use %PAGE% and select each page once.")
+                .arg(it.value()).arg(page).arg(path);
+        seen.insert(key, page);
+    }
+    return {};
 }
 
 bool hasPagePlaceholder(const QString& templ) {

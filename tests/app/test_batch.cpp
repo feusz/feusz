@@ -108,6 +108,7 @@ private slots:
 
         // refused, never run as Python
         const QStringList bad = {
+            QStringLiteral("page=4294967296"), QStringLiteral("page=[0, -4294967296]"),
             QStringLiteral("dpi=100*3"),    QStringLiteral("__import__('os')"),
             QStringLiteral("size=3"),       QStringLiteral("color=False"),
             QStringLiteral("dpi='high'"),   QStringLiteral("dpi=0"),

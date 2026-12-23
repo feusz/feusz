@@ -49,6 +49,7 @@ class Site final : public IOleClientSite {
 public:
     ULONG refs = 1;
     int saves = 0, shows = 0, hides = 0;
+    bool failFirstSave = false;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out)
             return E_POINTER;
@@ -63,7 +64,7 @@ public:
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
     HRESULT STDMETHODCALLTYPE SaveObject() override {
         ++saves;
-        return S_OK;
+        return failFirstSave && saves == 1 ? E_FAIL : S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetMoniker(DWORD, DWORD, IMoniker**) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetContainer(IOleContainer**) override { return E_NOINTERFACE; }
@@ -432,6 +433,31 @@ private slots:
         setEditor({});
     }
 
+    void retryRejectedSave() {
+        QTemporaryDir dir;
+        const QString path = smallPlot(dir);
+        Site site;
+        site.failFirstSave = true;
+        ComPtr<IOleObject> object;
+        QCOMPARE(createPlotObject(IID_PPV_ARGS(&object)), S_OK);
+        ComPtr<IPersistStorage> persist;
+        QCOMPARE(object.As(&persist), S_OK);
+        ComPtr<IStorage> storage = newStorage();
+        QCOMPARE(persist->InitNew(storage.Get()), S_OK);
+        QCOMPARE(persist->Save(storage.Get(), TRUE), S_OK);
+        QCOMPARE(persist->SaveCompleted(nullptr), S_OK);
+        QCOMPARE(persist->IsDirty(), S_FALSE);
+        useStandInEditor(path, 0);
+        QCOMPARE(object->DoVerb(OLEIVERB_PRIMARY, nullptr, &site, 0, nullptr, nullptr), S_OK);
+        QTRY_COMPARE_WITH_TIMEOUT(site.hides, 1, 20000);
+        setEditor({});
+        QVERIFY(QFile::exists(path + QStringLiteral(".retried")));
+        QVERIFY(site.saves >= 2);
+        // The test site accepts the retry but has not called SaveCompleted.
+        QCOMPARE(persist->IsDirty(), S_OK);
+        QCOMPARE(object->Close(OLECLOSE_NOSAVE), S_OK);
+    }
+
     void editing() {
         QTemporaryDir dir;
         useStandInEditor(smallPlot(dir), 0);
@@ -661,10 +687,22 @@ int standIn(const QString& source, int delay, const QString& name, const QString
         return 1;
     const QByteArray presentation = emf.open(QIODevice::ReadOnly) ? emf.readAll() : QByteArray();
     std::optional<EditMessage> saved;
-    if (link.send({EditMessage::Save, QString::fromUtf8(document.readAll()), presentation, 0, {}}))
+    const EditMessage request{EditMessage::Save, QString::fromUtf8(document.readAll()),
+                              presentation, 0, {}};
+    if (link.send(request))
         saved = link.waitForMessage(10000);
     if (!saved)
         return closed();
+    if (saved->type == EditMessage::Saved && !saved->value && !saved->note.isEmpty()) {
+        if (!link.send(request))
+            return closed();
+        saved = link.waitForMessage(10000);
+        if (!saved || saved->type != EditMessage::Saved || !saved->value)
+            return 1;
+        QFile marker(source + QStringLiteral(".retried"));
+        if (!marker.open(QIODevice::WriteOnly))
+            return 1;
+    }
     if (saved->type != EditMessage::Saved || !saved->value)
         return 1;
     // (open a while after saving, as Feusz would be)

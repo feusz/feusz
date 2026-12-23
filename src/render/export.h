@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 class QPagedPaintDevice;
@@ -57,6 +58,11 @@ QString exportFileName(const QString& templ, int page, const QString& pageName,
                        const QString& none = QStringLiteral("none"));
 // ... whether `templ` has one of those, as one file a page needs
 bool hasPagePlaceholder(const QString& templ);
+
+// Check primary and secondary formats together, before writing any page.
+QString checkExportPaths(const std::vector<std::pair<QString, int>>& files);
+bool writePng(const QImage& image, QIODevice& output);
+
 // Veusz getPagePages(): "1-2, 4" as page numbers counted from 0, those of
 // `visible` only (in the order given), or nullopt with the problem in
 // `error` (invalid or out of `pageCount`)

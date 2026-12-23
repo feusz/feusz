@@ -14,6 +14,7 @@
 
 #include <QWidget>
 
+#include <functional>
 #include <memory>
 
 class QLocalServer;
@@ -53,6 +54,8 @@ public:
     void endEdit();
     // what the plot is in, told to Feusz (IOleObject::SetHostNames)
     void setHostName(const QString& name) { m_hostName = name; }
+    // Called even for an unchanged retry after a failed host save.
+    void setHostSave(std::function<bool()> save) { m_hostSave = std::move(save); }
 
     // Draws the first page, scaled to fit `area` and centred.
     void paintPlot(QPainter& painter, const QRectF& area) const;
@@ -91,6 +94,7 @@ private:
     QString m_key;
     EditChannel* m_link = nullptr;
     QString m_hostName;
+    std::function<bool()> m_hostSave;
 };
 
 // the text of a new plot: a page with a graph

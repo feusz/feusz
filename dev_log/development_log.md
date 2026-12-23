@@ -247,3 +247,55 @@ to `project_plan.md`.
   dataset with its name being edited (8571acc).
 - Planning documents merged into `dev_log` (this file and its three
   companions).
+
+### Review of 25a513a
+
+- Compared the project goals and migration criteria with selected paths
+  through document loading, editing, fitting, export, Python, OLE and
+  packaging. The six corrections are recorded below.
+- Reproduced two cases through the Python module outside the suite.
+  With a constant zero prediction, scaling both the observations
+  `[-1e10, 0, 1e10]` and their unit errors by `1e150` changed
+  `FitStatistics` R² from 0 to 1 while χ² stayed at `2e20`.
+  Loading a text file with `SetDataRange('x', 4294967298, (0, 1))`
+  returned just `[0.0, 1.0]`.
+- Existing Windows debug build, 60-second test limit. Of 22 registered
+  tests, 15 passed, 4 failed (`test_golden`, `test_python`,
+  `test_render`, `test_batch`) and `test_gui_smoke` timed out.
+  The configured Python executable was unavailable, so `test_pymodule`
+  and `test_veusz_issues` were skipped. A direct run of `test_python`
+  failed to import `encodings` during initialisation.
+- Follow-up validation passed all 22 CTest targets in 301 seconds.
+  Used copies of the existing Windows debug binaries with a local
+  CPython 3.13.9 runtime and NumPy 2.3.4. The configured 3.13.2
+  installation was inaccessible. This was not a clean rebuild.
+  Set `FEUSZ_PYTHONHOME` to the local runtime, ran Qt offscreen and
+  used the CI timeout of 1200 seconds. Redirecting the test profile
+  and AppData to writable build directories resolved the one remaining
+  GUI failure (`paletteDialog` could not create its library directory).
+
+### Corrections after the review of 25a513a
+
+- Weighted R² now applies the weight before squaring each deviation.
+  The renderer and Python tests cover the large values above.
+- Script arguments for compatibility levels, range sizes and optional
+  integers, and batch export page numbers, are checked before narrowing
+  to `int`. Oversized values now give an error.
+- The OLE server waits for `SaveObject` before acknowledging an edit.
+  A rejected save can be retried without changing the plot. The native
+  test site rejects the first request and accepts the retry.
+- GUI and Python exports check the full list of destinations before
+  writing, including secondary formats in the GUI. Windows and macOS
+  conservatively treat case-only differences as collisions, even on
+  volumes configured to distinguish case. Use `%PAGE%` for unique names.
+- Python's `png()` raises an error if the buffer cannot be opened or
+  encoding fails. A renderer test writes to a failing device and checks
+  a successful image by decoding it.
+- Tagged releases must match the application and wheel versions. Manual
+  builds keep their development filenames. Package smoke tests compare
+  `--version` with the configured application version.
+- Validation on Windows with Qt 6.9.1 and Python 3.12.14. An incremental
+  build left stale OLE objects after a header change. A clean debug
+  build passed 22 of 22 CTest targets in 348 seconds. The six version
+  doctests passed and the executable reported Feusz 0.0.2. Real Office
+  applications and distribution packages remain to be checked.

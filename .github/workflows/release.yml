@@ -102,6 +102,11 @@ jobs:
           -DFEUSZ_BUILD_PYMODULE=OFF
           -DFEUSZ_BUNDLE_PYTHON=ON
 
+      - name: Check application and wheel versions
+        shell: bash
+        run: |
+          python -I tools/packaging/check_version.py build/CMakeCache.txt >> "$GITHUB_ENV"
+
       # (warnings are errors in CI, with the newest compilers; not here,
       # where Linux builds with the oldest supported GCC, whose false
       # warnings would stop a release. -k on Linux: every file that fails

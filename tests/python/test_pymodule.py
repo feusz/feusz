@@ -111,6 +111,33 @@ class TestModule(unittest.TestCase):
             d.Add("page")
             self.assertEqual(d.page_count, 1)
 
+    def test_oversized_range_preserves_data(self):
+        doc = feusz.Document()
+        doc.SetData("x", [5., 6., 7.])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "overflow.fsz")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("SetDataRange('x', 4294967298, (0, 1))\n")
+            with self.assertRaisesRegex(RuntimeError, "out of range"):
+                doc.Load(path)
+        self.assertEqual(list(doc.GetData("x")[0]), [5., 6., 7.])
+
+    def test_export_collision(self):
+        d = feusz.Document()
+        d.Add("page", name="A")
+        d.Add("page", name="a")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "%PAGENAME%.png")
+            with self.assertRaisesRegex(RuntimeError, "same file"):
+                d.Export(path, page=[0, 1, 0], dpi=30)
+            self.assertEqual(os.listdir(tmp), [])
+            if sys.platform in ("win32", "darwin"):
+                with self.assertRaisesRegex(RuntimeError, "same file"):
+                    d.Export(path, page=[0, 1], dpi=30)
+                self.assertEqual(os.listdir(tmp), [])
+            d.Export(os.path.join(tmp, "%PAGE%.png"), page=[0, 1], dpi=30)
+            self.assertEqual(sorted(os.listdir(tmp)), ["1.png", "2.png"])
+
     def test_strict_export(self):
         d = self.make()
         d.Add("xy", xData="x", yData="missing_y")
@@ -178,6 +205,14 @@ class TestFit(unittest.TestCase):
         d = self.fit_case([0, 10, 10], [1, 10, 10], function="a+0*x", values={"a": 1.})
         d.Action("fit", widget="fit1")
         self.assertAlmostEqual(d.FitStatistics("fit1")["rsquared"], 0., places=8)
+
+    def test_weighted_r_squared_units(self):
+        for scale in (1., 1e150):
+            d = self.fit_case([-1e10 * scale, 0., 1e10 * scale], [scale] * 3,
+                              function="a+0*x", values={"a": 0.})
+            st = d.FitStatistics("fit1")
+            self.assertAlmostEqual(st["chisqr"] / 2e20, 1.)
+            self.assertAlmostEqual(st["rsquared"], 0.)
 
     def test_fit_masks_and_errors(self):
         d = self.fit_case([0, 1, 2, 3, 4], x=[100, 110, 120, 130, 140],

@@ -37,6 +37,15 @@ plan is `project_plan.md`; background is in `knowledge.md`.
    - Bindings: no GUI test drags a row through a real drag (the test
      calls the drop handler directly).
 
+### Follow-up on the review of 25a513a
+
+- On real Word and PowerPoint installations, check that a refused save
+  leaves the editor modified, that the same edit can be retried and that
+  a newer edit remains unsaved. The native test uses a stand-in host.
+- Check the version reported by each installed package on the next
+  release run. The workflow now compares the tag, CMake and wheel
+  versions before building and checks the packaged executable afterwards.
+
 ## 2. Known differences from Veusz' UI
 
 From the side-by-side check on 2026-12-14. Some may be intended; decide

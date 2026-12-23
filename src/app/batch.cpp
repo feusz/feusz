@@ -140,7 +140,10 @@ std::optional<BatchExport> parseExportOptions(const QStringList& options, QStrin
             for (const QVariant& p : items) {
                 if (!isInteger(p))
                     return wrong("not a page number or a list of them");
-                out.pages.push_back(int(p.toLongLong()));
+                const auto page = scriptInt(p);
+                if (!page || *page < 0)
+                    return wrong("page number out of range");
+                out.pages.push_back(*page);
             }
         } else if (name == QLatin1String("dpi")) {
             if (!isNumber(v) || v.toDouble() <= 0)

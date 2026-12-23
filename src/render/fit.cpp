@@ -732,7 +732,9 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
         const double r = (st.best_fit[i] - d.y[i]) * st.weights[i];
         st.residual.push_back(r);
         st.chisqr += r * r;
-        sstot += (d.y[i] - mean) * (d.y[i] - mean) * st.weights[i] * st.weights[i];
+        // Apply the weight before squaring, as for the residual above.
+        const double centered = (d.y[i] - mean) * st.weights[i];
+        sstot += centered * centered;
     }
     st.redchi = st.nfree > 0 ? st.chisqr / st.nfree : -1.;
     st.rsquared = sstot > 0 ? 1 - st.chisqr / sstot : std::numeric_limits<double>::quiet_NaN();

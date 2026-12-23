@@ -199,11 +199,15 @@ void OlePlot::receive(EditChannel* link, const EditMessage& message) {
     const QString text = m_text;
     const QByteArray presentation = m_presentation;
     setDocument(message.text, message.presentation);
-    link->send({EditMessage::Saved, {}, {}, 1, {}});
     if (m_text != text || m_presentation != presentation) {
         documentChanged();
         emit documentEdited();
     }
+    const bool saved = !m_hostSave || m_hostSave();
+    // A host callback may have closed the edit link.
+    if (link == m_link)
+        link->send({EditMessage::Saved, {}, {}, saved ? 1u : 0u,
+                    saved ? QString() : tr("The host did not confirm the save. Retry or save to a file.")});
 }
 
 void OlePlot::readPendingEdits() {

@@ -132,12 +132,14 @@ NB_MODULE(_core, m) {
                 QString err;
                 if (render::hasPagePlaceholder(name)) {
                     const std::vector<const Widget*> all = render::pages(*d.doc);
-                    for (size_t i = 0; i < pages.size() && err.isEmpty(); ++i)
-                        err = render::exportList(
-                            lists[i],
-                            render::exportFileName(name, pages[i] + 1,
-                                                   all[size_t(pages[i])]->name()),
-                            o);
+                    std::vector<std::pair<QString, int>> files;
+                    for (int page : pages)
+                        files.emplace_back(render::exportFileName(name, page + 1,
+                                                                  all[size_t(page)]->name()),
+                                           page + 1);
+                    err = render::checkExportPaths(files);
+                    for (size_t i = 0; i < files.size() && err.isEmpty(); ++i)
+                        err = render::exportList(lists[i], files[i].first, o);
                 } else {
                     std::vector<const render::DisplayList*> ptrs;
                     for (const render::DisplayList& l : lists)
@@ -235,8 +237,8 @@ NB_MODULE(_core, m) {
                                              "Check the page size and DPI.");
                 QByteArray png;
                 QBuffer buffer(&png);
-                buffer.open(QIODevice::WriteOnly);
-                image.save(&buffer, "PNG");
+                if (!render::writePng(image, buffer))
+                    throw std::runtime_error("Cannot encode PNG");
                 return nb::bytes(png.constData(), size_t(png.size()));
             },
             "page"_a = 0, "dpi"_a = 100.0);

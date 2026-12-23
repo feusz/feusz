@@ -25,6 +25,12 @@ namespace feusz {
 
 namespace {
 
+int checkedInt(const QVariant& value, const QString& argument) {
+    if (const auto n = scriptInt(value))
+        return *n;
+    throw Error(QStringLiteral("%1: integer out of range").arg(argument));
+}
+
 // --------------------------------------------------------------------------
 // Tokeniser for the subset of Python used by command scripts.
 
@@ -656,7 +662,7 @@ public:
             return def;
         if (v.metaType().id() != QMetaType::LongLong && v.metaType().id() != QMetaType::Bool)
             throw Error(QStringLiteral("%1(): '%2' must be an integer").arg(m_st.function, p));
-        return int(v.toLongLong());
+        return checkedInt(v, p);
     }
     QVariantMap optionalDict(const QString& p) const {
         const QVariant v = m_values.value(p);
@@ -708,7 +714,7 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         const QVariant v = a.required(QStringLiteral("level"));
         if (v.metaType().id() != QMetaType::LongLong)
             throw Error(QStringLiteral("SetCompatLevel() needs an integer"));
-        doc.setCompatLevel(int(v.toLongLong()));
+        doc.setCompatLevel(checkedInt(v, f));
     } else if (f == QLatin1String("Add")) {
         Args a(st, {QStringLiteral("widgettype")});
         return ci.Add(a.requiredString(QStringLiteral("widgettype")), a.extra());
@@ -774,7 +780,8 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         const QVariant n = a.required(QStringLiteral("numsteps"));
         if (n.metaType().id() != QMetaType::LongLong)
             throw Error(QStringLiteral("SetDataRange(): numsteps must be an integer"));
-        ci.SetDataRange(a.requiredString(QStringLiteral("name")), int(n.toLongLong()),
+        ci.SetDataRange(a.requiredString(QStringLiteral("name")),
+                        checkedInt(n, QStringLiteral("numsteps")),
                         a.required(QStringLiteral("val")), a.optional(QStringLiteral("symerr")),
                         a.optional(QStringLiteral("negerr")), a.optional(QStringLiteral("poserr")),
                         a.optionalBool(QStringLiteral("linked"), false));

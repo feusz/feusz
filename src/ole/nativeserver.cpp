@@ -74,11 +74,15 @@ public:
             trace(QStringLiteral("edited%1").arg(closed ? QStringLiteral(" (closed)") : QString()));
             ++revision;
             dirty = true;
-            if (closed)
-                return;
-            notify();
-            if (site)
-                site->SaveObject();
+            if (!closed)
+                notify();
+        });
+        plot.setHostSave([this] {
+            if (closed || !site)
+                return false;
+            const auto requested = revision;
+            const HRESULT result = site->SaveObject();
+            return SUCCEEDED(result) && !closed && revision == requested;
         });
     }
     ~PlotObject() {

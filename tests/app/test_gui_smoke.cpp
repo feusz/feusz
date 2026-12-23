@@ -7032,6 +7032,11 @@ private slots:
         QVERIFY(d->findChild<QSpinBox*>(QStringLiteral("Quality"))->isHidden());
         dpi->setEditText(QStringLiteral("72"));
         click("PagePages");
+        // Overwrite applies to existing files, not collisions within this export.
+        d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("1-2,1"));
+        QVERIFY(!d->exportPages());
+        QVERIFY(d->status().contains(QStringLiteral("same file")));
+        QVERIFY(!exists("export_01.png") && !exists("export_02.png"));
         d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("2"));
         QVERIFY(d->exportPages());
         QVERIFY(exists("export_02.png") && !exists("export_01.png"));

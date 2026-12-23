@@ -551,6 +551,16 @@ bool ExportDialog::exportPages() {
             out.chop(info.suffix().size() + 1);
         return out + QLatin1Char('.') + ext;
     };
+    std::vector<std::pair<QString, int>> destinations;
+    for (const auto& [name, which] : outputs) {
+        destinations.emplace_back(name, which.front() + 1);
+        for (const QString& f : also)
+            destinations.emplace_back(withExtension(name, f), which.front() + 1);
+    }
+    if (const auto error = render::checkExportPaths(destinations); !error.isEmpty()) {
+        showMessage(error);
+        return false;
+    }
     // (the files that may be written, asked here, before the work)
     struct Todo {
         QStringList files;

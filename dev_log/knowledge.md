@@ -291,7 +291,10 @@ The owner reshaped this design several times. The final model:
   `IPersistStorage` and `IViewObject2`.
 - Editing starts the normal `feusz.exe`. The two are linked by a local
   socket, not files. Each save sends the picture back
-  (`SaveObject`, view and data advise).
+  (`SaveObject`, view and data advise). The editor waits for the host
+  to accept the save. A failure leaves the edit available for retry,
+  even if the text and picture have not changed. The container still
+  controls when it writes its document to disk.
 - The storage stream `FeuszDocument` holds a magic number, the size in
   HIMETRIC and the command script. Reading checks the size (64 MiB at
   most) and lengths before allocating. The script is read as commands,

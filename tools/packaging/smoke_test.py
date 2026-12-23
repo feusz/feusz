@@ -91,6 +91,12 @@ def main():
         if not ok:
             failures.append(what)
 
+    expected = os.environ.get("FEUSZ_APPLICATION_VERSION")
+    if expected:
+        version = subprocess.run([str(feusz), "--version"], env=environment(),
+                                 capture_output=True, text=True, timeout=60, check=True)
+        check(version.stdout.strip() == f"Feusz {expected}",
+              f"expected Feusz {expected}, got {version.stdout.strip()!r}")
     check(check_series(feusz, out), "SVG contains the XY series stroke")
     for name, ext in (("barplots", "pdf"), ("3d_surface", "png"), ("contour_labels", "svg")):
         target = out / (name + "." + ext)

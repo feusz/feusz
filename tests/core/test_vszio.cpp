@@ -59,6 +59,19 @@ private slots:
         QCOMPARE(st[3].source, QStringLiteral("Set('d', '''multi\nline''')"));
     }
 
+    void rejectsOversizedIntegers() {
+        for (const QString& script : {QStringLiteral("SetDataRange('x',4294967298,(0,1))"),
+                                      QStringLiteral("SetCompatLevel(-4294967296)"),
+                                      QStringLiteral("MoveWidget('/x','/',2147483648)")}) {
+            Document doc;
+            const auto r = loadCommandScript(doc, script);
+            QVERIFY(!r.ok);
+            QVERIFY2(r.error.contains(QStringLiteral("out of range")), qPrintable(r.error));
+            QVERIFY(doc.datasets().empty());
+            QVERIFY(doc.root()->children().empty());
+        }
+    }
+
     void rejectsPrograms() {
         const QStringList programs = {
             QStringLiteral("x = 1\n"),
