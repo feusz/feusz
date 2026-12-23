@@ -13,6 +13,9 @@ Veusz' embedding API, and drawn without a screen::
     doc.Export('plot.png')
 
 In Jupyter a document shows itself as SVG (its first page).
+
+To draw on other threads, call feusz.init_drawing() on the main thread
+first.
 """
 
 import atexit
@@ -44,7 +47,15 @@ _plugins = os.path.join(os.path.dirname(__file__), "plugins")
 if os.path.isdir(_plugins):
     _core._add_library_path(_plugins)
 
-__all__ = ["Document", "embed"]
+__all__ = ["Document", "embed", "init_drawing"]
+
+
+def init_drawing():
+    """Prepare Qt for drawing. Call it on the main thread before documents
+    are drawn or exported on other threads, as in a web server or a thread
+    pool. Otherwise it is not needed: the first drawing on the main thread
+    does the same. Calling it again does nothing."""
+    _core._init_drawing()
 
 
 class Document:

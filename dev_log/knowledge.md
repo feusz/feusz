@@ -329,11 +329,15 @@ The owner reshaped this design several times. The final model:
   Python.
 - A worker evaluating Python holds the GIL during each evaluation, so a
   console command waits.
-- **`import feusz` and threads:** `ensureGui()` makes the
-  `QGuiApplication` on the thread that draws first. If that is a worker
-  thread, the process crashes. Until it is fixed, draw once on the main
-  thread before using threads. (The module does not release the GIL
-  while drawing.)
+- **`import feusz` and threads:** Qt needs its `QGuiApplication` made on
+  the main thread. Made on a worker, the process crashed in the first
+  drawing (Windows platform) or at exit (offscreen). `ensureGui()`
+  therefore refuses to make it on a thread other than Python's main one,
+  whichever thread imported feusz. `feusz.init_drawing()` makes it; after
+  that any thread may draw. It is not made on import, which would take
+  over 300 ms instead of about 40, and would need a display for programs
+  that draw nothing. The module does not release the GIL while drawing,
+  so threads do not draw in parallel.
 - **Invariants and pitfalls identified in the `a8a5a30` review** (from
   reading the code; none of these races was reproduced):
   - *Snapshot immutability:* `Document::snapshot()` shares

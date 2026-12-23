@@ -22,13 +22,10 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    QDP readers, deep nesting, `CreateHistogram` with a huge number of
    bins, and `Axis::fixedTicks()` with a huge offset. See
    `development_log.md`. Similar cases not yet reproduced are in §1.3.
-2. **`import feusz` crashes when the first drawing is made on a worker
-   thread.** `ensureGui()` creates the `QGuiApplication` on whichever
-   thread draws first. One `svg()` on a `threading.Thread` ends the
-   program with an access violation, every time. If the main thread has
-   drawn once before, threads work. Create the application on the main
-   thread (at import), or refuse with a clear error on another thread.
-   This matters for web servers, Jupyter back ends and thread pools.
+2. **`import feusz` crashed when the first drawing was made on a worker
+   thread.** Done 2026-12-23: refused with an error, and
+   `feusz.init_drawing()` prepares drawing on other threads. See
+   `development_log.md`.
 3. **A failed expression silently gives an empty dataset.**
    `SetDataExpression(name, expr)` is not linked by default.
    `CommandInterface::SetDataExpression` (and `link2D`) computes the

@@ -31,6 +31,12 @@ namespace {
 // The application ensureGui() made, if it did (not one of the program's)
 QGuiApplication* g_ownApp = nullptr;
 
+// Whether this is Python's main thread (called with the GIL held)
+bool onMainThread() {
+    const nb::module_ threading = nb::module_::import_("threading");
+    return threading.attr("main_thread")().attr("ident").equal(threading.attr("get_ident")());
+}
+
 void ensureGui() {
     if (QCoreApplication* app = QCoreApplication::instance()) {
         if (!qobject_cast<QGuiApplication*>(app))
@@ -38,6 +44,14 @@ void ensureGui() {
                                      "QCoreApplication");
         return;
     }
+    // Qt needs its application made on the main thread: made on another,
+    // the process crashed in the first drawing, or at exit. (Not made on
+    // import: it takes much longer than the import, and a program that
+    // draws nothing needs no display.) Once made, any thread may draw.
+    if (!onMainThread())
+        throw std::runtime_error("The first drawing cannot be made on this thread: call "
+                                 "feusz.init_drawing() on the main thread before drawing on "
+                                 "others");
 #if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && qEnvironmentVariableIsEmpty("DISPLAY") &&
         qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
@@ -104,6 +118,7 @@ NB_MODULE(_core, m) {
         delete g_ownApp;
         g_ownApp = nullptr;
     });
+    m.def("_init_drawing", &ensureGui);
     m.def("_add_library_path", [](const std::string& path) {
         QCoreApplication::addLibraryPath(QString::fromStdString(path));
     });

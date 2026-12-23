@@ -482,6 +482,48 @@ print('file' if os.path.exists(path) else 'nofile')
         self.assertIn("nofile", out)
 
 
+class TestThreads(unittest.TestCase):
+    # each in its own process, as Qt's application is made once in it (the
+    # process crashed, in the drawing or at exit)
+    SCRIPT = """
+import threading
+def draw():
+    import feusz
+    d = feusz.Document(); d.Add('page'); d.To('page1'); d.Add('graph')
+    return len(d.svg()) > 100 and len(d.png()) > 100
+def on_threads(n):
+    out = []
+    def run():
+        try:
+            out.append(draw())
+        except RuntimeError as e:
+            out.append('init_drawing' in str(e))
+            out.append('refused')
+    threads = [threading.Thread(target=run) for i in range(n)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    return out
+"""
+
+    def run_script(self, script):
+        import subprocess
+        r = subprocess.run([sys.executable, "-c", self.SCRIPT + script],
+                           env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr[-2000:])
+
+    def test_first_drawing_on_a_thread(self):
+        # refused (also when that thread imports feusz); then the main
+        # thread draws, and others may
+        self.run_script("assert on_threads(1) == [True, 'refused']\n"
+                        "assert draw()\n"
+                        "assert on_threads(4) == [True] * 4\nprint('ok')")
+
+    def test_init_drawing(self):
+        self.run_script("import feusz\nfeusz.init_drawing()\nfeusz.init_drawing()\n"
+                        "assert on_threads(4) == [True] * 4\nprint('ok')")
+
+
 class TestBesidePyQt(unittest.TestCase):
     """Plan §5.4: Feusz and PyQt in one Python. Its Qt has a library infix
     (owner's decision), so the two Qts never meet; only a wheel built with

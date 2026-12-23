@@ -531,3 +531,15 @@ source code was changed.
   `tickSteps` and `richText`. All 22 CTest targets pass (Release,
   Windows). The Debug build, where stack frames are larger, macOS and
   Linux were not run.
+
+### Drawing on worker threads with import feusz
+
+- A first drawing on a thread other than Python's main one raises
+  `RuntimeError` instead of crashing. New: `feusz.init_drawing()`, called
+  once on the main thread, after which other threads may draw. The README
+  mentions it.
+- Checked on Windows with the `windows` and `offscreen` platforms: a
+  worker drawing first, main and worker in turn, importing on a worker,
+  and 400 documents drawn as SVG and PNG by 8 threads.
+- Tests: `TestThreads` in `test_pymodule`, each case in its own process.
+  All 22 CTest targets pass (Release). macOS and Linux were not run.

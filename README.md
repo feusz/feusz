@@ -293,6 +293,9 @@ doc.Add('xy', xData='x', yData='y')
 doc.Export('plot.pdf')      # or .svg, .emf, .png, ...
 ```
 
+To draw on other threads (a web server, a thread pool), call
+`feusz.init_drawing()` on the main thread first.
+
 Veusz' embedding interface is `feusz.embed` (`Embedded`, with `Root`
 nodes); `feusz.embed.install_as_veusz()` lets programs that `import
 veusz.embed` run unchanged. No window is shown yet.
