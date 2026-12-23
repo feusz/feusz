@@ -79,6 +79,10 @@ public:
         return m_range;
     }
 
+    // (Feusz) The smallest and largest data value plotted: without the
+    // axis' datascale, and of all parts of a broken axis
+    std::array<double, 2> dataRange();
+
     // Veusz updateAxisLocation()
     void updateLocation(const QRectF& bounds, std::optional<double> otherPosition = {});
     // Veusz _graphToPlotter(): a value to a page coordinate

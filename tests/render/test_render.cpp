@@ -4406,6 +4406,157 @@ private slots:
 #endif
     }
 
+    // bands of many sigma: beyond 8 the probability rounds to 1
+    void fitBandWide() {
+        FitStatistics st;
+        st.varNames = st.names = QStringList{QStringLiteral("a")};
+        st.values = {2};
+        st.vary = {true};
+        st.covar = {1};
+        st.weights = {1};
+        st.func = [](const std::vector<double>& p, const std::vector<double>& xs) {
+            return std::vector<double>(xs.size(), p[0]);
+        };
+        for (double sigma : {1., 5., 8., 9., 20., 37.}) {
+            const double tail = std::erfc(sigma / std::sqrt(2.)) / 2;
+            // Student's t for 1 and 2 degrees of freedom
+            st.nfree = 1;
+            double want = 1 / std::tan(std::numbers::pi * tail);
+            if (want < 1e150)
+                QVERIFY2(std::abs(fitBand(st, {0}, sigma, false)[0] / want - 1) < 1e-6,
+                         qPrintable(QString::number(sigma)));
+            st.nfree = 2;
+            want = (1 - 2 * tail) / std::sqrt(2 * tail * (1 - tail));
+            QVERIFY2(std::abs(fitBand(st, {0}, sigma, false)[0] / want - 1) < 1e-6,
+                     qPrintable(QString::number(sigma)));
+        }
+    }
+
+    void fitDetails() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        QStringList bad;
+        const auto check = [&](bool ok, const QString& what) {
+            if (!ok)
+                bad << what;
+        };
+        const auto load = [](Document& doc, const QString& data, const QString& axis,
+                             const QString& fit) {
+            const LoadResult r = loadCommandScript(
+                doc, data + QStringLiteral(
+                                "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                "Add('graph', name='g', autoadd=False)\nTo('g')\n") +
+                         axis +
+                         QStringLiteral("Add('axis', name='y', direction='vertical')\n"
+                                        "Add('fit', name='f', autoadd=False)\nTo('f')\n"
+                                        "Set('xData', 'xd')\nSet('yData', 'yd')\n"
+                                        "Set('fitter', 'lm')\n") +
+                         fit);
+            if (!r.ok)
+                qWarning() << r.error;
+        };
+        const QString plain = QStringLiteral("Add('axis', name='x')\n");
+        const QString path = QStringLiteral("/page1/g/f");
+        const QString line = QStringLiteral("SetData('xd', [0, 1, 2, 3, 4, 5])\n"
+                                            "SetData('yd', [1, 3, 5, 7, 9, 11],\n"
+                                            "        symerr=[0.5, 0.5, 0.5, 0.5, 0.5, 0.5])\n");
+        const double correl = -15 / std::sqrt(55. * 6);
+        {
+            // an exact fit still has a correlation; lmfit's floor of
+            // chi2 / n for the information criteria
+            Document doc;
+            load(doc, line, plain, QStringLiteral("Set('values', {'a': 1.0, 'b': 2.0})\n"));
+            const FitStatistics st = fitStatistics(doc, path);
+            check(st.chisqr == 0, QStringLiteral("exact"));
+            check(st.correl.size() == 4 && std::abs(st.correl[1] - correl) < 1e-6 &&
+                      std::abs(st.correl[0] - 1) < 1e-9,
+                  QStringLiteral("exact correl"));
+            check(std::abs(st.aic - (6 * std::log(1e-250) + 4)) < 1e-6, QStringLiteral("aic"));
+            check(std::isfinite(st.bic), QStringLiteral("bic"));
+        }
+        {
+            // a parameter at its bound: nothing is evaluated beyond it
+            // (abs() is the same on both sides)
+            Document doc;
+            load(doc, line, plain,
+                 QStringLiteral("Set('function', 'a+abs(b)*x')\nSet('values', {'a': 6.0, 'b': 0.0})\n"
+                                "Set('lowerBounds', {'b': 0.0})\n"));
+            const FitStatistics st = fitStatistics(doc, path);
+            check(st.correl.size() == 4 && std::abs(st.correl[1] - correl) < 1e-6,
+                  QStringLiteral("bound"));
+            check(std::isfinite(fitBand(st, {2}, 1, false)[0]), QStringLiteral("band at a bound"));
+        }
+        {
+            // points without an error are left out
+            Document doc;
+            load(doc, line, plain, QString());
+            CommandInterface(doc).SetData(QStringLiteral("yd"), QVariantList{1, 3, 5, 7, 9, 11},
+                                          QVariantList{0.5, qQNaN(), 0.5, 0.5, 0.5, 0.5});
+            try {
+                check(fitStatistics(doc, path).ndata == 5, QStringLiteral("nan error"));
+            } catch (const Error& e) {
+                check(false, QStringLiteral("nan error: ") + e.message());
+            }
+        }
+        // the range of the axis, whatever the axis
+        for (const auto& [axis, count] :
+             {std::pair{QStringLiteral("Add('axis', name='x', min=1., max=3.)\n"), 3},
+              std::pair{QStringLiteral("Add('axis', name='x', min=3., max=1.)\n"), 3},
+              std::pair{QStringLiteral("Add('axis', name='x', min=1., max=3., hide=True)\n"), 3},
+              std::pair{QStringLiteral("Add('axis', name='x', min=10., max=30., datascale=10.)\n"), 3},
+              std::pair{QStringLiteral("Add('axis', name='x', min=-3., max=-1., datascale=-1.)\n"), 3},
+              std::pair{QStringLiteral("Add('axis-function', name='x', min=1., max=3.,"
+                                       " function='t**2')\n"), 3},
+              std::pair{QStringLiteral("Add('axis-broken', name='x', min=1., max=4.,"
+                                       " breakPoints=[2.2, 2.8])\n"), 4}}) {
+            Document doc;
+            load(doc, line, axis, QStringLiteral("Set('fitRange', True)\n"));
+            try {
+                const int n = fitStatistics(doc, path).ndata;
+                check(n == count, QStringLiteral("range %1: ").arg(n) + axis);
+            } catch (const Error& e) {
+                check(false, e.message() + QStringLiteral(": ") + axis);
+            }
+        }
+        // the function written with its values gives the same numbers
+        for (const auto& [function, values, xdata] :
+             {std::tuple{QStringLiteral("a_1+b**2*x"), QStringLiteral("{'a_1': 1.1, 'b': -1.4}"),
+                         QStringLiteral("xd")},
+              std::tuple{QStringLiteral("a*1e0+b*x + a_1-7"),
+                         QStringLiteral("{'a': 1.1, 'a_1': 7.0, 'b': 1.9}"), QStringLiteral("xd")},
+              std::tuple{QStringLiteral("a+b*x"), QStringLiteral("{'a': 1.1, 'b': 1.9}"),
+                         QStringLiteral("xd/2+0.5")}}) {
+            Document doc;
+            load(doc, line, plain,
+                 QStringLiteral("Set('function', '%1')\nSet('values', %2)\nSet('xData', '%3')\n%4")
+                     .arg(function, values, xdata,
+                          function.contains(QStringLiteral("a_1-7"))
+                              ? QStringLiteral("Set('fixed', ['a_1'])\n")
+                              : QString()));
+            CommandInterface ci(doc);
+            try {
+                ci.Action(QStringLiteral("fit"), path);
+                const QString expr = doc.resolveWidget(doc.root(), path)
+                                         ->settings()
+                                         .setting(QStringLiteral("outExpr"))
+                                         ->value()
+                                         .toString();
+                ci.SetDataExpression(QStringLiteral("check"), expr);
+                const auto* d =
+                    dynamic_cast<const Dataset1D*>(doc.evaluated(QStringLiteral("check")).get());
+                bool ok = d && d->data().size() == 6;
+                for (size_t i = 0; ok && i < 6; ++i)
+                    ok = std::abs(d->data()[i] - (1 + 2 * double(i))) < 1e-3;
+                check(ok, function + QStringLiteral(" -> ") + expr);
+            } catch (const Error& e) {
+                check(false, function + QStringLiteral(": ") + e.message());
+            }
+        }
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(u'\n')));
+#endif
+    }
+
     // the fit action with the L-M fitter reports the covariance of weighted
     // least squares, the inverse of (X^T X) / sigma^2
     void fitLMCovariance() {

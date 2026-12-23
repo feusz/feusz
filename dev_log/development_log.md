@@ -870,3 +870,33 @@ source code was changed.
   in 25 combinations of units from 1e-30 to 1e30, from three starting
   points. The old code passed only with units of 1. All 22 CTest targets
   pass (Release, Windows). macOS and Linux were not run.
+
+### Remaining details of fits
+
+The items on `fit.cpp` of `future_plan.md` §1.2, each seen to fail in a test
+first:
+
+- Errors and bands no longer evaluate the function beyond a parameter's
+  bounds; differences are to one side there.
+- Exact fits: correlations are found before scaling by the reduced chi2 of
+  0, and `aic` and `bic` use lmfit's least chi2 / n of 1e-250 (from memory of
+  lmfit, not run).
+- Bands of 8 sigma or more had no width, since the probability rounds to 1.
+  Student's t is now found from the probability outside. Beyond about 38
+  sigma no number is left, and there is still no band.
+- `outExpr`: names with `_` are replaced, and names within `backticks`,
+  texts and attributes are not.
+- `fitRange` works on function and broken axes. `Axis::dataRange()` gives
+  the range, also to the band, which took the range of each part of a broken
+  axis as its own.
+- Points whose error is not finite are left out, as in Veusz. They stopped
+  the fit.
+
+Found on the way:
+
+- `fitRange` failed on hidden axes as well.
+- With a Scale on the axis, `fitRange` compared the scaled numbers with the
+  data, and `outExpr` wrote `-1.5**2` for a value of -1.5, and `2.0*xd+1` for
+  data given as `xd+1`; all as in Veusz (D23, §1.4).
+- Tests: `fitBandWide` and `fitDetails` (`test_render`). All 22 CTest targets
+  pass (Release, Windows). macOS and Linux were not run.

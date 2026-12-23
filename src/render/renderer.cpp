@@ -85,6 +85,7 @@ public:
         r.keyBoxes = std::move(m_keys);
         r.lineBoxes = std::move(m_lines);
         r.axisBoxes = std::move(m_axisBoxes);
+        r.axisDataRanges = std::move(m_axisDataRanges);
         r.sceneBoxes = std::move(m_sceneBoxes);
         r.pickSets = std::move(m_pickSets);
         return r;
@@ -929,10 +930,12 @@ private:
     std::vector<KeyBox> m_keys;
     std::vector<LineBox> m_lines;
     std::vector<AxisBox> m_axisBoxes;
+    std::map<QString, std::array<double, 2>> m_axisDataRanges;
     std::vector<PickSet> m_pickSets;
     std::vector<SceneBox> m_sceneBoxes;
     // (an axis' box once: the first time it is drawn)
     void addAxisBox(Axis& a, const QRectF& bounds) {
+        m_axisDataRanges.try_emplace(a.widget().path(), a.dataRange());
         if (auto box = a.controlBox(bounds))
             if (std::none_of(m_axisBoxes.begin(), m_axisBoxes.end(),
                              [&](const AxisBox& x) { return x.path == box->path; }))

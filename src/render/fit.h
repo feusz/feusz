@@ -68,6 +68,7 @@ struct FitStatistics {
     QStringList names;                   // the parameters, sorted
     std::vector<double> values, stderrs; // (stderr NaN for fixed ones)
     std::vector<bool> vary;              // (Feusz: not fixed)
+    std::vector<double> lower, upper;    // (Feusz: their bounds, if any)
     QStringList varNames;                // those that vary (lmfit var_names)
     // of varNames (nvarys * nvarys, row order); empty if singular
     std::vector<double> covar, correl;
@@ -78,7 +79,7 @@ struct FitStatistics {
     std::vector<double> x, data, weights, best_fit, residual;
     FitFunction func; // the model of the parameters (needs the document)
 };
-// `range` gives an axis' plotted range for fitRange (by default, from
+// `range` gives the range of the data on an axis for fitRange (by default, from
 // drawing the fit's page). Throws feusz::Error.
 FitStatistics fitStatistics(const Document& doc, const QString& path,
                             const std::function<std::array<double, 2>(const QString&)>& range = {},

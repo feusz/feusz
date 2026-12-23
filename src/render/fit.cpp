@@ -82,9 +82,11 @@ bool solve(std::vector<double> a, Vec& b) {
 // Differences are central, or to one side if the function is not defined on
 // the other. With `leaveExtremum`, also where the function is the same on
 // both sides, such as at a parameter's bound: a fit starting there would
-// not move otherwise.
+// not move otherwise. The parameter stays between `lower` and `upper`.
 Vec derivative(const FitFunction& func, const Vec& params, size_t i, const Vec& x, const Vec& f0,
-               const Vec& weights, bool leaveExtremum) {
+               const Vec& weights, bool leaveExtremum,
+               double lower = -std::numeric_limits<double>::infinity(),
+               double upper = std::numeric_limits<double>::infinity()) {
     constexpr double smallChange = 1e-12, largeChange = 1e-3;
     constexpr double rounding = 10 * std::numeric_limits<double>::epsilon();
     const size_t n = x.size();
@@ -105,13 +107,15 @@ Vec derivative(const FitFunction& func, const Vec& params, size_t i, const Vec& 
     struct Side {
         double param;
         Vec f;
-        bool usable; // (defined wherever the function is at the parameters)
+        bool usable; // (allowed, and defined wherever the function is at the parameters)
     };
     const auto side = [&](double param) {
         Vec p = params;
         p[i] = param;
+        if (!std::isfinite(param) || param < lower || param > upper)
+            return Side{param, {}, false};
         Side s{param, func(p, x), true};
-        s.usable = std::isfinite(param) && s.f.size() == n;
+        s.usable = s.f.size() == n;
         for (size_t k = 0; s.usable && k < n; ++k)
             s.usable = std::isfinite(s.f[k]) || !std::isfinite(f0[k]);
         return s;
@@ -300,7 +304,8 @@ struct FitData {
     size_t nvary() const { return size_t(std::count(vary.begin(), vary.end(), true)); }
 };
 
-// Veusz getPlottedRange() of the axis named `name` of the fit
+// The range of the data on the axis named `name` of the fit (Veusz
+// getPlottedRange(), which does not remove the axis' datascale: D23)
 std::array<double, 2> plottedRange(const Document& doc, const Widget& fit, const QString& name) {
     const Widget* axis = lookupAxis(fit, name);
     const Widget* page = &fit;
@@ -312,11 +317,9 @@ std::array<double, 2> plottedRange(const Document& doc, const Widget& fit, const
         RenderOptions options;
         options.layoutOnly = true;
         const RenderResult result = renderPage(doc, *page, options);
-        for (const AxisBox& box : result.axisBoxes)
-            if (box.path == axis->path() && box.zoomable) {
-                const double a = box.inverse(box.minzoom), b = box.inverse(box.maxzoom);
-                return {std::min(a, b), std::max(a, b)};
-            }
+        if (const auto it = result.axisDataRanges.find(axis->path());
+            it != result.axisDataRanges.end())
+            return it->second;
     }
     throw Error(QStringLiteral("Cannot find the plotted range of axis '%1' to fit in").arg(name));
 }
@@ -434,7 +437,7 @@ FitData fitData(const Document& doc, const Widget& w,
     // only consider finite values
     std::vector<bool> finite(xvals.size());
     for (size_t i = 0; i < xvals.size(); ++i)
-        finite[i] = std::isfinite(xvals[i]) && std::isfinite(yvals[i]);
+        finite[i] = std::isfinite(xvals[i]) && std::isfinite(yvals[i]) && std::isfinite(yserr[i]);
     keep(xvals, finite);
     keep(yvals, finite);
     keep(yserr, finite);
@@ -472,14 +475,20 @@ FitData fitData(const Document& doc, const Widget& w,
 namespace {
 
 // the model's derivatives by the varying parameters at `x` (a vector
-// each); `weights` as for derivative()
+// each); `weights` as for derivative(). Parameters stay within their
+// bounds, `lower` and `upper` (empty for none).
 std::vector<Vec> jacobian(const FitFunction& func, const Vec& params, const std::vector<bool>& vary,
-                          const Vec& x, const Vec& weights = {}) {
+                          const Vec& lower, const Vec& upper, const Vec& x,
+                          const Vec& weights = {}) {
+    constexpr double inf = std::numeric_limits<double>::infinity();
     const Vec f0 = func(params, x);
     std::vector<Vec> out;
     for (size_t i = 0; i < params.size(); ++i)
         if (vary[i])
-            out.push_back(derivative(func, params, i, x, f0, weights, false));
+            // (values set by hand may be outside)
+            out.push_back(derivative(func, params, i, x, f0, weights, false,
+                                     lower.empty() ? -inf : std::min(lower[i], params[i]),
+                                     upper.empty() ? inf : std::max(upper[i], params[i])));
     return out;
 }
 
@@ -489,7 +498,7 @@ Vec covariance(const FitData& d, const Vec& params, double scale) {
     Vec weights;
     for (double e : d.err)
         weights.push_back(1. / e);
-    const std::vector<Vec> jac = jacobian(d.func, params, d.vary, d.x, weights);
+    const std::vector<Vec> jac = jacobian(d.func, params, d.vary, d.lower, d.upper, d.x, weights);
     const size_t np = jac.size();
     Vec alpha(np * np);
     for (size_t j = 0; j < np; ++j)
@@ -657,7 +666,9 @@ std::unique_ptr<Operation> fitOperation(const Document& doc, const QString& path
     ops->add(OperationSettingSet::value(base + QStringLiteral("redchi2"), redchi2));
 
     // Veusz generateOutputExpr(): the function with the values put in,
-    // and the data's name for the variable
+    // and the data's name for the variable. (D23: Veusz splits names at
+    // "_", and writes negative values without brackets, so that a**2
+    // becomes -1.5**2.)
     QMap<QString, QString> paramvals;
     for (int i = 0; i < names.size(); ++i)
         paramvals.insert(names[i], pyReprFloat(r.params[size_t(i)]));
@@ -665,16 +676,29 @@ std::unique_ptr<Operation> fitOperation(const Document& doc, const QString& path
         varX ? QStringLiteral("x") : QStringLiteral("y"),
         pyStr(s.setting(varX ? QStringLiteral("xData") : QStringLiteral("yData"))->value()));
     QString expr;
-    static const QRegularExpression sep(QStringLiteral("[^A-Za-z0-9.]"));
+    // `dataset names`, texts, and names that are not part of a number or
+    // attributes
+    static const QRegularExpression token(
+        QStringLiteral(R"(`[^`]*`|'[^']*'|"[^"]*"|(?<![\w.])[^\W\d]\w*)"),
+        QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression binds(QStringLiteral(R"(^\s*(\*\*|\.|\[))"));
     qsizetype from = 0;
-    const auto part = [&](const QString& p) { expr += paramvals.value(p, p); };
-    for (auto it = sep.globalMatch(function); it.hasNext();) {
+    for (auto it = token.globalMatch(function); it.hasNext();) {
         const auto m = it.next();
-        part(function.mid(from, m.capturedStart() - from));
-        expr += m.captured();
+        expr += function.mid(from, m.capturedStart() - from);
         from = m.capturedEnd();
+        const auto value = paramvals.constFind(m.captured());
+        if (value == paramvals.constEnd()) {
+            expr += m.captured();
+            continue;
+        }
+        const bool brackets =
+            names.contains(m.captured())
+                ? value->startsWith(u'-') && binds.match(function.mid(from)).hasMatch()
+                : !isIdentifier(*value) && !doc.dataset(*value) && !value->startsWith(u'[');
+        expr += brackets ? u'(' + *value + u')' : *value;
     }
-    part(function.mid(from));
+    expr += function.mid(from);
     ops->add(OperationSettingSet::value(base + QStringLiteral("outExpr"), expr));
 
     // Veusz updateOutputLabel()
@@ -742,10 +766,34 @@ double incompleteBeta(double a, double b, double x) {
     return 1 - front * betaContinuedFraction(b, a, 1 - x) / b;
 }
 
-// Student's t distribution function
-double studentTCdf(double t, double dof) {
-    const double tail = 0.5 * incompleteBeta(dof / 2, 0.5, dof / (dof + t * t));
-    return t > 0 ? 1 - tail : tail;
+// Student's t distribution: the probability above t >= 0
+double studentTTail(double t, double dof) {
+    if (t > 1e100) {
+        // the leading term, where t * t has no size
+        const double a = dof / 2;
+        return 0.5 * std::exp(std::lgamma(a + 0.5) - std::lgamma(a) - std::lgamma(0.5) +
+                              a * (std::log(dof) - 2 * std::log(t)) - std::log(a));
+    }
+    return 0.5 * incompleteBeta(dof / 2, 0.5, dof / (dof + t * t));
+}
+
+// the t with the probability `tail` (0 to 0.5) above it; NaN if beyond
+// what numbers can tell
+double studentTUpper(double tail, double dof) {
+    if (!(tail > 0 && tail <= 0.5) || !(dof > 0))
+        return std::numeric_limits<double>::quiet_NaN();
+    double lo = 0, hi = 1;
+    while (studentTTail(hi, dof) > tail) {
+        lo = hi;
+        hi *= 2;
+        if (!std::isfinite(hi))
+            return std::numeric_limits<double>::quiet_NaN();
+    }
+    for (int i = 0; i < 200 && hi - lo > 1e-14 * std::max(1., hi); ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (studentTTail(mid, dof) > tail ? lo : hi) = mid;
+    }
+    return 0.5 * (lo + hi);
 }
 
 } // namespace
@@ -753,16 +801,7 @@ double studentTCdf(double t, double dof) {
 double studentTQuantile(double p, double dof) {
     if (!(p > 0 && p < 1) || !(dof > 0))
         return std::numeric_limits<double>::quiet_NaN();
-    if (p < 0.5)
-        return -studentTQuantile(1 - p, dof);
-    double lo = 0, hi = 1;
-    while (studentTCdf(hi, dof) < p && hi < 1e12)
-        hi *= 2;
-    for (int i = 0; i < 200 && hi - lo > 1e-14 * std::max(1., hi); ++i) {
-        const double mid = 0.5 * (lo + hi);
-        (studentTCdf(mid, dof) < p ? lo : hi) = mid;
-    }
-    return 0.5 * (lo + hi);
+    return p < 0.5 ? -studentTUpper(p, dof) : studentTUpper(1 - p, dof);
 }
 
 FitStatistics fitStatistics(const Document& doc, const QString& path,
@@ -783,6 +822,8 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
     st.ndata = int(d.x.size());
     st.nvarys = int(d.nvary());
     st.vary = d.vary;
+    st.lower = d.lower;
+    st.upper = d.upper;
     for (size_t i = 0; i < d.vary.size(); ++i)
         if (d.vary[i])
             st.varNames << d.names[qsizetype(i)];
@@ -817,26 +858,31 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
     st.redchi = st.nfree > 0 ? st.chisqr / st.nfree : -1.;
     st.rsquared = sstot > 0 ? 1 - st.chisqr / sstot : std::numeric_limits<double>::quiet_NaN();
     const double n = st.ndata;
-    st.aic = n * std::log(st.chisqr / n) + 2 * st.nvarys;
-    st.bic = n * std::log(st.chisqr / n) + std::log(n) * st.nvarys;
+    // (an exact fit: with lmfit's least chi^2)
+    const double loglik = n * std::log(std::max(st.chisqr / n, 1e-250));
+    st.aic = loglik + 2 * st.nvarys;
+    st.bic = loglik + std::log(n) * st.nvarys;
 
     // covariance of the varying parameters: (J^T W J)^-1, scaled by
     // redchi
     if (st.nfree > 0)
-        st.covar = covariance(d, d.params, st.redchi);
+        st.covar = covariance(d, d.params, 1);
     const size_t nv = d.nvary();
     st.stderrs.assign(d.params.size(), std::numeric_limits<double>::quiet_NaN());
     if (!st.covar.empty()) {
-        Vec free;
+        // (the correlation before scaling, which gives 0 for exact fits)
+        for (size_t i = 0; i < nv; ++i)
+            for (size_t j = 0; j < nv; ++j)
+                st.correl.push_back(
+                    st.covar[i * nv + j] /
+                    (std::sqrt(st.covar[i * nv + i]) * std::sqrt(st.covar[j * nv + j])));
+        for (double& c : st.covar)
+            c *= st.redchi;
         for (size_t i = 0, k = 0; i < d.params.size(); ++i)
             if (d.vary[i]) {
                 st.stderrs[i] = std::sqrt(st.covar[k * nv + k]);
-                free.push_back(st.stderrs[i]);
                 ++k;
             }
-        for (size_t i = 0; i < nv; ++i)
-            for (size_t j = 0; j < nv; ++j)
-                st.correl.push_back(st.covar[i * nv + j] / (free[i] * free[j]));
     }
     st.func = d.func;
     return st;
@@ -849,12 +895,13 @@ std::vector<double> fitBand(const FitStatistics& st, const std::vector<double>& 
     if (st.covar.size() != np * np || np == 0 || st.nfree <= 0 || !st.func)
         return out;
     // lmfit: prob = erf(sigma / sqrt(2)); scale = t.ppf((prob + 1) / 2, nfree)
-    const double prob = std::erf(sigma / std::sqrt(2.));
-    const double scale = studentTQuantile((prob + 1) / 2, st.nfree);
+    // (here from the probability outside, as `prob` is 1 from 8 sigma on)
+    const double scale =
+        std::copysign(studentTUpper(std::erfc(std::abs(sigma) / std::sqrt(2.)) / 2, st.nfree), sigma);
     double meanErr2 = 0;
     for (double w : st.weights)
         meanErr2 += 1. / (w * w) / double(st.weights.size());
-    const std::vector<Vec> jac = jacobian(st.func, st.values, st.vary, x);
+    const std::vector<Vec> jac = jacobian(st.func, st.values, st.vary, st.lower, st.upper, x);
     for (size_t k = 0; k < x.size(); ++k) {
         double df2 = 0;
         for (size_t i = 0; i < np; ++i)

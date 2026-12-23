@@ -10,7 +10,9 @@
 
 #include <QStringList>
 
+#include <array>
 #include <atomic>
+#include <map>
 #include <vector>
 
 namespace feusz {
@@ -51,6 +53,8 @@ struct RenderResult {
     std::vector<KeyBox> keyBoxes;
     std::vector<LineBox> lineBoxes;
     std::vector<AxisBox> axisBoxes;
+    // the range of the data on each axis, by its path (hidden ones too)
+    std::map<QString, std::array<double, 2>> axisDataRanges;
     std::vector<SceneBox> sceneBoxes;
     // the points of xy plotters and functions, in the order of the
     // widget tree (Veusz widgetBoundsIterator())

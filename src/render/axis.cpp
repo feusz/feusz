@@ -859,6 +859,15 @@ double Axis::toPlotter(double v) const {
     return toPlotterIn(v, m_range[0], m_range[1], m_parr1, m_parr2);
 }
 
+std::array<double, 2> Axis::dataRange() {
+    computePlottedRange();
+    const std::array<double, 2>& r = m_broken ? m_origRange : m_range;
+    const double datascale = settingNumber(m_w.settings(), QStringLiteral("datascale"), 1);
+    const double scale = datascale == 0 ? 0 : 1 / datascale;
+    const double a = r[0] * scale, b = r[1] * scale;
+    return {std::min(a, b), std::max(a, b)};
+}
+
 std::vector<double> Axis::plotterToData(const std::vector<double>& coords) const {
     const double datascale = settingNumber(m_w.settings(), QStringLiteral("datascale"), 1);
     const double scale = datascale == 0 ? 0 : 1 / datascale;

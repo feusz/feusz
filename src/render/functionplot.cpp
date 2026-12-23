@@ -244,10 +244,8 @@ QString drawFunction(const Context& ctx, DisplayList& out, const Widget& f, Axis
         if (!settingBool(band, QStringLiteral("hide"), true)) {
             try {
                 const FitStatistics st =
-                    fitStatistics(ctx.document(), f.path(), [&](const QString&) {
-                        const auto r = a1.plottedRange();
-                        return std::array<double, 2>{std::min(r[0], r[1]), std::max(r[0], r[1])};
-                    });
+                    fitStatistics(ctx.document(), f.path(),
+                                  [&](const QString&) { return a1.dataRange(); });
                 const Vec dely =
                     fitBand(st, axispts, settingNumber(band, QStringLiteral("sigma"), 1),
                             settingString(band, QStringLiteral("kind")) ==
