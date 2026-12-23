@@ -900,3 +900,19 @@ Found on the way:
   data given as `xd+1`; all as in Veusz (D23, §1.4).
 - Tests: `fitBandWide` and `fitDetails` (`test_render`). All 22 CTest targets
   pass (Release, Windows). macOS and Linux were not run.
+
+### Missing values in relative bar stacks
+
+- In `stacked-relative` bars (Feusz' own mode), a value that is missing (NaN,
+  or beyond the end of a shorter dataset) became 0, and was drawn as an
+  outline without height and an error bar. An infinite value became an
+  enormous bar. Nothing is drawn there now, as the mode was meant to do.
+  The other bars had the right places before, but for those on top of an
+  infinite value.
+- The automatic range of the axis ended with the shortest dataset. It now
+  covers all the bars, and leaves out infinite values.
+- Not changed: the modes of Veusz draw missing values as 0. Their range
+  ends with the shortest dataset, as in Veusz (now in `future_plan.md` §1.4).
+- Tests: `barsStackedRelativeMissing` (`test_render`), seen to fail before.
+  All 22 CTest targets pass (Release, Windows). macOS and Linux were not
+  run.

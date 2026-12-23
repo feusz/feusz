@@ -175,9 +175,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     points with a line in point3d (4000 points) and NaN colours in
     volume3d drew without a crash, so check these two under UBSan.
   - *Scientific & plotting accuracy:* (broken axes and
-    `DateTicks`: §1.4) preserve `NaN`s
-    and shorter lengths in `barplot.cpp` `stacked-relative` (Feusz' own
-    mode); check cropping in `image.cpp` for the claimed fatal error
+    `DateTicks`: §1.4) check cropping in `image.cpp` for the claimed fatal error
     (images off the range, on reversed and on log axes drew normally);
     align `ContourTracer::band()` saddle
     disambiguation and boundary predicate with `lines()`; guard `log`/
@@ -276,6 +274,7 @@ the migration guide.
 | Behaviour | Where (Feusz / Veusz) | Suggestion |
 |---|---|---|
 | Cumulative density histograms add the densities without the bins' widths, so they end at 1/width, not 1 (2 bins of 0.5: 1 and 2). With bins of different widths the sum, and its errors, mean nothing | `derived.cpp` / `histo.py` `getBinVals` | Decide with the owner: multiply by the widths, so that it ends at 1 |
+| The automatic range of `stacked` and `stacked-area` bars ends with the shortest dataset, so later bars may be cut off | `barplot.cpp` `barRange` / `bar.py` `singleBarDataRange` | Take all the bars, as `stacked-relative` does |
 | Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
 | Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
 

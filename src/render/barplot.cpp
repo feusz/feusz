@@ -165,13 +165,23 @@ public:
                 out.push_back(e[i]);
             return out;
         };
+        const QString mode = settingString(m_s, QStringLiteral("mode"), QStringLiteral("grouped"));
+        // (values that are missing stay so in relative stacks; elsewhere they
+        // are 0, as in Veusz)
+        const auto selectOrMissing = [&](const Vec& v) {
+            Vec out;
+            for (size_t i : valid)
+                out.push_back(i < v.size() ? v[i] : std::numeric_limits<double>::quiet_NaN());
+            return out;
+        };
         Vec posns;
         for (size_t i : valid)
             posns.push_back(all[i]);
         std::vector<Values> dsvals;
         for (const PlotData& d : *lens) {
             Values v;
-            v.data = select(d.data);
+            v.data = mode == QLatin1String("stacked-relative") ? selectOrMissing(d.data)
+                                                               : select(d.data);
             if (d.serr)
                 v.serr = select(*d.serr);
             if (d.nerr)
@@ -181,7 +191,6 @@ public:
             dsvals.push_back(std::move(v));
         }
 
-        const QString mode = settingString(m_s, QStringLiteral("mode"), QStringLiteral("grouped"));
         if (mode == QLatin1String("stacked"))
             drawStacked(posns, maxwidth, dsvals);
         else if (mode == QLatin1String("stacked-area"))
@@ -542,21 +551,25 @@ bool barRange(const Document& doc, const Widget& bar, const QString& dep,
         const auto data = namedDatasets(doc, bar, QStringLiteral("lengths"));
         if (!data)
             return false;
-        if (settingString(s, QStringLiteral("mode"), QStringLiteral("grouped")) ==
-            QLatin1String("grouped")) {
+        const QString mode = settingString(s, QStringLiteral("mode"), QStringLiteral("grouped"));
+        if (mode == QLatin1String("grouped")) {
             for (const PlotData& d : *data)
                 if (const auto r = dataRange(d))
                     widen(range, (*r)[0], (*r)[1]);
         } else if (!data->empty()) {
             // Veusz singleBarDataRange(): the totals of the values at each
-            // position, positive and negative
+            // position, positive and negative; in Veusz' modes up to the
+            // end of the shortest dataset only, in Feusz' of the longest
+            const bool relative = mode == QLatin1String("stacked-relative");
             size_t n = data->front().data.size();
             for (const PlotData& d : *data)
-                n = std::min(n, d.data.size());
+                n = relative ? std::max(n, d.data.size()) : std::min(n, d.data.size());
             double minv = 0, maxv = 0;
             for (size_t i = 0; i < n; ++i) {
                 double pos = 0, neg = 0;
                 for (const PlotData& d : *data) {
+                    if (relative && (i >= d.data.size() || !std::isfinite(d.data[i])))
+                        continue;
                     if (d.data[i] > 0)
                         pos += d.data[i];
                     if (d.data[i] < 0)

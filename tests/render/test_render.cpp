@@ -4884,6 +4884,55 @@ private slots:
                  QStringList({QStringLiteral("C"), QStringLiteral("B"), QStringLiteral("A")}));
     }
 
+    // ... where a value is missing (nan, infinite, or beyond the end of a
+    // shorter dataset) nothing is drawn, not even an outline or an error
+    // bar, and the axis covers all the bars there are
+    void barsStackedRelativeMissing() {
+        for (const char* direction : {"vertical", "horizontal"}) {
+            const bool horz = QLatin1String(direction) == QLatin1String("horizontal");
+            Document doc;
+            const LoadResult loaded = loadCommandScript(
+                doc, QStringLiteral("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                    "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                                    "Add('axis', name='x', autoadd=False)\n"
+                                    "Add('axis', name='y', autoadd=False)\n"
+                                    "Set('y/direction', 'vertical')\n"
+                                    "Set('x/hide', True)\nSet('y/hide', True)\n"
+                                    "Set('x/autoRange', 'exact')\nSet('y/autoRange', 'exact')\n"
+                                    "Set('Border/hide', True)\nSet('Background/hide', True)\n"
+                                    "Add('bar', name='bar1', autoadd=False)\nTo('bar1')\n"
+                                    "Set('direction', '%1')\nSet('lengths', ('a', 'b', 'c'))\n"
+                                    "Set('mode', 'stacked-relative')\n"
+                                    "Set('errorstyle', 'barends')\nSet('ErrorBarLine/color', 'red')\n")
+                         .arg(QLatin1String(direction)));
+            QVERIFY2(loaded.ok, qPrintable(loaded.error));
+            CommandInterface ci(doc);
+            ci.SetData(QStringLiteral("a"), QVariantList{2, -1, 3, 4}, QVariantList{1, 1, 1, 1});
+            ci.SetData(QStringLiteral("b"), QVariantList{-1, qQNaN(), qInf()}, QVariantList{1, 1, 1});
+            ci.SetData(QStringLiteral("c"), QVariantList{1, -2, 1, 5});
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            int bars = 0, errors = 0;
+            for (const Item& item : r.list.items()) {
+                const auto* p = std::get_if<PathItem>(&item);
+                if (!p)
+                    continue;
+                int parts = 0;
+                for (int i = 0; i < p->path.elementCount(); ++i)
+                    parts += p->path.elementAt(i).isMoveTo();
+                if (p->stroke && p->stroke->color == QColor(Qt::red))
+                    errors += parts;
+                else if (p->fill && p->fill->color != QColor(Qt::white))
+                    bars += parts;
+            }
+            QCOMPARE(errors, 3 * 5); // (a line and two ends for 4 of a and 1 of b)
+            QCOMPARE(bars, 9);
+            const auto range = r.axisDataRanges.at(horz ? QStringLiteral("/page1/g/x")
+                                                        : QStringLiteral("/page1/g/y"));
+            QCOMPARE(range[0], -3.0);
+            QCOMPARE(range[1], 9.0);
+        }
+    }
+
     // (Feusz) iminuit as the fitter, as Veusz uses it when installed:
     // the same minimum, and its errors
     void fitMinuit() {
