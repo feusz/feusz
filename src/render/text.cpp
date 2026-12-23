@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/text.h"
 
+#include "render/markers.h"
 #include "render/style.h"
 
 #include "core/expression.h"
@@ -387,7 +388,8 @@ TextPart makePartTree(const std::vector<Token>& list, bool selfTest) {
                 args.push_back(treeOf(list[size_t(k)], selfTest));
         }
         TextPart part{c->kind, {}, std::move(args), {}};
-        if (part.kind == Kind::FontName || part.kind == Kind::Size || part.kind == Kind::Color) {
+        if (part.kind == Kind::FontName || part.kind == Kind::Size || part.kind == Kind::Color ||
+            part.kind == Kind::Marker) {
             if (!part.children.empty()) {
                 part.text = firstText(part.children.front());
                 part.children.erase(part.children.begin());
@@ -676,10 +678,21 @@ void renderPart(TextPart& part, State& st) {
         st.font.size = size;
         break;
     }
-    case Kind::Marker:
-        // markers arrive with the point plotters; the space is kept
-        st.x += st.m.ascent(st.font);
+    case Kind::Marker: {
+        // Veusz PartMarker: its outline, as large as the letters (for an
+        // unknown name the space only)
+        const double size = st.m.ascent(st.font);
+        constexpr double penw = 0.5;
+        if (st.draw)
+            if (const auto shape = markerShape(part.text, size * 0.3, penw)) {
+                Stroke pen;
+                pen.color = st.color;
+                pen.width = penw;
+                st.out->strokePath(shape->path.translated(st.x + size / 2, st.y - size / 2), pen);
+            }
+        st.x += size;
         break;
+    }
     case Kind::Color: {
         const QColor old = st.color;
         st.color = st.ctx.color(part.text);

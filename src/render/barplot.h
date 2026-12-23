@@ -25,7 +25,7 @@ class Context;
 
 // Veusz BarPlotter.getRange(); false if Feusz cannot know the data (no
 // Python in this build)
-bool barRange(const Document& doc, const Widget& bar, const QString& dep,
+bool barRange(const Document& doc, const Widget& bar, const QString& dep, bool logAxis,
               std::array<double, 2>& range);
 
 // Veusz setupAutoColor(): the number of automatic colours the bar takes

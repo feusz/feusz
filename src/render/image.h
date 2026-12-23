@@ -27,7 +27,7 @@ class Context;
 // Veusz Image.getRange(): widens `range` with the extents of the data on
 // the axis of `dep` ("sx" or "sy"). False if Feusz cannot know them (no
 // Python in this build).
-bool imageRange(const Document& doc, const Widget& image, const QString& dep,
+bool imageRange(const Document& doc, const Widget& image, const QString& dep, bool logAxis,
                 std::array<double, 2>& range);
 
 // Veusz getColorbarParameters() of an image or xy plotter: what a colour

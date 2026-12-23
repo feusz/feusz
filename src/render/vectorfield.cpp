@@ -34,16 +34,16 @@ const SettingsGroup& group(const Widget& w, const QString& name) {
 
 } // namespace
 
-bool vectorFieldRange(const Document& doc, const Widget& field, const QString& dep,
+bool vectorFieldRange(const Document& doc, const Widget& field, const QString& dep, bool logAxis,
                       std::array<double, 2>& range) {
     bool unknown = false;
     for (const char* name : {"data1", "data2"}) {
         const auto d = data2D(doc, field.settings().setting(QLatin1String(name)), unknown);
         if (!d)
             continue;
-        const auto [lo, hi] = dep == QLatin1String("sx")
-                                  ? edgeRange(d->xAxis(), d->columnCount())
-                                  : edgeRange(d->yAxis(), d->rowCount());
+        const auto rangeOf = logAxis ? positiveRange : edgeRange;
+        const auto [lo, hi] = dep == QLatin1String("sx") ? rangeOf(d->xAxis(), d->columnCount())
+                                                         : rangeOf(d->yAxis(), d->rowCount());
         if (dep == QLatin1String("sx") || dep == QLatin1String("sy")) {
             range[0] = std::min(range[0], lo);
             range[1] = std::max(range[1], hi);

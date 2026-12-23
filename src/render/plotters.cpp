@@ -259,29 +259,16 @@ bool plotterRange(const Document& doc, const Widget& p, const QString& dep, bool
         return !unknown;
     }
     if (t == QLatin1String("fit")) {
-        // Veusz Fit.getRange(): the range of the data and its errors
+        // Veusz Fit.getRange(): the range of the data and its errors (D23:
+        // missing values are left out, as for other plotters; in Veusz one
+        // takes away the range)
         bool unknown = false;
         const auto data = plotData(
             doc, p.settings().setting(dep == QLatin1String("sx") ? QStringLiteral("xData")
                                                                  : QStringLiteral("yData")),
             unknown);
-        if (data && !data->data.empty()) {
-            // (numpy min() and max() are nan if a value is; Python min()
-            // and max() then keep the range)
-            const auto [lo, hi] = data->pointRanges();
-            // (Feusz: infinities are left out, as for other plotters)
-            double mn = INFINITY, mx = -INFINITY;
-            for (size_t i = 0; i < lo.size(); ++i) {
-                if (std::isinf(lo[i]) || std::isinf(hi[i]))
-                    continue;
-                mn = std::isnan(mn) || std::isnan(lo[i]) ? NAN : std::min(mn, lo[i]);
-                mx = std::isnan(mx) || std::isnan(hi[i]) ? NAN : std::max(mx, hi[i]);
-            }
-            if (std::isfinite(mn))
-                range[0] = std::min(range[0], mn);
-            if (std::isfinite(mx))
-                range[1] = std::max(range[1], mx);
-        }
+        if (data)
+            data->extendRange(range, logAxis, PlotData::ErrorRange::Combined);
         return !unknown;
     }
     return false;

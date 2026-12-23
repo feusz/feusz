@@ -177,16 +177,9 @@ The defects found in the second pass are corrected (2026-12-23; see
   - *Scientific & plotting accuracy:* (broken axes and
     `DateTicks`: §1.4) check cropping in `image.cpp` for the claimed fatal error
     (images off the range, on reversed and on log axes drew normally);
-    support `nonorthpoint` and 2D line/marker-line/
-    errorbar colormaps in `colorbar.cpp` (and fix `vertManual`
-    direction); propagate `logAxis` and `NaN` filtering across `fit`,
-    `boxplot`, `barplot`, `image`, and `vectorfield` auto-ranges; fix
-    reversed label-mode axes (`axis.cpp:1049`), multiple linked axes in
-    `renderer.cpp` `toLinked`, `RecordingEngine::drawPolygon`
-    unclosed 3D seams and `dashOffset`, `DisplayList` transparent-start
-    gradients, `widgetsAt()` clip check, `clipLine()` `NaN`/`Inf`,
-    `round2delt(0.0, ...)` / `DBL_MAX`, `emfwriter.cpp` raster check
-    before `expanded()`, `text.cpp` `\marker{...}` stub, `nonorth.cpp`
+    support 2D line/marker-line/errorbar colormaps in
+    `colorbar.cpp`; fix the
+    `nonorth.cpp`
     `Ternary/fracsize == 0` & `binding` skip warnings, and latent
     `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
 - **Python runtime & plugins (`src/python/`):**
@@ -287,12 +280,21 @@ Corrected so far (for the migration guide):
 | Lines with steps under 0.01pt: functions with many steps, contours, implicit curves. A function with 100000 steps over 10cm | Cut at each such step, or not drawn at all | Drawn whole |
 | Colours with the scaling `squared` from a high to a low value | All the first colour | The whole colour map |
 | Colours with the scaling `log` when all values are equal | Transparent | The first colour |
+| Automatic range of a log axis with a fit, bars, boxes, an image, contours or a vector field that have values of 0 or below | From 1e-99 | From the least positive value |
+| Automatic range of an axis with a fit whose data have a missing value | The data are left out | The other values |
+| Automatic range of an axis to which several axes are linked | From the plots on the last of them | From the plots on all |
+| Labels of an axis in the mode `labels` that goes from high to low | None | Shown |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped
 
 Do not work on these again without new evidence.
 
+- `RecordingEngine::drawPolygon` does not close the outlines of 3D
+  surfaces, to match the SVG of Veusz; its pens have no dash offset.
+- `emfwriter.cpp` expands markers before it looks for transparent colours,
+  and then looks at the expanded list, so none are missed.
+- Negative and NaN colour fractions in `palette.cpp` are handled.
 - `columns <= 0` in a key, `aspect <= 0` and `surfacesteps < 2`: the
   settings refuse such values, so the code is not reached. An infinite
   tick label scale is refused as well.

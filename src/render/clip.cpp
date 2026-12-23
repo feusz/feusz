@@ -50,6 +50,9 @@ void fixPt(const QRectF& c, QPointF& p) {
 } // namespace
 
 bool clipLine(const QRectF& clip, QPointF& pt1, QPointF& pt2) {
+    for (double v : {pt1.x(), pt1.y(), pt2.x(), pt2.y()})
+        if (!std::isfinite(v))
+            return false;
     fixPt(clip, pt1);
     fixPt(clip, pt2);
     unsigned code1 = code(clip, pt1), code2 = code(clip, pt2);

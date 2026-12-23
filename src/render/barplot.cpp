@@ -543,7 +543,7 @@ private:
 
 } // namespace
 
-bool barRange(const Document& doc, const Widget& bar, const QString& dep,
+bool barRange(const Document& doc, const Widget& bar, const QString& dep, bool logAxis,
               std::array<double, 2>& range) {
     const SettingsGroup& s = bar.settings();
     const bool horz = direction(bar) == QLatin1String("horizontal");
@@ -554,7 +554,9 @@ bool barRange(const Document& doc, const Widget& bar, const QString& dep,
         const QString mode = settingString(s, QStringLiteral("mode"), QStringLiteral("grouped"));
         if (mode == QLatin1String("grouped")) {
             for (const PlotData& d : *data)
-                if (const auto r = dataRange(d))
+                if (logAxis)
+                    d.extendRange(range, true, PlotData::ErrorRange::Combined);
+                else if (const auto r = dataRange(d))
                     widen(range, (*r)[0], (*r)[1]);
         } else if (!data->empty()) {
             // Veusz singleBarDataRange(): the totals of the values at each
@@ -565,27 +567,36 @@ bool barRange(const Document& doc, const Widget& bar, const QString& dep,
             for (const PlotData& d : *data)
                 n = relative ? std::max(n, d.data.size()) : std::min(n, d.data.size());
             double minv = 0, maxv = 0;
+            double least = std::numeric_limits<double>::infinity(); // end above 0
             for (size_t i = 0; i < n; ++i) {
                 double pos = 0, neg = 0;
                 for (const PlotData& d : *data) {
                     if (relative && (i >= d.data.size() || !std::isfinite(d.data[i])))
                         continue;
-                    if (d.data[i] > 0)
+                    if (d.data[i] > 0) {
                         pos += d.data[i];
+                        if (std::isfinite(pos))
+                            least = std::min(least, pos);
+                    }
                     if (d.data[i] < 0)
                         neg += d.data[i];
                 }
                 minv = std::min(minv, neg);
                 maxv = std::max(maxv, pos);
             }
-            widen(range, minv, maxv);
+            if (!logAxis)
+                widen(range, minv, maxv);
+            else if (std::isfinite(least))
+                widen(range, least, maxv);
         }
         return true;
     }
     const Setting* posn = s.setting(QStringLiteral("posn"));
     if (!settingEmpty(posn)) {
         bool unknown = false;
-        if (const auto d = plotData(doc, posn, unknown))
+        if (const auto d = plotData(doc, posn, unknown); d && logAxis)
+            d->extendRange(range, true, PlotData::ErrorRange::Combined);
+        else if (d)
             if (const auto r = dataRange(*d))
                 widen(range, (*r)[0], (*r)[1]);
         return !unknown;

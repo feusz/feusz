@@ -31,9 +31,13 @@ double nextfloat(double v) {
 double round2delt(double a, double b) {
     if (!std::isfinite(a) || !std::isfinite(b))
         return a;
+    if (a == 0)
+        return 0.0;
     // round up to next value to avoid 0.999999...
     double f1 = nextfloat(std::abs(a));
     double f2 = nextfloat(std::abs(b));
+    if (!std::isfinite(f1) || !std::isfinite(f2))
+        return a;
     const int maxlog = int(std::max(std::log10(f1), std::log10(f2)) + 1);
     std::string out1 = maxlog < 0 ? "0." + std::string(size_t(-1 - maxlog), '0') : std::string();
     for (int i = maxlog; i > -200; --i) {

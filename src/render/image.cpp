@@ -243,14 +243,15 @@ QImage applyColorMap(const Context& ctx, const QString& cmapName, bool invert,
     return img;
 }
 
-bool imageRange(const Document& doc, const Widget& image, const QString& dep,
+bool imageRange(const Document& doc, const Widget& image, const QString& dep, bool logAxis,
                 std::array<double, 2>& range) {
     bool unknown = false;
     const auto d = data2D(doc, image.settings().setting(QStringLiteral("data")), unknown);
     if (!d)
         return !unknown;
-    const auto [lo, hi] = dep == QLatin1String("sx") ? edgeRange(d->xAxis(), d->columnCount())
-                                                     : edgeRange(d->yAxis(), d->rowCount());
+    const auto rangeOf = logAxis ? positiveRange : edgeRange;
+    const auto [lo, hi] = dep == QLatin1String("sx") ? rangeOf(d->xAxis(), d->columnCount())
+                                                     : rangeOf(d->yAxis(), d->rowCount());
     if (dep == QLatin1String("sx") || dep == QLatin1String("sy")) {
         range[0] = std::min(range[0], lo);
         range[1] = std::max(range[1], hi);
@@ -276,7 +277,8 @@ std::optional<ColorbarParameters> colorbarParameters(const Context& ctx, const W
         p.invert = settingBool(s, QStringLiteral("colorInvert"));
         return p;
     }
-    if (plotter.typeName() == QLatin1String("xy")) {
+    if (plotter.typeName() == QLatin1String("xy") ||
+        plotter.typeName() == QLatin1String("nonorthpoint")) {
         const SettingsGroup& c = group(plotter, QStringLiteral("Color"));
         const SettingsGroup& mf = group(plotter, QStringLiteral("MarkerFill"));
         p.min = settingNumber(c, QStringLiteral("min"), 0);

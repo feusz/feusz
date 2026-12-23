@@ -24,7 +24,7 @@ class Context;
 // Veusz VectorField.getRange(): widens `range` with the extents of the
 // datasets on the axis of `dep` ("sx" or "sy"). False if Feusz cannot
 // know them (no Python in this build).
-bool vectorFieldRange(const Document& doc, const Widget& field, const QString& dep,
+bool vectorFieldRange(const Document& doc, const Widget& field, const QString& dep, bool logAxis,
                       std::array<double, 2>& range);
 
 // Draws `field` against its axes in the bounds `posn`. Returns why Feusz

@@ -976,3 +976,41 @@ Found on the way:
   seconds, answering the other program meanwhile.
 - Tests: `copiedThenExit` passes with Veusz open;
   `copiedThenExitWhileOpen` keeps the clipboard open for 0.6 seconds.
+
+### Automatic ranges and labels of axes
+
+- On a log axis, one value of 0 or below in a `fit`, `bar`, `boxplot`,
+  `image`, `contour` or `vectorfield` made the range start at 1e-99. These
+  now leave out what the axis cannot show, as `xy`, `function` and `histo`
+  do. Stacked bars start at the least end above 0; images take the centres
+  of their pixels too, as an edge between 1 and 10 may be below 0. A missing
+  value no longer takes away the range of a fit's data. Test: `logAxisRanges`.
+- An axis to which several axes are linked took its range from the plots on the
+  last of them only. Test: `severalLinkedAxes`.
+- Axes in the mode `labels` drew no labels if they go from high to low.
+  Test: `labelsReversedAxis`.
+- All come from Veusz (`future_plan.md` §1.4).
+
+### Small drawing errors
+
+- `clipLine` and `clipPolyline`: a point that is not finite is a gap; it was
+  taken as inside the box and reached the output.
+- `round2delt`: 0 gave -0; numbers next to the greatest a `double` holds are
+  kept as they are (they became infinite, and the cast of the logarithm is
+  undefined).
+- A gradient that starts from a transparent colour is drawn; the whole fill was
+  left out as invisible.
+- A click on a place where a shape is cut off by its graph no longer selects the
+  shape.
+- Tests: `clippingNotFinite`, `roundingLimits`, `transparentGradient`,
+  `clickOutsideClip`.
+
+### Markers in texts, colour bars of polar and ternary graphs
+
+- `\marker{name}` in a text left a space; it now draws the marker's outline
+  in the colour of the text, as Veusz (`PartMarker`). Test: `textMarkers`.
+- A colour bar of a `nonorthpoint` was not drawn ("colorbar (of
+  nonorthpoint)"). Test: `colorbarNonOrth`.
+- `vertManual` of a colour bar is measured from the top, unlike that of a key.
+  Veusz does the same, and a change would move the colour bars of its documents,
+  so it stays.

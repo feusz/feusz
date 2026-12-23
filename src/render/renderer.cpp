@@ -391,7 +391,9 @@ private:
         std::vector<Pair> pairs;
         std::map<const Widget*, std::array<double, 2>> ranges;
         std::vector<const Widget*> rangeOrder;
-        std::map<const Widget*, const Widget*> toLinked; // axis -> axis-function linked to it
+        // axis -> the axis-functions linked to it (D23: Veusz keeps the last
+        // of them, and leaves out the ranges of the plots on the others)
+        std::map<const Widget*, std::vector<const Widget*>> toLinked;
 
         // Veusz recursivePlotterSearch()
         std::map<const Widget*, std::vector<const Widget*>> axisPlotters;
@@ -419,7 +421,7 @@ private:
             } else if (isAxisWidget(w)) {
                 if (isLinkedAxis(w)) {
                     if (const Widget* l = linkedAxis(w))
-                        toLinked[l] = &w;
+                        toLinked[l].push_back(&w);
                 } else {
                     axisFor(w);
                     ranges[&w] = kDefaultRange;
@@ -453,17 +455,17 @@ private:
                     known = functionRange(m_ctx.document(), plotter, *axisFor(*var),
                                           axisFor(*axis)->log(), range);
             } else if (plotter.typeName() == QLatin1String("bar")) {
-                known = barRange(m_ctx.document(), plotter, dep, range);
+                known = barRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
             } else if (plotter.typeName() == QLatin1String("boxplot")) {
-                known = boxPlotRange(m_ctx.document(), plotter, dep, range);
+                known = boxPlotRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
             } else if (plotter.typeName() == QLatin1String("histo")) {
                 known = histoRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
             } else if (plotter.typeName() == QLatin1String("vectorfield")) {
-                known = vectorFieldRange(m_ctx.document(), plotter, dep, range);
+                known = vectorFieldRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
             } else if (plotter.typeName() == QLatin1String("image") ||
                        plotter.typeName() == QLatin1String("contour")) {
                 // (Veusz Contour.getRange() is a copy of Image's)
-                known = imageRange(m_ctx.document(), plotter, dep, range);
+                known = imageRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
             } else {
                 known = plotterRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
             }
@@ -558,11 +560,19 @@ private:
             if (const auto it = std::find(list.begin(), list.end(), p.first); it != list.end())
                 list.erase(it);
         }
-        for (Node dep : ordered) {
+        for (const Node& dep : ordered) {
             processWidgetDeps(dep);
-            while (toLinked.count(dep.w)) {
-                dep = Node{toLinked.at(dep.w), {}};
-                processWidgetDeps(dep);
+            // (the axes linked to it, those linked to them, ...)
+            std::vector<const Widget*> linked{dep.w};
+            for (size_t i = 0; i < linked.size(); ++i) {
+                const auto it = toLinked.find(linked[i]);
+                if (it == toLinked.end())
+                    continue;
+                for (const Widget* l : it->second)
+                    if (std::find(linked.begin(), linked.end(), l) == linked.end()) {
+                        linked.push_back(l);
+                        processWidgetDeps(Node{l, {}});
+                    }
             }
         }
         // Veusz findAxisRanges()

@@ -22,6 +22,7 @@
 #include "render/plotters.h"
 #include "render/fit.h"
 #include "render/histo.h"
+#include "render/image.h"
 #include "core/readhdf5.h"
 #include "render/markers.h"
 #include "render/numberformat.h"
@@ -5298,6 +5299,143 @@ private slots:
     }
 
     // Veusz' line and polygon clipping (qtloops)
+    // a log axis takes its range from the values it can show, whatever
+    // draws them
+    void logAxisRanges() {
+        const struct {
+            const char* name;
+            const char* commands;
+            const char* axis;
+            double lo, hi;
+        } cases[] = {
+            {"fit", "Add('fit', name='p', xData='i', yData='v', function='a+b*x')\n", "y", 2, 50},
+            {"bar", "Add('bar', name='p')\nSet('p/lengths', ('v',))\n", "y", 2, 50},
+            {"stacked", "Add('bar', name='p', mode='stacked')\nSet('p/lengths', ('v', 'v'))\n", "y", 2,
+             100},
+            {"bar positions",
+             "Add('bar', name='p', posn='v')\nSet('p/lengths', ('i',))\n", "x", 2, 50},
+            {"boxplot", "Add('boxplot', name='p')\nSet('p/values', ('v',))\n", "y", 2, 50},
+            {"boxplot positions",
+             "Add('boxplot', name='p', posn='zero')\nSet('p/values', ('v', 'i'))\n", "x", 3, 4},
+            {"image", "Add('image', name='p', data='z')\n", "x", 5, 20},
+            {"contour", "Add('contour', name='p', data='z')\n", "x", 5, 20},
+            {"image centres", "Add('image', name='p', data='c')\n", "x", 1, 145},
+            {"vectorfield", "Add('vectorfield', name='p', data1='z', data2='z')\n", "x", 5, 20},
+        };
+        for (const auto& c : cases) {
+            Document doc;
+            const auto r = loadCommandScript(
+                doc, QStringLiteral(
+                         "SetData('v', [2.0, -3.0, 0.0, 50.0])\nSetData('i', [1.0, 2.0, 3.0, 4.0])\n"
+                         "SetData('zero', [0.0, 3.5])\n"
+                         "SetData2D('z', [[1.0, 2.0], [3.0, 5.0], [3.0, 5.0]], xedge=[-10.0, 5.0, 20.0],"
+                         " yedge=[1.0, 2.0, 3.0, 4.0])\n"
+                         "SetData2D('c', [[1.0, 2.0, 1.0]], xcent=[1.0, 10.0, 100.0], ycent=[1.0])\n"
+                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                         "Add('graph', name='g')\nTo('g')\n"
+                         "Set('x/autoRange', 'exact')\nSet('y/autoRange', 'exact')\nSet('%1/log', True)\n")
+                             .arg(QLatin1String(c.axis)) +
+                         QLatin1String(c.commands));
+            QVERIFY2(r.ok, c.name);
+            const RenderResult res = renderTest(doc, *pages(doc)[0]);
+            bool found = false;
+            for (const AxisBox& b : res.axisBoxes)
+                if (b.path == QStringLiteral("/page1/g/") + QLatin1String(c.axis)) {
+                    found = true;
+                    QVERIFY2(std::abs(b.inverse.v0 - c.lo) < 1e-6 &&
+                                 std::abs(b.inverse.v1 - c.hi) < 1e-6,
+                             qPrintable(QStringLiteral("%1: %2 to %3")
+                                            .arg(QLatin1String(c.name))
+                                            .arg(b.inverse.v0)
+                                            .arg(b.inverse.v1)));
+                }
+            QVERIFY2(found, c.name);
+        }
+        // a missing value leaves the range of a fit's data as it is
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1., 2., qQNaN(), 7.});
+        ci.SetData(QStringLiteral("y"), QVariantList{1., 2., 3., 4.});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Set(QStringLiteral("x/autoRange"), QStringLiteral("exact"));
+        ci.Add(QStringLiteral("fit"));
+        ci.Set(QStringLiteral("fit1/xData"), QStringLiteral("x"));
+        ci.Set(QStringLiteral("fit1/yData"), QStringLiteral("y"));
+        const RenderResult res = renderTest(doc, *pages(doc)[0]);
+        for (const AxisBox& b : res.axisBoxes)
+            if (b.horizontal) {
+                QCOMPARE(b.inverse.v0, 1.);
+                QCOMPARE(b.inverse.v1, 7.);
+            }
+    }
+
+    // labels at the values of a reversed axis too
+    void labelsReversedAxis() {
+        const auto texts = [](const char* min, const char* max) {
+            Document doc;
+            if (!loadCommandScript(
+                     doc, QStringLiteral("SetData('v', [1.0, 2.0, 3.0])\n"
+                                         "SetDataText('t', ['one', 'two', 'three'])\n"
+                                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                         "Add('graph', name='g')\nTo('g')\n"
+                                         "Set('x/mode', 'labels')\nSet('x/min', %1)\nSet('x/max', %2)\n"
+                                         "Add('xy', name='p', xData='v', yData='v', labels='t')\n"
+                                         "Set('p/Label/hide', True)\n")
+                              .arg(QLatin1String(min), QLatin1String(max)))
+                     .ok)
+                return -1;
+            int n = 0;
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            for (const AxisBox& b : r.axisBoxes)
+                if (b.horizontal && (b.inverse.v0 > b.inverse.v1) != (*min == '4'))
+                    return -2;
+            Document plain; // (the same without labels, to compare)
+            if (!loadCommandScript(plain, documentSaveText(doc)).ok)
+                return -3;
+            CommandInterface(plain).Set(QStringLiteral("/page1/g/x/TickLabels/hide"), true);
+            n = int(r.list.expanded().items().size()) -
+                int(renderTest(plain, *pages(plain)[0]).list.expanded().items().size());
+            return n;
+        };
+        const int up = texts("0.0", "4.0");
+        QVERIFY2(up > 0, qPrintable(QString::number(up)));
+        QCOMPARE(texts("4.0", "0.0"), up);
+    }
+
+    // an axis takes its range from the plots on every axis linked to it
+    void severalLinkedAxes() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "SetData('a', [1.0, 2.0])\nSetData('b', [50.0, 60.0])\n"
+                             "SetData('c', [-90.0, -80.0])\nSetData('y', [1.0, 2.0])\n"
+                             "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                             "Add('graph', name='g')\nTo('g')\nSet('x/autoRange', 'exact')\n"
+                             "Add('axis-function', name='f1', function='t', linked=True, linkedaxis='x')\n"
+                             "Add('axis-function', name='f2', function='t', linked=True, linkedaxis='x')\n"
+                             "Add('axis-function', name='f3', function='2*t', linked=True, linkedaxis='f1')\n"
+                             "Add('xy', name='p0', xData='a', yData='y')\n"
+                             "Add('xy', name='p1', xData='b', yData='y', xAxis='f1')\n"
+                             "Add('xy', name='p2', xData='c', yData='y', xAxis='f2')\n"
+                             "Add('xy', name='p3', xData='c', yData='y', xAxis='f3')\n"))
+                    .ok);
+        for (const auto& [hide, lo] : {std::pair{"", -90.}, std::pair{"p2", -45.}, std::pair{"p3", -90.}}) {
+            CommandInterface ci(doc);
+            for (const char* p : {"p2", "p3"})
+                ci.Set(QStringLiteral("/page1/g/%1/hide").arg(QLatin1String(p)), std::strcmp(p, hide) == 0);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            for (const AxisBox& b : r.axisBoxes)
+                if (b.path == QLatin1String("/page1/g/x")) {
+                    QVERIFY2(std::abs(b.inverse.v0 - lo) < 1e-3 && std::abs(b.inverse.v1 - 60) < 1e-3,
+                             qPrintable(QStringLiteral("without '%1': %2 to %3")
+                                            .arg(QLatin1String(hide))
+                                            .arg(b.inverse.v0)
+                                            .arg(b.inverse.v1)));
+                }
+        }
+    }
+
     // the automatic colour of a plotter in a polar or ternary graph, told
     // for its settings, is the one drawn
     void autoPaletteNonOrth() {
@@ -5350,6 +5488,137 @@ private slots:
         QCOMPARE(scaled(5, "squared", 1, 9), 0.25);
         QCOMPARE(scaled(0, "squared", 1, 9), 0.);
         QCOMPARE(scaled(10, "squared", 9, 1), 0.);
+    }
+
+    // a point that is not a number, or infinite, is a gap
+    void clippingNotFinite() {
+        const QRectF box(0, 0, 100, 100);
+        for (double bad : {qQNaN(), qInf(), -qInf()}) {
+            QPointF a(10, 10), b(bad, 20);
+            QVERIFY(!clipLine(box, a, b));
+            a = {10, 10};
+            b = {20, bad};
+            QVERIFY(!clipLine(box, b, a));
+            const auto parts =
+                clipPolyline(box, QPolygonF{{1, 1}, {5, 5}, {bad, 6}, {7, 7}, {9, 9}});
+            QCOMPARE(parts.size(), 2);
+            QCOMPARE(parts[0], QPolygonF(QList<QPointF>{{1, 1}, {5, 5}}));
+            QCOMPARE(parts[1], QPolygonF(QList<QPointF>{{7, 7}, {9, 9}}));
+        }
+    }
+
+    void roundingLimits() {
+        QCOMPARE(round2delt(0.0, 0.1), 0.0);
+        QVERIFY(!std::signbit(round2delt(0.0, 0.1)));
+        QVERIFY(!std::signbit(round2delt(-0.0, 0.1)));
+        const double most = std::numeric_limits<double>::max();
+        QCOMPARE(round2delt(most, 1.0), most);
+        QCOMPARE(round2delt(1.0, most), 1.0);
+        QVERIFY(std::isfinite(roundNear(most, most / 2)));
+    }
+
+    // \\marker{...} in a text: the outline of the marker, in the text's
+    // colour, as large as its letters
+    void textMarkers() {
+        Document doc;
+        Context ctx(doc, QSizeF(100, 100));
+        ctx.setMetrics(selfTestMetrics());
+        Font font;
+        font.size = 10;
+        const auto paths = [&](const QString& text, double* width = nullptr) {
+            DisplayList list(QSizeF(100, 100));
+            TextRenderer r(ctx, font, Qt::red, 0, 0, text);
+            const auto b = r.render(list);
+            if (width)
+                *width = b[2] - b[0];
+            std::vector<PathItem> out;
+            for (const Item& i : list.items())
+                if (const auto* p = std::get_if<PathItem>(&i))
+                    out.push_back(*p);
+            return out;
+        };
+        const auto got = paths(QStringLiteral("a\\marker{square}b"));
+        QCOMPARE(got.size(), size_t(1));
+        QVERIFY(!got[0].fill);
+        QCOMPARE(got[0].stroke->color, QColor(Qt::red));
+        QCOMPARE(got[0].stroke->width, 0.5);
+        const double ascent = ctx.metrics().ascent(font);
+        const QRectF box = got[0].path.boundingRect();
+        QVERIFY(std::abs(box.width() - 0.6 * ascent) < 1e-6);
+        QVERIFY(std::abs(box.center().x() - (ctx.metrics().advance(font, QStringLiteral("a")) +
+                                             ascent / 2)) < 1e-6);
+        QCOMPARE(paths(QStringLiteral("\\color{blue}{\\marker{circle}}")).at(0).stroke->color,
+                 QColor(Qt::blue));
+        // (not a marker: its space only)
+        double none = 0;
+        QVERIFY(paths(QStringLiteral("\\marker{nonsense}"), &none).empty());
+        QCOMPARE(none, ascent);
+    }
+
+    // a colour bar of the points in a polar graph
+    void colorbarNonOrth() {
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral(
+                             "SetData('a', [1.0, 2.0])\nSetData('b', [30.0, 60.0])\n"
+                             "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                             "Add('grid', name='grid1', autoadd=False)\nTo('grid1')\n"
+                             "Add('polar', name='g')\n"
+                             "To('g')\nAdd('nonorthpoint', name='p', data1='a', data2='b')\n"
+                             "Set('p/Color/points', 'a')\nSet('p/Color/min', 5.0)\n"
+                             "Set('p/Color/max', 9.0)\nSet('p/MarkerFill/colorMap', 'heat')\n"
+                             "To('..')\nAdd('colorbar', name='cb', widgetName='p')\n"))
+                    .ok);
+        const Widget& p = *doc.resolveWidget(nullptr, QStringLiteral("/page1/grid1/g/p"));
+        QString why;
+        const auto params = colorbarParameters(Context(doc, QSizeF(1, 1)), p, why);
+        QCOMPARE(why, QString());
+        QVERIFY(params);
+        QCOMPARE(params->min, 5.);
+        QCOMPARE(params->max, 9.);
+        QCOMPARE(params->colorMap, QStringLiteral("heat"));
+        const RenderResult r = renderTest(doc, *pages(doc)[0]);
+        QCOMPARE(r.skippedTypes, QStringList{});
+        const auto& items = r.list.items();
+        QVERIFY(std::any_of(items.begin(), items.end(), [](const Item& i) {
+            return std::holds_alternative<ImageItem>(i);
+        }));
+    }
+
+    // a gradient from a transparent colour is drawn, in each output
+    void transparentGradient() {
+        DisplayList list(QSizeF(100, 20));
+        QPainterPath path;
+        path.addRect(0, 0, 100, 20);
+        Fill fill{QColor(255, 0, 0, 0)};
+        fill.gradient =
+            Gradient{Gradient::Kind::Horizontal, QColor(255, 0, 0), path.boundingRect()};
+        list.drawPath(path, fill, std::nullopt);
+        QCOMPARE(list.items().size(), size_t(1));
+        const QImage image = renderImage(list, 72, Qt::white);
+        QVERIFY(image.pixelColor(97, 10).green() < 30);
+        QVERIFY(image.pixelColor(2, 10).green() > 225);
+        // nothing to see: left out
+        fill.gradient->color2 = QColor(0, 0, 0, 0);
+        DisplayList none(QSizeF(100, 20));
+        none.drawPath(path, fill, std::nullopt);
+        QVERIFY(none.items().empty());
+    }
+
+    // a click where a shape is cut off by its graph is not on it
+    void clickOutsideClip() {
+        DisplayList list(QSizeF(100, 100));
+        QPainterPath shape, clip;
+        shape.addRect(10, 10, 80, 80);
+        clip.addRect(0, 0, 50, 100);
+        list.pushOwner(QStringLiteral("/w"));
+        list.beginClip(clip);
+        list.strokePath(shape, Stroke{Qt::black, 1});
+        list.endClip();
+        list.popOwner();
+        const auto inside = [](const QString&) { return true; };
+        QCOMPARE(widgetsAt(list, QPointF(30, 50), 1, inside), QStringList{QStringLiteral("/w")});
+        QVERIFY(widgetsAt(list, QPointF(70, 50), 1, inside).isEmpty());
     }
 
     // lines with steps too small to draw stay whole

@@ -263,10 +263,16 @@ private:
 
 } // namespace
 
-bool boxPlotRange(const Document& doc, const Widget& w, const QString& dep,
+bool boxPlotRange(const Document& doc, const Widget& w, const QString& dep, bool logAxis,
                   std::array<double, 2>& range) {
     bool unknown = false;
     const bool horz = horizontal(w);
+    // (values a log axis cannot show are left out)
+    const auto shown = [logAxis](Vec v) {
+        if (logAxis)
+            std::erase_if(v, [](double x) { return !(x > 0); });
+        return v;
+    };
     if ((dep == QLatin1String("sx") && horz) || (dep == QLatin1String("sy") && !horz)) {
         // along the values
         if (calculate(w)) {
@@ -276,8 +282,8 @@ bool boxPlotRange(const Document& doc, const Widget& w, const QString& dep,
             for (const PlotData& d : *ds) {
                 if (d.data.empty())
                     continue;
-                range[0] = pymin(range[0], nanmin(d.data));
-                range[1] = pymax(range[1], nanmax(d.data));
+                range[0] = pymin(range[0], nanmin(shown(d.data)));
+                range[1] = pymax(range[1], nanmax(shown(d.data)));
             }
         } else {
             // Veusz BoxPlot.rangeManual()
@@ -293,17 +299,18 @@ bool boxPlotRange(const Document& doc, const Widget& w, const QString& dep,
             if (unknown)
                 return false;
             if (!missing) {
-                range[0] = pymin(range[0], nanmin(all));
-                range[1] = pymax(range[1], nanmax(all));
+                range[0] = pymin(range[0], nanmin(shown(all)));
+                range[1] = pymax(range[1], nanmax(shown(all)));
             }
         }
     } else {
         // across the boxes
-        const Vec p = positions(doc, w, unknown);
+        const Vec p = shown(positions(doc, w, unknown));
         if (unknown)
             return false;
         if (!p.empty()) {
-            range[0] = pymin(range[0], nanmin(p) - 0.5);
+            const double lo = nanmin(p);
+            range[0] = pymin(range[0], logAxis && lo <= 0.5 ? lo : lo - 0.5);
             range[1] = pymax(range[1], nanmax(p) + 0.5);
         }
     }

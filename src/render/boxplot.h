@@ -23,7 +23,7 @@ class Axis;
 class Context;
 
 // Veusz BoxPlot.getRange(): false if Feusz cannot know it
-bool boxPlotRange(const Document& doc, const Widget& boxplot, const QString& dep,
+bool boxPlotRange(const Document& doc, const Widget& boxplot, const QString& dep, bool logAxis,
                   std::array<double, 2>& range);
 
 // Veusz BoxPlot.getAxisLabels(): the labels at the boxes' positions (for

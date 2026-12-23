@@ -1129,7 +1129,9 @@ void Axis::draw(DisplayList& out, const QRectF& bounds, const std::optional<QRec
             std::vector<std::pair<double, QString>> ticklabels;
             if (m_labelMode) {
                 for (const auto& [coord, text] : m_labels)
-                    if (std::isfinite(coord) && m_range[0] <= coord && coord <= m_range[1])
+                    // (D23: in Veusz none is shown if the axis is reversed)
+                    if (std::isfinite(coord) && std::min(m_range[0], m_range[1]) <= coord &&
+                        coord <= std::max(m_range[0], m_range[1]))
                         ticklabels.emplace_back(toPlotter(coord), text);
             } else {
                 // (Feusz, Veusz #452, #601) only every nth tick labelled

@@ -209,7 +209,10 @@ QStringList widgetsAt(const DisplayList& list, QPointF point, double scale,
         };
         if (insideShapes) {
             if (const auto* p = std::get_if<PathItem>(&item);
-                p && isClosed(p->path) && p->path.contains(point) && insideShapes(owner)) {
+                p && isClosed(p->path) && p->path.contains(point) &&
+                std::all_of(clips.begin(), clips.end(),
+                            [&](const QPainterPath* c) { return c->contains(point); }) &&
+                insideShapes(owner)) {
                 hit();
                 continue;
             }

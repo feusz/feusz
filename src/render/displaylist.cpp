@@ -62,7 +62,8 @@ void DisplayList::drawPath(const QPainterPath& path, std::optional<Fill> fill,
                            std::optional<Stroke> stroke) {
     // nothing visible: leave it out, so outputs do not differ in empty
     // elements
-    if (fill && fill->color.alpha() == 0)
+    if (fill && fill->color.alpha() == 0 &&
+        !(fill->gradient && fill->gradient->color2.alpha() > 0))
         fill.reset();
     if (stroke && (stroke->color.alpha() == 0 || stroke->width <= 0))
         stroke.reset();

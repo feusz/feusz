@@ -68,6 +68,17 @@ std::pair<double, double> edgeRange(const Dataset2D::Axis& a, qsizetype n) {
     return {e.front(), e.back()};
 }
 
+std::pair<double, double> positiveRange(const Dataset2D::Axis& a, qsizetype n) {
+    double lo = std::nan(""), hi = lo;
+    for (const Vec& vals : {pixelEdges(a, n), pixelCentres(a, n)})
+        for (double v : vals)
+            if (std::isfinite(v) && v > 0) {
+                lo = std::isnan(lo) ? v : std::min(lo, v);
+                hi = std::isnan(hi) ? v : std::max(hi, v);
+            }
+    return {lo, hi};
+}
+
 Vec pixelCentres(const Dataset2D::Axis& a, qsizetype n) {
     if (a.cent)
         return *a.cent;

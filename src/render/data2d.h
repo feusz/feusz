@@ -35,6 +35,9 @@ std::vector<double> pixelEdges(const Dataset2D::Axis& a, qsizetype n,
 // Veusz getPixelEdges() without scaling: the first and last edges
 // (getDataRanges())
 std::pair<double, double> edgeRange(const Dataset2D::Axis& a, qsizetype n);
+// ... for a log axis: the least and greatest positive edges or centres
+// (NaN if none)
+std::pair<double, double> positiveRange(const Dataset2D::Axis& a, qsizetype n);
 
 // Veusz getPixelCentres()
 std::vector<double> pixelCentres(const Dataset2D::Axis& a, qsizetype n);
