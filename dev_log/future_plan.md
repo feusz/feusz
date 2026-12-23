@@ -5,17 +5,123 @@ plan is `project_plan.md`; background is in `knowledge.md`.
 
 ## 1. Priority corrections (review of `a8a5a30`)
 
-Grouped into overarching design/architecture corrections first, then
-specific implementation fixes by area.
+The first review read the code only. A second pass on 2026-12-23 ran the
+riskiest claims against the Release build and compared them with the
+Veusz 4.2.1 source (method and results in `development_log.md`). So:
+- §1.1 holds defects that were **reproduced**. Do these first;
+- §1.2 and §1.3 hold the other findings. Unless an item says otherwise,
+  it comes from reading the code and has **not been run**: reproduce it
+  with a failing test before changing anything;
+- §1.4 holds behaviour that is the same in Veusz 4.2.1. It is not a
+  porting error; wrong numbers there are corrected one by one (D23);
+- §1.5 lists claims that were checked and dropped.
 
-### 1.1 Overall design and architecture corrections
+### 1.1 Reproduced defects, in order
+
+1. **Files that crash or hang Feusz.** Each needs only a crafted or
+   damaged file, and ends the process.
+   - FITS (`tableColumns()` in `readfits.cpp`): a binary table whose
+     column is wider than its row (`TFORM1 = '100000000D'` with
+     `NAXIS1 = 2`) is read outside the file: access violation. The
+     check `offset > rowBytes` comes after the read. A negative
+     `NAXIS1` (-5760) makes the header walk go back and loop for ever.
+     Validate `NAXISn >= 0`, the row width and the data size (without
+     overflow) before reading.
+   - NPY (`parseNpy()` in `importplugins.cpp`): the product of `shape`
+     overflows. `(4294967296, 4294967296)` passes the length check as 0
+     items: access violation on import. Use a checked product. Check
+     other readers that multiply shapes the same way.
+   - QDP (`pushData2D()` in `importplugins.cpp`): `dg 0 1 1 2 2`, or a
+     negative first number, indexes the names with `num - 1`: access
+     violation. Refuse a group number below 1.
+   - Nesting: 3000 nested lists in a script, 100000 nested braces in a
+     label and 3000 nested grids overflow the stack. Limit the depth in
+     the script parser, the text parser and the widget tree.
+   - `CreateHistogram` with `numbins=10**10` does not return. Limit the
+     number of bins.
+   - `Axis::fixedTicks()` does not return for a huge offset (step 0.5,
+     offset 1e16): `for (double k = first; k <= last; ++k)` cannot
+     advance above 2^53. Count with an integer and limit the number of
+     ticks. (A small step on a large axis range is already handled.)
+2. **`import feusz` crashes when the first drawing is made on a worker
+   thread.** `ensureGui()` creates the `QGuiApplication` on whichever
+   thread draws first. One `svg()` on a `threading.Thread` ends the
+   program with an access violation, every time. If the main thread has
+   drawn once before, threads work. Create the application on the main
+   thread (at import), or refuse with a clear error on another thread.
+   This matters for web servers, Jupyter back ends and thread pools.
+3. **A failed expression silently gives an empty dataset.**
+   `SetDataExpression(name, expr)` is not linked by default.
+   `CommandInterface::SetDataExpression` (and `link2D`) computes the
+   values once and discards the log, so a syntax error, an unknown
+   dataset or an expression refused by the allow-list all make a static
+   empty dataset. There is no exception or warning, and
+   `Export(strict=True)` succeeds. Veusz creates the dataset too, but
+   writes the reason to the document's log. Return the log as warnings
+   (Python: `RuntimeWarning`; loading: `LoadResult::warnings`; GUI:
+   refuse, as Veusz' dialog does).
+4. **Documents made with the Python API are untrusted, silently.** In
+   `feusz.Document()` and `feusz.embed`, the user's own program cannot
+   use method calls (`b.mean() + b`), comprehensions or
+   `AddCustom('import', 'os', ...)`, and with item 3 gets `[]` without a
+   message. This contradicts "programs written for Veusz run unchanged".
+   **Decided (D22):** documents made by the API are trusted, because
+   the calling program already has all rights. Set this in
+   `feusz.Document()` and `feusz.embed`. The decision does not name
+   documents read with `Load()`: keep them untrusted, make sure that
+   loading into a trusted document does not trust the file, and give
+   the caller an explicit way to trust it.
+5. **Problems on loading are not reported.**
+   - Python `Load()` drops `LoadResult::warnings` (`bindDocument` checks
+     only `ok`). A missing linked file loads with no message and no
+     datasets.
+   - Bytes that are not UTF-8 become U+FFFD without a warning
+     (`loadDocumentFile`). Saving then loses the text for good. Report
+     the position, or refuse.
+6. **Files saved for Veusz hold content Veusz cannot read, silently.**
+   `mode = 'stacked-relative'` and `ImportFile(..., blockfolders=True)`
+   are written as ordinary commands with no warning; see §1.2 item 4.
+   (`auto:<palette>` on a line is handled: `auto` plus a `#feusz:` line.)
+7. **Untrusted code: limits that can be passed.** In the evaluator:
+   `array([1, 2], 'O')` is accepted, `zeros(3000, dtype='S100000')`
+   takes 300 MB, `outer(a=..., b=...)` by keyword and
+   `[0] * int64(50000000)` skip the size checks. A `#feusz:` comment in
+   a document that is a Python program is run as code. Also a wrong
+   refusal: `zeros(n, int)` and `array(b, int)` fail, because `int` is
+   wrapped as a function.
+8. **Page names are used as paths on export.** A page may be named
+   `..\escaped`. With `%PAGENAME%`, exporting to `sub/` then writes
+   outside `sub` (seen on Windows). Replace path separators, `:` and
+   reserved device names in `exportFileName()`. A widget may also be
+   named `..`, which paths cannot reach.
+9. **FITS `BLANK` is ignored.** With `BLANK = -32768` and
+   `BSCALE = 0.1`, an undefined pixel is plotted as -3276.8. Astropy,
+   which Veusz uses, should give NaN for it (from its documentation, not
+   run here). `TNULLn` in tables is ignored too; check what Veusz gives
+   first.
+10. **Python API gaps.** Export refuses WebP, AVIF and also TIFF in this
+    build (TIFF needs Qt Image Formats); `svgtextastext=True` and
+    `compatlevel=-1` raise `NotImplementedError`; `_repr_png_()` and
+    `__version__` are missing; `GetColormap` returns a list;
+    `dpi=0` and `dpi=nan` report "Cannot allocate bitmap" instead of a
+    wrong value.
+
+The weekly fuzz job cannot find most of item 1. It changes bytes of
+`.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
+binary inputs, deep nesting, and runs with a limit on memory.
+
+### 1.2 Overall design and architecture corrections
 
 1. **Security and trust boundary (`project_plan.md` §5).**
    - *Untrusted Python allow-list & resource limits (`src/python/driver.py`):*
      replace the open callable check on `numpy.fft`/`numpy.linalg`
-     (which currently exposes `test` / `PytestTester`) with explicit
-     per-module symbol allow-lists; disallow leading-underscore names
-     (`_B_`, `_C_`, `__builtins__`) in `_add_definition`; fail closed
+     with explicit per-module symbol allow-lists (`test` is reachable;
+     it only runs where `pytest` is installed, which the packages do not
+     include, so this is hardening rather than an open escape), with
+     size estimates for `tensordot`, `matrix_power` and the like; disallow leading-underscore names
+     (`_B_`, `_C_`, `__builtins__`) in `_add_definition` (replacing them
+     removes resource guards or breaks the document's own names; no
+     escape was found); fail closed
      on keyword-argument size/broadcast checks, normalize positional
      and keyword `dtype` via `np.dtype()` with a byte budget (blocking
      `hasobject`, huge string/subarray dtypes), handle `numpy.integer`
@@ -23,14 +129,17 @@ specific implementation fixes by area.
      `_MAX_ELEMENTS` in `evaluate2d` (`xyfunc`/`xyz`), `evaluate_function`,
      `evaluate_grid`, and built-in dataset plugins.
    - *Untrusted command & file-read boundary (`src/core/vszreader.cpp`,
-     `src/core/clipboard.cpp`, `src/core/importplugins.cpp`):* gate or
-     contain `AddImportPath`, `ImportFile*`, `ImportFITSFile`, and QDP
-     `@` includes on untrusted/PNG-embedded documents; restrict
+     `src/core/clipboard.cpp`, `src/core/importplugins.cpp`):* file reads by
+     untrusted documents (`AddImportPath`, `ImportFile*`,
+     `ImportFITSFile`, QDP `@` includes) **stay allowed for local files,
+     network paths and devices (D21)**, so add no path checks; the
+     readers themselves must be safe on any content (§1.1 item 1); restrict
      `pasteWidgets()`, `pasteDatasets()`, and `runCommandsOnDocument()`
      to context-specific command allow-lists instead of
-     `ScriptRunner::Live`; restore `#feusz:` only outside string
-     literals, once, and only for literal-command scripts (never
-     uncommenting before `runPython`).
+     `ScriptRunner::Live`; restore a `#feusz:` line only outside string
+     literals, once, and only if it parses as one known document command
+     with literal arguments. Do this for Python programs too: dropping
+     the lines there would lose Feusz-only settings.
    - *Trust UX & persistence (`src/app/mainwindow.cpp`,
      `src/app/preferencesdialog.cpp`, `src/pymodule/`):* hide/disable
      "Add to trusted locations" for PNG-embedded documents; mark
@@ -38,9 +147,9 @@ specific implementation fixes by area.
      hash-based trust per §5.3 (or explicitly amend §5.3); check
      `isUnsuitableTrustLocation()` in `Preferences > Security`; use
      case-insensitive + symlink-resolved (`canonicalFilePath()`) checks
-     on macOS/Windows; and make `feusz.Document` / `feusz.embed` trust
-     semantics explicit and consistent (e.g., trusted by default or
-     configurable `SetTrusted`).
+     on macOS/Windows; and
+     make documents of `feusz.Document` / `feusz.embed` trusted (D22,
+     §1.1 item 4).
 2. **Concurrency, snapshots and object lifetime (`knowledge.md` §3.5, §4.1).**
    - *Immutable snapshots:* remove shared mutable state from
      `PluginCall` (`src/core/derived.h/.cpp`) by moving plugin
@@ -93,7 +202,7 @@ specific implementation fixes by area.
      add Linux (`auditwheel`) and macOS (`delocate`) wheel builds.
 4. **Format contracts, Veusz dialect and API parity (`project_plan.md` §6, §7.4).**
    - Support WebP and AVIF in `render::exportFormats()` (including
-     alpha) and `ExportDialog` dynamically from `QImageWriter`.
+     alpha), ship the Qt Image Formats plugins (TIFF, WebP), and `ExportDialog` dynamically from `QImageWriter`.
    - Complete `Dialect::Veusz` and `feuszOnlyFeatures()` for
      `SettingSpec::feuszChoices`, `auto:<palette>`, `Palette` customs,
      and Feusz-only `LinkedFile` arguments (`blockfolders`,
@@ -117,8 +226,10 @@ specific implementation fixes by area.
      quoting and UBSan flags in `fuzz.yml`, and replace deprecated
      `codesign --deep` with bottom-up signing before notarization.
    - Fix legal/packaging omissions: ensure `bundle_python.py` copies
-     from `platlib` as well as `purelib` and always bundles CPython's
-     PSF-2.0 license on Linux/macOS; include `LICENSE` and
+     from `platlib` as well as `purelib` and check in a built Linux
+     and macOS package that CPython's `LICENSE.txt` is there (the script
+     copies the whole library folder, where python.org and setup-python
+     builds keep it); include `LICENSE` and
      `THIRD_PARTY_LICENSES.md` in the wheel and `src/app/icons/LICENSE-icons`
      in app packages; add `nodes.py`, `toolsplugin.py` and
      `tests/data/selftests/*` to `THIRD_PARTY_LICENSES.md`; restore
@@ -128,31 +239,30 @@ specific implementation fixes by area.
      `CMakeLists.txt` files and `extract_veusz_spec.py`; and include
      Feusz' copyright and third-party license access in `AboutDialog`.
 
-### 1.2 Specific implementation corrections
+### 1.3 Specific implementation corrections
 
 - **Core (`src/core/`):**
-  - *Memory safety & parser limits:* move `offset > rowBytes` check
-    before reading column data and add overflow/sign/NAXIS validation
-    in `readfits.cpp` (also eliminate O(F²×R) reparsing and accept
-    `QMetaType::Int` in `fitsHduIndex()`); fix QDP `dg 0` OOB read,
-    `parseNpy()` shape overflow and `chopped(1)` UB, negative `offset`
-    in `importBinary()`, and `NaN` sort UB in `importGnuplot2D()`
-    (`importplugins.cpp`); cap inflated bytes in `.npz` `zipMembers()`
+  - *Memory safety & parser limits:* (FITS bounds, QDP `dg` and
+    NPY shapes: §1.1) eliminate O(F²×R) reparsing and accept
+    `QMetaType::Int` in `fitsHduIndex()`; fix `chopped(1)` UB in
+    `parseNpy()` and `NaN` sort UB in `importGnuplot2D()`
+    (`importplugins.cpp`); give a negative `offset` in `importBinary()`
+    its own message (it is refused now, as "shorter than its array"); cap inflated bytes in `.npz` `zipMembers()`
     and HDF5 `readValues()` (with RAII `H5Treclaim`) and guard cyclic
     HDF5 links + 2D axis validation (`readhdf5.cpp`); reject negative
-    shapes/overflows and deep blank-line recursion in `readND()` /
-    `DatasetND` (`simpleread.cpp`, `dataset.cpp`); cap parser recursion
-    depth and strip UTF-8 BOM (`vszreader.cpp`); fix `sliceIndices()`
+    shapes (`ImportStringND(shape=(-1, -4))` is accepted, run),
+    overflows and deep blank-line recursion in `readND()` /
+    `DatasetND` (`simpleread.cpp`, `dataset.cpp`); fix `sliceIndices()`
     overflow and catch `ScriptSyntaxError` in `arrayimport.cpp`; fix
     `floatToDateParts()` `int64_t` overflow and `year == 0` ->
     `days[-1]` OOB read in `dates.cpp`.
-  - *Scientific & document correctness:* fix density histogram Poisson
-    error bars dividing by bin count `n` instead of `total` and reject
-    `NaN` in `binmanual` / cap `numbins` (`derived.cpp:180-204`); fix
-    `Document::evaluated()` permanently poisoning cache on exception;
+  - *Scientific & document correctness:* report `NaN` in `binmanual`
+    (it is dropped without a message, run); fix `Document::evaluated()`
+    leaving an empty entry when an evaluation throws (it lasts until the
+    next change of the document, not for ever);
     reset root widget settings (`/StyleSheet`, `width`, `height`,
     `colorTheme`) in `clearDocument()` and don't leave `fileName` set
-    on failed load; reject `"."`/`".."` widget names (`widget.cpp`,
+    on failed load; reject `"."`/`".."` and empty widget names (`widget.cpp`,
     `operations.cpp`); fix `OperationWidgetMove::apply()` rename-before-detach
     and `OperationFollowLinks::referenceBetween()` climb bound using
     source depth; join deprecated setting conversions into one undo
@@ -178,22 +288,18 @@ specific implementation fixes by area.
     `LineSegments::getFragments` and `ClipContainer` (preventing `NaN`
     `std::stable_sort` crash); guard `std::isfinite(num)` in
     `formatEngineering()` (`numberformat.cpp:99`); check null `QImage`
-    before `constScanLine(0)` in `volume3D` / `surface3D`; clamp
-    `columns >= 1` in `key.cpp` (divide-by-zero); validate `gridVals()`
-    output size and clamp `surfacesteps`/`linesteps >= 2`
-    (`plotters3d.cpp`); guard `interval > 0` and cap divisions in
-    `Axis::fixedTicks()` (sub-ULP infinite loop); cap `breakLongLines`,
-    add cancellation + degenerate-triangle guard in `BSPBuilder`, cap
-    `hatchLines()` (`style.cpp`), `-stepN` (`colormap.cpp`), histogram
-    auto bin count (`histo.cpp`), and text brace recursion (`text.cpp`).
-  - *Scientific & plotting accuracy:* fix broken-axis `toPlotter`/
-    `toGraph` (`bisectRight - 1`, reversed broken axes, active break
-    count in `computeBreakPositions()`); apply `std::exp` to
-    `steps1`/`steps2` in `Function3D::gridVals()` on log axes; fix
-    `Axis3D::transformFromAxis` (`exp(v) / datascale`); preserve `NaN`s
-    and shorter lengths in `barplot.cpp` `stacked-relative`; fix
-    off-screen and reversed-axis cropping in `image.cpp` (return cleanly
-    instead of throwing fatal error); fix `fit.cpp` bounded `jacobian()`
+    before `constScanLine(0)` in `volume3D` / `surface3D`; validate `gridVals()`
+    output size (`plotters3d.cpp`); cap `breakLongLines`,
+    add cancellation + degenerate-triangle guard in `BSPBuilder`, and
+    cap the histogram's auto bin count (`histo.cpp`). NaN and infinite
+    points with a line in point3d (4000 points) and NaN colours in
+    volume3d drew without a crash, so check these two under UBSan.
+  - *Scientific & plotting accuracy:* (broken axes, 3D log functions,
+    `transformFromAxis` and `DateTicks`: §1.4) preserve `NaN`s
+    and shorter lengths in `barplot.cpp` `stacked-relative` (Feusz' own
+    mode); check cropping in `image.cpp` for the claimed fatal error
+    (images off the range, on reversed and on log axes drew normally);
+    fix `fit.cpp` bounded `jacobian()`
     one-sided differences, scaled `deltaderiv`, `fitLM` cancellation,
     exact-fit `correl`/`aic`/`bic`, `fitBand()` large-`sigma` tail,
     `outExpr` `_` identifier regex, `fitRange` on function/broken axes,
@@ -202,7 +308,6 @@ specific implementation fixes by area.
     `sqrt` edge cases in `contourLevels()`; replace $O(M^2)$ `joinLines`
     in `implicit.cpp` with hash-indexed $O(M)$, add cancellation,
     respect axis `parr1..parr2` bounds, and cap `quadtree` points; fix
-    `DateTicks` inverted `deltamin` sign (`axisticks.cpp:299`); fix
     `palette.cpp` `"nonorthgraph"` -> `isNonOrthGraph`, negative/`NaN`
     fraction clamping, `inverted()` `start`/`end`, and ParaView
     descending `RGBPoints`; support `nonorthpoint` and 2D line/marker-line/
@@ -210,7 +315,7 @@ specific implementation fixes by area.
     direction); propagate `logAxis` and `NaN` filtering across `fit`,
     `boxplot`, `barplot`, `image`, and `vectorfield` auto-ranges; fix
     reversed label-mode axes (`axis.cpp:1049`), multiple linked axes in
-    `renderer.cpp` `toLinked`, `aspect <= 0`, `RecordingEngine::drawPolygon`
+    `renderer.cpp` `toLinked`, `RecordingEngine::drawPolygon`
     unclosed 3D seams and `dashOffset`, `DisplayList` transparent-start
     gradients, `widgetsAt()` clip check, `clipLine()` `NaN`/`Inf`,
     `round2delt(0.0, ...)` / `DBL_MAX`, `colormap.cpp` reversed
@@ -219,9 +324,7 @@ specific implementation fixes by area.
     `Ternary/fracsize == 0` & `binding` skip warnings, and latent
     `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
 - **Python runtime & plugins (`src/python/`):**
-  - Fix `SortTextPlugin` reverse (`dout[::-1]` at `datasetplugin.py:1802`);
-    restore Veusz defaults in `plugin_field.py` (`''` for `FieldText`,
-    `items[0]` for `FieldCombo`, `()` for multi-fields); add NULL
+  - (`SortTextPlugin` reverse: §1.4) add NULL
     checks after `PySet_New` / `PySequence_Tuple` (`runtime.cpp:170`);
     check `_MAX_LENGTH` before `_substitute` and skip backticks inside
     strings; fix `LANG({...})` in untrusted documents (`ast.Dict`);
@@ -232,7 +335,10 @@ specific implementation fixes by area.
 - **GUI and application (`src/app/`):**
   - *Crashes & responsiveness:* catch `feusz::Error` in
     `DataEditor::updateUsages()` (grouped settings such as
-    `Color/points`), `PageView::dateAxesAt()`, `DataTableModel::commitCells()`,
+    `Color/points`: `resolveWidget()` throws on the path of a settings
+    group and never returns null; read closely, not run),
+    `PageView::dateAxesAt()` (same call, when the page drawn is older
+    than the document), `DataTableModel::commitCells()`,
     `MainWindow::selectTypeAndName()`/`updateSelectMenu()`, and
     `PropertyEditor` `SortTargets`; remove synchronous
     `QFileInfo::exists()` from `RecentFilesButton::fillMenu()` (D15 /
@@ -279,6 +385,43 @@ specific implementation fixes by area.
     line 279, outdated status banner, missing `Network`/`PrintSupport`/
     `Svg` Qt components, missing `src/render` in repo layout, broken
     `plan §` references).
+
+### 1.4 Behaviour inherited from Veusz 4.2.1
+
+Compared with the reference source: Feusz does the same as Veusz here.
+Principle 6 (`project_plan.md` §3) says that a document's meaning does
+not change, while §9.3 allows no wrong numbers. **Decided (D23):**
+wrong numbers are corrected one by one, and each is recorded as a known
+difference. Rows without a case that shows a fault need one first. For
+each change: a test with the correct numbers, `test_golden`
+and `test_render` updated with the reason, and the difference listed for
+the migration guide.
+
+| Behaviour | Where (Feusz / Veusz) | Suggestion |
+|---|---|---|
+| Error bars of a density histogram divide by the number of bins, not of values. 100 values in 2 bins: density 1.0 with errors -7.05/+8.12 | `derived.cpp` / `histo.py:129` | Fix: the numbers are wrong |
+| `function3d` on log axes: the steps stay logarithms | `plotters3d.cpp` / `function3d.py` `getGridVals` | Fix: wrong positions |
+| `Axis3D::transformFromAxis` gives `exp(v / datascale)` | `axis3d.cpp` / `axis3d.py` | Fix with the row above |
+| Text sort plugin ignores Reverse (run: returns a, b, c) | `datasetplugin.py` in both (`dout[::1]`) | Fix in `adapt_veusz_plugins.py`, not by hand |
+| Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
+| Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
+| Fitting: fixed step `1e-5` for the derivatives, without regard to scale | `fit.cpp` / `fitlm.py` | Scale the step; check with parameters of 1e-10 and 1e10 |
+
+### 1.5 Claims checked and dropped
+
+Do not work on these again without new evidence.
+
+- `columns <= 0` in a key, `aspect <= 0` and `surfacesteps < 2`: the
+  settings refuse such values, so the code is not reached. An infinite
+  tick label scale is refused as well.
+- A colour map with a huge `-stepN`: `AddCustom` refused both forms
+  tried. A hatch spacing of 0.00001pt finished normally.
+- A UTF-8 byte order mark: such a file loads.
+- Defaults in `plugin_field.py`: Veusz' `default` is `None` too for
+  `FieldText` and `FieldCombo`. Only its dialog shows `''` or the first
+  item.
+- A dataset expression that stays empty after its input is defined: not
+  a poisoned cache, but §1.1 item 3.
 
 ## 2. Near-term verification on real systems and CI
 

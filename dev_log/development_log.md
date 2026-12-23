@@ -435,3 +435,63 @@ to `project_plan.md`.
   `future_plan.md` (§1), updated stage statuses and §4–§12 notes in
   `project_plan.md`, and documented the newly identified invariants and
   pitfalls in `knowledge.md`.
+
+### Verification of the a8a5a30 review
+
+The review above was static. This pass checked its riskiest claims by
+running them and by comparing them with the Veusz 4.2.1 source. No
+source code was changed.
+
+- **Method:** small Python programs using `import feusz` from the
+  Release build of `a8a5a30` (Windows, Python 3.12), one process per
+  case with a limit of 8 s, so that a crash or a hang is seen as such.
+  The sandbox was also tested directly through `driver.py`.
+- **Tests:** all 22 CTest targets passed in 45 s (Release, 4 at a time).
+  None of the defects below is covered by them.
+- **Crashes and hangs reproduced:** FITS table wider than its row, FITS
+  negative `NAXIS1`, NPY shape overflow, QDP `dg` with a group below 1,
+  deep nesting in scripts, labels and grids, `numbins=10**10`, and axis
+  ticks with an offset of 1e16.
+- **New findings:**
+  - `import feusz` crashes if the first drawing is made on a worker
+    thread, because the `QGuiApplication` is created there. Drawing once
+    on the main thread first avoids it;
+  - failed expressions silently make empty datasets, also with
+    `Export(strict=True)`;
+  - documents made with the Python API are untrusted without a message;
+  - Python `Load()` drops the warnings of loading;
+  - bytes that are not UTF-8 are replaced silently on loading;
+  - page names with `..\` lead exports out of the chosen folder;
+  - FITS `BLANK` pixels are plotted as numbers;
+  - the `int` type is refused in untrusted `zeros(n, int)`.
+- **Not Feusz' porting errors:** the density histogram's errors, the
+  broken-axis lookup, 3D functions on log axes, `transformFromAxis`, the
+  text sort plugin and the date tick sign are the same in Veusz 4.2.1.
+  They are now a separate list that needs the owner's decision.
+- **Corrected claims of the review above:**
+  - `numpy.fft.test` is not an open escape: it needs `pytest`, which the
+    packages do not include;
+  - `columns <= 0`, `aspect <= 0`, `surfacesteps < 2` and an infinite
+    label scale are refused by the settings;
+  - a byte order mark is accepted, and the plugin field defaults are
+    Veusz';
+  - a small step on a large axis range is protected; only a huge offset
+    hangs;
+  - the CPython licence is probably copied on Linux and macOS. This was
+    read in the script, not seen in a package.
+- **Not checked:** OLE re-entrancy, the GUI items (the two uncaught
+  errors were only read), wheel and CI items, HDF5 and `.npz` size
+  limits, fit and contour accuracy, network paths, macOS and Linux.
+- Reordered `future_plan.md` §1 by this evidence, and corrected
+  `knowledge.md` and `project_plan.md`.
+
+### Owner's decisions after the verification
+
+- D21: documents may read local files, network paths and devices without
+  being trusted. The suggestion to refuse network paths and devices was
+  not taken.
+- D22: documents made with the Python API are trusted.
+- D23: wrong numbers inherited from Veusz are corrected one by one, each
+  recorded as a known difference.
+- Recorded in `project_plan.md` §2. No source code has been changed yet;
+  the work is in `future_plan.md` §1.1, §1.2 and §1.4.

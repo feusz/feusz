@@ -84,6 +84,9 @@ These are the owner's decisions. Do not re-open them.
 | D18 | Git | **Changed 2026-12-13:** work is committed and pushed directly to `main` of `feusz/feusz`. At first, each topic had a branch and a PR from the `korintje/feusz` fork |
 | D19 | Private documents | The owner's own `.vsz` files stay outside the repository (`corpus_private/`, git-ignored). Public CI uses only Veusz' and its web site's examples |
 | D20 | Compatibility direction (2026-12-07) | Veusz documents must open in Feusz. Veusz need not open Feusz' documents. Feusz may add widget types, settings and choices of its own |
+| D21 | Files read by documents (2026-12-23) | A document may read local files, network paths and devices, whether it is trusted or not, as in Veusz. The risk is accepted (`knowledge.md` §5) |
+| D22 | Trust in the Python API (2026-12-23) | Documents made with `import feusz` or `feusz.embed` are trusted |
+| D23 | Wrong numbers inherited from Veusz (2026-12-23) | Corrected one by one. Each is recorded as a known difference |
 
 Later decisions on single features are listed in `knowledge.md`, with
 their designs. These cover the dataset editor (E1–E12), dataset folders
@@ -106,6 +109,9 @@ their designs. These cover the dataset editor (E1–E12), dataset folders
 6. A document's meaning does not change between Veusz and Feusz. New
    behaviour comes as new settings, values or commands. Old values are
    converted when read, and Veusz' commands keep their meaning.
+   Exception (D23): where Veusz' own numbers are wrong, such as the
+   errors of density histograms, Feusz corrects them one by one and
+   records each as a known difference (`future_plan.md` §1.4).
 
 ## 4. Architecture
 
@@ -178,11 +184,14 @@ user together.
    commands and literals, the C++ interpreter builds it. Loops,
    functions, imports and other code run in CPython only for trusted
    documents.
-   - *Design/implementation gaps (review of `a8a5a30`):* untrusted
-     literal-command documents can currently run `AddImportPath`,
-     `ImportFile*`, QDP `@` file includes, and `DatasetPlugin` without
-     trust or path-containment checks; `#feusz:` comments are stripped
-     before passing scripts to Python (and inside multiline strings);
+   - *File reads (D21):* `AddImportPath`, `ImportFile*` and QDP `@`
+     includes may read any path without trust: local files, network
+     paths and devices.
+   - *Implementation gaps (review of `a8a5a30`):* any text after
+     `#feusz:` is restored before a script goes to Python (and inside
+     multiline strings), not only document commands; crafted FITS, NPY
+     and QDP files and deep nesting crash the process, so opening an
+     untrusted document is not safe yet;
      and clipboard/stylesheet pastes use unrestricted
      `ScriptRunner::Live` instead of context-specific command
      allow-lists.
@@ -195,7 +204,9 @@ user together.
    is shown.
    - *Implementation gaps (review of `a8a5a30`):* `numpy.fft` and
      `numpy.linalg` imports currently allow arbitrary non-underscore
-     callables including `test` (`PytestTester`); `_add_definition`
+     callables including `test` (usable only where `pytest` is
+     installed); a refused expression in `SetDataExpression` gives an
+     empty dataset without the diagnostic; `_add_definition`
      allows leading-underscore names (`_B_`, `_C_`, `__builtins__`);
      and several `_MAX_ELEMENTS` / `_MAX_INT_BITS` checks can be
      bypassed (see `future_plan.md` §1 and `knowledge.md` §5).
@@ -210,6 +221,10 @@ user together.
      trusted locations" in `askRunPython()`; `Preferences > Security`
      does not check unsuitable folders; and macOS path checks need
      case-insensitive / symlink-resolved comparison.
+   - *Python API (D22):* documents made by a program with
+     `import feusz` or `feusz.embed` are trusted *(gap: they are still
+     untrusted, without a message, so Veusz programs that use methods or
+     imports in expressions do not run unchanged)*.
 
 Also:
 - Preferences are versioned, checked JSON. Trusted folders, permissions
@@ -232,12 +247,14 @@ Also:
   `feuszOnlyFeatures()` / `Dialect::Veusz`)*.
 - Unknown items and missing data give diagnostics. A partial load is
   not reported as success *(gap: `ScriptRunner::finish()` currently
-  still sets `LoadResult::ok = true` with warnings)*.
+  still sets `LoadResult::ok = true` with warnings, Python `Load()`
+  drops them, and text that is not UTF-8 is replaced silently)*.
 - Saves are atomic.
 - Export: PDF, SVG, PNG, JPG, TIFF, BMP, WebP, AVIF (if Qt has it) and
   EMF. No EPS/PS. Bitmap formats are listed from `QImageWriter`
   *(gap: `render::exportFormats()` and `ExportDialog` currently omit
-  WebP and AVIF)*.
+  WebP and AVIF, and TIFF is missing where Qt Image Formats is not
+  installed, as in the development build)*.
 - Data import: text, CSV, HDF5, FITS, NPY/NPZ, QDP, binary, 2D and
   plugins. Candidates for later: Parquet, Excel and SQLite, after
   demand is checked.
@@ -308,8 +325,8 @@ C++ plugins and plugins that add widgets or formats come later.
 | A: baseline | Reference version, extracted spec, golden corpus, issue triage, CI skeleton | Every problem has evidence and a priority | Done |
 | B: early GUI and risky prototypes | GUI on three systems, embedded CPython, HDF5, the full xy workflow, a minimal wheel, image embedding and OLE prototypes | Representative documents run on the new model, from the GUI and from Python | Done |
 | C: core alpha | Document, data, text, undo, basic GUI, 2D export, automated packages | GUI, Python and CLI give the same results; save and reload keep the meaning | Done (0.0.1–0.0.4) |
-| D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | In progress: GUI checks on macOS/Linux, `\marker{...}` / MathML text, broken-axis / density-histogram-error / 3D-log fixes, POSIX FIFO capture, and `feusz.embed` parity remain |
-| E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, WebP/AVIF export, Python runtime/wheel fixes, version sync, and signing remain |
+| D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | In progress: GUI checks on macOS/Linux, `\marker{...}` / MathML text, file-reader crashes and silent data loss (`future_plan.md` §1.1), correcting wrong numbers inherited from Veusz (D23), POSIX FIFO capture, and `feusz.embed` parity remain |
+| E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, drawing from worker threads, thread-safety & crash fixes, WebP/AVIF export, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |
 
@@ -324,7 +341,8 @@ helps but is never assumed in estimates.
   tests against Veusz' output (`test_golden`, `test_render`).
 - GUI scenario tests, offscreen (`test_gui_smoke`).
 - Performance (`test_perf`), resource failures (full disk, refused
-  memory), sanitizers, fuzzing.
+  memory), sanitizers, fuzzing *(gap: only `.vsz` text is fuzzed, not
+  the readers of FITS, NPY, HDF5, QDP and CSV files)*.
 - Install-to-uninstall tests on clean systems.
 
 ### 9.2 Judging compatibility

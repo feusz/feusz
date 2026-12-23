@@ -23,6 +23,13 @@ The plan is `project_plan.md`; what was built when is in
   - `"hide"` hides a Veusz setting in the UI but keeps it in files;
   - `usertext` gives a setting another label.
   When reproducing Veusz behaviour, cite the Veusz source in a comment.
+- **Before calling something a porting error, read the Veusz source.**
+  Several "wrong" results are the same in Veusz 4.2.1 (list in
+  `future_plan.md` §1.4). Correct those with wrong numbers one by one
+  and record each as a known difference (D23).
+- **Reproduce a review's claim before fixing it.** Also check that the
+  settings let the bad value through: many guards that look missing in
+  `src/render` are in the setting's limits.
 - **Every document change goes through `Document::applyOperation()`**
   (or `CommandInterface`), so that it can be undone and observers hear
   of it. Operations refer to widgets and settings by path.
@@ -113,9 +120,11 @@ The plan is `project_plan.md`; what was built when is in
   `feuszOnlyFeatures()` must cover `feuszChoices` (`stacked-relative`,
   `outside-*`), `auto:<palette>`, `Palette` customs, and Feusz-only
   `LinkedFile` arguments (`blockfolders`, `groupfolders`, `splitcolumn`)
-  (gaps tracked in `future_plan.md`). `#feusz:` restoration must happen
-  only outside string literals and never before passing a script to
-  `runPython`.
+  (gaps tracked in `future_plan.md`). A `#feusz:` line may be
+  restored only outside string literals and only if it is one known
+  document command with literal arguments; now any text after it is
+  restored, and run as code in a Python program. Do not simply skip the
+  lines in Python programs: their Feusz-only settings would be lost.
 - Expanding a Veusz setting into several Feusz settings when reading
   breaks `test_golden` round trips, `SETTING()` references (#597) and
   plugins that set the setting again. Hide the setting instead.
@@ -144,6 +153,13 @@ The plan is `project_plan.md`; what was built when is in
   missing from the examples.
 - The tutorial and many dialogs come from Qt Designer files, which is
   why their sizes differ from Feusz' dialogs.
+
+- `SetDataExpression` is not linked by default. The values are computed
+  once, and a failure leaves an empty static dataset. Veusz writes the
+  reason to the document's log; Feusz discards it (`future_plan.md`
+  §1.1).
+- The `default` of plugin fields `FieldText` and `FieldCombo` is `None`.
+  Only the dialog shows `''` or the first item.
 
 ## 3. Designs in use
 
@@ -305,7 +321,13 @@ The owner reshaped this design several times. The final model:
   Python.
 - A worker evaluating Python holds the GIL during each evaluation, so a
   console command waits.
-- **Invariants and pitfalls identified in the `a8a5a30` review:**
+- **`import feusz` and threads:** `ensureGui()` makes the
+  `QGuiApplication` on the thread that draws first. If that is a worker
+  thread, the process crashes. Until it is fixed, draw once on the main
+  thread before using threads. (The module does not release the GIL
+  while drawing.)
+- **Invariants and pitfalls identified in the `a8a5a30` review** (from
+  reading the code; none of these races was reproduced):
   - *Snapshot immutability:* `Document::snapshot()` shares
     `std::shared_ptr<const Dataset>` with the live document. Datasets
     (specifically `DatasetPluginOutput`/`PluginCall`) and renderer
@@ -375,7 +397,7 @@ The owner reshaped this design several times. The final model:
   Builds never register. Registration must run in the real user's
   session to be visible to Office.
 - **COM STA re-entrancy and wire-protocol pitfalls (review of
-  `a8a5a30`):**
+  `a8a5a30`, from reading the code, not reproduced):**
   - Outgoing STA COM RPC calls (`site->SaveObject()`,
     `site->ShowObject()`) pump Windows messages and can re-enter
     `PlotObject` (`SetClientSite(nullptr)`, `Close()`, `DoVerb()`) or
@@ -437,15 +459,26 @@ The owner reshaped this design several times. The final model:
 - **Distinction between accepted risks and security bugs (review of
   `a8a5a30`):** running untrusted expressions in process (and
   unbounded work inside a single C call) is an accepted risk, whereas
-  allow-list escapes (`numpy.fft`/`numpy.linalg` exposing `.test`
-  `PytestTester`), `_add_definition` overwriting internal names
+  names that should not be reachable (`numpy.fft.test` and
+  `numpy.linalg.test`, which run only where `pytest` is installed; no
+  working escape was found), `_add_definition` overwriting internal names
   (`_B_`, `_C_`, `__builtins__`), `_limits.__enter__` deadline leaks,
   bypassable `_MAX_ELEMENTS`/`_MAX_INT_BITS` checks (`dtype`, keyword
-  args, `numpy.int64`, `Subscript`, 2D grids, plugins), untrusted local
-  file reads (`ImportFile*`/QDP `@`), unrestricted clipboard
+  args, `numpy.int64`, `Subscript`, 2D grids, plugins), unrestricted clipboard
   `ScriptRunner::Live`, `#feusz:` uncommenting before Python execution,
   `.npz`/HDF5 decompression bombs, and FITS/QDP/ND bounds errors are
-  unintended bugs tracked for fixing in `future_plan.md` §1.
+  unintended bugs tracked for fixing in `future_plan.md` §1. File reads
+  by untrusted documents are not among them (next item).
+- **Untrusted documents may read any file** (owner's decision D21,
+  2026-12-23): local files, network paths and devices, through
+  `ImportFile*`, `AddImportPath` and QDP `@`. Veusz documents with
+  linked data need this. The accepted risks (from reasoning, not
+  tested):
+  - on Windows, opening `\\host\share` can send the user's
+    credentials to that host;
+  - a device or a slow network path can block loading;
+  - data from a local file can end up in a document that is then shared.
+  Crashes in the readers are not accepted; they are bugs.
 - Resource failures are tested on Linux with `RLIMIT_FSIZE` and
   `RLIMIT_AS`. Saves in all four formats keep the earlier file, and
   exports fail cleanly.
@@ -454,6 +487,10 @@ The owner reshaped this design several times. The final model:
 
 - Several agents (Claude, GPT/Codex) were used. A claim from another
   agent's plan was checked against the source before it was adopted.
+- Say for each finding whether it was run, read or only suspected. Of
+  the static review of `a8a5a30`, several claims proved false or
+  inherited from Veusz when run (`future_plan.md` §1.4 and §1.5). Run
+  crash and hang cases in a separate process with a time limit.
 - Agents' sandboxes may run as another Windows account. Registry
   changes made there (OLE registration) are invisible to the user's
   Office.
