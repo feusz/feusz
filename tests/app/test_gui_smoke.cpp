@@ -114,6 +114,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QStyleOptionSlider>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTabBar>
@@ -8248,6 +8249,40 @@ private slots:
         QVERIFY(!d.pasteAsNew());
     }
 
+    // a dataset used by a setting in a group (the colours of points): listed
+    // with its widget; an axis that has gone since the page was drawn has
+    // no values
+    void usagesInGroups() {
+        MainWindow w;
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("c"), QVariantList{1.0, 2.0});
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("xy1/Color/points"), QStringLiteral("c"));
+        QListWidget* usages = w.dataEditor()->usages();
+        w.dataEditor()->selectDatasets({QStringLiteral("c")});
+        QCOMPARE(usages->count(), 1);
+        QVERIFY2(usages->item(0)->text().startsWith(QStringLiteral("xy1 ")),
+                 qPrintable(usages->item(0)->text()));
+        emit usages->itemClicked(usages->item(0));
+        QCOMPARE(w.selectedWidgets().size(), size_t(1));
+        QCOMPARE(w.selectedWidgets().front()->name(), QStringLiteral("xy1"));
+
+        auto* view = w.findChild<PageView*>();
+        w.show();
+        view->setPagePath(QStringLiteral("/page1"));
+        QTRY_VERIFY(!view->isDrawing());
+        const QPointF middle = view->rect().center();
+        ci.Set(QStringLiteral("x/mode"), QStringLiteral("datetime"));
+        QTRY_VERIFY(!view->isDrawing());
+        view->refresh();
+        const auto before = view->dateAxesAt(middle);
+        QVERIFY(before.contains(QStringLiteral("x")));
+        ci.Remove(QStringLiteral("x")); // (not drawn again yet)
+        QVERIFY(!view->dateAxesAt(middle).contains(QStringLiteral("x")));
+    }
+
     // Feusz (dataset_editor.md §4): "Show data" on a widget: its datasets
     // side by side in the Data mode
     void showDataMenu() {
@@ -9324,6 +9359,26 @@ private slots:
         QCOMPARE(datasetDescription(twod), QString::fromUtf8("2D (2×3), numeric, x=0->3, y=0->1"));
     }
 
+    // the export's file name when a format is chosen: only an extension of
+    // a format is taken away, and "jpeg" is as good as "jpg"
+    void exportFileNames() {
+        using feusz::app::ExportDialog;
+        QCOMPARE(ExportDialog::nameForFormat("a.png", "svg"), QStringLiteral("a.svg"));
+        QCOMPARE(ExportDialog::nameForFormat("a", "svg"), QStringLiteral("a.svg"));
+        QCOMPARE(ExportDialog::nameForFormat("a.jpeg", "jpg"), QStringLiteral("a.jpeg"));
+        QCOMPARE(ExportDialog::nameForFormat("a.TIF", "tiff"), QStringLiteral("a.TIF"));
+        QCOMPARE(ExportDialog::nameForFormat("a.jpeg", "pdf"), QStringLiteral("a.pdf"));
+        QCOMPARE(ExportDialog::nameForFormat("t_0.5", "pdf"), QStringLiteral("t_0.5.pdf"));
+        QCOMPARE(ExportDialog::nameForFormat("d.old/a", "pdf"), QStringLiteral("d.old/a.pdf"));
+        MainWindow w;
+        feusz::CommandInterface(*w.document()).Add(QStringLiteral("page"));
+        ExportDialog d(w.document(), QString(), 0, &w);
+        auto* name = d.findChild<QLineEdit*>(QStringLiteral("FileName"));
+        name->setText(QStringLiteral("t_0.5"));
+        d.findChild<QAbstractButton*>(QStringLiteral("FormatSVG"))->click();
+        QCOMPARE(name->text(), QStringLiteral("t_0.5.svg"));
+    }
+
     // Veusz controls FloatSlider and Notes
     void sliderAndNotes() {
         QTemporaryDir tmp;
@@ -9361,6 +9416,37 @@ private slots:
         QTRY_COMPARE(
             editorOf(w, QStringLiteral("/page1/s/xRotation"))->findChild<QLineEdit*>()->text(),
             QStringLiteral("45"));
+
+        // dragged with the mouse: the same slider to the end of the drag,
+        // and no more than one step to undo
+        rotation = editorOf(w, QStringLiteral("/page1/s/xRotation"));
+        const QPointer<QSlider> dragged = rotation->findChild<QSlider*>();
+        const qsizetype steps = w.document()->undoDescriptions().size();
+        QStyleOptionSlider option;
+        option.initFrom(dragged);
+        option.orientation = Qt::Horizontal;
+        option.minimum = dragged->minimum();
+        option.maximum = dragged->maximum();
+        option.sliderPosition = option.sliderValue = dragged->value();
+        const QPoint handle = dragged->style()
+                                  ->subControlRect(QStyle::CC_Slider, &option,
+                                                   QStyle::SC_SliderHandle, dragged)
+                                  .center();
+        QTest::mousePress(dragged, Qt::LeftButton, {}, handle);
+        int last = dragged->value();
+        for (int i = 1; i <= 5; ++i) {
+            QTest::mouseMove(dragged, handle - QPoint(5 * i, 0));
+            QTest::qWait(20);
+            QVERIFY2(dragged, "the slider was made again during the drag");
+            QVERIFY(dragged->value() < last);
+            last = dragged->value();
+        }
+        QTest::mouseRelease(dragged, Qt::LeftButton, {}, handle - QPoint(25, 0));
+        QTRY_COMPARE(editorOf(w, QStringLiteral("/page1/s/xRotation"))
+                         ->findChild<QLineEdit*>()
+                         ->text(),
+                     QString::number(last));
+        QVERIFY(w.document()->undoDescriptions().size() <= steps + 1);
 
         // notes: several lines, as high as they are, set on leaving
         tree->setCurrentIndex(page);

@@ -913,9 +913,20 @@ QWidget* PropertyEditor::sliderEditor(const QString& path, const SettingSpec& sp
     layout->addWidget(slider, 2);
     auto* edit = new QLineEdit(text);
     layout->addWidget(edit, 1);
-    // Veusz movedPosition(): the position times the scale
-    connect(slider, &QSlider::valueChanged, this,
-            [this, path, scale](int pos) { commit(path, QString::number(pos * scale)); });
+    // Veusz movedPosition(): the position times the scale. (Feusz: when it
+    // is dragged, set once it is let go. A change makes the editors again,
+    // and this slider with them, which ended the drag at its first step.)
+    connect(slider, &QSlider::valueChanged, this, [this, path, scale, slider, edit](int pos) {
+        const QString value = QString::number(pos * scale);
+        if (slider->isSliderDown())
+            edit->setText(value);
+        else
+            commit(path, value);
+    });
+    connect(slider, &QSlider::sliderReleased, this, [this, path, scale, slider, start = slider->value()] {
+        if (slider->value() != start)
+            commit(path, QString::number(slider->value() * scale));
+    });
     connect(edit, &QLineEdit::editingFinished, this, [this, path, edit] {
         if (edit->isModified())
             commit(path, edit->text());
@@ -2521,7 +2532,9 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
         QAction* sort = menu->addAction(tr("Sort in tree order"));
         sort->setObjectName(QStringLiteral("SortTargets"));
         connect(sort, &QAction::triggered, this, [this, settingPath] {
-            const Setting* t = m_doc->resolveSetting(nullptr, settingPath);
+            const Setting* t = m_doc->findSetting(settingPath);
+            if (!t)
+                return;
             const Widget* b = t->widget();
             // (each widget's place in the tree, depth first)
             std::map<const Widget*, int> order;

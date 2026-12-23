@@ -2317,7 +2317,7 @@ void MainWindow::selectWidget(const QString& path, const QString& mode) {
 
 void MainWindow::selectTypeAndName(const QString& type, const QString& name, const QString& root) {
     // Veusz _selectWidgetsTypeAndOrName()
-    Widget* top = root.isEmpty() ? document()->root() : document()->resolveWidget(nullptr, root);
+    Widget* top = document()->findWidget(root); // ("": all the document)
     std::function<void(Widget*)> walk = [&](Widget* w) {
         if ((type.isEmpty() || w->typeName() == type) && (name.isEmpty() || w->name() == name))
             m_tree->selectionModel()->select(m_treeModel->indexForPath(w->path()),
@@ -2326,6 +2326,8 @@ void MainWindow::selectTypeAndName(const QString& type, const QString& name, con
         for (const auto& c : w->children())
             walk(c.get());
     };
+    if (!top)
+        return;
     walk(top);
     onSelectionChanged();
 }
@@ -2346,8 +2348,8 @@ void MainWindow::updateSelectMenu(QMenu* menu) {
     menu->addAction(tr("Siblings of '%1' with type '%2'").arg(name, type), this,
                     [this, path = w->path(), type] {
                         // Veusz _selectWidgetSiblings()
-                        const Widget* me = document()->resolveWidget(nullptr, path);
-                        if (!me->parent())
+                        const Widget* me = document()->findWidget(path);
+                        if (!me || !me->parent())
                             return;
                         for (const auto& c : me->parent()->children())
                             if (c.get() != me && c->typeName() == type)

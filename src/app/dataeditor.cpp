@@ -1774,7 +1774,7 @@ void DataEditor::updateUsages() {
                 QString path = r.where;
                 while (path.lastIndexOf(QLatin1Char('/')) > 0) {
                     path.truncate(path.lastIndexOf(QLatin1Char('/')));
-                    if (m_doc->resolveWidget(nullptr, path)) {
+                    if (m_doc->findWidget(path)) {
                         target = path;
                         break;
                     }
@@ -1954,7 +1954,11 @@ void DataEditor::pasteCells() {
                     refused += !model->setCell(dest, at.column() + int(c), rows[r][c]);
         }
     }
-    model->commitCells(tr("paste values"));
+    try {
+        model->commitCells(tr("paste values"));
+    } catch (const Error& e) {
+        QMessageBox::warning(this, tr("Feusz"), e.message());
+    }
     // (Feusz: in passing, as the other edits of many cells)
     if (refused)
         emit message(tr("%n value(s) could not be pasted (read only, not a number, or no "
@@ -2718,7 +2722,11 @@ void DataEditor::editCells(const QString& description,
     if (!model)
         return;
     const int refused = edit(*model);
-    model->commitCells(description);
+    try {
+        model->commitCells(description);
+    } catch (const Error& e) {
+        QMessageBox::warning(this, tr("Feusz"), e.message());
+    }
     if (refused)
         emit message(
             tr("%n cell(s) could not be changed (read only, or not a number).", nullptr, refused));

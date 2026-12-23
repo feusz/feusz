@@ -52,6 +52,9 @@ public:
     ResolvedNode resolve(const Widget* from, const QString& path) const;
     Widget* resolveWidget(const Widget* from, const QString& path) const;
     Setting* resolveSetting(const Widget* from, const QString& path) const;
+    // Non-throwing lookup of an absolute widget path; nullptr if it is
+    // absent, or not of a widget.
+    Widget* findWidget(const QString& absPath) const noexcept;
     // Non-throwing lookup of an absolute setting path; nullptr if absent.
     Setting* findSetting(const QString& absPath) const noexcept;
 

@@ -29,6 +29,9 @@ class ExportDialog : public QDialog {
     Q_OBJECT
 
 public:
+    // `name` with the extension of `format` ("jpg"), put in place of that of
+    // another format; one that means the same ("jpeg") stays
+    static QString nameForFormat(const QString& name, const QString& format);
     // `docFilename`: where the document is (its name and folder start the
     // file name); `currentPage`: the page shown (counted from 0)
     ExportDialog(Document* doc, const QString& docFilename, int currentPage,

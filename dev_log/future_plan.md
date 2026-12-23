@@ -185,34 +185,24 @@ The defects found in the second pass are corrected (2026-12-23; see
 - **Python runtime & plugins (`src/python/`):**
   - flatten tuple rows in `dataset_plugin`.
 - **GUI and application (`src/app/`):**
-  - *Crashes & responsiveness:* catch `feusz::Error` in
-    `DataEditor::updateUsages()` (grouped settings such as
-    `Color/points`: `resolveWidget()` throws on the path of a settings
-    group and never returns null; read closely, not run),
-    `PageView::dateAxesAt()` (same call, when the page drawn is older
-    than the document), `DataTableModel::commitCells()`,
-    `MainWindow::selectTypeAndName()`/`updateSelectMenu()`, and
-    `PropertyEditor` `SortTargets`; remove synchronous
+  - *Crashes & responsiveness:* remove synchronous
     `QFileInfo::exists()` from `RecentFilesButton::fillMenu()` (D15 /
     §4.3) and stop calling `watchFile(false)` from `updateTitle()` on
     every edit; make `CaptureDialog::FileSource` non-blocking /
     threaded so POSIX named pipes (FIFOs) do not hang the UI.
-  - *Interaction & portability:* fix `PropertyEditor::sliderEditor()`
-    destroying the slider after 1 drag tick and `listEditor()` pushing
+  - *Interaction & portability:* fix `listEditor()` pushing
     duplicate undo steps; pass `dataScope()` in `PropertyEditor::withDataButton()`;
     fix `PageView::wheelEvent()` prioritizing `d.y()` over `d.x()` and
     cancel active drag cleanly on `showDrawn()`/`setSelectedPath()`;
     stop `ImportDialog` from re-parsing files and wiping HDF5/FITS
-    selections on `Document::changed`; fix `ExportDialog` `browse()`
-    clobbering path / `.jpeg`/`.tif` suffix, stale `m_currentPage`,
+    selections on `Document::changed`; fix `ExportDialog`'s stale `m_currentPage`,
     overwritten `m_pageList`, and hidden `m_embed` when `Also: PNG`;
     reset `QApplication::setPalette(QPalette())` instead of
     `startPalette` in `applyColorScheme()` and improve dark-mode
     contrast; resolve `Ctrl++`/`Ctrl+-` zoom conflict in Data mode and
     macOS `Cmd+H` Replace shortcut; fix locale mismatches in
     `DataCreateDialog::reEdit()` and `CaptureDialog::startCapture()`
-    (and timer `int` overflow / `reject()`); fix `DataEditor::clearCells()`
-    setting error columns to `0.0` instead of `NaN`; fix
+    (and timer `int` overflow / `reject()`); fix
     `HistoDataDialog::reEdit()` clearing stale manual bins; update
     `LineSet`/`FillSet` on palette rename and empty-state buttons in
     `PaletteDialog`; fix `DataBrowser` CSV default path with folder `/`,
@@ -221,7 +211,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     on close and remove dropped EPS text; allow digits and empty symbol
     lists in `CustomDialog`; skip `offerTutorial()` / update check on
     `--ole-edit` and fix Windows `attachConsole()` clobbering
-    redirected `stdout`; check `QSaveFile::write()` returns.
+    redirected `stdout`.
 - **OLE, packaging, CI and docs:**
   - Fix `metafileExtent()` signed 32-bit overflow (`plotstorage.cpp:178`),
     `IPersistStorage::Load()` silently replacing an empty stream,
@@ -289,6 +279,10 @@ Do not work on these again without new evidence.
 - `emfwriter.cpp` expands markers before it looks for transparent colours,
   and then looks at the expanded list, so none are missed.
 - Negative and NaN colour fractions in `palette.cpp` are handled.
+- An error cleared in the data editor becomes 0, "no error", on purpose
+  (Veusz #640).
+- The returns of `QSaveFile::write()`: `commit()`, which is checked, fails
+  after a failed write.
 - `columns <= 0` in a key, `aspect <= 0` and `surfacesteps < 2`: the
   settings refuse such values, so the code is not reached. An infinite
   tick label scale is refused as well.

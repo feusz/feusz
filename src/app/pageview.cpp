@@ -936,7 +936,7 @@ QSet<QString> PageView::dateAxesAt(QPointF pos) const {
     for (const render::AxisBox& a : m_axes) {
         if (!a.contains(pt))
             continue;
-        const Widget* w = m_doc ? m_doc->resolveWidget(nullptr, a.path) : nullptr;
+        const Widget* w = m_doc ? m_doc->findWidget(a.path) : nullptr;
         const Setting* mode = w ? w->settings().setting(QStringLiteral("mode")) : nullptr;
         if (mode && mode->value().toString() == QLatin1String("datetime"))
             dates.insert(a.path.section(QLatin1Char('/'), -1));

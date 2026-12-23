@@ -86,6 +86,14 @@ Setting* Document::resolveSetting(const Widget* from, const QString& path) const
     return n.setting;
 }
 
+Widget* Document::findWidget(const QString& absPath) const noexcept {
+    Widget* w = m_root.get();
+    for (const QString& p : absPath.split(QLatin1Char('/'), Qt::SkipEmptyParts))
+        if (!(w = w->child(p)))
+            return nullptr;
+    return w;
+}
+
 Setting* Document::findSetting(const QString& absPath) const noexcept {
     const Widget* w = m_root.get();
     const SettingsGroup* g = nullptr;

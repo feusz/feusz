@@ -1037,3 +1037,19 @@ Found on the way:
 - Tests: `untrustedLang`, `substitutionTexts`, `test_nodes_compared`,
   `test_colors_with_another_application`, `test_no_drawing_after_exit`. The
   null pointer was found by reading; no document is known that reached it.
+
+### Crash in the data editor, dragged sliders, export file names
+
+- Selecting a dataset in the data editor ended Feusz if a setting in a group
+  used it, such as the colours of points (`Color/points`). The list of uses
+  looked for a widget at the path of the group, and `resolveWidget()` throws
+  where null was expected. `Document::findWidget()` gives null; it is used
+  there, for the values of date axes under the mouse, in the Select menu and in
+  "Sort in tree order", which had the same fault. Test: `usagesInGroups`.
+- A slider in the properties (3D rotations) could not be dragged by more than
+  one step: each step set the value, and the change made the editors, and so
+  the slider, again. The value is now set when the slider is let go; the text
+  beside it follows. Test: `sliderAndNotes`.
+- Export: `photo.jpeg` chosen as a JPEG became `photo.jpeg.jpg` (`.tif`
+  also), and choosing a format for `t_0.5` made `t_0.svg` of it. Test:
+  `exportFileNames`.

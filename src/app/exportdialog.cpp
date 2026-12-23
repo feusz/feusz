@@ -357,11 +357,22 @@ void ExportDialog::formatChosen(const QString& format) {
     updateAlso();
     updateSingleMulti();
     // the extension follows the format
-    QString name = m_filename->text();
-    const QFileInfo info(name);
-    if (!info.suffix().isEmpty())
-        name.chop(info.suffix().size() + 1);
-    m_filename->setText(name + QLatin1Char('.') + format);
+    m_filename->setText(nameForFormat(m_filename->text(), format));
+}
+
+QString ExportDialog::nameForFormat(const QString& name, const QString& format) {
+    const QString suffix = QFileInfo(name).suffix();
+    QString ext = suffix.toLower();
+    if (ext == QLatin1String("jpeg"))
+        ext = QStringLiteral("jpg");
+    else if (ext == QLatin1String("tif"))
+        ext = QStringLiteral("tiff");
+    if (ext == format)
+        return name;
+    // ("t_0.5": not an extension)
+    const bool known = std::any_of(std::begin(kFormats), std::end(kFormats),
+                                   [&](const Format& f) { return ext == QLatin1String(f.ext); });
+    return (known ? name.chopped(suffix.size() + 1) : name) + QLatin1Char('.') + format;
 }
 
 QStringList ExportDialog::alsoFormats() const {
@@ -429,7 +440,7 @@ void ExportDialog::browse() {
             selected = filter;
     }
     QString chosenFilter = selected;
-    QString filename = QFileDialog::getSaveFileName(
+    const QString filename = QFileDialog::getSaveFileName(
         this, tr("Export page"), m_filename->text(), filters.join(QStringLiteral(";;")),
         &chosenFilter, QFileDialog::DontConfirmOverwrite);
     if (filename.isEmpty())
@@ -443,9 +454,7 @@ void ExportDialog::browse() {
         if (k++ == index)
             ext = QLatin1String(f.ext);
     }
-    if (QFileInfo(filename).suffix().toLower() != ext)
-        filename += QLatin1Char('.') + ext;
-    m_filename->setText(filename);
+    m_filename->setText(nameForFormat(filename, ext));
     for (QAbstractButton* b : m_formatGroup->buttons())
         if (b->property("format").toString() == ext)
             b->click();
