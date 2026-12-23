@@ -226,10 +226,15 @@ std::shared_ptr<const Dataset> DatasetHistoValues::compute(const Document& doc,
         double total = 0; // (the values in the bins)
         for (double c : counts)
             total += c;
+        // (D23) a cumulative density is its integral, which ends at 1; Veusz
+        // adds the densities without the widths of the bins
+        const bool integral = p.cumulative == QLatin1String("smalltolarge") ||
+                              p.cumulative == QLatin1String("largetosmall");
+        const auto width = [&](size_t i) { return integral ? 1.0 : edges[i + 1] - edges[i]; };
         if (p.method == QLatin1String("density")) {
             // numpy: counts / bin width / total
             for (size_t i = 0; i < n; ++i)
-                hist[i] = counts[i] / (edges[i + 1] - edges[i]) / total;
+                hist[i] = counts[i] / width(i) / total;
         } else if (p.method == QLatin1String("fractions")) {
             for (double& v : hist)
                 v *= 1.0 / double(data->size());
@@ -247,7 +252,7 @@ std::shared_ptr<const Dataset> DatasetHistoValues::compute(const Document& doc,
         for (size_t i = 0; i < n; ++i) {
             double ratio = 1.0;
             if (p.method == QLatin1String("density"))
-                ratio = total > 0 ? 1.0 / (total * (edges[i + 1] - edges[i])) : qQNaN();
+                ratio = total > 0 ? 1.0 / (total * width(i)) : qQNaN();
             else if (p.method == QLatin1String("fractions"))
                 ratio = 1.0 / double(data->size());
             perr[i] = (1.0 + std::sqrt(c[i] + 0.75)) * ratio;

@@ -5130,6 +5130,34 @@ private slots:
         }
     }
 
+    // (D23) the automatic range covers the bars beyond the end of the
+    // shortest dataset, in all the stacked modes
+    void barsStackedRange() {
+        for (const char* mode : {"stacked", "stacked-area", "stacked-relative"}) {
+            for (const char* axis : {"x", "y"}) {
+                Document doc;
+                const bool horz = QLatin1String(axis) == QLatin1String("x");
+                const LoadResult loaded = loadCommandScript(
+                    doc, QStringLiteral("SetData('a', [2.0, -1.0, 3.0, 9.0, -5.0])\n"
+                                        "SetData('b', [1.0, nan])\nSetData('c', [1.0, 1.0, 1.0, 2.0])\n"
+                                        "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('graph', name='g')\nTo('g')\n"
+                                        "Set('%1/autoRange', 'exact')\n"
+                                        "Add('bar', name='bar1', autoadd=False)\n"
+                                        "Set('bar1/direction', '%2')\n"
+                                        "Set('bar1/lengths', ('a', 'b', 'c'))\nSet('bar1/mode', '%3')\n")
+                             .arg(QLatin1String(axis),
+                                  horz ? QStringLiteral("horizontal") : QStringLiteral("vertical"),
+                                  QLatin1String(mode)));
+                QVERIFY2(loaded.ok, qPrintable(loaded.error));
+                const RenderResult r = renderTest(doc, *pages(doc)[0]);
+                const auto range = r.axisDataRanges.at(QStringLiteral("/page1/g/") + QLatin1String(axis));
+                QCOMPARE(range[0], -5.0);
+                QCOMPARE(range[1], 11.0);
+            }
+        }
+    }
+
     // (Feusz) iminuit as the fitter, as Veusz uses it when installed:
     // the same minimum, and its errors
     void fitMinuit() {

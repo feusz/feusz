@@ -1775,9 +1775,20 @@ private slots:
         QVERIFY(near(u->data(), {2, 2, 0}));
         QVERIFY(near(*u->perr(), {up(10) / 5, up(40) / 20, up(0) / 0.05}));
         QVERIFY(near(*u->nerr(), {down(10) / 5, down(40) / 20, 0}));
+        // (D23) cumulative densities are integrals, which end at 1 whatever
+        // the bins; Veusz adds the densities without the widths of the bins
         u = density(halves, {}, QStringLiteral("smalltolarge"));
-        QVERIFY(near(u->data(), {1, 2}));
-        QVERIFY(near(*u->perr(), {up(50) / 50, up(100) / 50}));
+        QVERIFY(near(u->data(), {0.5, 1}));
+        QVERIFY(near(*u->perr(), {up(50) / 100, up(100) / 100}));
+        QVERIFY(near(*u->nerr(), {down(50) / 100, down(100) / 100}));
+        u = density({}, QVariantList{0, 0.1, 0.5, 0.501}, QStringLiteral("smalltolarge"));
+        QVERIFY(near(u->data(), {0.2, 1, 1}));
+        QVERIFY(near(*u->perr(), {up(10) / 50, up(50) / 50, up(50) / 50}));
+        u = density({}, QVariantList{0, 0.1, 0.5, 0.501}, QStringLiteral("largetosmall"));
+        QVERIFY(near(u->data(), {1, 0.8, 0}));
+        QVERIFY(near(*u->nerr(), {down(50) / 50, down(40) / 50, 0}));
+        u = density({}, QVariantList{5, 6}, QStringLiteral("smalltolarge"));
+        QVERIFY(near(u->data(), {qQNaN()}));
         // no value in any bin: no density, no errors
         u = density({}, QVariantList{5, 6});
         QVERIFY(near(u->data(), {qQNaN()}));

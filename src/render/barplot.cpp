@@ -560,18 +560,17 @@ bool barRange(const Document& doc, const Widget& bar, const QString& dep, bool l
                     widen(range, (*r)[0], (*r)[1]);
         } else if (!data->empty()) {
             // Veusz singleBarDataRange(): the totals of the values at each
-            // position, positive and negative; in Veusz' modes up to the
-            // end of the shortest dataset only, in Feusz' of the longest
-            const bool relative = mode == QLatin1String("stacked-relative");
-            size_t n = data->front().data.size();
+            // position, positive and negative (D23: of all the bars; in
+            // Veusz up to the end of the shortest dataset only)
+            size_t n = 0;
             for (const PlotData& d : *data)
-                n = relative ? std::max(n, d.data.size()) : std::min(n, d.data.size());
+                n = std::max(n, d.data.size());
             double minv = 0, maxv = 0;
             double least = std::numeric_limits<double>::infinity(); // end above 0
             for (size_t i = 0; i < n; ++i) {
                 double pos = 0, neg = 0;
                 for (const PlotData& d : *data) {
-                    if (relative && (i >= d.data.size() || !std::isfinite(d.data[i])))
+                    if (i >= d.data.size() || !std::isfinite(d.data[i]))
                         continue;
                     if (d.data[i] > 0) {
                         pos += d.data[i];

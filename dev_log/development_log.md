@@ -1079,3 +1079,19 @@ These dialogs stay open while the document is worked on.
 - Date axes: the case for the sign of `deltamin` is in the test `dateTicks`: data
   from 1 January 01:00 make the axis start on 31 December. It adds an empty
   interval, not a wrong number, so it waits for the owner's decision.
+
+### Cumulative densities, and the range of stacked bars (2026-12-24)
+
+Decided by the owner; both differ from Veusz (`future_plan.md` §1.4).
+
+- Cumulative density histograms are integrals of the density: the counts so
+  far divided by all counts, so they end at 1. Veusz adds the densities
+  without the widths of the bins. The error bars are scaled in the same way.
+  Test: `histograms`.
+- The automatic range of `stacked` and `stacked-area` bars covers all the
+  bars, as that of `stacked-relative` does, not only those up to the end of
+  the shortest dataset. Infinite values are left out of it. Test:
+  `barsStackedRange`.
+- Automatic date axes stay as in Veusz: they may start one interval before
+  the tick below the data. Nothing is misplaced, and a change would shift the
+  axes of Veusz documents.
