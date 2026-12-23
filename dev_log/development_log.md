@@ -1134,3 +1134,25 @@ Decided by the owner; both differ from Veusz (`future_plan.md` §1.4).
   covered by the tutorial's offer nor starts the update check; output sent to
   a file is not taken by the console on Windows; Replace is Cmd+Alt+F on
   macOS, where Cmd+H hides the application.
+
+### Faults in drawing (2026-12-24)
+
+- **Crash:** the automatic binnings `fd` and `auto` of a histogram ask for a
+  width from the middle of the data, so one value far off asked for billions
+  of bins and the memory ran out. More than 100000 bins (the limit of the fixed
+  number) are now reported and not drawn. Test: `histoTooManyBins`.
+- Running out of memory while a page is drawn is an error of the page
+  (`renderPage()`), not the end of the program.
+- 3D functions: surfaces have at most 2048 × 2048 steps; the setting allows a
+  million, for which there is no memory. Test: `surfaceTooManySteps`.
+- Colour bars of points show the colour map that is drawn: of the markers'
+  fill, or else of their border, the line or the error bars. Only the first was
+  looked at. Test: `colorbarLineMaps`.
+- A ternary graph of size 0 drew its axes at infinite places. Test:
+  `ternaryNoSize`.
+- `%VE` of an infinite number gave `infY`, and of NaN read outside a table.
+  Test: `engineeringNotFinite`.
+- By reading, without a test: 3D line segments with a place that is not finite
+  are left out; long 3D lines are cut into at most 10001 pieces; assigning a
+  `PropSmartPtr` counts its references; unused, wrong `transpose()` removed;
+  rows of fields in dataset plugins.

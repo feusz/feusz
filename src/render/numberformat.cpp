@@ -100,7 +100,7 @@ QString formatEngineering(double num, const QString& args, QChar dp) {
                                            "k", "M", "G", "T", "P", "E", "Z", "Y"};
     QString suffix;
     double val = num;
-    if (num != 0) {
+    if (num != 0 && std::isfinite(num)) {
         double logindex = std::log10(std::abs(num)) / 3.0;
         if (logindex < 0 && (std::trunc(logindex) - logindex) > 1e-6)
             logindex -= 1;

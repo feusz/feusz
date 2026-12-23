@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -979,6 +980,11 @@ RenderResult renderPage(const Document& doc, const Widget& page, const RenderOpt
         RenderResult failed;
         failed.error = QStringLiteral("cancelled");
         failed.cancelled = true;
+        return failed;
+    } catch (const std::exception& e) {
+        // (such as too little memory: reported, not the end of the program)
+        RenderResult failed;
+        failed.error = QStringLiteral("The page cannot be drawn: %1").arg(QLatin1String(e.what()));
         return failed;
     }
     RenderResult result = r.finish();

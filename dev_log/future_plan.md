@@ -162,28 +162,10 @@ The defects found in the second pass are corrected (2026-12-23; see
     / escaped quotes / loop-disabled `bindingOf()`, `preferences.cpp`
     `LongLong` truncation / unbounded `*_History*` map, and `spec.cpp`
     `"groups"` `markFeuszOnly` / `"after": ""`.
-- **Render and scientific plotting (`src/render/`):**
-  - *Crashes, UB and hangs:* filter non-finite points in 3D
-    `LineSegments::getFragments` and `ClipContainer` (preventing `NaN`
-    `std::stable_sort` crash); guard `std::isfinite(num)` in
-    `formatEngineering()` (`numberformat.cpp:99`); check null `QImage`
-    before `constScanLine(0)` in `volume3D` / `surface3D`; validate `gridVals()`
-    output size (`plotters3d.cpp`); cap `breakLongLines`,
-    add cancellation + degenerate-triangle guard in `BSPBuilder`, and
-    cap the bins that the histo widget's automatic binning
-    chooses (`histo.cpp`; its fixed number is limited to 100000). NaN and infinite
-    points with a line in point3d (4000 points) and NaN colours in
-    volume3d drew without a crash, so check these two under UBSan.
-  - *Scientific & plotting accuracy:* (broken axes and
-    `DateTicks`: §1.4) check cropping in `image.cpp` for the claimed fatal error
-    (images off the range, on reversed and on log axes drew normally);
-    support 2D line/marker-line/errorbar colormaps in
-    `colorbar.cpp`; fix the
-    `nonorth.cpp`
-    `Ternary/fracsize == 0` & `binding` skip warnings, and latent
-    `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
-- **Python runtime & plugins (`src/python/`):**
-  - flatten tuple rows in `dataset_plugin`.
+- **Render and scientific plotting (`src/render/`):** let `BSPBuilder` be
+  cancelled, and choose better planes when all triangles are seen edge-on.
+  NaN and infinite points with a line in point3d (4000 points) and NaN
+  colours in volume3d drew without a crash: check these two under UBSan.
 - **GUI and application (`src/app/`):** improve the contrast of the dark
   schemes (`uicolors.cpp`).
 - **OLE, packaging, CI and docs:**
@@ -241,6 +223,7 @@ Corrected so far (for the migration guide):
 | Values in the gap of a vertical broken axis | Placed from the top: 5 above 9 | In the gap |
 | Cumulative density histograms. 100 values in 2 bins of 0.5 | The densities are added without the bins' widths: 1 and 2 | The integral of the density, which ends at 1: 0.5 and 1 |
 | Automatic range of `stacked` and `stacked-area` bars whose datasets have different lengths | Up to the end of the shortest dataset, so later bars may be cut off | All the bars |
+| Colour bar of points whose markers' fill has no colour map or is hidden | The fill's map | The map drawn: of the border, the line or the error bars |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped
@@ -250,6 +233,10 @@ Do not work on these again without new evidence.
 - `PageView::wheelEvent()`: no fault in the order of the two directions.
 - `applyColorScheme()` with the palette the application started with: Qt
   takes it as the system's, which it follows again.
+- `volume3D`, `surface3D`: `constScanLine(0)` of an empty image gives no line,
+  and none is read. Images off the range, reversed or on log axes are cropped
+  without an error. Bindings are only allowed where they are not reported.
+  `evaluate_grid()` checks the shape of its result.
 - Automatic date axes may start one interval before the tick below the data
   (the sign of `deltamin`, `bestTickFinder()`), as in Veusz: kept so by the
   owner's decision (2026-12-24).

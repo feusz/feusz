@@ -381,6 +381,11 @@ std::optional<GridVals> gridVals(const Context& ctx, const Widget& p, const Axis
 
     // grid1 varies along rows (N.indices), grid2 along columns
     const size_t n = size_t(steps);
+    constexpr size_t maxSteps = 2048; // (the grid of an untrusted document's limit)
+    if (n > maxSteps) {
+        ctx.warn(QStringLiteral("%1: a surface has at most %2 steps").arg(p.path()).arg(maxSteps));
+        return std::nullopt;
+    }
     const double del1 = (pr1[1] - pr1[0]) / (steps - 1.);
     const double del2 = (pr2[1] - pr2[0]) / (steps - 1.);
     Vec grid1(n * n), grid2(n * n);

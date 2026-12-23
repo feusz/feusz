@@ -10,6 +10,7 @@
 #include <QtGui/QPen>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace feusz::threed {
@@ -116,6 +117,11 @@ public:
             ++p_->_ref_cnt;
             // printf("prop: %p +1 -> %i\n", p_, p_->_ref_cnt);
         }
+    }
+
+    PropSmartPtr& operator=(PropSmartPtr r) {
+        std::swap(p_, r.p_);
+        return *this;
     }
 
     T* operator->() { return p_; }

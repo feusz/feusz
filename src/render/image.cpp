@@ -280,12 +280,27 @@ std::optional<ColorbarParameters> colorbarParameters(const Context& ctx, const W
     if (plotter.typeName() == QLatin1String("xy") ||
         plotter.typeName() == QLatin1String("nonorthpoint")) {
         const SettingsGroup& c = group(plotter, QStringLiteral("Color"));
-        const SettingsGroup& mf = group(plotter, QStringLiteral("MarkerFill"));
+        // the map that is drawn: of the markers' fill, or else of their
+        // border, the line or the error bars (Veusz has that of the fill only)
+        const SettingsGroup* shown = &group(plotter, QStringLiteral("MarkerFill"));
+        const bool markers = settingString(s, QStringLiteral("marker")) != QLatin1String("none");
+        const auto drawn = [](const SettingsGroup* g) {
+            return g && !settingBool(*g, QStringLiteral("hide")) &&
+                   settingString(*g, QStringLiteral("colorMap"), QStringLiteral("none")) !=
+                       QLatin1String("none");
+        };
+        if (!markers || !drawn(shown))
+            for (const char* name : {"MarkerLine", "PlotLine", "ErrorBarLine"})
+                if (const SettingsGroup* g = s.group(QLatin1String(name));
+                    drawn(g) && (markers || qstrcmp(name, "MarkerLine") != 0)) {
+                    shown = g;
+                    break;
+                }
         p.min = settingNumber(c, QStringLiteral("min"), 0);
         p.max = settingNumber(c, QStringLiteral("max"), 1);
         p.scaling = settingString(c, QStringLiteral("scaling"), QStringLiteral("linear"));
-        p.colorMap = settingString(mf, QStringLiteral("colorMap"), QStringLiteral("grey"));
-        p.invert = settingBool(mf, QStringLiteral("colorMapInvert"));
+        p.colorMap = settingString(*shown, QStringLiteral("colorMap"), QStringLiteral("grey"));
+        p.invert = settingBool(*shown, QStringLiteral("colorMapInvert"));
         return p;
     }
     why = QStringLiteral("colorbar (of %1)").arg(plotter.typeName());

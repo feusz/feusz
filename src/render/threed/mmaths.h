@@ -172,14 +172,6 @@ struct Mat4 {
                     v(0) * m[3][0] + v(1) * m[3][1] + v(2) * m[3][2] + v(3) * m[3][3]);
     }
 
-    inline Mat4 transpose() const {
-        Mat4 r(false);
-        for (unsigned y = 0; y < 4; ++y)
-            for (unsigned x = 0; y < x; ++x)
-                r.m[y][x] = m[x][y];
-        return r;
-    }
-
 private:
     double m[4][4];
 };
@@ -299,14 +291,6 @@ struct Mat3 {
                     v(0) * m[1][0] + v(1) * m[1][1] + v(2) * m[1][2],
                     v(0) * m[2][0] + v(1) * m[2][1] + v(2) * m[2][2]);
     }
-    inline Mat3 transpose() const {
-        Mat3 r(false);
-        for (unsigned y = 0; y < 4; ++y)
-            for (unsigned x = 0; y < x; ++x)
-                r.m[y][x] = m[x][y];
-        return r;
-    }
-
 private:
     double m[3][3];
 };

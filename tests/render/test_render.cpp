@@ -5646,6 +5646,109 @@ private slots:
         }));
     }
 
+    // the colour bar of points shows the map that is drawn: that of the
+    // fill, or else of the border, the line or the error bars
+    void colorbarLineMaps() {
+        const auto map = [](const QString& settings) {
+            Document doc;
+            const LoadResult loaded = loadCommandScript(
+                doc, QStringLiteral("SetData('a', [1.0, 2.0])\nAdd('page', name='page1', autoadd=False)\n"
+                                    "To('page1')\nAdd('graph', name='g')\nTo('g')\n"
+                                    "Add('xy', name='p', xData='a', yData='a')\nTo('p')\n"
+                                    "Set('Color/points', 'a')\n") +
+                         settings);
+            if (!loaded.ok)
+                return loaded.error;
+            QString why;
+            const auto p = colorbarParameters(
+                Context(doc, QSizeF(1, 1)), *doc.resolveWidget(nullptr, QStringLiteral("/page1/g/p")), why);
+            return p ? p->colorMap + (p->invert ? QStringLiteral(" inverted") : QString()) : why;
+        };
+        const QString maps = QStringLiteral(
+            "Set('MarkerFill/colorMap', 'heat')\nSet('MarkerLine/colorMap', 'spectrum')\n"
+            "Set('PlotLine/colorMap', 'viridis')\nSet('ErrorBarLine/colorMap', 'plasma')\n"
+            "Set('PlotLine/colorMapInvert', True)\n");
+        QCOMPARE(map({}), QStringLiteral("grey"));
+        QCOMPARE(map(maps), QStringLiteral("heat"));
+        QCOMPARE(map(maps + QStringLiteral("Set('MarkerFill/hide', True)\n")), QStringLiteral("spectrum"));
+        QCOMPARE(map(maps + QStringLiteral("Set('marker', 'none')\n")), QStringLiteral("viridis inverted"));
+        QCOMPARE(map(maps + QStringLiteral("Set('marker', 'none')\nSet('PlotLine/hide', True)\n")),
+                 QStringLiteral("plasma"));
+        QCOMPARE(map(QStringLiteral("Set('marker', 'none')\n")), QStringLiteral("grey"));
+    }
+
+    // numbers that are not finite have no suffix of a thousand
+    void engineeringNotFinite() {
+        QCOMPARE(formatNumber(qInf(), QStringLiteral("%VE")), QStringLiteral("inf"));
+        QCOMPARE(formatNumber(qQNaN(), QStringLiteral("%VE")), QStringLiteral("nan"));
+    }
+
+    // automatic bins of data with a point far off: told, not billions
+    void histoTooManyBins() {
+        for (const char* binning : {"fd", "auto", "scott"}) {
+            Document doc;
+            QStringList values;
+            for (int i = 0; i < 2000; ++i)
+                values << QString::number(i / 2000.);
+            values << QStringLiteral("1e8");
+            QVERIFY(loadCommandScript(
+                        doc, QStringLiteral("SetData('a', [%1])\nAdd('page', name='page1', autoadd=False)\n"
+                                            "To('page1')\nAdd('graph', name='g')\nTo('g')\n"
+                                            "Add('histo', name='h', data='a')\nSet('h/binning', '%2')\n")
+                                 .arg(values.join(QLatin1Char(',')), QLatin1String(binning)))
+                        .ok);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            const bool many = QLatin1String(binning) != QLatin1String("scott");
+            QCOMPARE(r.skippedTypes.join(QString()).contains(QLatin1String("bins")), many);
+        }
+    }
+
+    // a surface of a million by a million steps: told, not drawn
+    void surfaceTooManySteps() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#endif
+        Document doc;
+        QVERIFY(loadCommandScript(
+                    doc, QStringLiteral("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                        "Add('scene3d')\nTo('scene3d1')\nAdd('graph3d', name='g')\nTo('g')\n"
+                                        "Add('function3d', name='f')\nSet('f/mode', 'z=fn(x,y)')\n"
+                                        "Set('f/fnz', 'x*y')\nSet('f/surfacesteps', 1000000)\n"))
+                    .ok);
+        const RenderResult r = renderPage(doc, *pages(doc)[0]);
+        QCOMPARE(r.error, QString());
+        QVERIFY(r.warnings.join(QString()).contains(QLatin1String("at most 2048 steps")));
+    }
+
+    // a ternary graph of no size, and bindings within graphs, draw nothing
+    // that is not a number and are not reported
+    void ternaryNoSize() {
+        for (const char* graph : {"ternary", "polar", "graph"}) {
+            Document doc;
+            const bool ternary = QLatin1String(graph) == QLatin1String("ternary");
+            QVERIFY(loadCommandScript(
+                        doc, QStringLiteral("SetData('a', [10.0, 20.0])\nAdd('page', name='page1', autoadd=False)\n"
+                                            "To('page1')\nAdd('binding')\nAdd('%1', name='g')\nTo('g')\n")
+                                     .arg(QLatin1String(graph)) +
+                                 (ternary ? QStringLiteral("Set('fracsize', 0.0)\n"
+                                                           "Add('nonorthpoint', data1='a', data2='a')\n")
+                                          : QString()))
+                        .ok);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            QCOMPARE(r.skippedTypes, QStringList{});
+            for (const Item& item : r.list.items()) {
+                if (const auto* p = std::get_if<PathItem>(&item)) {
+                    for (int i = 0; i < p->path.elementCount(); ++i)
+                        QVERIFY(std::isfinite(p->path.elementAt(i).x) &&
+                                std::isfinite(p->path.elementAt(i).y));
+                } else if (const auto* t = std::get_if<TextItem>(&item)) {
+                    QVERIFY2(std::isfinite(t->origin.x()) && std::isfinite(t->origin.y()),
+                             qPrintable(t->text));
+                }
+            }
+        }
+    }
+
     // a gradient from a transparent colour is drawn, in each output
     void transparentGradient() {
         DisplayList list(QSizeF(100, 20));

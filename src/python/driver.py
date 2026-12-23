@@ -2080,9 +2080,10 @@ def dataset_plugin(name, fields, compute, names, imports, definitions, trusted):
         else:
             raise RuntimeError("Cannot find dataset plugin '%s'" % name)
         fields = dict(fields)
-        for f in plugin.fields:
-            if f.name not in fields:
-                fields[f.name] = f.default
+        for entry in plugin.fields:
+            for f in (entry if isinstance(entry, (list, tuple)) else [entry]):
+                if f.name not in fields:
+                    fields[f.name] = f.default
         outputs = plugin.getDatasets(fields)
         if not compute:
             return (log, fields, [(ds.name, _plugin_output(dp, ds)[1], None)

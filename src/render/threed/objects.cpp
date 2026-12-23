@@ -100,7 +100,8 @@ void LineSegments::getFragments(const Mat4& /*perspM*/, const Mat4& outerM, Frag
         f.points[0] = vec4to3(outerM * vec3to4(points[i]));
         f.points[1] = vec4to3(outerM * vec3to4(points[i + 1]));
         f.index = i;
-        v.push_back(f);
+        if ((f.points[0] + f.points[1]).isfinite())
+            v.push_back(f);
     }
 }
 

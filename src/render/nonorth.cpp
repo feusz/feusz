@@ -114,6 +114,8 @@ class NonOrthGraph {
 public:
     NonOrthGraph(const Context& ctx, const Widget& w) : m_ctx(ctx), m_w(w), m_s(w.settings()) {}
     virtual ~NonOrthGraph() = default;
+    // whether it shows a range of no size, in which nothing has a place
+    virtual bool empty() const { return false; }
 
     // Veusz drawGraph(): the coordinates of the graph, and its background.
     // `range` is the data range [mina, maxa, minb, maxb] if any.
@@ -485,6 +487,8 @@ public:
         m_orgbot = std::min(settingNumber(m_s, QStringLiteral("originbottom"), 0), 1. - m_size);
         m_orgright = 1. - m_orgleft - (m_orgbot + m_size);
     }
+
+    bool empty() const override { return m_size <= 0; }
 
     QPainterPath clipPath() const override {
         QPainterPath p;
@@ -981,6 +985,8 @@ QStringList drawNonOrthGraph(Context& ctx, DisplayList& out, const Widget& graph
         range = dr;
 
     g->drawGraph(out, bounds, range);
+    if (g->empty())
+        return {};
     g->drawAxes(out);
 
     // automatic colours, in order of the children

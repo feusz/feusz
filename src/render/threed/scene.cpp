@@ -89,7 +89,8 @@ void breakLongLines(FragmentVector& fragments, double maxlen) {
         if (f.type == Fragment::FR_LINESEG) {
             const double len2 = (f.points[1] - f.points[0]).rad2();
             if (len2 > maxlen2) {
-                const int nbits = int(std::sqrt(len2 / maxlen2)) + 1;
+                // (capped: a line far beyond the scene needs no such pieces)
+                const int nbits = int(std::min(std::sqrt(len2 / maxlen2), 10000.)) + 1;
                 const Vec3 delta = (f.points[1] - f.points[0]) * (1. / nbits);
 
                 // set original to be first segment

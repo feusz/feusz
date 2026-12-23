@@ -247,6 +247,10 @@ double scaleBkd(const QString& s, double x) {
     return x;
 }
 
+// (as the setting numbins allows; a value far from the others makes some
+// estimators ask for billions)
+constexpr double kMaxHistoBins = 100000;
+
 // Veusz Histo.computeHisto() and doBinning()
 struct Binned {
     Vec hist, edges; // edges scaled back
@@ -324,6 +328,9 @@ std::optional<Binned> computeHisto(const Document& doc, const Widget& w, bool& u
                            std::nullopt, mn, mx);
     } else {
         h = numpyHistogram(sdata, weights, 0, mode, std::nullopt, mn, mx);
+        if (!h && !weights)
+            return fail(QStringLiteral("automatic binning needs more than %1 bins")
+                            .arg(int(kMaxHistoBins)));
     }
     if (!h)
         return std::nullopt;
@@ -427,7 +434,10 @@ std::optional<Histogram> numpyHistogram(const Vec& a, const std::optional<Vec>& 
                                    : binWidth(estimator, kept);
             if (!width)
                 return std::nullopt;
-            n = *width != 0 ? size_t(std::ceil((last - first) / *width)) : 1;
+            const double bins = *width != 0 ? std::ceil((last - first) / *width) : 1;
+            if (!(bins <= kMaxHistoBins))
+                return std::nullopt;
+            n = size_t(bins);
         }
     }
     h.edges = linspace(first, last, n);
