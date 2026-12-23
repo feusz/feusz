@@ -2966,6 +2966,91 @@ private slots:
         QVERIFY(std::abs(moved.angle - 90) < 1e-9);
     }
 
+    // (D23) 3D functions and volumes on logarithmic and scaled axes: drawn as
+    // their equivalents on plain axes. Veusz misplaces them.
+    void scaled3DAxes() {
+        // the picture; `x` and `y` are settings of these axes
+        const auto drawn = [](const QString& x, const QString& y, const QString& plotter) {
+            QString script = QStringLiteral("Add('page')\nTo('page1')\n"
+                                            "Add('scene3d', name='s', autoadd=False)\nTo('s')\n"
+                                            "Add('graph3d', name='g', autoadd=False)\nTo('g')\n");
+            for (const auto& [name, settings] :
+                 {std::pair{u'x', x}, std::pair{u'y', y},
+                  std::pair{u'z', QStringLiteral("Set('min', 0.0)\nSet('max', 2.0)\n")}})
+                script += QStringLiteral("Add('axis3d', name='%1', autoadd=False)\nTo('%1')\n"
+                                         "Set('direction', '%1')\n"
+                                         // (ticks are not at the same places)
+                                         "Set('MajorTicks/hide', True)\nSet('MinorTicks/hide', True)\n"
+                                         "Set('TickLabels/hide', True)\n%2To('..')\n")
+                              .arg(QChar(name))
+                              .arg(settings);
+            Document doc;
+            const LoadResult loaded = loadCommandScript(doc, script + plotter);
+            if (!loaded.ok)
+                qWarning() << loaded.error;
+            return renderImage(renderTest(doc, *pages(doc)[0]).list, 100, Qt::white);
+        };
+        // (rounding may change the order of faces that touch)
+        const auto same = [](const QImage& a, const QImage& b) {
+            const double diff = meanDiff(a, b);
+            if (diff >= 0.01)
+                qWarning() << "difference" << diff;
+            return diff < 0.01;
+        };
+        const auto range = [](double min, double max, const char* more = "") {
+            return QStringLiteral("Set('min', %1)\nSet('max', %2)\n%3")
+                .arg(min, 0, 'f', 6)
+                .arg(max, 0, 'f', 6)
+                .arg(QLatin1String(more));
+        };
+        const QString plain = range(0, 2), log = range(1, 100, "Set('log', True)\n");
+#ifdef FEUSZ_WITH_PYTHON
+        const auto function = [](const char* mode, const char* var, const char* fn,
+                                 const char* fn2 = "") {
+            return QStringLiteral("Add('function3d', name='f', autoadd=False)\nTo('f')\n"
+                                  "Set('mode', '%1')\nSet('fn%2', '%3')\nSet('fnz', '%4')\n"
+                                  "Set('Line/color', 'red')\nSet('GridLine/color', 'red')\n")
+                .arg(QLatin1String(mode), QLatin1String(var), QLatin1String(fn),
+                     QLatin1String(fn2));
+        };
+        const auto surface = [&](const char* fn) { return function("z=fn(x,y)", "z", fn, fn); };
+        const auto expected = drawn(plain, plain, surface("x*0.7+y*0.3"));
+        QVERIFY(meanDiff(expected, drawn(plain, plain, QString())) > 1);
+        QVERIFY(same(drawn(log, plain, surface("log10(x)*0.7+y*0.3")), expected));
+        QVERIFY(same(drawn(plain, log, surface("x*0.7+log10(y)*0.3")), expected));
+        QVERIFY(same(drawn(log, log, surface("log10(x)*0.7+log10(y)*0.3")), expected));
+        // the values are 4 times smaller, or 10 times larger, than on the axis
+        const QString scaled = range(0, 2, "Set('datascale', 4.0)\n");
+        const QString scaledLog = range(1, 100, "Set('log', True)\nSet('datascale', 0.1)\n");
+        QVERIFY(same(drawn(scaled, scaledLog, surface("x*4*0.7+log10(y/10)*0.3")), expected));
+        // lines
+        const auto line = drawn(plain, plain, function("y,z=fns(x)", "y", "x", "x*0.5"));
+        QVERIFY(same(drawn(log, plain, function("y,z=fns(x)", "y", "log10(x)", "log10(x)*0.5")),
+                     line));
+        QVERIFY(same(drawn(scaled, plain, function("y,z=fns(x)", "y", "x*4", "x*2")), line));
+        QVERIFY(same(drawn(scaledLog, plain,
+                           function("y,z=fns(x)", "y", "log10(x/10)", "log10(x/10)*0.5")),
+                     line));
+#endif
+        // volumes: 8 boxes
+        const auto volume = [](const char* x1, const char* x2) {
+            return QStringLiteral("Add('volume3d', name='v', autoadd=False)\nTo('v')\n"
+                                  "Set('xData', [%1, %2, %1, %2, %1, %2, %1, %2])\n"
+                                  "Set('yData', [0.5, 0.5, 1.5, 1.5, 0.5, 0.5, 1.5, 1.5])\n"
+                                  "Set('zData', [0.5, 0.5, 0.5, 0.5, 1.5, 1.5, 1.5, 1.5])\n"
+                                  "Set('DataColor/points', [0, 1, 2, 3, 4, 5, 6, 7])\n")
+                .arg(QLatin1String(x1), QLatin1String(x2));
+        };
+        const char *low = "3.1622776601683795", *high = "31.622776601683793";
+        const auto boxes = drawn(plain, plain, volume("0.5", "1.5"));
+        QVERIFY(same(drawn(log, plain, volume(low, high)), boxes));
+        QVERIFY(same(drawn(range(0, 2, "Set('datascale', 4.0)\n"), plain, volume("0.125", "0.375")),
+                     boxes));
+        QVERIFY(same(drawn(range(1, 100, "Set('log', True)\nSet('datascale', 0.1)\n"), plain,
+                           volume("31.622776601683795", "316.22776601683793")),
+                     boxes));
+    }
+
     // Veusz Scene3D, Graph3D, Axis3D: the graph's box and axes with their
     // labels; axes whose range a plotter sets are not drawn while the
     // plotter is not

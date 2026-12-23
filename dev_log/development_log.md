@@ -799,3 +799,23 @@ source code was changed.
 - Tests: cases added to `histograms` (`test_datasets`), with bins of
   different widths, an empty bin and cumulative values. All 22 CTest
   targets pass (Release, Windows). macOS and Linux were not run.
+
+### 3D functions and volumes on logarithmic and scaled axes
+
+- Surfaces of `function3d` over a logarithmic axis were drawn at the
+  logarithms of their positions, as in Veusz. They are now drawn at the
+  positions (D23, `future_plan.md` §1.4).
+- `Axis3D::transformFromAxis` is now the inverse of `transformToAxis`. It
+  divided by the axis' Scale before the exponential, which misplaced the
+  boxes of `volume3d` on logarithmic axes with a Scale.
+- Found on the way: functions over an axis with a Scale took the numbers on
+  the axis as those of the data, and the scale was then applied again. They
+  now get the data's numbers (`Axis3D::graphToData`, as
+  `plotterToDataCoords` of 2D axes), for surfaces, their colours and lines.
+- Not changed: `hide` of a 3D axis has no effect, in Veusz either. This is
+  now listed in §1.4.
+- Tests: `scaled3DAxes` (`test_render`) compares pictures with those of the
+  same shape on plain axes. The old code fails it (mean difference 21 to 47
+  of 255 for surfaces and volumes, 0.04 to 0.06 for lines with a Scale; the
+  limit is 0.01). All 22 CTest targets pass (Release, Windows). macOS and
+  Linux were not run.

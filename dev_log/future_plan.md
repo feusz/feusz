@@ -174,8 +174,8 @@ The defects found in the second pass are corrected (2026-12-23; see
     chooses (`histo.cpp`; its fixed number is limited to 100000). NaN and infinite
     points with a line in point3d (4000 points) and NaN colours in
     volume3d drew without a crash, so check these two under UBSan.
-  - *Scientific & plotting accuracy:* (broken axes, 3D log functions,
-    `transformFromAxis` and `DateTicks`: §1.4) preserve `NaN`s
+  - *Scientific & plotting accuracy:* (broken axes and
+    `DateTicks`: §1.4) preserve `NaN`s
     and shorter lengths in `barplot.cpp` `stacked-relative` (Feusz' own
     mode); check cropping in `image.cpp` for the claimed fatal error
     (images off the range, on reversed and on log axes drew normally);
@@ -280,8 +280,7 @@ the migration guide.
 | Behaviour | Where (Feusz / Veusz) | Suggestion |
 |---|---|---|
 | Cumulative density histograms add the densities without the bins' widths, so they end at 1/width, not 1 (2 bins of 0.5: 1 and 2). With bins of different widths the sum, and its errors, mean nothing | `derived.cpp` / `histo.py` `getBinVals` | Decide with the owner: multiply by the widths, so that it ends at 1 |
-| `function3d` on log axes: the steps stay logarithms | `plotters3d.cpp` / `function3d.py` `getGridVals` | Fix: wrong positions |
-| `Axis3D::transformFromAxis` gives `exp(v / datascale)` | `axis3d.cpp` / `axis3d.py` | Fix with the row above |
+| `hide` of a 3D axis does nothing: its ticks and labels are drawn | `scene3d.cpp` / `axis3d.py` `drawToObject` | Honour it; check first that no document of Veusz' examples sets it |
 | Text sort plugin ignores Reverse (run: returns a, b, c) | `datasetplugin.py` in both (`dout[::1]`) | Fix in `adapt_veusz_plugins.py`, not by hand |
 | Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
 | Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
@@ -292,6 +291,9 @@ Corrected so far (for the migration guide):
 | Behaviour | Veusz 4.2.1 | Feusz |
 |---|---|---|
 | Error bars of density histograms (`CreateHistogram`, `errors=True`). 100 values in 2 bins of 0.5: density 1.0 | Divided by the number of bins: -7.05/+8.12 | Divided by the number of values, as the density is: -0.14/+0.16 |
+| Surfaces of `function3d` (`z=fn(x,y)` and the like) over logarithmic axes | Drawn at the logarithms of the positions | Drawn at the positions |
+| `function3d` over axes with a Scale (`datascale`) other than 1, except `x,y,z=fns(t)` | The function gets the numbers on the axis, and is drawn at these times the scale | The function gets the numbers of the data (axis / scale), and covers the axis |
+| Boxes of `volume3d` on logarithmic axes with a Scale other than 1 | Misplaced | At their points |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

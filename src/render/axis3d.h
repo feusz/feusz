@@ -70,6 +70,10 @@ public:
         return m_range;
     }
 
+    // Values on the axis (as plottedRange()) as those of the data plotted:
+    // without the axis' scale, as Veusz Axis.plotterToDataCoords()
+    Vec graphToData(Vec v) const;
+
     // Veusz Axis3D.setAutoRange()
     void setAutoRange(std::optional<std::array<double, 2>> autorange);
 

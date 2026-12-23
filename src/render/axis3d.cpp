@@ -527,13 +527,21 @@ Vec Axis3D::transformToAxis(const Vec& v) const {
 }
 
 Vec Axis3D::transformFromAxis(const Vec& v) const {
+    // (D23: Veusz divides by the scale before the exponential, which is not
+    // the inverse of transformToAxis())
+    Vec out = v;
+    if (m_log)
+        for (double& x : out)
+            x = std::exp(x);
+    return graphToData(std::move(out));
+}
+
+Vec Axis3D::graphToData(Vec v) const {
     const double datascale = settingNumber(m_w.settings(), QStringLiteral("datascale"), 1);
-    Vec out(v.size());
-    for (size_t i = 0; i < v.size(); ++i) {
-        const double x = v[i] / datascale;
-        out[i] = m_log ? std::exp(x) : x;
-    }
-    return out;
+    const double scale = datascale == 0 ? 0 : 1 / datascale;
+    for (double& x : v)
+        x *= scale;
+    return v;
 }
 
 } // namespace feusz::render::d3

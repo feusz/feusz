@@ -309,6 +309,7 @@ std::optional<LineVals> lineVals(const Context& ctx, const Widget& p, const Axis
         } else {
             evalpts = linspace(arange[0], arange[1], steps);
         }
+        evalpts = axis->graphToData(std::move(evalpts)); // (D23: not in Veusz)
         var = vars[2];
         for (int k = 0; k < 2; ++k) {
             const auto v = evalLine(ctx, fn(vars[k]), var, evalpts);
@@ -335,7 +336,8 @@ struct GridVals {
     std::optional<Vec> colors; // (steps - 1)^2, 0..1
 };
 
-// Veusz Function3D.getGridVals()
+// Veusz Function3D.getGridVals(). D23: Veusz leaves the steps of logarithmic
+// axes as logarithms, and does not remove the scale of the axes.
 std::optional<GridVals> gridVals(const Context& ctx, const Widget& p, const AxisLookup& lookup) {
     const SettingsGroup& s = p.settings();
     const QString mode = functionMode(p);
@@ -369,6 +371,14 @@ std::optional<GridVals> gridVals(const Context& ctx, const Widget& p, const Axis
     if (logax2)
         pr2 = {std::log(pr2[0]), std::log(pr2[1])};
 
+    // from there to the values of the data
+    const auto toData = [](const Axis3D& axis, Vec v) {
+        if (axis.log())
+            for (double& x : v)
+                x = std::exp(x);
+        return axis.graphToData(std::move(v));
+    };
+
     // grid1 varies along rows (N.indices), grid2 along columns
     const size_t n = size_t(steps);
     const double del1 = (pr1[1] - pr1[0]) / (steps - 1.);
@@ -388,20 +398,15 @@ std::optional<GridVals> gridVals(const Context& ctx, const Widget& p, const Axis
     if (!fncolor.isEmpty() && n > 1) {
         for (size_t i = 0; i + 1 < n; ++i)
             for (size_t j = 0; j + 1 < n; ++j) {
-                double c1 = 0.5 * (grid1[(i + 1) * n + j + 1] + grid1[i * n + j]);
-                double c2 = 0.5 * (grid2[(i + 1) * n + j + 1] + grid2[i * n + j]);
-                colgrid1.push_back(logax1 ? std::exp(c1) : c1);
-                colgrid2.push_back(logax2 ? std::exp(c2) : c2);
+                colgrid1.push_back(0.5 * (grid1[(i + 1) * n + j + 1] + grid1[i * n + j]));
+                colgrid2.push_back(0.5 * (grid2[(i + 1) * n + j + 1] + grid2[i * n + j]));
             }
     }
 
-    // convert back to log
-    if (logax1)
-        for (double& v : grid1)
-            v = std::exp(v);
-    if (logax2)
-        for (double& v : grid2)
-            v = std::exp(v);
+    for (Vec* v : {&grid1, &colgrid1, &out.steps1})
+        *v = toData(*ax1, std::move(*v));
+    for (Vec* v : {&grid2, &colgrid2, &out.steps2})
+        *v = toData(*ax2, std::move(*v));
 
     const QString fn = settingString(s, QStringLiteral("fn") + out.var);
     if (fn.isEmpty())
