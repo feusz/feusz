@@ -1104,6 +1104,100 @@ private slots:
         QVERIFY(!arraySize(S{0, big}));
     }
 
+    // Undefined values are NaN: BLANK in images (as astropy 8.0.3 gives
+    // them), TNULLn in tables (Veusz keeps the number, D23)
+    void fitsUndefined() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString path = tmp.filePath(QStringLiteral("null.fits"));
+        using Cards = std::vector<std::pair<QByteArray, QByteArray>>;
+        const auto header = [](const Cards& cards) {
+            QByteArray h;
+            for (const auto& [key, value] : cards)
+                h += (key.leftJustified(8, ' ') + "= " + value).leftJustified(80, ' ');
+            return (h + "END").leftJustified(2880, ' ');
+        };
+        const auto bytes = [](auto... values) {
+            QByteArray out;
+            const auto add = [&out](auto v) {
+                char b[sizeof v];
+                qToBigEndian(v, b);
+                out.append(b, sizeof v);
+            };
+            (add(values), ...);
+            return out;
+        };
+        // the values as text, to compare NaN
+        const auto read = [&](const QByteArray& file) {
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly) || f.write(file) != file.size())
+                return QStringLiteral("cannot write");
+            f.close();
+            Document doc;
+            const LoadResult r = loadCommandScript(
+                doc, QStringLiteral("ImportFileFITS('null.fits', ['/'])\n"), tmp.path());
+            if (!r.ok || doc.datasets().size() != 1)
+                return r.error + r.warnings.join(QLatin1Char(' '));
+            QStringList out;
+            for (double v : oneD(doc, doc.datasets().begin()->first)->data())
+                out << QString::number(v, 'g', 17);
+            return out.join(QLatin1Char(' '));
+        };
+        const auto image = [&](const char* bitpix, const QByteArray& data, const Cards& extra) {
+            Cards cards{{"SIMPLE", "T"}, {"BITPIX", bitpix}, {"NAXIS", "1"},
+                        {"NAXIS1", QByteArray::number(data.size() * 8 /
+                                                      std::abs(QByteArray(bitpix).toInt()))}};
+            cards.insert(cards.end(), extra.begin(), extra.end());
+            return read(header(cards) + data.leftJustified(2880, '\0'));
+        };
+        const QByteArray shorts = bytes(qint16(-32768), qint16(1), qint16(-1));
+        QCOMPARE(image("16", shorts, {{"BLANK", "-32768"}, {"BSCALE", "0.5"}}),
+                 QStringLiteral("nan 0.5 -0.5"));
+        QCOMPARE(image("16", shorts, {{"BLANK", "-32768"}}), QStringLiteral("nan 1 -1"));
+        // (the number stored, not the scaled one)
+        QCOMPARE(image("16", shorts, {{"BLANK", "-1"}, {"BZERO", "32768"}}),
+                 QStringLiteral("0 32769 nan"));
+        QCOMPARE(image("8", bytes(quint8(0), quint8(255)), {{"BLANK", "255"}}),
+                 QStringLiteral("0 nan"));
+        QCOMPARE(image("32", bytes(qint32(-7), qint32(7)), {{"BLANK", "-7"}}),
+                 QStringLiteral("nan 7"));
+        // (neighbours that are the same as doubles)
+        const qint64 large = qint64(1) << 62;
+        QCOMPARE(image("64", bytes(large, large + 1), {{"BLANK", QByteArray::number(large)}}),
+                 QStringLiteral("nan 4.6116860184273879e+18"));
+        // not a value of the image, not an integer, not an integer image
+        QCOMPARE(image("16", shorts, {{"BLANK", "65535"}}), QStringLiteral("-32768 1 -1"));
+        QCOMPARE(image("16", shorts, {{"BLANK", "'-1'"}}), QStringLiteral("-32768 1 -1"));
+        QCOMPARE(image("-32", bytes(0.0f, 5.0f), {{"BLANK", "5"}}), QStringLiteral("0 5"));
+
+        const auto table = [&](const char* type, const char* form, int rows,
+                               const QByteArray& data, const Cards& extra) {
+            Cards cards{{"XTENSION", type}, {"BITPIX", "8"}, {"NAXIS", "2"},
+                        {"NAXIS1", QByteArray::number(data.size() / rows)},
+                        {"NAXIS2", QByteArray::number(rows)}, {"PCOUNT", "0"}, {"GCOUNT", "1"},
+                        {"TFIELDS", "1"}, {"TTYPE1", "'a'"}, {"TBCOL1", "1"}, {"TFORM1", form}};
+            cards.insert(cards.end(), extra.begin(), extra.end());
+            return read(header({{"SIMPLE", "T"}, {"BITPIX", "8"}, {"NAXIS", "0"}}) +
+                        header(cards) + data.leftJustified(2880, ' '));
+        };
+        const char* const bin = "'BINTABLE'";
+        const char* const ascii = "'TABLE   '";
+        QCOMPARE(table(bin, "'I'", 2, bytes(qint16(-99), qint16(1)), {{"TNULL1", "-99"}}),
+                 QStringLiteral("nan 1"));
+        QCOMPARE(table(bin, "'J'", 2, bytes(qint32(-99), qint32(1)),
+                       {{"TNULL1", "-99"}, {"TSCAL1", "0.5"}, {"TZERO1", "2"}}),
+                 QStringLiteral("nan 2.5"));
+        QCOMPARE(table(bin, "'I'", 2, bytes(qint16(-99), qint16(1)), {{"TNULL2", "-99"}}),
+                 QStringLiteral("-99 1"));
+        QCOMPARE(table(bin, "'E'", 2, bytes(-99.0f, 1.0f), {{"TNULL1", "-99"}}),
+                 QStringLiteral("-99 1"));
+        QCOMPARE(table(ascii, "'I5'", 3, "  -99    7     ",
+                       {{"TNULL1", "'  -99'"}, {"TSCAL1", "2"}}),
+                 QStringLiteral("nan 14 nan"));
+        QCOMPARE(table(ascii, "'F5.1'", 2, "  ***  7.5", {{"TNULL1", "'***'"}}),
+                 QStringLiteral("nan 7.5"));
+    }
+
     // Damaged files whose sizes are not true are refused, and nothing
     // outside them is read (review of a8a5a30: each of these crashed or
     // did not end)

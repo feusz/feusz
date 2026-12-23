@@ -55,11 +55,9 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
 8. **Page names are used as paths on export.** Done
    2026-12-23: `exportFileName()` makes a file name of the page's name,
    and widgets cannot be named `.` or `..`. See `development_log.md`.
-9. **FITS `BLANK` is ignored.** With `BLANK = -32768` and
-   `BSCALE = 0.1`, an undefined pixel is plotted as -3276.8. Astropy,
-   which Veusz uses, should give NaN for it (from its documentation, not
-   run here). `TNULLn` in tables is ignored too; check what Veusz gives
-   first.
+9. **FITS `BLANK` was ignored.** Done 2026-12-23: undefined pixels are
+   NaN, as in Veusz, and so are undefined table values (`TNULLn`), unlike
+   in Veusz (§1.4). See `development_log.md`.
 10. **Python API gaps.** Export refuses WebP, AVIF and also TIFF in this
     build (TIFF needs Qt Image Formats); `svgtextastext=True` and
     `compatlevel=-1` raise `NotImplementedError`; `_repr_png_()` and
@@ -344,6 +342,12 @@ the migration guide.
 | Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
 | Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
 | Fitting: fixed step `1e-5` for the derivatives, without regard to scale | `fit.cpp` / `fitlm.py` | Scale the step; check with parameters of 1e-10 and 1e10 |
+
+Corrected so far (for the migration guide):
+
+| Behaviour | Veusz 4.2.1 | Feusz |
+|---|---|---|
+| Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped
 

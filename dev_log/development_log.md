@@ -650,3 +650,16 @@ source code was changed.
 - Tests: `test_render`, `test_document` and `test_export_page_names`
   (`test_pymodule`). All 22 CTest targets pass (Release, Windows). macOS
   and Linux were not run.
+
+### Undefined values in FITS files
+
+- `BLANK` in integer images was ignored, so that undefined pixels were
+  drawn as numbers (-3276.8, for example). They are now NaN. The number
+  is compared as stored, before `BSCALE` and `BZERO`. Astropy 8.0.3, run
+  on the same headers, gives the same; as there, a `BLANK` that is not an
+  integer, or in a floating-point image, is ignored.
+- `TNULLn` in tables was ignored too, and is now NaN. Veusz differs here,
+  so this is a known difference (D23, `future_plan.md` §1.4).
+- A document linked to such a file changes when it is loaded again.
+- Tests: `fitsUndefined` (`test_datasets`). All 22 CTest targets pass
+  (Release, Windows). macOS and Linux were not run.

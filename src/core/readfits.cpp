@@ -51,11 +51,14 @@ struct Hdu {
         const double d = v ? v->toDouble(&ok) : 0;
         return ok ? d : def;
     }
-    qsizetype integer(const QString& key, qsizetype def) const {
+    std::optional<qint64> wholeNumber(const QString& key) const {
         const auto v = get(key);
         if (!v || v->metaType().id() != QMetaType::LongLong)
-            return def;
-        return qsizetype(v->toLongLong());
+            return std::nullopt;
+        return v->toLongLong();
+    }
+    qsizetype integer(const QString& key, qsizetype def) const {
+        return qsizetype(wholeNumber(key).value_or(def));
     }
     // The columns of a table. (Each needs cards of its own, so a larger
     // TFIELDS is not true)
@@ -234,8 +237,22 @@ double bigEndianValue(const char* p, char code) {
     }
 }
 
-// astropy ImageHDU.data: the image with BSCALE and BZERO applied, axes
-// reversed; nullopt if there is none
+// Is the number at `p` the integer that stands for undefined values
+// (BLANK, TNULLn)? It is compared as stored, before any scaling.
+bool isNull(const char* p, char code, const std::optional<qint64>& null) {
+    if (!null)
+        return false;
+    switch (code) {
+    case 'B': return quint8(*p) == *null;
+    case 'I': return qFromBigEndian<qint16>(p) == *null;
+    case 'J': return qFromBigEndian<qint32>(p) == *null;
+    case 'K': return qFromBigEndian<qint64>(p) == *null;
+    default: return false; // (floating point has NaN)
+    }
+}
+
+// astropy ImageHDU.data: the image with BSCALE and BZERO applied, and
+// undefined pixels as NaN, axes reversed; nullopt if there is none
 std::optional<Array> imageData(const QByteArray& file, const Hdu& h) {
     if (h.naxis.empty())
         return std::nullopt;
@@ -253,10 +270,13 @@ std::optional<Array> imageData(const QByteArray& file, const Hdu& h) {
     const qsizetype n = arraySize(a.shape).value_or(-1);
     if (n < 0 || n > h.dataSize / size)
         throw Error(QStringLiteral("The FITS file is shorter than its data"));
+    const std::optional<qint64> null = h.wholeNumber(QStringLiteral("BLANK"));
     a.values.resize(size_t(n));
-    for (qsizetype i = 0; i < n; ++i)
+    for (qsizetype i = 0; i < n; ++i) {
+        const char* p = file.constData() + h.dataStart + i * size;
         a.values[size_t(i)] =
-            bigEndianValue(file.constData() + h.dataStart + i * size, code) * scale + zero;
+            isNull(p, code, null) ? kNaN : bigEndianValue(p, code) * scale + zero;
+    }
     return a;
 }
 
@@ -266,7 +286,9 @@ struct TableColumn {
     bool valid = true; // a type Veusz can import
 };
 
-// astropy table columns (FITS standard 4.0 section 7.2 and 7.3)
+// astropy table columns (FITS standard 4.0 section 7.2 and 7.3). Unlike
+// Veusz, undefined numbers (TNULLn) are NaN in all of them: astropy keeps
+// TNULLn itself in binary tables, and gives 0 for integers in ASCII ones.
 std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
     std::vector<TableColumn> out;
     if (h.naxis.size() != 2)
@@ -290,6 +312,7 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
             h.get(QStringLiteral("TFORM%1").arg(f)).value_or(QVariant()).toString();
         const double scale = h.number(QStringLiteral("TSCAL%1").arg(f), 1);
         const double zero = h.number(QStringLiteral("TZERO%1").arg(f), 0);
+        const QString nullKey = QStringLiteral("TNULL%1").arg(f);
         if (ascii) {
             const auto m = asciiForm.match(form);
             const qsizetype start = h.integer(QStringLiteral("TBCOL%1").arg(f), 1) - 1;
@@ -304,6 +327,7 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
                 throw tooWide();
             col.data.shape = {rows};
             QStringList texts;
+            const QString null = h.get(nullKey).value_or(QVariant()).toString().trimmed();
             for (qsizetype r = 0; r < rows; ++r) {
                 const QString cell =
                     QString::fromLatin1(base + r * rowBytes + start, width).trimmed();
@@ -314,7 +338,8 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
                     c.replace(QLatin1Char('D'), QLatin1Char('E'));
                     bool ok = false;
                     const double v = QLocale::c().toDouble(c, &ok);
-                    col.data.values.push_back(ok ? v * scale + zero : kNaN);
+                    // (an empty cell is no number either)
+                    col.data.values.push_back(ok && cell != null ? v * scale + zero : kNaN);
                 }
             }
             if (code == QLatin1Char('A'))
@@ -364,11 +389,13 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
                 }
         } else if (QByteArrayLiteral("LBIJKED").contains(code)) {
             const qsizetype size = sizes.value(code);
+            const std::optional<qint64> null = h.wholeNumber(nullKey);
             col.data.shape = repeat == 1 ? std::vector<qsizetype>{rows}
                                          : std::vector<qsizetype>{rows, repeat};
             for (qsizetype r = 0; r < rows; ++r)
                 for (qsizetype k = 0; k < repeat; ++k) {
-                    const double v = bigEndianValue(base + r * rowBytes + at + k * size, code);
+                    const char* p = base + r * rowBytes + at + k * size;
+                    const double v = isNull(p, code, null) ? kNaN : bigEndianValue(p, code);
                     col.data.values.push_back(code == 'L' ? v : v * scale + zero);
                 }
         } else {
