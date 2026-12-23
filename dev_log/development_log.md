@@ -609,3 +609,27 @@ source code was changed.
   Veusz does, without the comments. `tools/ci/veusz_load_check.py` has
   these features too, but needs Veusz and was not run. All 22 CTest
   targets pass (Release, Windows).
+
+### Limits of untrusted expressions, and `#feusz:` comments
+
+- The size checks could be passed with a dtype (`array(x, 'O')`,
+  `'S100000'`), arguments by name, numpy's integers, indexing with
+  arrays, lists of lists, Python's `max`, `sum` and `==` on lists of
+  arrays, and the grids of 2D expressions. All are now checked, and a
+  call whose size cannot be told is refused (`knowledge.md` §5).
+- `numpy.fft` and `numpy.linalg` have lists of allowed names. Definitions
+  of an untrusted document cannot use names starting with `_`, which
+  could replace the guards.
+- `zeros(n, int)` and `array(x, int)` were refused by mistake; they work.
+- Newly refused in untrusted documents: `signature=` of ufuncs,
+  `isin(kind='table')`, histograms with `bins='stone'` or a named method
+  with `range=`, and comparing lists that hold arrays.
+- A cancelled evaluation no longer leaves its deadline on the thread.
+- `restoreFeuszStatements()` restored any text after `#feusz: `, also
+  inside strings, and a Python program then ran it. It now restores only
+  one document command with literal arguments, between statements.
+- Checked with 68 expressions that must be refused and 177 that must work,
+  outside the application; the main ones are in `untrustedLimits`
+  (`test_python`). Also `programFeuszComments` (`test_python`) and
+  `feuszComments` (`test_vszio`). All 22 CTest targets pass (Release,
+  Windows). macOS and Linux were not run.

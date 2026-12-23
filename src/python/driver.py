@@ -107,7 +107,7 @@ def run(text, filename, commands):
 # Dataset expressions: Veusz datasets/expression.py and document/evaluate.py,
 # with an allow-list check for documents the user has not trusted (plan §6)
 
-import ast, functools, importlib, re
+import ast, collections, functools, importlib, re
 
 _split_re = re.compile(r'(`.*?`|[\.+\-*/\(\)\[\],<>=!|%^~& ])')
 _quote_re = re.compile(r'^`.*`$')
@@ -309,6 +309,17 @@ _SAFE_NUMPY = frozenset("""
     unwrap var vstack where zeros zeros_like
     """.split()) - {'piecewise'}
 _SAFE_MODULES = frozenset(('numpy', 'numpy.fft', 'numpy.linalg', 'math', 'cmath'))
+_SAFE_SYMBOLS = {
+    'numpy.fft': frozenset("""
+        fft fft2 fftfreq fftn fftshift hfft ifft ifft2 ifftn ifftshift ihfft
+        irfft irfft2 irfftn rfft rfft2 rfftfreq rfftn
+        """.split()),
+    'numpy.linalg': frozenset("""
+        cholesky cond cross det diagonal eig eigh eigvals eigvalsh inv lstsq
+        matmul matrix_norm matrix_power matrix_rank matrix_transpose
+        multi_dot norm outer pinv qr slogdet solve svd svdvals tensordot
+        tensorinv tensorsolve trace vecdot vector_norm
+        """.split())}
 _MAX_LENGTH = 10000
 _MAX_EXPONENT = 1000
 
@@ -370,8 +381,8 @@ def _validate(tree, names):
 # into. The guards keep Python integers below 2**63 (larger results become
 # floats, as numpy's would overflow), limit the length of sequences and
 # strings made by repetition, refuse object arrays and string formatting,
-# and check the size of an array an operator or a function would make
-# before it is made. Work done inside one C call (one numpy operation on
+# and check the size of an array an operator, an index or a function would
+# make before it is made. What cannot be estimated is refused. Work done inside one C call (one numpy operation on
 # arrays of the limited size) is not interrupted, but each is bounded.
 
 import operator, time
@@ -446,10 +457,11 @@ class _limits:
             d = time.monotonic() + _untrusted_timeout()
             deadline = d if deadline is None else min(d, deadline)
         cancellable = _feusz.cancellable()
-        _state.deadline, _state.cancellable = deadline, cancellable
-        _state.calls = 0
+        # (before anything is changed: __exit__ is not called if it raises)
         if cancellable:
             _cancel_check()
+        _state.deadline, _state.cancellable = deadline, cancellable
+        _state.calls = 0
         if deadline is not None or cancellable:
             sys.setprofile(_profile)
         return self
@@ -463,43 +475,115 @@ def _too_large(what='the result'):
     return UnsafeExpression('%s would be too large for an untrusted document '
                             '(trust the document to allow it)' % what)
 
-def _size(v):
-    """Elements of a value (1 for a scalar)."""
-    import numpy as N
-    if isinstance(v, N.ndarray):
-        return v.size
-    if isinstance(v, (str, bytes, list, tuple, range)):
-        return len(v)
-    return 1
+# (strings up to this many characters are taken as single items)
+_SHORT_TEXT = 16
+_SCALARS = frozenset((int, float, complex, bool, type(None)))
 
-def _limit_for(*inputs):
-    return max([_MAX_ELEMENTS] + [_size(v) for v in inputs])
+class _Measure:
+    """How large values are, before anything is done with them: `items`,
+    the elements their lists would have written out in full (a list may
+    hold the same one many times: [[0]*n]*n), `data`, the elements of the
+    different arrays in them, `width`, the bytes of the longest text, and
+    `arrays`, whether a list holds arrays of several elements. Refuses
+    object arrays, and lists that are too large."""
 
-def _no_objects(*values):
+    def __init__(self, *values):
+        self.items = self.data = self.width = 0
+        self.arrays = False
+        self._seen = {}     # (id: elements)
+        for v in values:
+            self._widest = 0
+            n = self._walk(v, 0)
+            if isinstance(v, (list, tuple)):
+                self.items += n
+            self.width += self._widest
+        if self.items > _MAX_ELEMENTS + self.data or (
+                self.items * self.width > 16 * self.limit()):
+            raise _too_large('a list')
+
+    def _walk(self, v, depth):
+        import numpy as N
+        if isinstance(v, N.ndarray):
+            if v.dtype.hasobject:
+                raise UnsafeExpression(
+                    'object arrays are not allowed in an untrusted document')
+            if id(v) not in self._seen:
+                self._seen[id(v)] = v.size
+                self.data += v.size
+            if v.dtype.itemsize > 16:
+                self._widest = max(self._widest, v.dtype.itemsize)
+            if depth and v.size > 1:
+                self.arrays = True
+            return v.size
+        if isinstance(v, (str, bytes)):
+            if len(v) > _SHORT_TEXT:
+                self._widest = max(self._widest, len(v) * 4)
+            return 1
+        if isinstance(v, range):
+            return len(v)
+        if isinstance(v, (list, tuple)):
+            n = self._seen.get(id(v))
+            if n is None:
+                if _SCALARS.issuperset(map(type, v)):
+                    n = len(v)
+                else:
+                    if depth > 100:
+                        raise UnsafeExpression('lists are nested too deeply')
+                    # (the same item many times is looked at once)
+                    items = dict(zip(map(id, v), v))
+                    if len(items) == len(v):
+                        n = builtins.sum(self._walk(x, depth + 1) for x in v)
+                    else:
+                        n = builtins.sum(self._walk(items[i], depth + 1) * k for i, k in
+                                         collections.Counter(map(id, v)).items())
+                self._seen[id(v)] = n
+            return n
+        return 1
+
+    def limit(self):
+        """Elements the result may have: more for a document with more."""
+        return max(_MAX_ELEMENTS, self.data)
+
+    def check(self, n, what='the result', width=0):
+        """Refuse a result of `n` elements, of `width` bytes if large."""
+        limit = self.limit()
+        # (not n > limit: n may be NaN)
+        if not n <= limit or n * max(self.width, width) > 16 * limit:
+            raise _too_large(what)
+
+def _shape(v):
+    """numpy.shape(v) without making a list into an array. (Where the items
+    of a list differ in shape, numpy refuses it.)"""
+    if isinstance(v, (list, tuple)):
+        return (len(v),) + (_shape(v[0]) if v else ())
+    return (len(v),) if isinstance(v, range) else getattr(v, 'shape', ())
+
+def _broadcast_size(values):
+    """The largest result of broadcasting any two of the values, or all."""
     import numpy as N
-    for v in values:
-        if isinstance(v, N.ndarray) and v.dtype == object:
-            raise UnsafeExpression('object arrays are not allowed in an untrusted document')
+    shapes = [_shape(v) for v in values if isinstance(v, (N.ndarray, list, tuple, range))]
+    shapes = list(dict.fromkeys(shapes))
+    groups = [shapes] + [(a, b) for i, a in enumerate(shapes) for b in shapes[:i]]
+    most = 1
+    for g in groups:
+        try:
+            most = max(most, _product(N.broadcast_shapes(*g)))
+        except ValueError:
+            pass  # (these do not go together: numpy will say so)
+    return most
 
 def _check_broadcast(*values):
     """Refuse operands whose broadcast result is too large."""
     import numpy as N
-    arrays = [v for v in values if isinstance(v, N.ndarray)]
-    if len(arrays) < 1:
-        return
-    _no_objects(*arrays)
-    if len(arrays) < 2 and not any(isinstance(v, (list, tuple)) for v in values):
-        return
-    try:
-        shape = N.broadcast_shapes(*[N.shape(v) for v in values
-                                     if isinstance(v, (N.ndarray, list, tuple))])
-    except ValueError:
-        return  # (numpy will say the shapes do not match)
-    n = 1
-    for d in shape:
-        n *= int(d)
-    if n > _limit_for(*values):
-        raise _too_large()
+    if any(isinstance(v, (N.ndarray, list, tuple, range, str, bytes)) for v in values):
+        m = _Measure(*values)
+        m.check(_broadcast_size(values))
+
+def _no_array_items(*values):
+    """Refuse lists of arrays where Python would compare their items: the
+    arrays in them would be broadcast."""
+    if _Measure(*values).arrays:
+        raise UnsafeExpression('lists of arrays cannot be compared in an untrusted document')
 
 def _int(v):
     return type(v) is int  # (not bool)
@@ -518,9 +602,12 @@ _BINOPS = {
 
 def _binop(op, a, b):
     """An operator of an untrusted expression (see above)."""
+    import numpy as N
     _check()
     f = _BINOPS[op]
-    if _int(a) and _int(b):
+    # (True and False count as 1 and 0)
+    if isinstance(a, int) and isinstance(b, int):
+        a, b = (int(a), int(b)) if op in ('Pow', 'Mult', 'LShift') else (a, b)
         if op == 'Pow' and b > 0 and abs(a) > 1 and a.bit_length() * b > _MAX_INT_BITS:
             return float(a) ** b
         if op == 'Mult' and a.bit_length() + b.bit_length() > _MAX_INT_BITS:
@@ -534,19 +621,17 @@ def _binop(op, a, b):
             raise UnsafeExpression('string formatting is not allowed in an untrusted document')
         if op == 'Mult':
             seq, n = (a, b) if isinstance(a, seqs) else (b, a)
-            if _int(n) and isinstance(seq, seqs) and len(seq) * max(n, 0) > _MAX_ELEMENTS:
-                raise _too_large()
+            # (numpy's integers repeat a sequence too)
+            if isinstance(n, (int, N.integer, N.bool_)) and isinstance(seq, seqs):
+                if len(seq) * max(int(n), 0) > _MAX_ELEMENTS:
+                    raise _too_large()
+                return seq * int(n)
         elif op == 'Add' and isinstance(a, seqs) and isinstance(b, seqs):
-            if len(a) + len(b) > _limit_for(a, b):
+            if len(a) + len(b) > max(_MAX_ELEMENTS, len(a), len(b)):
                 raise _too_large()
+            return a + b
     if op == 'MatMult':
-        import numpy as N
-        x, y = N.asarray(a), N.asarray(b)
-        _no_objects(x, y)
-        if x.ndim and y.ndim:
-            k = max(x.shape[-1], 1)
-            if (x.size // k) * (y.size // k) > _limit_for(x, y):
-                raise _too_large()
+        _Measure(a, b).check(_dot_size(a, b))
     else:
         _check_broadcast(a, b)
     return f(a, b)
@@ -564,17 +649,56 @@ def _compare(ops, *values):
     r = True
     for i, op in enumerate(ops):
         a, b = values[i], values[i + 1]
-        if op not in ('Is', 'IsNot', 'In', 'NotIn'):
+        if op not in ('Is', 'IsNot'):
+            if isinstance(a, (list, tuple)) or isinstance(b, (list, tuple)):
+                _no_array_items(a, b)
             _check_broadcast(a, b)
         r = _CMPOPS[op](a, b)
         if i + 1 < len(ops) and not r:
             return r
     return r
 
+def _index(v, i):
+    """v[i] of an untrusted expression: indexing with arrays can make a
+    result much larger than v or i."""
+    import numpy as N
+    _check()
+    if isinstance(v, N.ndarray):
+        items = i if isinstance(i, tuple) else (i,)
+        if any(isinstance(x, (N.ndarray, list, tuple, range)) for x in items):
+            m = _Measure(v, *items)
+            m.check(_index_size(v, items))
+    return v[i]
+
+def _index_size(v, items):
+    import numpy as N
+    picked, used, n = [], 0, 1
+    after = 0       # (dimensions used by the items after "...")
+    arrays = [N.asarray(x) if isinstance(x, (N.ndarray, list, tuple, range)) else x
+              for x in items]
+    dims = [x.ndim if isinstance(x, N.ndarray) and x.dtype == bool else 0 if x is None else 1
+            for x in arrays]
+    for at, x in enumerate(arrays):
+        if x is Ellipsis:
+            after = builtins.sum(dims[at + 1:])
+            n *= _product(v.shape[used:max(v.ndim - after, used)])
+            used = max(v.ndim - after, used)
+            continue
+        if isinstance(x, N.ndarray):
+            picked.append((int(N.count_nonzero(x)),) if x.dtype == bool else x.shape)
+        elif isinstance(x, slice) and used < v.ndim:
+            n *= len(range(*x.indices(v.shape[used])))
+        used += dims[at]
+    try:
+        n *= _product(N.broadcast_shapes(*picked))
+    except ValueError:
+        return 0  # (numpy will say so)
+    return n * _product(v.shape[used:])
+
 class _Guard(ast.NodeTransformer):
-    """Operators and comparisons of a validated untrusted expression as
-    calls of _binop and _compare (names the expression cannot use: they
-    start with "_")."""
+    """Operators, comparisons and indexing of a validated untrusted
+    expression as calls of _binop, _compare and _index (names the
+    expression cannot use: they start with "_")."""
 
     def visit_BinOp(self, node):
         self.generic_visit(node)
@@ -590,151 +714,371 @@ class _Guard(ast.NodeTransformer):
             func=ast.Name('_C_', ast.Load()),
             args=[ops, node.left] + list(node.comparators), keywords=[]), node)
 
+    def visit_Subscript(self, node):
+        self.generic_visit(node)
+
+        def index(n):
+            if isinstance(n, ast.Slice):
+                return ast.Call(func=ast.Name('_L_', ast.Load()), keywords=[],
+                                args=[x or ast.Constant(None) for x in (n.lower, n.upper, n.step)])
+            if isinstance(n, ast.Tuple):
+                return ast.Tuple([index(x) for x in n.elts], ast.Load())
+            return n
+
+        return ast.copy_location(ast.Call(
+            func=ast.Name('_I_', ast.Load()), args=[node.value, index(node.slice)],
+            keywords=[]), node)
+
 def _guarded(tree):
     return ast.fix_missing_locations(_Guard().visit(tree))
 
-# Functions of an untrusted context that could make large results: each
-# estimates the size of its result from its arguments (or raises), before
-# the call. Those not here make results no larger than their inputs.
+# The functions of an untrusted context. Before each call, its arguments
+# are measured and given their names, so that it does not matter how they
+# were passed, and the size of the result is estimated by the function's
+# entry in _SIZES, or as that of its arguments broadcast together. A call
+# whose size cannot be told is refused. (Functions that reduce or keep
+# the size of their arguments need no entry.)
 
-def _arg(args, kwargs, i, name, default=None):
-    if len(args) > i:
-        return args[i]
-    return kwargs.get(name, default)
-
-def _prod(shape):
-    import numpy as N
+def _product(shape):
     n = 1
-    for d in (N.atleast_1d(N.asarray(shape, dtype=float)).tolist()
-              if not isinstance(shape, int) else [shape]):
-        if not (d >= 0) or d == float('inf'):
-            raise _too_large()
-        n *= d
+    for d in shape:
+        n *= int(d)
     return n
 
-def _arange_size(args, kwargs):
-    import math
-    vals = list(args[:3])
-    if len(vals) == 1:
-        start, stop, step = 0, vals[0], kwargs.get('step', 1)
-    else:
-        start, stop = _arg(args, kwargs, 0, 'start', 0), _arg(args, kwargs, 1, 'stop')
-        step = _arg(args, kwargs, 2, 'step', 1)
-    if stop is None:
-        start, stop = 0, start
-    try:
-        n = math.ceil((float(stop) - float(start)) / float(step))
-    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
-        return 0  # (numpy says what is wrong)
+def _count(v):
+    """A number of elements given as an argument"""
+    n = float(v)
+    if n != n or n == float('inf'):
+        raise _too_large()
     return max(n, 0)
 
-def _repeat_size(args, kwargs):
+def _shape_size(shape):
     import numpy as N
-    a, r = _arg(args, kwargs, 0, 'a'), _arg(args, kwargs, 1, 'repeats', 1)
-    if _int(r):
-        return _size(a) * max(r, 0)
-    return float(N.sum(N.asarray(r, dtype=float)))
+    n = 1
+    for d in N.asarray(shape, dtype=float).ravel().tolist():
+        n *= _count(d)
+    return n
 
-def _diag_size(args, kwargs):
-    import numpy as N
-    v = N.asarray(_arg(args, kwargs, 0, 'v'))
-    k = abs(int(_arg(args, kwargs, 1, 'k', 0)))
-    return (v.size + k) ** 2 if v.ndim == 1 else v.size
+def _elements(v):
+    """Elements of a value as an array"""
+    m = _Measure(v)
+    return m.items if isinstance(v, (list, tuple)) else _size(v)
 
-def _bins_size(args, kwargs, i, square=False):
+def _size(v):
     import numpy as N
-    bins = _arg(args, kwargs, i, 'bins', 10)
-    if isinstance(bins, (int, float)) and not isinstance(bins, bool):
-        return float(bins) ** 2 if square else float(bins)
-    return _size(N.asarray(bins)) ** (2 if square else 1)
+    return v.size if isinstance(v, N.ndarray) else len(v) if isinstance(v, range) else 1
 
-def _bincount_size(args, kwargs):
+def _along(a, axis):
+    """Elements of `a` for each one along the axis (all as one by default)"""
     import numpy as N
-    x = N.asarray(_arg(args, kwargs, 0, 'x'))
-    m = _arg(args, kwargs, 2, 'minlength', 0) or 0
-    return max(float(N.max(x)) + 1 if x.size else 0, float(m))
+    if axis is None:
+        return 1
+    shape = _shape(a)
+    n = _elements(a)
+    for ax in N.atleast_1d(axis).tolist():
+        n = n // max(shape[ax], 1)
+    return n
 
-def _cov_size(args, kwargs):
+def _arange_size(p):
+    import math
+    start, stop, step = p.get('start'), p.get('stop'), p.get('step')
+    if stop is None:
+        start, stop = 0, start
+    start, step = 0 if start is None else start, 1 if step is None else step
+    if float(step) == 0:
+        return 0  # (numpy says what is wrong)
+    return max(math.ceil((float(stop) - float(start)) / float(step)), 0)
+
+def _spaced_size(p):
+    ends = [p[k] for k in ('start', 'stop', 'base') if p.get(k) is not None]
+    return _count(p.get('num', 50)) * _broadcast_size(ends)
+
+def _square_size(p):
+    n = p['N']
+    m = p.get('M')
+    return _count(n) * _count(n if m is None else m)
+
+def _repeat_size(p):
     import numpy as N
-    m = N.asarray(_arg(args, kwargs, 0, 'm'))
-    k = m.shape[0] if m.ndim == 2 else 1
+    a, r = p['a'], N.asarray(p['repeats'], dtype=float)
+    if r.size == 1:
+        return _elements(a) * _count(r.ravel()[0])
+    return float(N.sum(r)) * _along(a, p.get('axis')) if p.get('axis') is not None else (
+        float(N.sum(r)))
+
+def _diag_size(p):
+    import numpy as N
+    v = N.asarray(p['v'])
+    return (v.size + abs(int(p.get('k', 0)))) ** 2 if v.ndim == 1 else v.size
+
+def _bins(bins, p):
+    """The bins of a histogram"""
+    import numpy as N
+    if isinstance(bins, str):
+        # (numpy chooses the number: these methods have no limit)
+        if p.get('range') is not None or bins not in ('sqrt', 'sturges', 'rice', 'scott',
+                                                      'doane', 'auto', 'fd'):
+            raise UnsafeExpression("bins=%r is not allowed in an untrusted document" % bins)
+        if bins in ('auto', 'fd'):
+            a = N.asarray(p['a'], dtype=float)
+            if a.size:
+                q75, q25 = N.percentile(a, [75, 25])
+                width = 2 * (q75 - q25) * a.size ** (-1 / 3)
+                if width > 0:
+                    return float(N.ptp(a)) / width
+        return 1
+    if N.ndim(bins) == 0:
+        return _count(bins)
+    return _elements(bins)
+
+def _histogram2d_size(p):
+    bins = p.get('bins', 10)
+    if isinstance(bins, (list, tuple)) and len(bins) == 2:
+        return _bins(bins[0], p) * _bins(bins[1], p)
+    if isinstance(bins, (list, tuple)) and len(bins) == 1:
+        bins = bins[0]
+    return _bins(bins, p) ** 2
+
+def _bincount_size(p):
+    import numpy as N
+    x = N.asarray(p['x'])
+    return max(float(N.max(x)) + 1 if x.size else 0, _count(p.get('minlength') or 0))
+
+def _cov_size(p):
+    import numpy as N
+    k = 0
+    for v in (p.get('m', p.get('x')), p.get('y')):
+        if v is not None:
+            v = N.asarray(v)
+            k += 1 if v.ndim < 2 else v.shape[0 if p.get('rowvar', True) else 1]
     return k * k
 
-def _dot_size(args, kwargs):
+def _dot_size(a, b):
     import numpy as N
-    a, b = N.asarray(args[0]), N.asarray(args[1])
-    if not a.ndim or not b.ndim:
-        return max(a.size, b.size)
-    k = max(a.shape[-1], 1)
-    return (a.size // k) * (b.size // k)
+    a, b = _shape(a), _shape(b)
+    if not a or not b:
+        return max(_product(a), _product(b))
+    k = max(a[-1], 1)
+    return (_product(a) // k) * (_product(b) // k)
+
+def _tensordot_size(p):
+    import numpy as N
+    a, b, axes = _shape(p[0]), _shape(p[1]), p.get('axes', 2)
+    if N.ndim(axes) == 0:
+        k = int(axes)
+        shared = _product(a[len(a) - k:]) if k > 0 else 1
+    else:
+        shared = _product([a[i] for i in N.atleast_1d(axes[0]).tolist()])
+    shared = max(shared, 1)
+    return (_product(a) // shared) * (_product(b) // shared)
+
+def _multi_dot_size(p):
+    import numpy as N
+    shapes = [_shape(v) for v in p['arrays']]
+    return max([s[0] for s in shapes]) * max([s[-1] for s in shapes])
+
+def _select_size(p):
+    return _broadcast_size(list(p['condlist']) + list(p['choicelist']) + [p.get('default', 0)])
+
+def _polyval_size(p):
+    import numpy as N
+    c = _shape(p['p'])
+    return _elements(p['x']) * _product(c[1:])
+
+def _polyfit_size(p):
+    import numpy as N
+    return _elements(p['x']) * (_count(N.max(N.asarray(p['deg'], dtype=float))) + 1)
+
+def _isin_size(p):
+    if p.get('kind') == 'table':
+        raise UnsafeExpression("kind='table' is not allowed in an untrusted document")
+    return max(_elements(v) for v in list(p.values())[:2])
+
+def _svd_size(p):
+    import numpy as N
+    shape = _shape(p['a'])
+    n = _product(shape)
+    if p.get('full_matrices', True) and p.get('compute_uv', True) and len(shape) >= 2:
+        return _product(shape[:-2]) * max(shape[-2:]) ** 2
+    return n
+
+def _qr_size(p):
+    import numpy as N
+    shape = _shape(p['a'])
+    if p.get('mode', 'reduced') == 'complete' and len(shape) >= 2:
+        return _product(shape[:-2]) * max(shape[-2:]) ** 2
+    return _product(shape)
+
+def _fft_size(p):
+    n = p.get('n')
+    return _elements(p['a']) if n is None else _count(n) * _along(p['a'], p.get('axis', -1))
+
+def _fftn_size(p):
+    # (the axes transformed get the sizes s; the others keep theirs)
+    s = p.get('s')
+    if s is None:
+        return _elements(p['a'])
+    axes = p.get('axes')
+    if axes is None:
+        axes = list(range(-len(s), 0))
+    return _shape_size(s) * _along(p['a'], axes)
+
+def _shaped_like(p):
+    shape = p.get('shape')
+    return _shape_size(shape) if shape is not None else _elements(p.get('a', p.get('prototype')))
+
+def _joined(name):
+    return lambda p: _elements(p[name])
+
+def _pair(a, b, size=lambda x, y: x * y):
+    return lambda p: size(_elements(p[a]), _elements(p[b]))
+
+def _both(x, y):
+    return x + y
 
 _SIZES = {
-    'zeros': lambda a, k: _prod(_arg(a, k, 0, 'shape')),
-    'ones': lambda a, k: _prod(_arg(a, k, 0, 'shape')),
-    'full': lambda a, k: _prod(_arg(a, k, 0, 'shape')),
+    'zeros': lambda p: _shape_size(p['shape']),
+    'ones': lambda p: _shape_size(p['shape']),
+    'full': lambda p: _shape_size(p['shape']),
+    'empty_like': _shaped_like, 'zeros_like': _shaped_like, 'ones_like': _shaped_like,
+    'full_like': _shaped_like,
     'arange': _arange_size,
-    'linspace': lambda a, k: float(_arg(a, k, 2, 'num', 50)),
-    'logspace': lambda a, k: float(_arg(a, k, 2, 'num', 50)),
-    'geomspace': lambda a, k: float(_arg(a, k, 2, 'num', 50)),
-    'eye': lambda a, k: float(_arg(a, k, 0, 'N')) * float(
-        _arg(a, k, 1, 'M') or _arg(a, k, 0, 'N')),
-    'identity': lambda a, k: float(_arg(a, k, 0, 'n')) ** 2,
-    'tri': lambda a, k: float(_arg(a, k, 0, 'N')) * float(
-        _arg(a, k, 1, 'M') or _arg(a, k, 0, 'N')),
-    'tile': lambda a, k: _size(_arg(a, k, 0, 'A')) * _prod(_arg(a, k, 1, 'reps')),
+    'linspace': _spaced_size, 'logspace': _spaced_size, 'geomspace': _spaced_size,
+    'eye': _square_size, 'tri': _square_size,
+    'identity': lambda p: _count(p['n']) ** 2,
+    'tile': lambda p: _elements(p['A']) * _shape_size(p['reps']),
     'repeat': _repeat_size,
-    'resize': lambda a, k: _prod(_arg(a, k, 1, 'new_shape')),
-    'broadcast_to': lambda a, k: _prod(_arg(a, k, 1, 'shape')),
-    'outer': lambda a, k: _size(a[0]) * _size(a[1]),
-    'kron': lambda a, k: _size(a[0]) * _size(a[1]),
-    'meshgrid': lambda a, k: len(a) * _prod([_size(x) for x in a]) if a else 0,
+    'resize': lambda p: _shape_size(p['new_shape']),
+    'broadcast_to': lambda p: _shape_size(p['shape']),
+    'outer': _pair(0, 1), 'kron': _pair(0, 1),
+    'meshgrid': lambda p: len(p['xi']) * _product([_elements(x) for x in p['xi']]),
     'diag': _diag_size,
-    'histogram': lambda a, k: _bins_size(a, k, 1),
-    'histogram_bin_edges': lambda a, k: _bins_size(a, k, 1),
-    'histogram2d': lambda a, k: _bins_size(a, k, 2, square=True),
+    'histogram': lambda p: _bins(p.get('bins', 10), p),
+    'histogram_bin_edges': lambda p: _bins(p.get('bins', 10), p),
+    'histogram2d': _histogram2d_size,
     'bincount': _bincount_size,
-    'convolve': lambda a, k: _size(a[0]) + _size(a[1]),
-    'correlate': lambda a, k: _size(a[0]) + _size(a[1]),
-    'polyfit': lambda a, k: _size(a[0]) * (float(_arg(a, k, 2, 'deg', 1)) + 1),
-    'concatenate': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
-    'stack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
-    'hstack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
-    'vstack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
-    'column_stack': lambda a, k: sum(_size(x) for x in a[0]) if a else 0,
-    'append': lambda a, k: _size(a[0]) + _size(_arg(a, k, 1, 'values')),
-    'cov': _cov_size,
-    'corrcoef': _cov_size,
-    'dot': _dot_size,
-    'inner': _dot_size,
+    'convolve': _pair('a', 'v', _both), 'correlate': _pair('a', 'v', _both),
+    'polyfit': _polyfit_size, 'polyval': _polyval_size,
+    'concatenate': _joined('arrays'), 'stack': _joined('arrays'),
+    'hstack': _joined('tup'), 'vstack': _joined('tup'), 'column_stack': _joined('tup'),
+    'append': _pair('arr', 'values', _both),
+    'union1d': _pair('ar1', 'ar2', _both),
+    'cov': _cov_size, 'corrcoef': _cov_size,
+    'dot': lambda p: _dot_size(p['a'], p['b']), 'inner': lambda p: _dot_size(p['a'], p['b']),
+    'matmul': lambda p: _dot_size(p[0], p[1]),
+    'tensordot': _tensordot_size,
+    'multi_dot': _multi_dot_size,
+    'select': _select_size,
+    'take': lambda p: _elements(p['indices']) * _along(p['a'], p.get('axis')),
+    'isin': _isin_size, 'in1d': _isin_size,
+    'svd': _svd_size, 'qr': _qr_size,
+    'fftfreq': lambda p: _count(p['n']), 'rfftfreq': lambda p: _count(p['n']),
 }
-# functions of several arrays, which broadcast them
-_BROADCASTS = frozenset(('where', 'clip', 'isclose', 'allclose', 'interp', 'select'))
+for _n in ('percentile', 'quantile', 'nanpercentile', 'nanquantile'):
+    _SIZES[_n] = lambda p: _elements(p['q']) * _along(p['a'], p.get('axis'))
+for _n in ('fft', 'ifft', 'rfft', 'irfft', 'hfft', 'ihfft'):
+    _SIZES[_n] = _fft_size
+for _n in ('fft2', 'ifft2', 'fftn', 'ifftn', 'rfft2', 'irfft2', 'rfftn', 'irfftn'):
+    _SIZES[_n] = _fftn_size
+del _n
+
+# the parameters of numpy's functions written in C, which do not tell them
+_PARAMETERS = {
+    'arange': ('start', 'stop', 'step', 'dtype'),
+    'array': ('object', 'dtype'), 'asarray': ('a', 'dtype', 'order'),
+    'bincount': ('x', 'weights', 'minlength'),
+    'concatenate': ('arrays', 'axis', 'out', 'dtype'),
+    'dot': ('a', 'b', 'out'), 'inner': ('a', 'b'),
+    'empty_like': ('prototype', 'dtype', 'order', 'subok', 'shape'),
+    'where': ('condition', 'x', 'y'), 'zeros': ('shape', 'dtype', 'order'),
+}
+
+def _named(name, sig, args, kwargs):
+    """The arguments by parameter name (and the first two by number)."""
+    if sig is not None:
+        p = dict(sig.bind(*args, **kwargs).arguments)
+    else:
+        p = dict(zip(_PARAMETERS.get(name, ()), args))
+        p.update(kwargs)
+    values = list(p.values()) if sig is not None or len(args) < 2 else list(args)
+    for i, v in enumerate(values[:2]):
+        p[i] = v
+    return p
+
+# (the wrappers of types stand for them as dtypes: zeros(3, int))
+def _unwrapped(v):
+    return getattr(v, '_feusz_type', v)
+
+def _dtype_width(values):
+    """The bytes of an item of the dtypes among the arguments, if more than
+    a number's. Refuses those that hold objects."""
+    import numpy as N
+    width = 0
+    for v in values:
+        if isinstance(v, str) and len(v) <= 1000 or isinstance(v, (type, N.dtype)) or (
+                isinstance(v, tuple) and v and isinstance(_unwrapped(v[0]), (str, type)) or
+                isinstance(v, list) and v and isinstance(v[0], tuple) and v[0] and
+                isinstance(v[0][0], str)):
+            try:
+                d = N.dtype([tuple(map(_unwrapped, x)) if isinstance(x, tuple) else x
+                             for x in v] if isinstance(v, list) else
+                            tuple(map(_unwrapped, v)) if isinstance(v, tuple) else v)
+            except Exception:
+                continue  # (not a dtype)
+            if d.hasobject:
+                raise UnsafeExpression(
+                    'object arrays are not allowed in an untrusted document')
+            if d.itemsize > 16:
+                width = max(width, d.itemsize)
+    return width
 
 def _limited_function(name, f):
-    """`f` checking the deadline, and the size of its result if it can
-    make large ones (or refusing object arrays)."""
+    """`f` checking the deadline and its arguments, and the size of its
+    result before it is made."""
+    import inspect
+    import numpy as N
     size = _SIZES.get(name)
-    broadcasts = name in _BROADCASTS or (
-        hasattr(f, 'nin') and getattr(f, 'nin', 1) >= 2)
+    sig = None
+    if size is not None and not isinstance(f, N.ufunc) and name not in _PARAMETERS:
+        try:
+            sig = inspect.signature(f)
+        except (TypeError, ValueError):
+            pass
 
     def limited(*args, **kwargs):
         _check()
-        if kwargs.get('dtype') in (object, 'O', 'object'):
-            raise UnsafeExpression('object arrays are not allowed in an untrusted document')
+        args = [_unwrapped(v) for v in args]
+        kwargs = {k: _unwrapped(v) for k, v in kwargs.items()}
+        if 'signature' in kwargs or 'sig' in kwargs:
+            raise UnsafeExpression('signature= is not allowed in an untrusted document')
+        values = args + list(kwargs.values())
+        m = _Measure(*values)
+        width = _dtype_width(values)
         if size is not None:
             try:
-                n = size(args, kwargs)
-            except UnsafeExpression:
+                p = _named(name, sig, args, kwargs)
+                if name == 'arange' and len(args) == 1 and 'stop' not in kwargs:
+                    p = {**kwargs, 'stop': args[0]}
+                n = size(p)
+            except (UnsafeExpression, EvaluationTimeout, EvaluationCancelled):
                 raise
-            except Exception:
-                n = 0  # (numpy says what is wrong with the arguments)
-            if n > _limit_for(*args):
-                raise _too_large('the result of %s()' % name)
-        elif broadcasts:
-            _check_broadcast(*args)
+            except Exception as e:
+                raise UnsafeExpression('%s(): cannot tell the size of the result (%s: %s)' % (
+                    name, type(e).__name__, e))
+        else:
+            n = _broadcast_size(values)
+        m.check(n, 'the result of %s()' % name)
+        # (texts and dtypes: for each item given too)
+        m.check(max(n, 1), 'the result of %s()' % name, width)
+        if width and m.items + m.data > 1:
+            m.check(max(m.items, m.data), 'the result of %s()' % name, width)
         return f(*args, **kwargs)
     limited.__name__ = name
+    if isinstance(f, type):
+        limited._feusz_type = f
     return limited
+
+# Python's builtins
 
 def _safe_range(*args):
     r = range(*args)
@@ -746,19 +1090,100 @@ def _safe_sum(iterable, start=0):
     _check()
     if not isinstance(start, (int, float, complex)):
         raise UnsafeExpression('sum() of sequences is not allowed in an untrusted document')
+    if isinstance(iterable, (list, tuple)):
+        _Measure(iterable)
+        if not _SCALARS.issuperset(map(type, iterable)):
+            # (arrays are broadcast together)
+            for v in iterable:
+                start = _binop('Add', start, v)
+            return start
     return _cap_int(builtins.sum(iterable, start))
+
+def _safe_zip(*args, strict=False):
+    _check()
+    n = min([len(a) for a in args], default=0)
+    if n * len(args) > _MAX_ELEMENTS:
+        raise _too_large('zip()')
+    return list(zip(*args, strict=strict))
+
+def _safe_enumerate(iterable, start=0):
+    _check()
+    if len(iterable) * 2 > _MAX_ELEMENTS:
+        raise _too_large('enumerate()')
+    return list(enumerate(iterable, start))
+
+def _safe_reversed(v):
+    _check()
+    return list(reversed(v))
+
+def _safe_divmod(a, b):
+    return (_binop('FloorDiv', a, b), _binop('Mod', a, b))
+
+def _safe_round(number, ndigits=None):
+    _check()
+    # (Python computes 10**ndigits)
+    if ndigits is not None and not abs(ndigits) <= 1000:
+        raise UnsafeExpression('round() to so many digits is not allowed')
+    return round(number, ndigits)
+
+def _measured(f, name, compares=False):
+    """The builtin `f` for lists that are not too large; if it `compares`
+    their items, not those of arrays"""
+    def limited(*args, **kwargs):
+        _check()
+        if compares:
+            _no_array_items(*args)
+            if len(args) > 1:
+                _check_broadcast(*args)
+        else:
+            _Measure(*args)
+        return f(*args, **kwargs)
+    limited.__name__ = name
+    if isinstance(f, type):
+        limited._feusz_type = f
+    return limited
 
 def _int_result(f, name):
     """`f` refusing integers of more than 63 bits (int(1e300), floor(...))"""
     def limited(*args, **kwargs):
         _check()
+        _Measure(*args)
         r = f(*args, **kwargs)
         if _int(r) and r.bit_length() > _MAX_INT_BITS:
             raise OverflowError('%s() gives an integer too large for an untrusted '
                                 'document' % name)
         return r
     limited.__name__ = name
+    if isinstance(f, type):
+        limited._feusz_type = f
     return limited
+
+def _untrusted_builtins():
+    b = {n: getattr(builtins, n) for n in _SAFE_BUILTINS}
+    b.update(range=_safe_range, sum=_safe_sum, zip=_safe_zip, enumerate=_safe_enumerate,
+             reversed=_safe_reversed, divmod=_safe_divmod, int=_int_result(int, 'int'),
+             round=_int_result(_safe_round, 'round'))
+    for n in ('str', 'list', 'tuple'):
+        b[n] = _measured(b[n], n)
+    for n in ('max', 'min', 'sorted', 'all', 'any'):
+        b[n] = _measured(b[n], n, True)
+    return b
+
+def _filled(v, shape, trusted):
+    """v + zeros(shape): a value for each point"""
+    import numpy as N
+    zeros = N.zeros(shape)
+    return v + zeros if trusted else _binop('Add', v, zeros)
+
+def _limit_for(*values):
+    return _Measure(*values).limit()
+
+def _result(v, trusted):
+    """The value of an expression: an untrusted one's is checked, since it
+    is made into an array next."""
+    if not trusted:
+        _Measure(v)
+    return v
 
 # (these compute with unbounded integers before returning)
 _UNSAFE_MATH = frozenset(('factorial', 'comb', 'perm', 'prod', 'lcm'))
@@ -770,9 +1195,7 @@ def _untrusted_value(name, val, module=None):
         if name in _UNSAFE_MATH:
             return None
         return _int_result(val, name) if callable(val) else val
-    if callable(val) and not isinstance(val, type):
-        return _limited_function(name, val)
-    return val
+    return _limited_function(name, val) if callable(val) else val
 
 def _allowed_names(ctx):
     names = {n for n in ctx if n[:1] != '_'}
@@ -816,7 +1239,7 @@ def _base_context(trusted):
         numpy = None
     ctx = {}
     if not trusted:
-        ctx['__builtins__'] = {n: getattr(builtins, n) for n in _SAFE_BUILTINS}
+        ctx['__builtins__'] = _untrusted_builtins()
     if numpy is not None:
         for name, val in numpy.__dict__.items():
             if ((callable(val) or type(val) == float) and
@@ -834,13 +1257,10 @@ def _base_context(trusted):
         for name, val in list(ctx.items()):
             if name != '__builtins__':
                 ctx[name] = _untrusted_value(name, val)
-        b = ctx['__builtins__']
-        b['range'] = _safe_range
-        b['sum'] = _safe_sum
-        b['int'] = _int_result(int, 'int')
-        b['round'] = _int_result(round, 'round')
         ctx['_B_'] = _binop
         ctx['_C_'] = _compare
+        ctx['_I_'] = _index
+        ctx['_L_'] = slice
     ctx['veusz_markercodes'] = _MARKER_CODES
     return ctx
 
@@ -865,7 +1285,8 @@ def _add_import(ctx, module, val, trusted, log):
                 val = getattr(mod, s)
                 if s[:1] == '_' or not callable(val) and type(val) != float or (
                         module == 'numpy' and s not in _SAFE_NUMPY and
-                        not isinstance(val, type(mod.sin))):
+                        not isinstance(val, type(mod.sin))) or (
+                        module in _SAFE_SYMBOLS and s not in _SAFE_SYMBOLS[module]):
                     log.append("Did not import '%s' from module '%s': not allowed "
                                "in an untrusted document" % (s, module))
                 elif _untrusted_value(s, val, module) is None:
@@ -892,6 +1313,11 @@ def _add_definition(ctx, name, val, trusted, log):
         target, argtext = m.group(1), m.group(2)
         defn = 'lambda %s: %s' % (argtext, val)
         args = _identifier_split_re.findall(argtext)
+    # (the names of the guards, which it could replace)
+    if not trusted and any(n[:1] == '_' for n in [target] + args):
+        log.append("Unsafe definition '%s': names starting with '_' are not "
+                   "allowed" % target)
+        return
     try:
         if trusted:
             code = compile(defn, '<definition>', 'eval')
@@ -946,7 +1372,7 @@ def _evaluate(ctx, names, trusted, expr, part, parametric=None, ds=None):
             env['t'] = N.arange(p[2])*deltat + p[0]
         else:
             env['t'] = N.array([p[0]])
-    return eval(code, env)
+    return _result(eval(code, env), trusted)
 
 def _numeric_rows(vals):
     """Veusz _returnNumericDataset() for 1D: the rows (data), (data,
@@ -1131,7 +1557,7 @@ def evaluate_function(expr, variable, values, imports, definitions, trusted,
         env = dict(ctx)
         env.update(constants)
         env[variable] = points
-        out = N.asarray(eval(code, env) + N.zeros(points.shape), dtype=N.float64)
+        out = N.asarray(_filled(eval(code, env), points.shape, trusted), dtype=N.float64)
         if out.ndim != 1:
             raise RuntimeError('Number of dimensions is not 1')
         return (log, N.ascontiguousarray(out).tobytes(), None)
@@ -1210,6 +1636,8 @@ def evaluate_grid(expr, variables, rows, cols, imports, definitions, trusted):
     log = list(log)
     try:
         shape = (int(rows), int(cols))
+        if not trusted and shape[0] * shape[1] > _MAX_ELEMENTS:
+            raise _too_large('the grid')
         names = set()
         env = dict(ctx)
         for name, values in variables:
@@ -1218,7 +1646,7 @@ def evaluate_grid(expr, variables, rows, cols, imports, definitions, trusted):
             names.add(name)
             env[name] = N.frombuffer(values, dtype=N.float64).copy().reshape(shape)
         code = _compile(expr, trusted, _allowed_names(ctx) | names)
-        out = N.asarray(eval(code, env) + N.zeros(shape), dtype=N.float64)
+        out = N.asarray(_filled(eval(code, env), shape, trusted), dtype=N.float64)
         if out.shape != shape:
             raise RuntimeError('Result has the wrong shape')
         return (log, N.ascontiguousarray(out).tobytes(), None)
@@ -1288,7 +1716,7 @@ def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     except Exception:
         return '* Evaluation error *'
     try:
-        return str(eval(code, ctx))
+        return str(_result(eval(code, ctx), trusted))
     except Exception as e:
         return '* Evaluation error: %s *' % _latex_escape(str(e))
 
@@ -1300,7 +1728,7 @@ def evaluate_texts(expr, imports, definitions, trusted):
                         tuple(map(tuple, definitions)))[0])
     try:
         code = _compile(expr.strip(), trusted, _allowed_names(ctx))
-        out = eval(code, ctx)
+        out = _result(eval(code, ctx), trusted)
         if isinstance(out, (str, bytes)) or not hasattr(out, '__iter__'):
             out = [out]
         items = []
@@ -1360,6 +1788,10 @@ def evaluate2d(kind, args, names, imports, definitions, trusted):
         env['_DS_'] = _dataset
         if kind == 'xyfunc':
             xs, ys, expr = args
+            if not trusted and _arange_size(dict(start=xs[0], stop=xs[1]+xs[2], step=xs[2])) * (
+                    _arange_size(dict(start=ys[0], stop=ys[1]+ys[2], step=ys[2]))) > (
+                    _MAX_ELEMENTS):
+                raise _too_large('the grid')
             xarange = N.arange(xs[0], xs[1]+xs[2], xs[2])
             yarange = N.arange(ys[0], ys[1]+ys[2], ys[2])
             yi, xi = N.indices((len(yarange), len(xarange)))
@@ -1368,17 +1800,17 @@ def evaluate2d(kind, args, names, imports, definitions, trusted):
             # as in Veusz, dataset names are not substituted here
             code = _compile(expr, trusted, allowed | {'x', 'y'})
             try:
-                data = eval(code, env)
+                data = _result(eval(code, env), trusted)
             except Exception as e:
                 raise RuntimeError('Error evaluating expression: %s\nError: %s' % (expr, e))
-            data = data + env['x']*0
+            data = _filled(data, env['x'].shape, trusted)
             xrange = (xs[0] - xs[2]*0.5, xs[1] + xs[2]*0.5)
             yrange = (ys[0] - ys[2]*0.5, ys[1] + ys[2]*0.5)
         elif kind == 'expression':
             expr = args[0]
             newexpr = _substitute(names, expr, 'data')
             substituted = [a.value for a in _ds_calls(newexpr)]
-            data = eval(_compile(newexpr, trusted, allowed), env)
+            data = _result(eval(_compile(newexpr, trusted, allowed), env), trusted)
             data = N.array(data, dtype=N.float64)
             if data.ndim != 2:
                 raise RuntimeError('Expression has wrong dimensions')
@@ -1387,7 +1819,8 @@ def evaluate2d(kind, args, names, imports, definitions, trusted):
             for expr in args:
                 newexpr = _substitute(names, expr, 'data')
                 try:
-                    vals.append(eval(_compile(newexpr, trusted, allowed), env))
+                    vals.append(_result(eval(_compile(newexpr, trusted, allowed), env),
+                                        trusted))
                 except UnsafeExpression:
                     raise
                 except Exception as e:
@@ -1396,6 +1829,8 @@ def evaluate2d(kind, args, names, imports, definitions, trusted):
             miny, maxy, stepy, stepsy = _get_spacing(vals[1])
             xrange = (minx-stepx*0.5, maxx+stepx*0.5)
             yrange = (miny-stepy*0.5, maxy+stepy*0.5)
+            if not trusted and stepsx * stepsy > _limit_for(*vals):
+                raise _too_large('the grid')
             data = N.empty((stepsy, stepsx))
             data[:, :] = N.nan
             xpts = ((1./stepx)*(vals[0]-minx)).astype('int32')

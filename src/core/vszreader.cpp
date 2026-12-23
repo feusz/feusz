@@ -1258,14 +1258,89 @@ void clearDocument(Document& doc) {
 
 } // namespace
 
+namespace {
+
+// The lines (from 0) of a Python source at whose start a statement can
+// begin: not those in a string or brackets, or after a backslash. (It may
+// be a program with syntax the Tokenizer does not know.)
+std::vector<bool> statementLines(const QString& s) {
+    std::vector<bool> out{true};
+    int depth = 0;
+    QChar quote; // of the string being read, or null
+    bool triple = false;
+    const auto three = [&s](qsizetype i, QChar q) {
+        return i + 2 < s.size() && s[i + 1] == q && s[i + 2] == q;
+    };
+    for (qsizetype i = 0; i < s.size(); ++i) {
+        const QChar c = s[i];
+        if (c == QLatin1Char('\n')) {
+            if (!triple)
+                quote = QChar(); // (unterminated: a syntax error)
+            out.push_back(quote.isNull() && depth == 0);
+        } else if (c == QLatin1Char('\\')) {
+            // the escaped character, or the line break, is skipped
+            if (i + 2 < s.size() && s[i + 1] == QLatin1Char('\r') && s[i + 2] == QLatin1Char('\n'))
+                ++i;
+            if (++i < s.size() && s[i] == QLatin1Char('\n'))
+                out.push_back(false);
+        } else if (!quote.isNull()) {
+            if (c == quote && (!triple || three(i, c))) {
+                i += triple ? 2 : 0;
+                quote = QChar();
+                triple = false;
+            }
+        } else if (c == QLatin1Char('#')) {
+            while (i + 1 < s.size() && s[i + 1] != QLatin1Char('\n'))
+                ++i;
+        } else if (c == QLatin1Char('\'') || c == QLatin1Char('"')) {
+            quote = c;
+            triple = three(i, c);
+            i += triple ? 2 : 0;
+        } else if (QStringLiteral("([{").contains(c)) {
+            ++depth;
+        } else if (QStringLiteral(")]}").contains(c)) {
+            depth = std::max(0, depth - 1);
+        }
+    }
+    return out;
+}
+
+// Is it one document command with literal arguments?
+bool isDocumentCommand(const QString& line) {
+    try {
+        const std::vector<ScriptStatement> st = parseCommandScript(line);
+        return st.size() == 1 && st[0].isLiteralCall &&
+               classify(st[0].function) == CommandClass::Apply;
+    } catch (const ScriptSyntaxError&) {
+        return false;
+    }
+}
+
+} // namespace
+
 QString restoreFeuszStatements(const QString& text) {
     const QLatin1StringView prefix(kFeuszCommentPrefix);
     if (!text.contains(prefix))
         return text;
+    const std::vector<bool> starts = statementLines(text);
     QStringList lines = text.split(QLatin1Char('\n'));
-    for (QString& line : lines)
-        if (line.startsWith(prefix))
-            line.remove(0, prefix.size());
+    // (from the end, to know whether the next statement is indented: a
+    // line in a block of a program would end the block)
+    bool inBlock = false;
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+        QString& line = lines[i];
+        if (!starts[size_t(i)])
+            continue;
+        if (line.startsWith(prefix)) {
+            const QString command = line.mid(prefix.size());
+            if (!inBlock && isDocumentCommand(command))
+                line = command;
+            continue;
+        }
+        const QString code = line.trimmed();
+        if (!code.isEmpty() && !code.startsWith(QLatin1Char('#')))
+            inBlock = line[0].isSpace();
+    }
     return lines.join(QLatin1Char('\n'));
 }
 

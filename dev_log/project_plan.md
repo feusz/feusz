@@ -187,10 +187,7 @@ user together.
    - *File reads (D21):* `AddImportPath`, `ImportFile*` and QDP `@`
      includes may read any path without trust: local files, network
      paths and devices.
-   - *Implementation gaps (review of `a8a5a30`):* any text after
-     `#feusz:` is restored before a script goes to Python (and inside
-     multiline strings), not only document commands;
-     and clipboard/stylesheet pastes use unrestricted
+   - *Implementation gaps (review of `a8a5a30`):* clipboard/stylesheet pastes use unrestricted
      `ScriptRunner::Live` instead of context-specific command
      allow-lists.
 2. **Expressions.** Expressions are still evaluated with Python and
@@ -200,14 +197,9 @@ user together.
    comprehensions are refused. There are limits on length, time and
    array sizes. A refused expression is not evaluated, and a diagnostic
    is shown.
-   - *Implementation gaps (review of `a8a5a30`):* `numpy.fft` and
-     `numpy.linalg` imports currently allow arbitrary non-underscore
-     callables including `test` (usable only where `pytest` is
-     installed); a refused expression in `SetDataExpression` gives an
-     empty dataset without the diagnostic; `_add_definition`
-     allows leading-underscore names (`_B_`, `_C_`, `__builtins__`);
-     and several `_MAX_ELEMENTS` / `_MAX_INT_BITS` checks can be
-     bypassed (see `future_plan.md` §1 and `knowledge.md` §5).
+   - *Implementation gaps (review of `a8a5a30`):* fixed on
+     2026-12-23, except that the arrays of the built-in dataset plugins
+     are not checked (see `future_plan.md` §1.2 and `knowledge.md` §5).
 3. **Trust.** Custom imports and functions, plugins, and files that are
    written or run need a trusted document. A document is trusted if it
    is in a trusted folder, if the user saved it, or if the user allowed

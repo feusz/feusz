@@ -757,7 +757,24 @@ private slots:
               "linspace(0, 1, 10**10)", "tile(x, 10**9)", "zeros((10**5, 10**5))",
               "repeat(x, 10**10)", "arange(4e6)[:, None] + arange(4e6)",
               "histogram(x, bins=10**10)[0]", "array(x, 'O') * 10", "'%s' % x",
-              "int(1e300)", "123456789012345678901234567890 + x"}) {
+              "int(1e300)", "123456789012345678901234567890 + x",
+              // dtypes, given in either way
+              "array([1, 2], 'O')", "array([1, 2], dtype='O')", "zeros(2, [('a', 'O')])",
+              "zeros(3000, dtype='S100000')", "zeros(3000, 'S100000')",
+              "zeros(4, '(1000,1000,10)f8')", "array(['a'*100000]*100000)",
+              // arguments by name
+              "outer(a=arange(1e5), b=arange(1e5))", "outer(arange(1e5), b=arange(1e5))",
+              "tile(A=x, reps=10**9)", "arange(5, stop=1e12)", "zeros_like(x, shape=10**10)",
+              "clip(arange(4e6)[:, None], a_min=arange(4e6), a_max=None)",
+              // numpy's integers
+              "[0]*int64(50000000)", "int64(50000000)*'a'", "repeat(arange(1e5), int64(1000))",
+              // lists of lists, indexing, and Python's own functions
+              "[[0]*4000000]*4000000", "array([[0]*4000]*4000)",
+              "arange(4e6)[:, None][:, zeros(4000000, int)]",
+              "max(arange(4e6)[:, None], arange(4e6))",
+              "sum([arange(4e6)[:, None], arange(4e6)])",
+              "[arange(4e6)[:, None]] == [arange(4e6)]",
+              "ones((2000000, 2)) @ ones((2, 2000000))"}) {
             const QString msg = untrustedError(QString::fromLatin1(bad));
             QVERIFY2(msg != QLatin1String("evaluated"), bad);
         }
@@ -766,8 +783,51 @@ private slots:
         // (and what computes in reasonable time still does)
         for (const char* good : {"x*2", "sin(x) + mean(x)", "arange(10)[1:3] + 1",
                                  "linspace(0, 1, 2) + x", "where(x > 1, 2**10, 3)",
-                                 "outer(x, x)[0]", "sum(range(10))*x"})
+                                 "outer(x, x)[0]", "sum(range(10))*x",
+                                 // (int and float are dtypes too)
+                                 "zeros(2, int) + x", "array(x, int)", "array(x, dtype=float)",
+                                 "zeros(shape=(2,), dtype='f8') + x", "outer(a=x, b=x)[1:, 0]",
+                                 "[1, 2]*int64(3)", "arange(1, 10, step=2)", "x[x > 1]",
+                                 "outer(x, x)[array([0, 1]), 1]", "histogram(x, 'auto')[0]",
+                                 "histogram(x, bins=[0, 2, 4])[0]", "percentile(x, [5, 95])",
+                                 "concatenate([x, x])", "sum([x, x])", "max(1, 2)*x",
+                                 "interp(x, [0, 5], [0, 10])", "meshgrid(x, x)[0][0]"})
             QCOMPARE(untrustedError(QString::fromLatin1(good)), QStringLiteral("evaluated"));
+
+        // the grids of 2D datasets
+        {
+            Document grids;
+            CommandInterface c(grids);
+            c.SetData2DXYFunc(QStringLiteral("big"), QVariantList{0, 1, 1e-5},
+                              QVariantList{0, 1, 1e-5}, QStringLiteral("x+y"), true);
+            QVERIFY(!grids.evaluationLog(QStringLiteral("big")).isEmpty());
+            QVERIFY(grids.evaluationLog(QStringLiteral("big")).last().contains(
+                QLatin1String("too large")));
+            c.SetData(QStringLiteral("p"), QVariantList{0, 1e-5, 1});
+            c.SetData2DExpressionXYZ(QStringLiteral("xyz"), QStringLiteral("p"),
+                                     QStringLiteral("p"), QStringLiteral("p"), true);
+            QVERIFY(!grids.evaluationLog(QStringLiteral("xyz")).isEmpty());
+            QVERIFY(grids.evaluationLog(QStringLiteral("xyz")).last().contains(
+                QLatin1String("too large")));
+            c.SetData2DXYFunc(QStringLiteral("small"), QVariantList{0, 1, 0.5},
+                              QVariantList{0, 1, 0.5}, QStringLiteral("x+y"), true);
+            QVERIFY(grids.evaluationLog(QStringLiteral("small")).isEmpty());
+        }
+
+        // definitions cannot replace the guards
+        {
+            Document guards;
+            CommandInterface c(guards);
+            c.SetData(QStringLiteral("x"), QVariantList{1, 2});
+            c.AddCustom(QStringLiteral("definition"), QStringLiteral("_B_(o, a, b)"),
+                        QStringLiteral("7"));
+            c.AddCustom(QStringLiteral("definition"), QStringLiteral("f(_B_)"),
+                        QStringLiteral("_B_"));
+            c.SetDataExpression(QStringLiteral("e"), QStringLiteral("x + 1"), {}, {}, {}, true);
+            QCOMPARE(valuesOf(guards, QStringLiteral("e")), (Column{2, 3}));
+            const QString log = guards.evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'));
+            QCOMPARE(log.count(QLatin1String("names starting with '_'")), 2);
+        }
 
         // definitions that call each other 2**40 times meet the deadline
         Document doc;
@@ -816,6 +876,27 @@ private slots:
         // (without a scope, nothing is cancelled)
         QVERIFY(!cancellable());
         QVERIFY(!cancelRequested());
+    }
+
+    // "#feusz: " lines in a Python program: only document commands run
+    void programFeuszComments() {
+        Document doc;
+        const LoadResult r = run(doc, restoreFeuszStatements(QStringLiteral(
+            "text = '''\n"
+            "#feusz: Set('/a', 1)\n"
+            "'''\n"
+            "#feusz: raise RuntimeError('run')\n"
+            "#feusz: SetData('no', [1]); raise RuntimeError('run')\n"
+            "#feusz: SetData('no', [len(text)])\n"
+            "#feusz: #feusz: SetData('no', [1])\n"
+            "#feusz: SetData('yes', [1])\n"
+            "if True:\n"
+            "#feusz: SetData('no', [1])\n"
+            "    SetData('n', [len(text)])\n")));
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QVERIFY(!doc.dataset(QStringLiteral("no")));
+        QCOMPARE(valuesOf(doc, QStringLiteral("yes")), (Column{1}));
+        QCOMPARE(valuesOf(doc, QStringLiteral("n")), (Column{22}));
     }
 
     // GetData in a Python program gives the values of expressions

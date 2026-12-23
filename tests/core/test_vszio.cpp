@@ -359,6 +359,39 @@ private slots:
 
     // values and import arguments of Feusz' own: these were written as if
     // Veusz could read them
+    // only what a save writes is restored
+    void feuszComments() {
+        const auto same = [](const char* s) {
+            const QString text = QString::fromLatin1(s);
+            return restoreFeuszStatements(text) == text;
+        };
+        const auto restored = [](const char* s, const char* expected) {
+            const QString out = restoreFeuszStatements(QString::fromLatin1(s));
+            return out == QString::fromLatin1(expected) && restoreFeuszStatements(out) == out;
+        };
+        QVERIFY(restored("#feusz: Set('a', 'b')\n", "Set('a', 'b')\n"));
+        QVERIFY(restored("To('x')\r\n#feusz: Set('a', [('b', True)])\r\nTo('..')\r\n",
+                         "To('x')\r\nSet('a', [('b', True)])\r\nTo('..')\r\n"));
+        QVERIFY(restored("a = 'it\\'s' # it's (\n#feusz: Add('implicit', name='i')\n",
+                         "a = 'it\\'s' # it's (\nAdd('implicit', name='i')\n"));
+        QVERIFY(restored("a = '''x''' + \"\"\"'\"\"\"\n#feusz: To('i')",
+                         "a = '''x''' + \"\"\"'\"\"\"\nTo('i')"));
+        // not a statement there
+        QVERIFY(same("a = '''\n#feusz: To('i')\n'''\n"));
+        QVERIFY(same("a = \"\"\"'''\n#feusz: To('i')\n\"\"\"\n"));
+        QVERIFY(same("SetData('x', [1,\n#feusz: To('i')\n2])\n"));
+        QVERIFY(same("a = 1 + \\\n#feusz: To('i')\n"));
+        QVERIFY(same("if a:\n#feusz: To('i')\n\n  b()\n"));
+        // not one document command
+        for (const char* s : {"#feusz: import os\n", "#feusz: x = 1\n", "#feusz: To('i'); f()\n",
+                              "#feusz: To(f())\n", "#feusz: Export('a.pdf')\n",
+                              "#feusz: Save('a.vsz')\n", "#feusz: print('a')\n",
+                              "#feusz: To('''i\n", "#feusz: Set('a',\n'b')\n",
+                              "#feusz: #feusz: To('i')\n", "#feusz:  To('i')\n", "#feusz: \n",
+                              " #feusz: To('i')\n"})
+            QVERIFY2(same(s), s);
+    }
+
     void veuszDialectValues() {
         QTemporaryDir tmp;
         const auto write = [&](const char* name, const QByteArray& bytes) {

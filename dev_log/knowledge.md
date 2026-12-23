@@ -126,11 +126,13 @@ The plan is `project_plan.md`; what was built when is in
   dataset names. In HDF5 files these values go in the script, because
   the datasets of the file are set last and would replace the link.
   `feuszOnlyFeatures()` reports all of these except `Palette` customs,
-  whose colormap Veusz reads. A `#feusz:` line may be
-  restored only outside string literals and only if it is one known
-  document command with literal arguments; now any text after it is
-  restored, and run as code in a Python program. Do not simply skip the
-  lines in Python programs: their Feusz-only settings would be lost.
+  whose colormap Veusz reads. A `#feusz:` line is
+  restored only between statements and only if it is one command that
+  `classify()` applies, with literal arguments; any other stays a
+  comment, because in a Python program it would be run as code. So what a
+  save writes in a comment must be one such command per line. Do not
+  simply skip the lines in Python programs: their Feusz-only settings
+  would be lost.
 - Expanding a Veusz setting into several Feusz settings when reading
   breaks `test_golden` round trips, `SETTING()` references (#597) and
   plugins that set the setting again. Hide the setting instead.
@@ -470,6 +472,17 @@ The owner reshaped this design several times. The final model:
     bounded.
   - Rejected alternatives: a numpy allocator with a byte budget
     (`PyDataMem_SetHandler`), and a worker process with OS limits.
+- **How the size checks work (`driver.py`).** Operators, comparisons and
+  indexing become calls of guards, and every function of an untrusted
+  context is wrapped. A wrapper measures the arguments (`_Measure`),
+  resolves dtypes, and estimates the result with the function's entry in
+  `_SIZES`, by parameter name; without an entry the arguments are taken
+  to be broadcast together. If an estimate fails, the call is refused.
+  - A function added to `_SAFE_NUMPY` or `_SAFE_SYMBOLS` whose result can
+    be larger than that needs an entry in `_SIZES`; one written in C may
+    also need its parameter names in `_PARAMETERS`.
+  - Do not call `numpy.shape()` or `asarray()` on a list before it is
+    measured: they build the whole array.
 - The untrusted allow-list refuses comprehensions and method calls. Code
   that Feusz itself needs to run on document values (for example
   `evaluate_texts` for binding values) is a dedicated function in
@@ -477,13 +490,8 @@ The owner reshaped this design several times. The final model:
 - **Distinction between accepted risks and security bugs (review of
   `a8a5a30`):** running untrusted expressions in process (and
   unbounded work inside a single C call) is an accepted risk, whereas
-  names that should not be reachable (`numpy.fft.test` and
-  `numpy.linalg.test`, which run only where `pytest` is installed; no
-  working escape was found), `_add_definition` overwriting internal names
-  (`_B_`, `_C_`, `__builtins__`), `_limits.__enter__` deadline leaks,
-  bypassable `_MAX_ELEMENTS`/`_MAX_INT_BITS` checks (`dtype`, keyword
-  args, `numpy.int64`, `Subscript`, 2D grids, plugins), unrestricted clipboard
-  `ScriptRunner::Live`, `#feusz:` uncommenting before Python execution,
+  ways around the size checks, unrestricted clipboard
+  `ScriptRunner::Live`,
   `.npz`/HDF5 decompression bombs, and FITS/QDP/ND bounds errors are
   unintended bugs tracked for fixing in `future_plan.md` §1. File reads
   by untrusted documents are not among them (next item).

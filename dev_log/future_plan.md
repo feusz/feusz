@@ -47,13 +47,11 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    Done 2026-12-23: Feusz' own choices and import arguments are written
    as `#feusz:` comments, with something Veusz can read, and reported.
    See `development_log.md`.
-7. **Untrusted code: limits that can be passed.** In the evaluator:
-   `array([1, 2], 'O')` is accepted, `zeros(3000, dtype='S100000')`
-   takes 300 MB, `outer(a=..., b=...)` by keyword and
-   `[0] * int64(50000000)` skip the size checks. A `#feusz:` comment in
-   a document that is a Python program is run as code. Also a wrong
-   refusal: `zeros(n, int)` and `array(b, int)` fail, because `int` is
-   wrapped as a function.
+7. **Untrusted code: limits that can be passed.** Done
+   2026-12-23: dtypes, keyword arguments, numpy's integers, indexing,
+   lists of lists, 2D grids and the guards' own names are checked, and
+   `zeros(n, int)` works. A `#feusz:` line is restored only if it is one
+   document command between statements. See `development_log.md`.
 8. **Page names are used as paths on export.** A page may be named
    `..\escaped`. With `%PAGENAME%`, exporting to `sub/` then writes
    outside `sub` (seen on Windows). Replace path separators, `:` and
@@ -79,20 +77,9 @@ binary inputs, deep nesting, and runs with a limit on memory.
 
 1. **Security and trust boundary (`project_plan.md` §5).**
    - *Untrusted Python allow-list & resource limits (`src/python/driver.py`):*
-     replace the open callable check on `numpy.fft`/`numpy.linalg`
-     with explicit per-module symbol allow-lists (`test` is reachable;
-     it only runs where `pytest` is installed, which the packages do not
-     include, so this is hardening rather than an open escape), with
-     size estimates for `tensordot`, `matrix_power` and the like; disallow leading-underscore names
-     (`_B_`, `_C_`, `__builtins__`) in `_add_definition` (replacing them
-     removes resource guards or breaks the document's own names; no
-     escape was found); fail closed
-     on keyword-argument size/broadcast checks, normalize positional
-     and keyword `dtype` via `np.dtype()` with a byte budget (blocking
-     `hasobject`, huge string/subarray dtypes), handle `numpy.integer`
-     and `bool` in `_binop`, guard `ast.Subscript`, and enforce
-     `_MAX_ELEMENTS` in `evaluate2d` (`xyfunc`/`xyz`), `evaluate_function`,
-     `evaluate_grid`, and built-in dataset plugins.
+     done 2026-12-23 (§1.1 item 7), except the built-in dataset plugins, whose
+     own arrays are not checked against `_MAX_ELEMENTS`. No plugin that
+     makes a large result from small data was looked for.
    - *Untrusted command & file-read boundary (`src/core/vszreader.cpp`,
      `src/core/clipboard.cpp`, `src/core/importplugins.cpp`):* file reads by
      untrusted documents (`AddImportPath`, `ImportFile*`,
@@ -101,10 +88,7 @@ binary inputs, deep nesting, and runs with a limit on memory.
      readers themselves must be safe on any content; restrict
      `pasteWidgets()`, `pasteDatasets()`, and `runCommandsOnDocument()`
      to context-specific command allow-lists instead of
-     `ScriptRunner::Live`; restore a `#feusz:` line only outside string
-     literals, once, and only if it parses as one known document command
-     with literal arguments. Do this for Python programs too: dropping
-     the lines there would lose Feusz-only settings.
+     `ScriptRunner::Live`.
    - *Trust UX & persistence (`src/app/mainwindow.cpp`,
      `src/app/preferencesdialog.cpp`, `src/pymodule/`):* hide/disable
      "Add to trusted locations" for PNG-embedded documents; mark
@@ -126,9 +110,8 @@ binary inputs, deep nesting, and runs with a limit on memory.
      `std::call_once` (`src/python/runtime.cpp`); scope `Console::run`
      `sys.stdout`/`sys.stderr` redirection to the console thread (or
      queue to GUI thread) so worker threads cannot touch `QTextEdit`;
-     fix `_limits.__enter__()` (`driver.py:428-445`) to check
-     cancellation before mutating `_state.deadline` and avoid caching
-     cancelled/timed-out `_contexts` in `_add_definition`.
+     avoid caching cancelled/timed-out `_contexts` in
+     `_add_definition` (`driver.py`).
    - *GUI modal & window lifecycle:* rework `runInBackground()`
      (`src/app/backgroundwork.cpp`) so cancelling keeps modality active
      until the worker exits and never risks deleting a stack-allocated

@@ -60,6 +60,8 @@ struct ScriptStatement {
 // (Feusz) Lines a Veusz-format save (.vsz, .vszh5, .vst) wrote as
 // comments because Veusz cannot read them, starting "#feusz: ", restored
 // as statements; line numbers are kept. Veusz skips them as comments.
+// Restored is only what a save writes: a line between statements holding
+// one document command with literal arguments. The others stay comments.
 inline constexpr char kFeuszCommentPrefix[] = "#feusz: ";
 QString restoreFeuszStatements(const QString& text);
 
