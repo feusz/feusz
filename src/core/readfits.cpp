@@ -2,6 +2,7 @@
 #include "core/readfits.h"
 
 #include "core/arrayimport.h"
+#include "core/arrayshape.h"
 #include "core/error.h"
 
 #include <QFile>
@@ -14,7 +15,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <numeric>
 #include <optional>
 
 namespace feusz {
@@ -56,6 +56,11 @@ struct Hdu {
         if (!v || v->metaType().id() != QMetaType::LongLong)
             return def;
         return qsizetype(v->toLongLong());
+    }
+    // The columns of a table. (Each needs cards of its own, so a larger
+    // TFIELDS is not true)
+    qsizetype fields() const {
+        return std::min(integer(QStringLiteral("TFIELDS"), 0), qsizetype(cards.size()));
     }
     bool isImage() const { return primary || xtension == QLatin1String("IMAGE"); }
     bool isTable() const {
@@ -135,18 +140,31 @@ std::vector<Hdu> readHdus(const QByteArray& file) {
         if (!h.primary)
             h.xtension = h.get(QStringLiteral("XTENSION")).value_or(QVariant()).toString();
         const qsizetype n = h.integer(QStringLiteral("NAXIS"), 0);
+        // (each axis has a card)
+        if (n < 0 || n > qsizetype(h.cards.size()))
+            throw Error(QStringLiteral("Invalid NAXIS %1 in FITS file").arg(n));
         for (qsizetype i = 1; i <= n; ++i)
             h.naxis.push_back(h.integer(QStringLiteral("NAXIS%1").arg(i), 0));
-        const qsizetype bitpix = std::abs(h.integer(QStringLiteral("BITPIX"), 8));
-        qsizetype elements = n > 0 ? 1 : 0;
-        for (qsizetype a : h.naxis)
-            elements *= a;
+        const qsizetype bitpix = h.integer(QStringLiteral("BITPIX"), 8);
+        if (bitpix != 8 && bitpix != 16 && bitpix != 32 && bitpix != 64 && bitpix != -32 &&
+            bitpix != -64)
+            throw Error(QStringLiteral("Invalid BITPIX %1").arg(bitpix));
+        // (axes reversed, as the arrays are read)
+        const auto elements = arraySize({h.naxis.rbegin(), h.naxis.rend()});
         const qsizetype pcount = h.primary ? 0 : h.integer(QStringLiteral("PCOUNT"), 0);
         const qsizetype gcount = h.primary ? 1 : h.integer(QStringLiteral("GCOUNT"), 1);
         h.dataStart = pos;
-        h.dataSize = bitpix / 8 * gcount * (pcount + elements);
-        if (h.dataStart + h.dataSize > file.size())
+        // (sizes from the file: checked before anything is computed with
+        // them, as a negative size would go back in the file)
+        if (!elements || pcount < 0 || gcount < 0)
+            throw Error(QStringLiteral("Invalid data size in FITS file"));
+        const qsizetype available = file.size() - pos;
+        const qsizetype count = n > 0 ? *elements : 0;
+        if (pcount > available || count > available - pcount ||
+            (count + pcount > 0 &&
+             gcount > available / (std::abs(bitpix) / 8) / (count + pcount)))
             throw Error(QStringLiteral("The FITS file is shorter than its data"));
+        h.dataSize = std::abs(bitpix) / 8 * gcount * (pcount + count);
         pos += (h.dataSize + kBlock - 1) / kBlock * kBlock;
         out.push_back(std::move(h));
     }
@@ -228,11 +246,13 @@ std::optional<Array> imageData(const QByteArray& file, const Hdu& h) {
         throw Error(QStringLiteral("Invalid BITPIX %1").arg(bitpix));
     Array a;
     a.shape.assign(h.naxis.rbegin(), h.naxis.rend());
-    const qsizetype n = std::accumulate(a.shape.begin(), a.shape.end(), qsizetype(1),
-                                        std::multiplies<qsizetype>());
     const double scale = h.number(QStringLiteral("BSCALE"), 1);
     const double zero = h.number(QStringLiteral("BZERO"), 0);
     const qsizetype size = std::abs(bitpix) / 8;
+    // (GCOUNT may make the data smaller than the axes)
+    const qsizetype n = arraySize(a.shape).value_or(-1);
+    if (n < 0 || n > h.dataSize / size)
+        throw Error(QStringLiteral("The FITS file is shorter than its data"));
     a.values.resize(size_t(n));
     for (qsizetype i = 0; i < n; ++i)
         a.values[size_t(i)] =
@@ -252,7 +272,12 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
     if (h.naxis.size() != 2)
         return out;
     const qsizetype rowBytes = h.naxis[0], rows = h.naxis[1];
-    const qsizetype fields = h.integer(QStringLiteral("TFIELDS"), 0);
+    if (rowBytes > 0 && rows > h.dataSize / rowBytes)
+        throw Error(QStringLiteral("The FITS file is shorter than its data"));
+    const auto tooWide = [] {
+        return Error(QStringLiteral("The columns of a FITS table do not fit its rows"));
+    };
+    const qsizetype fields = h.fields();
     const bool ascii = h.xtension == QLatin1String("TABLE");
     const char* base = file.constData() + h.dataStart;
     qsizetype offset = 0; // binary tables: of the column in a row
@@ -275,11 +300,11 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
             }
             const QChar code = m.captured(1)[0];
             const qsizetype width = m.captured(2).toLongLong();
+            if (width > rowBytes || start > rowBytes - width)
+                throw tooWide();
             col.data.shape = {rows};
             QStringList texts;
             for (qsizetype r = 0; r < rows; ++r) {
-                if (start + width > rowBytes)
-                    break;
                 const QString cell =
                     QString::fromLatin1(base + r * rowBytes + start, width).trimmed();
                 if (code == QLatin1Char('A')) {
@@ -305,11 +330,16 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
         }
         const qsizetype repeat = m.captured(1).isEmpty() ? 1 : m.captured(1).toLongLong();
         const char code = char(m.captured(2).toUpper()[0].toLatin1());
+        // (at least a bit each; the bytes are checked below)
+        if (repeat > rowBytes * 8)
+            throw tooWide();
         static const QHash<char, qsizetype> sizes{{'L', 1}, {'B', 1}, {'I', 2}, {'J', 4},
                                                    {'K', 8}, {'A', 1}, {'E', 4}, {'D', 8},
                                                    {'C', 8}, {'M', 16}, {'P', 8}, {'Q', 16}};
         const qsizetype bytes = code == 'X' ? (repeat + 7) / 8 : sizes.value(code, 0) * repeat;
         const qsizetype at = offset;
+        if (bytes > rowBytes - offset)
+            throw tooWide();
         offset += bytes;
         if (code == 'A') {
             QStringList texts;
@@ -344,8 +374,6 @@ std::vector<TableColumn> tableColumns(const QByteArray& file, const Hdu& h) {
         } else {
             col.valid = false; // complex numbers, variable-length arrays
         }
-        if (offset > rowBytes)
-            throw Error(QStringLiteral("The columns of a FITS table do not fit its rows"));
         out.push_back(std::move(col));
     }
     return out;
@@ -549,7 +577,7 @@ ImportTreeNode fitsTree(const QString& filename) {
         } else if (hdu.isTable()) {
             node.type = ImportTreeNode::Type::Table;
             node.shape = {hdu.naxis.size() == 2 ? hdu.naxis[1] : 0};
-            const qsizetype fields = hdu.integer(QStringLiteral("TFIELDS"), 0);
+            const qsizetype fields = hdu.fields();
             for (qsizetype f = 1; f <= fields; ++f) {
                 ImportTreeNode col;
                 col.type = ImportTreeNode::Type::Data;

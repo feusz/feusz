@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/dataset.h"
 
+#include "core/arrayshape.h"
 #include "core/dates.h"
 #include "core/error.h"
 #include "core/pyrepr.h"
@@ -252,10 +253,8 @@ QString Dataset2D::saveText(const QString& name) const {
 
 DatasetND::DatasetND(std::vector<qsizetype> shape, Column data)
     : m_shape(std::move(shape)), m_data(std::move(data)) {
-    qsizetype n = 1;
-    for (qsizetype d : m_shape)
-        n *= d;
-    if (m_shape.empty() || n != qsizetype(m_data.size()))
+    const auto n = arraySize(m_shape);
+    if (m_shape.empty() || !n || *n != qsizetype(m_data.size()))
         throw Error(QStringLiteral("Could not convert data to nD numpy array."));
 }
 

@@ -495,3 +495,23 @@ source code was changed.
   recorded as a known difference.
 - Recorded in `project_plan.md` §2. No source code has been changed yet;
   the work is in `future_plan.md` §1.1, §1.2 and §1.4.
+
+### Crashes in the data readers fixed
+
+- `core/arrayshape.h` (`arraySize()`) multiplies the sizes a file gives
+  with checks for negative sizes and overflow. It also limits the other
+  sizes of an empty array, because rows without columns are still looped
+  over. FITS, NPY/NPZ, HDF5, n-dimensional text and `DatasetND` use it.
+- FITS: header sizes are checked before the position in the file is
+  computed, and a column is checked against its row before it is read.
+  Also found and fixed: `GCOUNT = 0` made the data size 0 while the axes
+  were still read.
+- QDP: `dg` refuses a group number below 1.
+- NPY: a `datetime64` type without a unit is refused explicitly.
+- Negative shapes such as `shape -1 -4` are refused in n-dimensional text.
+- The files are refused with an error, as other damaged files are.
+- Tests: `arraySizes` and `damagedArrayFiles` in `test_datasets`. All 22
+  CTest targets pass (Release, Windows). About 22,600 randomly changed
+  FITS, NPY, NPZ and QDP files caused no crash or hang. That fuzzing was
+  a one-off script, not yet part of the weekly job. HDF5 was not fuzzed,
+  and no sanitizer build was run.

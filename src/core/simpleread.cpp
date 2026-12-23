@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/simpleread.h"
 
+#include "core/arrayshape.h"
 #include "core/dates.h"
 #include "core/error.h"
 #include "core/readcsv.h"
@@ -547,20 +548,20 @@ std::map<QString, std::shared_ptr<const Dataset>> readND(const QString& name,
 
     if (p.shape) {
         std::vector<qsizetype> newshape = *p.shape;
-        qsizetype known = 1;
+        std::vector<qsizetype> others; // (all but the -1 to work out)
         int unknown = -1;
         for (size_t i = 0; i < newshape.size(); ++i) {
             if (newshape[i] == -1 && unknown < 0)
                 unknown = int(i);
             else
-                known *= newshape[i];
+                others.push_back(newshape[i]);
         }
+        const qsizetype known = arraySize(others).value_or(0);
         if (unknown >= 0 && known > 0 && qsizetype(flat.size()) % known == 0)
             newshape[size_t(unknown)] = qsizetype(flat.size()) / known;
-        qsizetype total = 1;
-        for (qsizetype d : newshape)
-            total *= d;
-        if (newshape.empty() || total != qsizetype(flat.size()))
+        // (a negative size left, as in "-1 -4", is refused too)
+        const auto total = arraySize(newshape);
+        if (newshape.empty() || !total || *total != qsizetype(flat.size()))
             throw Error(QStringLiteral("cannot reshape array of size %1").arg(flat.size()));
         shape = newshape;
     }

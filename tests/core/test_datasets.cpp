@@ -3,6 +3,7 @@
 //
 // The data_cases test replays edge cases recorded from Veusz itself
 // (tests/data/data_cases.txt, made by tools/spec_extract/make_data_cases.py).
+#include "core/arrayshape.h"
 #include "core/capture.h"
 #include "core/commandinterface.h"
 #include "core/datasetedit.h"
@@ -1087,6 +1088,131 @@ private slots:
         QVERIFY(rb.ok);
         QCOMPARE(rb.preservedCount, 1);
         QVERIFY(!rb.warnings.isEmpty());
+    }
+
+    void arraySizes() {
+        using S = std::vector<qsizetype>;
+        const qsizetype big = qsizetype(1) << 32;
+        QCOMPARE(arraySize(S{}), std::optional<qsizetype>(1));
+        QCOMPARE(arraySize(S{2, 3, 4}), std::optional<qsizetype>(24));
+        QCOMPARE(arraySize(S{3, 0}), std::optional<qsizetype>(0));
+        QCOMPARE(arraySize(S{0, 5000000}), std::optional<qsizetype>(0));
+        QVERIFY(!arraySize(S{-1, -4}));
+        QVERIFY(!arraySize(S{big, big}));
+        QVERIFY(!arraySize(S{big, big, 0}));
+        QVERIFY(!arraySize(S{big, 0})); // (too many empty rows)
+        QVERIFY(!arraySize(S{0, big}));
+    }
+
+    // Damaged files whose sizes are not true are refused, and nothing
+    // outside them is read (review of a8a5a30: each of these crashed or
+    // did not end)
+    void damagedArrayFiles() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString path = tmp.filePath(QStringLiteral("damaged"));
+        auto write = [&](const QByteArray& bytes) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        auto fails = [](const std::function<void()>& run) {
+            try {
+                run();
+            } catch (const Error& e) {
+                return !e.message().isEmpty();
+            }
+            return false;
+        };
+
+        // FITS: a header block for each HDU, then a block of zeros
+        using Cards = std::vector<std::pair<const char*, const char*>>;
+        auto header = [](const Cards& cards) {
+            QByteArray h;
+            for (const auto& [key, value] : cards)
+                h += (QByteArray(key).leftJustified(8, ' ') + "= " + value).leftJustified(80, ' ');
+            return (h + "END").leftJustified(2880, ' ');
+        };
+        auto fitsFails = [&](const QByteArray& bytes) {
+            return write(bytes) && fails([&] {
+                FitsImportParams p;
+                p.items = {QStringLiteral("/")};
+                feusz::importFits(path, p);
+            });
+        };
+        auto table = [&](const char* rowBytes, const char* rows, const char* form,
+                         const char* gcount = "1", const char* type = "'BINTABLE'") {
+            return header({{"SIMPLE", "T"}, {"BITPIX", "8"}, {"NAXIS", "0"}}) +
+                   header({{"XTENSION", type}, {"BITPIX", "8"}, {"NAXIS", "2"},
+                           {"NAXIS1", rowBytes}, {"NAXIS2", rows}, {"PCOUNT", "0"},
+                           {"GCOUNT", gcount}, {"TFIELDS", "1"}, {"TTYPE1", "'a'"},
+                           {"TBCOL1", "1"}, {"TFORM1", form}}) +
+                   QByteArray(2880, '\0');
+        };
+        // (the file itself is right)
+        QVERIFY(write(table("8", "2", "'1D'")));
+        FitsImportParams all;
+        all.items = {QStringLiteral("/")};
+        QCOMPARE(feusz::importFits(path, all).size(), size_t(1));
+        for (const char* form : {"'2D'", "'100000000D'", "'2000000000A'", "'2000000000X'",
+                                 "'9000000000000000000M'"})
+            QVERIFY2(fitsFails(table("8", "2", form)), form);
+        QVERIFY(fitsFails(table("-5760", "1", "'1D'")));
+        QVERIFY(fitsFails(table("8", "-1", "'1D'")));
+        QVERIFY(fitsFails(table("4294967296", "4294967296", "'1D'")));
+        QVERIFY(fitsFails(table("0", "1000000000000", "'0A'")));
+        QVERIFY(fitsFails(table("8", "1000", "'1D'", "0")));
+        QVERIFY(fitsFails(table("8", "1", "'1D'", "-720")));
+        QVERIFY(fitsFails(table("8", "2", "'E16.7'", "1", "'TABLE'")));
+        QVERIFY(fitsFails(header({{"SIMPLE", "T"}, {"BITPIX", "8"},
+                                  {"NAXIS", "1000000000000"}})));
+        QVERIFY(fitsFails(header({{"SIMPLE", "T"}, {"BITPIX", "0"}, {"NAXIS", "1"},
+                                  {"NAXIS1", "100000"}})));
+        QVERIFY(fitsFails(header({{"SIMPLE", "T"}, {"BITPIX", "8"}, {"NAXIS", "0"}}) +
+                          header({{"XTENSION", "'IMAGE'"}, {"BITPIX", "-64"}, {"NAXIS", "1"},
+                                  {"NAXIS1", "100000"}, {"PCOUNT", "0"}, {"GCOUNT", "0"}})));
+
+        // NPY
+        auto npyFails = [&](const QByteArray& descr, const QByteArray& shape) {
+            const QByteArray h = "{'descr': '" + descr + "', 'fortran_order': False, 'shape': " +
+                                 shape + ", }\n";
+            return write(QByteArray("\x93NUMPY\x01\x00", 8) + char(h.size()) + '\0' + h +
+                         QByteArray(16, '\0')) &&
+                   fails([&] {
+                       importWithPlugin(QStringLiteral("Numpy NPY import"), path, QString(),
+                                        {{QStringLiteral("name"), QStringLiteral("x")}});
+                   });
+        };
+        QVERIFY(!npyFails("<f8", "(2,)"));
+        QVERIFY(npyFails("<f8", "(3,)"));
+        QVERIFY(npyFails("<f8", "(4294967296, 4294967296)"));
+        QVERIFY(npyFails("<f8", "(1000000000000, 0)"));
+        QVERIFY(npyFails("<M8", "(2,)"));
+
+        // QDP: 2D groups are counted from 1
+        auto qdpFails = [&](const QByteArray& group) {
+            return write("dg " + group + "\n1 2 3\n4 5 6\n") && fails([&] {
+                       importWithPlugin(
+                           QStringLiteral("QDP import"), path, QStringLiteral("utf_8"),
+                           {{QStringLiteral("names"), QVariantList{QStringLiteral("a")}}});
+                   });
+        };
+        QVERIFY(!qdpFails("1 1 1 2 2"));
+        QVERIFY(qdpFails("0 1 1 2 2"));
+        QVERIFY(qdpFails("-900000 1 1 2 2"));
+        QVERIFY(qdpFails("1 1 -2147483648 2 2"));
+
+        // n-dimensional text
+        auto ndFails = [&](const QString& shape) {
+            return fails([&] {
+                Document doc;
+                CommandInterface(doc).ImportStringND(QStringLiteral("x"),
+                                                     QStringLiteral("shape %1\n1 2 3 4\n").arg(shape));
+            });
+        };
+        QVERIFY(!ndFails(QStringLiteral("2 -1")));
+        QVERIFY(ndFails(QStringLiteral("-1 -4")));
+        QVERIFY(ndFails(QStringLiteral("-2 -2")));
+        QVERIFY(ndFails(QStringLiteral("4294967296 4294967296 4")));
     }
 
     // What the import dialog shows of Veusz' FITS self-test file: as

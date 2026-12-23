@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/readhdf5.h"
 
+#include "core/arrayshape.h"
 #include "core/error.h"
 
 #include <QFile>
@@ -190,6 +191,8 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
         out.shape.push_back(qsizetype(d));
     }
     out.shape.insert(out.shape.end(), e.subdims.begin(), e.subdims.end());
+    if (!arraySize(out.shape))
+        throw Error(QStringLiteral("HDF5 array dimensions are too large"));
 
     // a member is read through a compound type holding only it
     Id mem;

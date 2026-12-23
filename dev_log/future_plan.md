@@ -20,20 +20,8 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
 
 1. **Files that crash or hang Feusz.** Each needs only a crafted or
    damaged file, and ends the process.
-   - FITS (`tableColumns()` in `readfits.cpp`): a binary table whose
-     column is wider than its row (`TFORM1 = '100000000D'` with
-     `NAXIS1 = 2`) is read outside the file: access violation. The
-     check `offset > rowBytes` comes after the read. A negative
-     `NAXIS1` (-5760) makes the header walk go back and loop for ever.
-     Validate `NAXISn >= 0`, the row width and the data size (without
-     overflow) before reading.
-   - NPY (`parseNpy()` in `importplugins.cpp`): the product of `shape`
-     overflows. `(4294967296, 4294967296)` passes the length check as 0
-     items: access violation on import. Use a checked product. Check
-     other readers that multiply shapes the same way.
-   - QDP (`pushData2D()` in `importplugins.cpp`): `dg 0 1 1 2 2`, or a
-     negative first number, indexes the names with `num - 1`: access
-     violation. Refuse a group number below 1.
+   - (Done 2026-12-23: the FITS, NPY and QDP readers. See
+     `development_log.md`.)
    - Nesting: 3000 nested lists in a script, 100000 nested braces in a
      label and 3000 nested grids overflow the stack. Limit the depth in
      the script parser, the text parser and the widget tree.
@@ -106,7 +94,7 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
     `dpi=0` and `dpi=nan` report "Cannot allocate bitmap" instead of a
     wrong value.
 
-The weekly fuzz job cannot find most of item 1. It changes bytes of
+The weekly fuzz job does not cover the data readers. It changes bytes of
 `.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
 binary inputs, deep nesting, and runs with a limit on memory.
 
@@ -242,16 +230,12 @@ binary inputs, deep nesting, and runs with a limit on memory.
 ### 1.3 Specific implementation corrections
 
 - **Core (`src/core/`):**
-  - *Memory safety & parser limits:* (FITS bounds, QDP `dg` and
-    NPY shapes: §1.1) eliminate O(F²×R) reparsing and accept
-    `QMetaType::Int` in `fitsHduIndex()`; fix `chopped(1)` UB in
-    `parseNpy()` and `NaN` sort UB in `importGnuplot2D()`
+  - *Memory safety & parser limits:* eliminate O(F²×R) reparsing and accept
+    `QMetaType::Int` in `fitsHduIndex()`; fix `NaN` sort UB in `importGnuplot2D()`
     (`importplugins.cpp`); give a negative `offset` in `importBinary()`
     its own message (it is refused now, as "shorter than its array"); cap inflated bytes in `.npz` `zipMembers()`
     and HDF5 `readValues()` (with RAII `H5Treclaim`) and guard cyclic
-    HDF5 links + 2D axis validation (`readhdf5.cpp`); reject negative
-    shapes (`ImportStringND(shape=(-1, -4))` is accepted, run),
-    overflows and deep blank-line recursion in `readND()` /
+    HDF5 links + 2D axis validation (`readhdf5.cpp`); limit deep blank-line recursion in `readND()` /
     `DatasetND` (`simpleread.cpp`, `dataset.cpp`); fix `sliceIndices()`
     overflow and catch `ScriptSyntaxError` in `arrayimport.cpp`; fix
     `floatToDateParts()` `int64_t` overflow and `year == 0` ->

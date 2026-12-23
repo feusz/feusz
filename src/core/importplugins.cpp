@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/importplugins.h"
 
+#include "core/arrayshape.h"
 #include "core/error.h"
 #include "core/inflate.h"
 #include "core/linkedfile.h"
@@ -278,6 +279,9 @@ private:
             if (!ok)
                 throw Error(QStringLiteral("invalid 2d datagroup command"));
         }
+        // (groups are counted from 1, and name their dataset)
+        if (v[0] < 1)
+            throw Error(QStringLiteral("invalid 2d datagroup command"));
         m_datagroup2d.push_back(v);
     }
 
@@ -296,14 +300,14 @@ private:
     void pushData2D() {
         for (const auto& [num, r1, c1, r2, c2] : m_datagroup2d) {
             std::vector<Column> rows;
-            for (int c = c1 - 1; c <= c2 - 1; ++c) {
+            for (qsizetype c = qsizetype(c1) - 1; c < c2; ++c) {
                 if (c < 0 || size_t(c) >= m_data.size() || !m_data[size_t(c)])
                     throw Error(QStringLiteral("Invalid 2D data in file"));
                 const std::vector<Value>& col = *m_data[size_t(c)];
                 Column row;
                 // Python's slice [r1 - 1:r2]
                 const qsizetype n = qsizetype(col.size());
-                const qsizetype from = std::clamp<qsizetype>(r1 - 1, 0, n);
+                const qsizetype from = std::clamp<qsizetype>(qsizetype(r1) - 1, 0, n);
                 const qsizetype to = std::clamp<qsizetype>(r2, 0, n);
                 for (qsizetype i = from; i < to; ++i) {
                     if (col[size_t(i)].size() != 1)
@@ -522,8 +526,10 @@ NpyArray parseNpy(const QByteArray& bytes) {
             throw Error(QStringLiteral("Not the correct format file"));
         a.shape.push_back(n);
     }
-    const qsizetype count = std::accumulate(a.shape.begin(), a.shape.end(), qsizetype(1),
-                                            std::multiplies<qsizetype>());
+    const auto elements = arraySize(a.shape);
+    if (!elements)
+        throw Error(QStringLiteral("The shape of the array is too large"));
+    const qsizetype count = *elements;
 
     // dtype: byte order, kind and size
     static const QRegularExpression dtypeRe(QStringLiteral("^([<>|=]?)([fiubUSM])(\\d+)(.*)$"));
@@ -627,7 +633,10 @@ NpyArray parseNpy(const QByteArray& bytes) {
         throw Error(QStringLiteral("Unsupported array type"));
     if (kind == QLatin1Char('M')) {
         // datetime64[unit]: int64 counts of the unit from 1970
-        const QString unit = m.captured(4).mid(1).chopped(1);
+        QString unit = m.captured(4);
+        if (!unit.startsWith(QLatin1Char('[')) || !unit.endsWith(QLatin1Char(']')))
+            throw Error(QStringLiteral("Unsupported array type"));
+        unit = unit.mid(1).chopped(1);
         a.values.resize(size_t(count));
         a.dates = true;
         for (qsizetype i = 0; i < count; ++i) {
