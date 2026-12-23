@@ -93,13 +93,13 @@ class Document:
 
         With strict=True, unresolved series prevent export.
 
-        As Veusz' Export, except that `color`, `pdfdpi`, `svgdpi` and
-        `svgtextastext` are not supported yet: other values than these
-        defaults raise NotImplementedError."""
-        if not color or pdfdpi != 150 or svgdpi != 96 or svgtextastext:
+        As Veusz' Export, except that text in SVG files is always text,
+        whatever `svgtextastext` is, and that `color`, `pdfdpi` and `svgdpi`
+        are not supported yet: other values than these defaults raise
+        NotImplementedError."""
+        if not color or pdfdpi != 150 or svgdpi != 96:
             raise NotImplementedError(
-                "Feusz does not export in grey, at other PDF or SVG resolutions, or SVG "
-                "text as text yet")
+                "Feusz does not export in grey, or at other PDF or SVG resolutions yet")
         try:
             pages = [int(p) for p in page]
         except TypeError:

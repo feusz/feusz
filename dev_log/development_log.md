@@ -696,3 +696,16 @@ source code was changed.
   export refuses an infinite one too.
 - Tests: `test_pymodule`. All 22 CTest targets pass (Release, Windows).
   macOS, Linux, a built wheel and a real Jupyter were not run.
+
+### `compatlevel` and `svgtextastext` in the Python API
+
+- `Embedded(compatlevel=...)` was refused, though Feusz has Veusz'
+  levels: it now runs `SetCompatLevel()`, as Veusz does. -1 is the newest
+  (1); one that is too high is an error.
+- `Export(svgtextastext=True)` was refused, though Feusz always writes
+  the text of SVG files as text. Both values are now accepted and give
+  the same file, as in the batch export. Veusz writes outlines by
+  default, which look the same without the font; Feusz has no such
+  option.
+- Tests: `test_compatlevel` and `test_svg_text` (`test_pymodule`). All 22
+  CTest targets pass (Release, Windows). macOS and Linux were not run.

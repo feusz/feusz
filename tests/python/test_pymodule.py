@@ -345,7 +345,20 @@ class TestModule(unittest.TestCase):
                 pdf = f.read()
             self.assertIn(b"/Count 2", pdf)
             with self.assertRaises(NotImplementedError):
-                doc.Export(os.path.join(tmp, "x.svg"), svgtextastext=True)
+                doc.Export(os.path.join(tmp, "x.svg"), color=False)
+
+    def test_svg_text(self):
+        doc = self.make()
+        doc.Set("x/label", "Time")
+        with tempfile.TemporaryDirectory() as tmp:
+            files = []
+            for text in (True, False):
+                path = os.path.join(tmp, "a.svg")
+                doc.Export(path, svgtextastext=text)
+                with open(path, encoding="utf-8") as f:
+                    files.append(f.read())
+            self.assertRegex(files[0], "<text [^>]*>Time</text>")
+            self.assertEqual(files[0], files[1])
 
 
 class TestFit(unittest.TestCase):
@@ -514,6 +527,23 @@ class TestEmbed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             g.Export(os.path.join(tmp, "plot.svg"))
             self.assertTrue(os.path.exists(os.path.join(tmp, "plot.svg")))
+
+    def test_compatlevel(self):
+        from feusz.embed import Embedded
+        with tempfile.TemporaryDirectory() as tmp:
+            for given, level in ((None, 0), (0, 0), (1, 1), (-1, 1)):
+                g = Embedded(hidden=True, **({} if given is None else {"compatlevel": given}))
+                g.To(g.Add("page"))
+                g.To(g.Add("graph"))
+                xy = g.Root.page1.graph1.Add("xy")
+                # (a default that Veusz changed at level 1)
+                self.assertEqual(xy.MarkerFill.newMarkerSizes.val, level == 1, given)
+                path = os.path.join(tmp, "a.vsz")
+                g.Save(path)
+                with open(path, encoding="utf-8") as f:
+                    self.assertIn("SetCompatLevel(%d)\n" % level, f.read())
+        with self.assertRaisesRegex(RuntimeError, "level 9 is not supported"):
+            Embedded(hidden=True, compatlevel=9)
 
     def test_window_warning(self):
         import warnings

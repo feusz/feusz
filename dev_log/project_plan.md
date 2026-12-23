@@ -171,9 +171,8 @@ I/O: .vsz/.vszh5/.fsz/.fszh5, atomic saves
   correction — see `future_plan.md`).
 - `feusz.embed` provides Veusz' embedding interface, also under the name
   `veusz.embed`. A dropped feature that is called reports why and what
-  to use instead *(partially done; `.eps`/`.ps` and some `Embedded`
-  methods still emit generic errors, and `compatlevel != 0` is
-  incorrectly refused)*.
+  to use instead *(partially done; `.eps`/`.ps` and some
+  `Embedded` methods still emit generic errors)*.
 
 ## 5. Security
 

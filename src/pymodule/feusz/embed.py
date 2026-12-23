@@ -52,8 +52,9 @@ class Embedded(Document):
             _warned_window = True
             warnings.warn("Feusz' embed shows no window yet; the document is kept and drawn "
                           "without one", RuntimeWarning, stacklevel=2)
+        # (as Veusz: -1 is the newest level)
         if compatlevel != 0:
-            raise NotImplementedError("Feusz has no compatibility levels other than 0")
+            self.SetCompatLevel(compatlevel)
         # Veusz embed.py WidgetNode(self, 'widget', '/')
         self.Root = _core._nodes().WidgetNode(self, "widget", "/")
 
