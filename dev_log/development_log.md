@@ -106,7 +106,8 @@ to `project_plan.md`.
   Word as an object; storage versioned (b46afd1–82a8aec).
 - Edit > Copy: the copied part as its own document; the OLE plot offered
   before its EMF so that Word embeds it (a2cd42b–f11e4bd). The clipboard
-  study is summarised in `knowledge.md` ("OLE and the clipboard").
+  study is summarised in `knowledge.md` (§4, "Windows Office
+  integration").
 - `feusz_ole` built by default on Windows (85dd4c5).
 - Veusz' command-line options; macOS FileOpen; translations carried over
   and the settings' texts translated; program packages for three
@@ -166,7 +167,7 @@ to `project_plan.md`.
 
 - Feusz and Veusz 4.2.1 compared screen by screen. Panes, editors,
   icons, help texts and sizes fixed (8664b68, bd8238b). The remaining
-  differences are listed in `knowledge.md`.
+  differences are listed in `future_plan.md` (§3).
 
 ## 2026-12-20: Veusz' open issues
 
@@ -363,3 +364,74 @@ to `project_plan.md`.
   19 ms (previous run 20 ms). Single runs do not establish a speedup.
   The storage saving above is calculated from column sizes, not measured
   process memory.
+
+### Project-wide review of a8a5a30
+
+- Conducted a full-project review of objectives, architecture, design
+  and implementation across `src/core`, `src/python`, `src/pymodule`,
+  `src/render` (including `threed`), `src/app`, `src/ole*`, `cmake`,
+  `.github/workflows`, `packaging`, `tools`, `spec`, `README.md`,
+  `THIRD_PARTY_LICENSES.md` and `dev_log`. This was a static source and
+  configuration audit; tests were not re-run.
+- **Overarching design and plan gaps found:**
+  - *Security and trust boundary (§5):* untrusted `AddCustom('import',
+    'numpy.fft', 'test')` / `numpy.linalg.test` exposes `PytestTester`
+    (sandbox escape); `_add_definition` permits leading-underscore
+    overwrites (`_B_`, `_C_`, `__builtins__`); multiple `_MAX_ELEMENTS`
+    and `_MAX_INT_BITS` bypasses exist; untrusted literal-command
+    documents (including PNG-embedded ones) can read local files via
+    `AddImportPath`/`ImportFile*`/QDP `@`; clipboard/stylesheet pastes
+    run unrestricted `ScriptRunner::Live`; `#feusz:` is uncommented
+    before Python execution; and hash-based trust plus save-trust from
+    §5.3 are not yet implemented while PNG-embedded docs still offer
+    "Add to trusted locations".
+  - *Concurrency and object lifetime (§4.2, `knowledge.md` §3.5/§4.1):*
+    data races on shared mutable `PluginCall` cache across
+    `Document::snapshot()` threads, unsynchronized lazy
+    `python::initialize()`, cross-thread `QSvgRenderer` / `threed`
+    globals, worker-thread `sys.stdout` callbacks into `ConsoleWindow`,
+    nested `QEventLoop` + stack `QProgressDialog` modality/lifetime
+    hazard in `runInBackground()`, stack-allocated `MainWindow` in
+    `main()`, raw `Widget*` held across modal dialogs, and COM STA
+    re-entrancy crashes/UAF in `PlotObject` and `EditChannel`.
+  - *Python runtime and wheel decoupling (§4.4, §10):* missing
+    ABI/version validation for `FEUSZ_PYTHONHOME`, hardcoded build-host
+    `FEUSZ_PYTHON_HOME` baked into bundled builds, no writable user
+    site-packages path, wheel builds requiring `Development.Embed` +
+    `FEUSZ_BUILD_APP=ON` + network `FetchContent` for `nanobind`, and
+    a broken `LOCATION`-based Qt infix check.
+  - *Format, compatibility and scientific parity (§6, §7, §9.3):*
+    density histogram Poisson error bars divide by bin count `n` instead
+    of `total` (`src/core/derived.cpp:200`), broken-axis `bisectLeft - 1`
+    returns `NaN` at break starts, `function3d` double-logs X/Y on log
+    axes, `Axis3D::transformFromAxis` misplaces `datascale`,
+    `stacked-relative` bars zero-fill `NaN`s, `fit.cpp` fails on
+    bounded/exact fits and lacks cancellation, WebP/AVIF are omitted
+    from `exportFormats()` and `ExportDialog`, `Dialect::Veusz` /
+    `feuszOnlyFeatures()` miss `feuszChoices` / `auto:<palette>` /
+    `Palette` / link params, partial loads still report `ok = true`,
+    and `\marker{...}` / `_repr_png_()` / `Embedded(compatlevel=...)` /
+    `Export(svgtextastext=True)` have gaps.
+  - *Crash and memory-safety bugs:* uncaught `feusz::Error` crashes in
+    `DataEditor::updateUsages()` (on grouped settings such as
+    `Color/points`) and `PageView::dateAxesAt()`; heap OOB reads/writes
+    in FITS `tableColumns()`, QDP `dg 0`, `readND()` negative shapes,
+    `formatEngineering(NaN)`, and `Mesh` grid mismatch; infinite loops
+    in `Axis::fixedTicks()` (sub-ULP step), FITS negative `NAXIS1`, and
+    `CaptureDialog` on POSIX FIFOs; `.npz`/HDF5 decompression bombs;
+    `NaN` UB in 3D `LineSegments` sort; and `key.cpp` divide-by-zero on
+    `columns <= 0`.
+  - *Build, release, licensing and documentation:* `CMakeLists.txt`,
+    `pyproject.toml`, and `vcpkg.json` remain at `0.0.2` despite tags
+    `v0.0.3`–`v0.0.4` (and stray tag `push`); `release.yml` executes
+    unverified `continuous` AppImage binaries and workflows use unpinned
+    action tags; CPython `LICENSE.txt` is omitted on Linux/macOS and
+    `LICENSE`/`THIRD_PARTY_LICENSES.md`/`LICENSE-icons` are omitted from
+    wheels/packages; `THIRD_PARTY_LICENSES.md` omits `nodes.py`,
+    `toolsplugin.py` and `selftests` and several ported files miss Veusz
+    copyright headers; `README.md` has a corrupted `\x0c` byte in
+    `feusz_ole.exe` and stale status/requirements.
+- Recorded the prioritized design and implementation corrections in
+  `future_plan.md` (§1), updated stage statuses and §4–§12 notes in
+  `project_plan.md`, and documented the newly identified invariants and
+  pitfalls in `knowledge.md`.

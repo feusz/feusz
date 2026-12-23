@@ -35,7 +35,10 @@ The plan is `project_plan.md`; what was built when is in
   Python and nanobind headers before Qt's, because Qt's `slots` macro
   breaks them.
 - Builds are warning-free (`FEUSZ_WARNINGS_AS_ERRORS=ON` in CI). Style is
-  `.clang-format`. Files start with an SPDX line.
+  `.clang-format`. Files start with an SPDX line *(currently missing on
+  several `CMakeLists.txt` files and `extract_veusz_spec.py`; ported
+  Veusz files must also retain Veusz' copyright and modification notice
+  per GPL-3.0 §5(a))*.
 - Private documents are kept in `corpus_private/`, which is git-ignored.
 
 ### 1.2 Building on Windows
@@ -91,8 +94,10 @@ The plan is `project_plan.md`; what was built when is in
 ### 1.4 Compatibility patterns
 
 - **Old values converted on reading.** `CommandInterface::Set` converts
-  settings that Feusz no longer uses, before the value is set and in the
-  same undo step:
+  settings that Feusz no longer uses, before the value is set and (by
+  design) in the same undo step (`applyOperationJoined` / batch;
+  currently outside a batch it still pushes two operations — tracked in
+  `future_plan.md`):
   - `convertOldColorSetting`: the old `Color/palette` and
     `paletteInvert`;
   - `withThemePalettesAsAuto`: `auto:theme…` becomes `auto`;
@@ -104,7 +109,13 @@ The plan is `project_plan.md`; what was built when is in
   (`OperationFollowLinks`).
 - **Saving for Veusz.** Feusz-only content is reported, or written as
   `#feusz:` comments that Veusz skips. For example, `auto:<palette>` is
-  saved as `auto` with a comment line.
+  saved as `auto` with a comment line. `Dialect::Veusz` and
+  `feuszOnlyFeatures()` must cover `feuszChoices` (`stacked-relative`,
+  `outside-*`), `auto:<palette>`, `Palette` customs, and Feusz-only
+  `LinkedFile` arguments (`blockfolders`, `groupfolders`, `splitcolumn`)
+  (gaps tracked in `future_plan.md`). `#feusz:` restoration must happen
+  only outside string literals and never before passing a script to
+  `runPython`.
 - Expanding a Veusz setting into several Feusz settings when reading
   breaks `test_golden` round trips, `SETTING()` references (#597) and
   plugins that set the setting again. Hide the setting instead.
@@ -294,6 +305,33 @@ The owner reshaped this design several times. The final model:
   Python.
 - A worker evaluating Python holds the GIL during each evaluation, so a
   console command waits.
+- **Invariants and pitfalls identified in the `a8a5a30` review:**
+  - *Snapshot immutability:* `Document::snapshot()` shares
+    `std::shared_ptr<const Dataset>` with the live document. Datasets
+    (specifically `DatasetPluginOutput`/`PluginCall`) and renderer
+    caches (`Picture`'s `QSvgRenderer`, `threed/scene.cpp`'s
+    `init_fragments_size`) must never mutate shared state across threads
+    without synchronization; keep evaluation caches per-document.
+  - *Python initialization and stdout:* lazy `python::initialize()` can
+    be entered concurrently by worker threads and requires mutex or
+    `std::call_once` synchronization. Global `sys.stdout`/`sys.stderr`
+    redirection in `Console::run()` must be thread-scoped so background
+    workers never invoke GUI callbacks on `QTextEdit`.
+  - *Nested modal loops and `QProgressDialog`:* `QProgressDialog::cancel()`
+    hides the dialog immediately while emitting `canceled()`, lifting
+    window modality while a local `QEventLoop` is still waiting for the
+    worker; closing `parent` then destroys a stack-allocated
+    `QProgressDialog` (double-free / UAF). Keep modality active until
+    the worker finishes.
+  - *Raw pointers across modal loops and static Qt caches:* never keep
+    raw `Widget*` or `QTableWidgetItem*` across modal dialogs
+    (`QInputDialog`, `QMessageBox`, `QColorDialog`). Clear static
+    `QIcon`/`QPixmap`/`QSvgRenderer` caches via `qAddPostRoutine` so
+    they are not destroyed after `QApplication` exits.
+  - *Initial `MainWindow`:* stack-allocating the first `MainWindow`
+    without `Qt::WA_DeleteOnClose` keeps it hidden on close, causing
+    `MainWindow::showing()` and `openInWindow()` to resurrect discarded
+    edits or open files into a hidden window.
 
 ### 3.6 Shared editing and rendering rules (2026-12-23)
 
@@ -336,6 +374,24 @@ The owner reshaped this design several times. The final model:
 - Registration is a separate, explicit command (`-regserverperuser`).
   Builds never register. Registration must run in the real user's
   session to be visible to Office.
+- **COM STA re-entrancy and wire-protocol pitfalls (review of
+  `a8a5a30`):**
+  - Outgoing STA COM RPC calls (`site->SaveObject()`,
+    `site->ShowObject()`) pump Windows messages and can re-enter
+    `PlotObject` (`SetClientSite(nullptr)`, `Close()`, `DoVerb()`) or
+    destroy `EditChannel` during `emit received(message)`. Detach
+    `editor` and guard `site` (local AddRef'd copy) and `EditChannel`
+    (`QPointer`) before any outgoing call.
+  - `PlotObject::Close(OLECLOSE_NOSAVE)` must not drain
+    `readPendingEdits()`, which triggers `site->SaveObject()`.
+  - `QDataStream` encodes `QString` as UTF-16 (2 bytes per ASCII char),
+    so a 64 MiB UTF-8 document plus 64 MiB EMF exceeds the 128 MiB +
+    64 KiB `maxEditMessageBytes` cap unless sent as UTF-8 or the cap is
+    raised.
+  - `CoReleaseServerProcess()` returning 0 atomically suspends class
+    objects, so a delayed 250 ms retry timer cannot receive new
+    activations; both `~PlotObject()` and `LockServer(FALSE)` should
+    respect `runningServer`.
 - Verified 2026-12-13 in Word and PowerPoint, Debug build: insert,
   edit, save, resize, closing the container first, and saving and
   reopening the `.docx` and `.pptx`.
@@ -378,6 +434,18 @@ The owner reshaped this design several times. The final model:
   that Feusz itself needs to run on document values (for example
   `evaluate_texts` for binding values) is a dedicated function in
   `driver.py`, not a wrapper expression.
+- **Distinction between accepted risks and security bugs (review of
+  `a8a5a30`):** running untrusted expressions in process (and
+  unbounded work inside a single C call) is an accepted risk, whereas
+  allow-list escapes (`numpy.fft`/`numpy.linalg` exposing `.test`
+  `PytestTester`), `_add_definition` overwriting internal names
+  (`_B_`, `_C_`, `__builtins__`), `_limits.__enter__` deadline leaks,
+  bypassable `_MAX_ELEMENTS`/`_MAX_INT_BITS` checks (`dtype`, keyword
+  args, `numpy.int64`, `Subscript`, 2D grids, plugins), untrusted local
+  file reads (`ImportFile*`/QDP `@`), unrestricted clipboard
+  `ScriptRunner::Live`, `#feusz:` uncommenting before Python execution,
+  `.npz`/HDF5 decompression bombs, and FITS/QDP/ND bounds errors are
+  unintended bugs tracked for fixing in `future_plan.md` §1.
 - Resource failures are tested on Linux with `RLIMIT_FSIZE` and
   `RLIMIT_AS`. Saves in all four formats keep the earlier file, and
   exports fail cleanly.

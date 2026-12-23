@@ -151,16 +151,23 @@ I/O: .vsz/.vszh5/.fsz/.fszh5, atomic saves
 ### 4.4 Python
 
 - The bundled CPython is the latest stable version. User packages go to
-  a writable area, not into the signed application.
+  a writable area, not into the signed application *(target; not yet
+  wired into `sys.path` in `src/python/runtime.cpp`)*.
 - An outside Python environment is used only if the architecture, ABI,
   native libraries and Qt all fit. Two Python DLLs never mix in one
-  process.
+  process *(target; `FEUSZ_PYTHONHOME` validation is not yet
+  implemented, and `FEUSZ_PYTHON_HOME` is still compiled into bundled
+  builds)*.
 - A diagnostics window shows the interpreter, version, paths and import
   failures.
-- `import feusz` works beside PyQt6 in one Python (tested).
+- `import feusz` works beside PyQt6 in one Python (tested on Windows;
+  Qt infix enforcement and headless Linux/macOS wheel builds still need
+  correction — see `future_plan.md`).
 - `feusz.embed` provides Veusz' embedding interface, also under the name
   `veusz.embed`. A dropped feature that is called reports why and what
-  to use instead.
+  to use instead *(partially done; `.eps`/`.ps` and some `Embedded`
+  methods still emit generic errors, and `compatlevel != 0` is
+  incorrectly refused)*.
 
 ## 5. Security
 
@@ -171,6 +178,14 @@ user together.
    commands and literals, the C++ interpreter builds it. Loops,
    functions, imports and other code run in CPython only for trusted
    documents.
+   - *Design/implementation gaps (review of `a8a5a30`):* untrusted
+     literal-command documents can currently run `AddImportPath`,
+     `ImportFile*`, QDP `@` file includes, and `DatasetPlugin` without
+     trust or path-containment checks; `#feusz:` comments are stripped
+     before passing scripts to Python (and inside multiline strings);
+     and clipboard/stylesheet pastes use unrestricted
+     `ScriptRunner::Live` instead of context-specific command
+     allow-lists.
 2. **Expressions.** Expressions are still evaluated with Python and
    numpy, as in Veusz. For untrusted documents the AST is checked
    against an allow-list: literals, operators, comparisons, subscripts
@@ -178,11 +193,23 @@ user together.
    comprehensions are refused. There are limits on length, time and
    array sizes. A refused expression is not evaluated, and a diagnostic
    is shown.
+   - *Implementation gaps (review of `a8a5a30`):* `numpy.fft` and
+     `numpy.linalg` imports currently allow arbitrary non-underscore
+     callables including `test` (`PytestTester`); `_add_definition`
+     allows leading-underscore names (`_B_`, `_C_`, `__builtins__`);
+     and several `_MAX_ELEMENTS` / `_MAX_INT_BITS` checks can be
+     bypassed (see `future_plan.md` §1 and `knowledge.md` §5).
 3. **Trust.** Custom imports and functions, plugins, and files that are
    written or run need a trusted document. A document is trusted if it
    is in a trusted folder, if the user saved it, or if the user allowed
    it (recorded by hash). A document opened from an image is never
    trusted by its folder.
+   - *Implementation gaps (review of `a8a5a30`):* hash-based trust is
+     not implemented yet; `MainWindow::saveFile()` does not mark the
+     saved document trusted; PNG-embedded documents still offer "Add to
+     trusted locations" in `askRunPython()`; `Preferences > Security`
+     does not check unsuitable folders; and macOS path checks need
+     case-insensitive / symlink-resolved comparison.
 
 Also:
 - Preferences are versioned, checked JSON. Trusted folders, permissions
@@ -200,12 +227,17 @@ Also:
 - `.fsz` is a Python command script. New commands and settings may be
   added, but existing commands keep their meaning. When saving for
   Veusz, Feusz-only content is reported or written as `#feusz:`
-  comments.
+  comments *(incomplete: `feuszChoices`, `auto:<palette>`, `Palette`
+  customs, and Feusz-only link arguments are currently missed by
+  `feuszOnlyFeatures()` / `Dialect::Veusz`)*.
 - Unknown items and missing data give diagnostics. A partial load is
-  not reported as success.
+  not reported as success *(gap: `ScriptRunner::finish()` currently
+  still sets `LoadResult::ok = true` with warnings)*.
 - Saves are atomic.
 - Export: PDF, SVG, PNG, JPG, TIFF, BMP, WebP, AVIF (if Qt has it) and
-  EMF. No EPS/PS. Bitmap formats are listed from `QImageWriter`.
+  EMF. No EPS/PS. Bitmap formats are listed from `QImageWriter`
+  *(gap: `render::exportFormats()` and `ExportDialog` currently omit
+  WebP and AVIF)*.
 - Data import: text, CSV, HDF5, FITS, NPY/NPZ, QDP, binary, 2D and
   plugins. Candidates for later: Parquet, Excel and SQLite, after
   demand is checked.
@@ -261,7 +293,8 @@ error bars.
   control.
 - Later candidates: wind roses, streamlines, probability axes, and
   importing matplotlib figures.
-- In Jupyter, `import feusz` shows figures as SVG or PNG.
+- In Jupyter, `import feusz` shows figures as SVG or PNG *(currently
+  `_repr_svg_()` only; `_repr_png_()` remains to be added)*.
 
 ### 7.5 Plugins
 
@@ -275,8 +308,8 @@ C++ plugins and plugins that add widgets or formats come later.
 | A: baseline | Reference version, extracted spec, golden corpus, issue triage, CI skeleton | Every problem has evidence and a priority | Done |
 | B: early GUI and risky prototypes | GUI on three systems, embedded CPython, HDF5, the full xy workflow, a minimal wheel, image embedding and OLE prototypes | Representative documents run on the new model, from the GUI and from Python | Done |
 | C: core alpha | Document, data, text, undo, basic GUI, 2D export, automated packages | GUI, Python and CLI give the same results; save and reload keep the meaning | Done (0.0.1–0.0.4) |
-| D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | Mostly done; GUI checks on macOS and Linux remain |
-| E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: signing remains |
+| D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | In progress: GUI checks on macOS/Linux, `\marker{...}` / MathML text, broken-axis / density-histogram-error / 3D-log fixes, POSIX FIFO capture, and `feusz.embed` parity remain |
+| E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, WebP/AVIF export, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |
 
@@ -334,10 +367,13 @@ helps but is never assumed in estimates.
 
 - Feusz is GPL-3.0-or-later. Veusz is GPL-2.0-or-later, and its
   copyright notices stay on the parts derived from it.
-- Third-party parts keep their licences: qtmml and `kde_*.svg`
-  (LGPL-2.1), Qt (LGPL-3.0), nanobind (BSD-3), CPython (PSF).
+- Third-party parts keep their licences: `kde-*.svg` (LGPL-2.1), Qt
+  (LGPL-3.0), nanobind (BSD-3), CPython (PSF), HDF5 (BSD-3), zlib and
+  libaec. `qtmml` (LGPL-2.1) is not bundled yet (MathML is not drawn).
   Contours are traced by Feusz' own code, not matplotlib's nc_cntr.
-- Everything is recorded in `THIRD_PARTY_LICENSES.md`.
+- Everything is recorded in `THIRD_PARTY_LICENSES.md` *(several
+  packaging/attribution gaps found in the `a8a5a30` review are tracked
+  in `future_plan.md`)*.
 
 ## 12. Risks
 
@@ -345,8 +381,10 @@ helps but is never assumed in estimates.
 |---|---|
 | A full rewrite is large for one person | The extracted spec, and stages with acceptance conditions |
 | Compatibility with arbitrary Python | Checked first (stage B, done) |
-| Running documents as Python | The three layers of §5 |
-| Qt loaded twice in one process | Tested beside PyQt6 |
+| Running documents as Python | The three layers of §5 (remaining gaps tracked in `future_plan.md`) |
+| Qt loaded twice in one process | Tested beside PyQt6; wheel infix check must fail closed on all platforms |
 | New Qt or Python versions regress | Tried in CI first; versions fixed per release |
 | numpy wheels missing for the newest Python | CI detects it; the bundled Python waits |
+| Shared mutable state across snapshot workers & COM STA re-entrancy | Keep snapshots and caches immutable or synchronized; guard modal/COM re-entrancy (`knowledge.md` §3.5, §4.1) |
+| Release supply chain and version drift | Pin workflow actions and AppImage tools with checksums; validate `CMakeLists.txt`, `pyproject.toml`, and `vcpkg.json` versions on every CI run |
 | Signing and distribution work | Automated from stage C |

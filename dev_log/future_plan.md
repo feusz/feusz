@@ -3,7 +3,284 @@
 Updated 2026-12-23. Work still to do, roughly in order of priority. The
 plan is `project_plan.md`; background is in `knowledge.md`.
 
-## 1. Near term
+## 1. Priority corrections (review of `a8a5a30`)
+
+Grouped into overarching design/architecture corrections first, then
+specific implementation fixes by area.
+
+### 1.1 Overall design and architecture corrections
+
+1. **Security and trust boundary (`project_plan.md` §5).**
+   - *Untrusted Python allow-list & resource limits (`src/python/driver.py`):*
+     replace the open callable check on `numpy.fft`/`numpy.linalg`
+     (which currently exposes `test` / `PytestTester`) with explicit
+     per-module symbol allow-lists; disallow leading-underscore names
+     (`_B_`, `_C_`, `__builtins__`) in `_add_definition`; fail closed
+     on keyword-argument size/broadcast checks, normalize positional
+     and keyword `dtype` via `np.dtype()` with a byte budget (blocking
+     `hasobject`, huge string/subarray dtypes), handle `numpy.integer`
+     and `bool` in `_binop`, guard `ast.Subscript`, and enforce
+     `_MAX_ELEMENTS` in `evaluate2d` (`xyfunc`/`xyz`), `evaluate_function`,
+     `evaluate_grid`, and built-in dataset plugins.
+   - *Untrusted command & file-read boundary (`src/core/vszreader.cpp`,
+     `src/core/clipboard.cpp`, `src/core/importplugins.cpp`):* gate or
+     contain `AddImportPath`, `ImportFile*`, `ImportFITSFile`, and QDP
+     `@` includes on untrusted/PNG-embedded documents; restrict
+     `pasteWidgets()`, `pasteDatasets()`, and `runCommandsOnDocument()`
+     to context-specific command allow-lists instead of
+     `ScriptRunner::Live`; restore `#feusz:` only outside string
+     literals, once, and only for literal-command scripts (never
+     uncommenting before `runPython`).
+   - *Trust UX & persistence (`src/app/mainwindow.cpp`,
+     `src/app/preferencesdialog.cpp`, `src/pymodule/`):* hide/disable
+     "Add to trusted locations" for PNG-embedded documents; mark
+     documents trusted on `saveFile()`; implement bounded, deduplicated
+     hash-based trust per §5.3 (or explicitly amend §5.3); check
+     `isUnsuitableTrustLocation()` in `Preferences > Security`; use
+     case-insensitive + symlink-resolved (`canonicalFilePath()`) checks
+     on macOS/Windows; and make `feusz.Document` / `feusz.embed` trust
+     semantics explicit and consistent (e.g., trusted by default or
+     configurable `SetTrusted`).
+2. **Concurrency, snapshots and object lifetime (`knowledge.md` §3.5, §4.1).**
+   - *Immutable snapshots:* remove shared mutable state from
+     `PluginCall` (`src/core/derived.h/.cpp`) by moving plugin
+     evaluation caching into per-document `Document::m_evaluations` and
+     storing `std::weak_ptr<const Dataset>` in `PluginCall::outputs`;
+     synchronize or isolate `Picture`'s `QSvgRenderer` cache
+     (`src/render/picture.cpp`, `shapes.cpp`) and `threed/scene.cpp`'s
+     `init_fragments_size`.
+   - *Python runtime & console concurrency:* synchronize lazy
+     `python::initialize()` / `initializeInProcess()` with a mutex or
+     `std::call_once` (`src/python/runtime.cpp`); scope `Console::run`
+     `sys.stdout`/`sys.stderr` redirection to the console thread (or
+     queue to GUI thread) so worker threads cannot touch `QTextEdit`;
+     fix `_limits.__enter__()` (`driver.py:428-445`) to check
+     cancellation before mutating `_state.deadline` and avoid caching
+     cancelled/timed-out `_contexts` in `_add_definition`.
+   - *GUI modal & window lifecycle:* rework `runInBackground()`
+     (`src/app/backgroundwork.cpp`) so cancelling keeps modality active
+     until the worker exits and never risks deleting a stack-allocated
+     `QProgressDialog` if `parent` closes during `QEventLoop::exec()`;
+     heap-allocate the initial `MainWindow` in `main.cpp` with
+     `Qt::WA_DeleteOnClose` (and guard `showing()`/`openInWindow()`
+     with `isVisible()`); eliminate raw `Widget*`/`QTableWidgetItem*`
+     held across modal dialogs (`mainwindow.cpp:2573`,
+     `exportdialog.cpp:466`, `palettedialog.cpp:329`); register
+     `qAddPostRoutine` to clear static `QIcon`/`QPixmap`/`QSvgRenderer`
+     caches before `QApplication` teardown.
+   - *COM STA re-entrancy & wire framing (`src/ole/`, `src/olelink/`):*
+     detach `editor` and hold local AddRef'd `site` / `QPointer<EditChannel>`
+     guards before outgoing STA COM calls (`SaveObject`, `ShowObject`,
+     `emit received`); do not call `readPendingEdits()` in
+     `Close(OLECLOSE_NOSAVE)`; serialize `EditMessage::text` as UTF-8
+     (or raise `maxEditMessageBytes` to cover UTF-16 64 MiB + 64 MiB
+     EMF); verify pipe client PID (`GetNamedPipeClientProcessId`),
+     avoid passing `--ole-key` on the command line, and bound pending
+     pipe connections and buffer reads.
+3. **Python runtime, wheels and build decoupling (`project_plan.md` §4.4, §10).**
+   - Validate `FEUSZ_PYTHONHOME` (version/ABI/architecture) before
+     `Py_InitializeFromConfig`, omit hardcoded build-host
+     `FEUSZ_PYTHON_HOME` when `FEUSZ_BUNDLE_PYTHON=ON`, and add a
+     versioned writable user `site-packages` directory to `sys.path`
+     (so packaged users can install `iminuit` and other libraries).
+   - Decouple `src/render` and `src/pymodule` from `FEUSZ_BUILD_APP`
+     in `CMakeLists.txt`, request `Python` `Development.Embed` only
+     when building the app or tests, check `find_package(nanobind)`
+     before `FetchContent` (pinning `FetchContent` to a commit SHA),
+     fix the `LOCATION`-based Qt infix check in
+     `src/pymodule/CMakeLists.txt` to fail closed on all platforms,
+     bundle `qtimageformats` / `os.add_dll_directory` on Windows, and
+     add Linux (`auditwheel`) and macOS (`delocate`) wheel builds.
+4. **Format contracts, Veusz dialect and API parity (`project_plan.md` §6, §7.4).**
+   - Support WebP and AVIF in `render::exportFormats()` (including
+     alpha) and `ExportDialog` dynamically from `QImageWriter`.
+   - Complete `Dialect::Veusz` and `feuszOnlyFeatures()` for
+     `SettingSpec::feuszChoices`, `auto:<palette>`, `Palette` customs,
+     and Feusz-only `LinkedFile` arguments (`blockfolders`,
+     `groupfolders`, `splitcolumn`); align `SetToReference` list
+     round-trip and `ScriptRunner::finish()` partial-load status.
+   - Align `feusz.Document.Export()` with `batch.cpp` (accept
+     `svgtextastext=True`, positive `pdfdpi`/`svgdpi`, and `DocColors`
+     names; validate `dpi`/`quality`); implement `compatlevel` in
+     `feusz.embed.Embedded`, `_repr_png_()` for Jupyter, `numpy.ndarray`
+     return from `GetColormap()`, optional `mode=` on `Load`/`Save`,
+     `feusz.__version__`, and clear dropped-feature messages for
+     `.eps`/`.ps` and `Embedded` methods.
+5. **Release process, supply chain and licence compliance (`project_plan.md` §10, §11).**
+   - Synchronize versions in `CMakeLists.txt`, `pyproject.toml`, and
+     `vcpkg.json` (currently `0.0.2` despite tags `v0.0.3`–`v0.0.4`),
+     delete stray git tag `push`, and run `check_version.py` across all
+     three files on every CI run (not only on tags).
+   - Pin third-party GitHub Actions to commit SHAs, pin and SHA-256
+     verify `linuxdeploy` / `linuxdeploy-plugin-qt` / `appimagetool`
+     instead of mutable `continuous` URLs in `release.yml`, fix input
+     quoting and UBSan flags in `fuzz.yml`, and replace deprecated
+     `codesign --deep` with bottom-up signing before notarization.
+   - Fix legal/packaging omissions: ensure `bundle_python.py` copies
+     from `platlib` as well as `purelib` and always bundles CPython's
+     PSF-2.0 license on Linux/macOS; include `LICENSE` and
+     `THIRD_PARTY_LICENSES.md` in the wheel and `src/app/icons/LICENSE-icons`
+     in app packages; add `nodes.py`, `toolsplugin.py` and
+     `tests/data/selftests/*` to `THIRD_PARTY_LICENSES.md`; restore
+     Veusz copyright notices on `scene3d.cpp`, `axis3d.cpp`,
+     `plotters3d.cpp`, and `tutorial.cpp`; remove stale `kde_*.svg`
+     from the "may be adopted later" line; add missing SPDX headers to
+     `CMakeLists.txt` files and `extract_veusz_spec.py`; and include
+     Feusz' copyright and third-party license access in `AboutDialog`.
+
+### 1.2 Specific implementation corrections
+
+- **Core (`src/core/`):**
+  - *Memory safety & parser limits:* move `offset > rowBytes` check
+    before reading column data and add overflow/sign/NAXIS validation
+    in `readfits.cpp` (also eliminate O(F²×R) reparsing and accept
+    `QMetaType::Int` in `fitsHduIndex()`); fix QDP `dg 0` OOB read,
+    `parseNpy()` shape overflow and `chopped(1)` UB, negative `offset`
+    in `importBinary()`, and `NaN` sort UB in `importGnuplot2D()`
+    (`importplugins.cpp`); cap inflated bytes in `.npz` `zipMembers()`
+    and HDF5 `readValues()` (with RAII `H5Treclaim`) and guard cyclic
+    HDF5 links + 2D axis validation (`readhdf5.cpp`); reject negative
+    shapes/overflows and deep blank-line recursion in `readND()` /
+    `DatasetND` (`simpleread.cpp`, `dataset.cpp`); cap parser recursion
+    depth and strip UTF-8 BOM (`vszreader.cpp`); fix `sliceIndices()`
+    overflow and catch `ScriptSyntaxError` in `arrayimport.cpp`; fix
+    `floatToDateParts()` `int64_t` overflow and `year == 0` ->
+    `days[-1]` OOB read in `dates.cpp`.
+  - *Scientific & document correctness:* fix density histogram Poisson
+    error bars dividing by bin count `n` instead of `total` and reject
+    `NaN` in `binmanual` / cap `numbins` (`derived.cpp:180-204`); fix
+    `Document::evaluated()` permanently poisoning cache on exception;
+    reset root widget settings (`/StyleSheet`, `width`, `height`,
+    `colorTheme`) in `clearDocument()` and don't leave `fileName` set
+    on failed load; reject `"."`/`".."` widget names (`widget.cpp`,
+    `operations.cpp`); fix `OperationWidgetMove::apply()` rename-before-detach
+    and `OperationFollowLinks::referenceBetween()` climb bound using
+    source depth; join deprecated setting conversions into one undo
+    step (`commandinterface.cpp`); reject `undo`/`redo`/`clearHistory`/
+    `setCompatLevel` during an open batch; handle `FloatChoice` /
+    `IntOrAuto` in `Setting::fromUIText()` and `minval`/`maxval` on
+    `IntOrAuto`; fix `LinkedFile::saveText()` dropping falsy plugin
+    fields with non-falsy defaults (e.g. `errorsin2d=False`, `mult=0.0`)
+    and make `g_clipboard` `thread_local`; add `"ImportFileFITS"` to
+    `knownCommands()` and forward `shape`/`encoding` in `ImportFileND`;
+    fix `DatasetExpression` / `DatasetRange` empty `std::optional`
+    dereferences; handle `QVariantMap` in `datasetrename.cpp`
+    `variantNames()` and rewrite `../` refs when folder depth changes;
+    handle dataset `a` + folder `a/b` collisions in `writeDatasetsHdf5()`
+    and NUL chars in HDF5 script/text; fix `readcsv.cpp` leading blanks
+    on error-resolved columns, `pastedata.cpp` invalid names,
+    `datasetedit.cpp` negative `column` OOB, `binding.cpp` `BoolSwitch`
+    / escaped quotes / loop-disabled `bindingOf()`, `preferences.cpp`
+    `LongLong` truncation / unbounded `*_History*` map, and `spec.cpp`
+    `"groups"` `markFeuszOnly` / `"after": ""`.
+- **Render and scientific plotting (`src/render/`):**
+  - *Crashes, UB and hangs:* filter non-finite points in 3D
+    `LineSegments::getFragments` and `ClipContainer` (preventing `NaN`
+    `std::stable_sort` crash); guard `std::isfinite(num)` in
+    `formatEngineering()` (`numberformat.cpp:99`); check null `QImage`
+    before `constScanLine(0)` in `volume3D` / `surface3D`; clamp
+    `columns >= 1` in `key.cpp` (divide-by-zero); validate `gridVals()`
+    output size and clamp `surfacesteps`/`linesteps >= 2`
+    (`plotters3d.cpp`); guard `interval > 0` and cap divisions in
+    `Axis::fixedTicks()` (sub-ULP infinite loop); cap `breakLongLines`,
+    add cancellation + degenerate-triangle guard in `BSPBuilder`, cap
+    `hatchLines()` (`style.cpp`), `-stepN` (`colormap.cpp`), histogram
+    auto bin count (`histo.cpp`), and text brace recursion (`text.cpp`).
+  - *Scientific & plotting accuracy:* fix broken-axis `toPlotter`/
+    `toGraph` (`bisectRight - 1`, reversed broken axes, active break
+    count in `computeBreakPositions()`); apply `std::exp` to
+    `steps1`/`steps2` in `Function3D::gridVals()` on log axes; fix
+    `Axis3D::transformFromAxis` (`exp(v) / datascale`); preserve `NaN`s
+    and shorter lengths in `barplot.cpp` `stacked-relative`; fix
+    off-screen and reversed-axis cropping in `image.cpp` (return cleanly
+    instead of throwing fatal error); fix `fit.cpp` bounded `jacobian()`
+    one-sided differences, scaled `deltaderiv`, `fitLM` cancellation,
+    exact-fit `correl`/`aic`/`bic`, `fitBand()` large-`sigma` tail,
+    `outExpr` `_` identifier regex, `fitRange` on function/broken axes,
+    and `yserr` `NaN` masking; align `ContourTracer::band()` saddle
+    disambiguation and boundary predicate with `lines()`; guard `log`/
+    `sqrt` edge cases in `contourLevels()`; replace $O(M^2)$ `joinLines`
+    in `implicit.cpp` with hash-indexed $O(M)$, add cancellation,
+    respect axis `parr1..parr2` bounds, and cap `quadtree` points; fix
+    `DateTicks` inverted `deltamin` sign (`axisticks.cpp:299`); fix
+    `palette.cpp` `"nonorthgraph"` -> `isNonOrthGraph`, negative/`NaN`
+    fraction clamping, `inverted()` `start`/`end`, and ParaView
+    descending `RGBPoints`; support `nonorthpoint` and 2D line/marker-line/
+    errorbar colormaps in `colorbar.cpp` (and fix `vertManual`
+    direction); propagate `logAxis` and `NaN` filtering across `fit`,
+    `boxplot`, `barplot`, `image`, and `vectorfield` auto-ranges; fix
+    reversed label-mode axes (`axis.cpp:1049`), multiple linked axes in
+    `renderer.cpp` `toLinked`, `aspect <= 0`, `RecordingEngine::drawPolygon`
+    unclosed 3D seams and `dashOffset`, `DisplayList` transparent-start
+    gradients, `widgetsAt()` clip check, `clipLine()` `NaN`/`Inf`,
+    `round2delt(0.0, ...)` / `DBL_MAX`, `colormap.cpp` reversed
+    `"squared"` and `log` `min == max`, `emfwriter.cpp` raster check
+    before `expanded()`, `text.cpp` `\marker{...}` stub, `nonorth.cpp`
+    `Ternary/fracsize == 0` & `binding` skip warnings, and latent
+    `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
+- **Python runtime & plugins (`src/python/`):**
+  - Fix `SortTextPlugin` reverse (`dout[::-1]` at `datasetplugin.py:1802`);
+    restore Veusz defaults in `plugin_field.py` (`''` for `FieldText`,
+    `items[0]` for `FieldCombo`, `()` for multi-fields); add NULL
+    checks after `PySet_New` / `PySequence_Tuple` (`runtime.cpp:170`);
+    check `_MAX_LENGTH` before `_substitute` and skip backticks inside
+    strings; fix `LANG({...})` in untrusted documents (`ast.Dict`);
+    flatten tuple rows in `dataset_plugin`; validate `y`-prefix in
+    `datasetValues`; return `NotImplemented` in `Node.__eq__`; register
+    `setColorFunctions` unconditionally in `NB_MODULE(_core)` and guard
+    post-`_shutdown` `ensureGui()` in `src/pymodule/module.cpp`.
+- **GUI and application (`src/app/`):**
+  - *Crashes & responsiveness:* catch `feusz::Error` in
+    `DataEditor::updateUsages()` (grouped settings such as
+    `Color/points`), `PageView::dateAxesAt()`, `DataTableModel::commitCells()`,
+    `MainWindow::selectTypeAndName()`/`updateSelectMenu()`, and
+    `PropertyEditor` `SortTargets`; remove synchronous
+    `QFileInfo::exists()` from `RecentFilesButton::fillMenu()` (D15 /
+    §4.3) and stop calling `watchFile(false)` from `updateTitle()` on
+    every edit; make `CaptureDialog::FileSource` non-blocking /
+    threaded so POSIX named pipes (FIFOs) do not hang the UI.
+  - *Interaction & portability:* fix `PropertyEditor::sliderEditor()`
+    destroying the slider after 1 drag tick and `listEditor()` pushing
+    duplicate undo steps; pass `dataScope()` in `PropertyEditor::withDataButton()`;
+    fix `PageView::wheelEvent()` prioritizing `d.y()` over `d.x()` and
+    cancel active drag cleanly on `showDrawn()`/`setSelectedPath()`;
+    stop `ImportDialog` from re-parsing files and wiping HDF5/FITS
+    selections on `Document::changed`; fix `ExportDialog` `browse()`
+    clobbering path / `.jpeg`/`.tif` suffix, stale `m_currentPage`,
+    overwritten `m_pageList`, and hidden `m_embed` when `Also: PNG`;
+    reset `QApplication::setPalette(QPalette())` instead of
+    `startPalette` in `applyColorScheme()` and improve dark-mode
+    contrast; resolve `Ctrl++`/`Ctrl+-` zoom conflict in Data mode and
+    macOS `Cmd+H` Replace shortcut; fix locale mismatches in
+    `DataCreateDialog::reEdit()` and `CaptureDialog::startCapture()`
+    (and timer `int` overflow / `reject()`); fix `DataEditor::clearCells()`
+    setting error columns to `0.0` instead of `NaN`; fix
+    `HistoDataDialog::reEdit()` clearing stale manual bins; update
+    `LineSet`/`FillSet` on palette rename and empty-state buttons in
+    `PaletteDialog`; fix `DataBrowser` CSV default path with folder `/`,
+    drag-drop in non-folder grouping, multi-select Edit Data, and
+    Delete in checkable mode; clean up `TutorialDock` flash/tab buttons
+    on close and remove dropped EPS text; allow digits and empty symbol
+    lists in `CustomDialog`; skip `offerTutorial()` / update check on
+    `--ole-edit` and fix Windows `attachConsole()` clobbering
+    redirected `stdout`; check `QSaveFile::write()` returns.
+- **OLE, packaging, CI and docs:**
+  - Fix `metafileExtent()` signed 32-bit overflow (`plotstorage.cpp:178`),
+    `IPersistStorage::Load()` silently replacing an empty stream,
+    `CoReleaseServerProcess()` shutdown / `LockServer` `runningServer`
+    guard (`nativeserver.cpp`), and `olePlotServerProblem()` quote
+    parsing (`oleclipboard.cpp`).
+  - Check `feusz_unresolved` and multi-dir `Python_RUNTIME_LIBRARY_DIRS`
+    in `FeuszPackaging.cmake`; verify `feusz_ole.exe` in `smoke_test.py`;
+    validate `spec/feusz-extensions.json`, `spectexts.cpp` freshness,
+    and all Python tools in `ci.yml`; add `.fsz`/`.fszh5` MIME types to
+    Linux desktop packaging; clean up temp dirs in `veusz_load_check.py`.
+  - Fix `README.md` (corrupted `\x0c` byte in `bin\feusz_ole.exe` on
+    line 279, outdated status banner, missing `Network`/`PrintSupport`/
+    `Svg` Qt components, missing `src/render` in repo layout, broken
+    `plan §` references).
+
+## 2. Near-term verification on real systems and CI
 
 1. **Verify on real systems.**
    - Use the GUI on macOS and Linux. CI runs every test there, but
@@ -35,7 +312,7 @@ plan is `project_plan.md`; background is in `knowledge.md`.
   release run. The workflow now compares the tag, CMake and wheel
   versions before building and checks the packaged executable afterwards.
 
-## 2. Known differences from Veusz' UI
+## 3. Known differences from Veusz' UI
 
 From the side-by-side check on 2026-12-14. Some may be intended; decide
 each one (fix, or record as a deliberate difference).
@@ -55,7 +332,7 @@ each one (fix, or record as a deliberate difference).
 | 11 | Shortcuts | Redo Ctrl+Y (Veusz Ctrl+Shift+Z); Copy as Image Ctrl+Shift+C (Ctrl+Alt+C); Rename F2 (none) |
 | 12 | Help | Example documents disabled in development builds; Python Diagnostics is Feusz' own |
 
-## 3. Veusz' open issues
+## 4. Veusz' open issues
 
 `veusz_issues_triage.csv` has the status of each issue (2026-12-23: 63
 fixed, 106 resolved, 137 open, 9 open but not verified, 91 not
@@ -86,7 +363,7 @@ relevant). Every open issue is listed below.
 | Documentation | #735 |
 | Other | #497 (z-order of shared axes), #807 (the fit's X and Y data first among its settings) |
 
-## 4. Stages E–G (from the plan)
+## 5. Stages E–G (from the plan)
 
 - **Signing:** Authenticode, Developer ID and notarisation (#831).
   Secrets in GitHub Environments.
@@ -114,12 +391,14 @@ relevant). Every open issue is listed below.
 - **Veusz' slow start (D15):** find the cause on three systems and
   write a workaround for Veusz users.
 - **Later scientific features:** wind roses, streamlines, probability
-  axes, importing matplotlib figures, 3D implicit functions, adaptive
-  refinement of implicit functions, matplotlib-style norms (symlog,
-  centred, boundaries) and shared named colour scales.
+  axes, importing matplotlib figures, 3D implicit functions, true
+  level-by-level adaptive refinement (with a point budget) for implicit
+  functions (current `quadtree` mode refines all sign-change cells in
+  one flat pass), matplotlib-style norms (symlog, centred, boundaries)
+  and shared named colour scales.
 - **Data formats:** Parquet, Excel and SQLite, after demand is checked.
 
-## 5. Revisit only if circumstances change
+## 6. Revisit only if circumstances change
 
 - **Untrusted Python in a separate process.** Accepted risk for now (see
   `knowledge.md`). Revisit if documents from untrusted sources become
