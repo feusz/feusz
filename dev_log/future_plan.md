@@ -8,7 +8,8 @@ plan is `project_plan.md`; background is in `knowledge.md`.
 The first review read the code only. A second pass on 2026-12-23 ran the
 riskiest claims against the Release build and compared them with the
 Veusz 4.2.1 source (method and results in `development_log.md`). So:
-- §1.1 holds defects that were **reproduced**. Do these first;
+- §1.1 holds what is left of the defects that were **reproduced**. Do
+  these first;
 - §1.2 and §1.3 hold the other findings. Unless an item says otherwise,
   it comes from reading the code and has **not been run**: reproduce it
   with a failing test before changing anything;
@@ -16,63 +17,30 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
   porting error; wrong numbers there are corrected one by one (D23);
 - §1.5 lists claims that were checked and dropped.
 
-### 1.1 Reproduced defects, in order
+### 1.1 Reproduced defects
 
-1. **Files that crash or hang Feusz.** Done 2026-12-23: the FITS, NPY and
-   QDP readers, deep nesting, `CreateHistogram` with a huge number of
-   bins, and `Axis::fixedTicks()` with a huge offset. See
-   `development_log.md`. Similar cases not yet reproduced are in §1.3.
-2. **`import feusz` crashed when the first drawing was made on a worker
-   thread.** Done 2026-12-23: refused with an error, and
-   `feusz.init_drawing()` prepares drawing on other threads. See
-   `development_log.md`.
-3. **A failed expression silently gave an empty dataset.** Done
-   2026-12-23: the reason is a warning when the command runs, or for a
-   linked dataset when it is used. See `development_log.md`.
-4. **Documents made with the Python API were untrusted.** Done
-   2026-12-23 (D22): they are trusted, files read with `Load()` only with
-   `trusted=True`. See `development_log.md`. Left for the owner to decide:
-   `Load()` still runs a file that is a Python program without asking, as
-   Veusz does, so `trusted=False` does not make loading a stranger's file
-   safe. The alternative is to refuse such files without `trusted=True`.
-5. **Problems on loading are not reported.**
-   - Done 2026-12-23: Python `Load()` and the batch export give
-     `LoadResult::warnings`.
-   - Done 2026-12-23: bytes that are not UTF-8 in a document are reported
-     with their line. See `development_log.md`.
-   - Done 2026-12-23: the same in HDF5 documents, stylesheets and custom
-     definitions.
-6. **Files saved for Veusz held content Veusz cannot read, silently.**
-   Done 2026-12-23: Feusz' own choices and import arguments are written
-   as `#feusz:` comments, with something Veusz can read, and reported.
-   See `development_log.md`.
-7. **Untrusted code: limits that can be passed.** Done
-   2026-12-23: dtypes, keyword arguments, numpy's integers, indexing,
-   lists of lists, 2D grids and the guards' own names are checked, and
-   `zeros(n, int)` works. A `#feusz:` line is restored only if it is one
-   document command between statements. See `development_log.md`.
-8. **Page names are used as paths on export.** Done
-   2026-12-23: `exportFileName()` makes a file name of the page's name,
-   and widgets cannot be named `.` or `..`. See `development_log.md`.
-9. **FITS `BLANK` was ignored.** Done 2026-12-23: undefined pixels are
-   NaN, as in Veusz, and so are undefined table values (`TNULLn`), unlike
-   in Veusz (§1.4). See `development_log.md`.
-10. **Python API gaps.** Export refuses WebP, AVIF and also TIFF in this
-    build (TIFF needs Qt Image Formats). Done 2026-12-23:
-    `_repr_png_()`, `__version__`, a numpy array from `GetColormap`,
-    `ValueError` for a wrong `dpi`, `svgtextastext` and `compatlevel`. See `development_log.md`.
+The defects found in the second pass are corrected (2026-12-23; see
+`development_log.md`). Left:
 
-The weekly fuzz job does not cover the data readers. It changes bytes of
-`.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
-binary inputs, deep nesting, and runs with a limit on memory.
+1. **WebP, AVIF and TIFF export.** All three are refused in this build.
+   Find out which Qt plugins they need (TIFF needs Qt Image Formats),
+   their size and licence, and whether the packages of all three systems
+   can hold them. The owner then decides. The work is in §1.2 item 4.
+2. **Owner's decision: files that are Python programs.** Python `Load()`
+   runs them without asking, as Veusz does, so `trusted=False` does not
+   make loading a stranger's file safe. The alternative is to refuse such
+   files without `trusted=True`.
+3. **Fuzzing of the data readers.** The weekly job changes bytes of
+   `.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
+   binary inputs, deep nesting, and runs with a limit on memory.
 
 ### 1.2 Overall design and architecture corrections
 
 1. **Security and trust boundary (`project_plan.md` §5).**
-   - *Untrusted Python allow-list & resource limits (`src/python/driver.py`):*
-     done 2026-12-23 (§1.1 item 7), except the built-in dataset plugins, whose
-     own arrays are not checked against `_MAX_ELEMENTS`. No plugin that
-     makes a large result from small data was looked for.
+   - *Resource limits of built-in dataset plugins (`src/python/`):* the
+     arrays they make in untrusted documents are not checked against
+     `_MAX_ELEMENTS`. First look for a plugin that makes a large result
+     from small data.
    - *Untrusted command & file-read boundary (`src/core/vszreader.cpp`,
      `src/core/clipboard.cpp`, `src/core/importplugins.cpp`):* file reads by
      untrusted documents (`AddImportPath`, `ImportFile*`,
@@ -141,13 +109,14 @@ binary inputs, deep nesting, and runs with a limit on memory.
      add Linux (`auditwheel`) and macOS (`delocate`) wheel builds.
 4. **Format contracts, Veusz dialect and API parity (`project_plan.md` §6, §7.4).**
    - Support WebP and AVIF in `render::exportFormats()` (including
-     alpha), ship the Qt Image Formats plugins (TIFF, WebP), and `ExportDialog` dynamically from `QImageWriter`.
-   - Align `SetToReference` list
-     round-trip and `ScriptRunner::finish()` partial-load status.
+     alpha), ship the Qt Image Formats plugins (TIFF, WebP), and
+     fill `ExportDialog` from `QImageWriter` (after §1.1 item 1).
+   - Align `SetToReference` list round-trip and `ScriptRunner::finish()`
+     partial-load status.
    - Align `feusz.Document.Export()` with `batch.cpp` (accept
      positive `pdfdpi`/`svgdpi` and `DocColors` names; validate
-     `quality`); optional `mode=` on `Load`/`Save`, and clear dropped-feature messages for
-     `.eps`/`.ps` and `Embedded` methods.
+     `quality`); add an optional `mode=` to `Load`/`Save`, and clear
+     messages for dropped features (`.eps`/`.ps` and `Embedded` methods).
 5. **Release process, supply chain and licence compliance (`project_plan.md` §10, §11).**
    - Synchronize versions in `CMakeLists.txt`, `pyproject.toml`, and
      `vcpkg.json` (currently `0.0.2` despite tags `v0.0.3`–`v0.0.4`),
@@ -191,8 +160,7 @@ binary inputs, deep nesting, and runs with a limit on memory.
     next change of the document, not for ever);
     reset root widget settings (`/StyleSheet`, `width`, `height`,
     `colorTheme`) in `clearDocument()` and don't leave `fileName` set
-    on failed load; reject `"."`/`".."` and empty widget names (`widget.cpp`,
-    `operations.cpp`); fix `OperationWidgetMove::apply()` rename-before-detach
+    on failed load; fix `OperationWidgetMove::apply()` rename-before-detach
     and `OperationFollowLinks::referenceBetween()` climb bound using
     source depth; join deprecated setting conversions into one undo
     step (`commandinterface.cpp`); reject `undo`/`redo`/`clearHistory`/
@@ -357,7 +325,7 @@ Do not work on these again without new evidence.
   `FieldText` and `FieldCombo`. Only its dialog shows `''` or the first
   item.
 - A dataset expression that stays empty after its input is defined: not
-  a poisoned cache, but §1.1 item 3.
+  a poisoned cache. The expression had failed, which is now reported.
 
 ## 2. Near-term verification on real systems and CI
 

@@ -172,8 +172,7 @@ The plan is `project_plan.md`; what was built when is in
 
 - `SetDataExpression` is not linked by default. The values are computed
   once, and a failure leaves an empty static dataset. Veusz writes the
-  reason to the document's log; Feusz discards it (`future_plan.md`
-  §1.1).
+  reason to the document's log; Feusz gives it as a warning.
 - The `default` of plugin fields `FieldText` and `FieldCombo` is `None`.
   Only the dialog shows `''` or the first item.
 
