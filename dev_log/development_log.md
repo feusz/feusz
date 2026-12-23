@@ -832,3 +832,14 @@ source code was changed.
 - Tests: cases added to `datasetPlugins` (`test_python`), seen to fail with
   the old plugin. All 22 CTest targets pass (Release, Windows). macOS and
   Linux were not run.
+
+### Hide of 3D axes
+
+- A hidden 3D axis was drawn all the same, as in Veusz. Its line, ticks,
+  labels and grid lines are now left out (D23, `future_plan.md` §1.4), as
+  for 2D axes. Its range still places the plots, and the box of the graph
+  is a setting of the graph (Border).
+- None of Veusz' examples hides a 3D axis.
+- Tests: cases added to `scene3D` (`test_render`), seen to fail before the
+  change. All 22 CTest targets pass (Release, Windows). macOS and Linux
+  were not run.

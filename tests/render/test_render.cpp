@@ -3105,6 +3105,28 @@ private slots:
         QVERIFY(texts(rp).contains(QStringLiteral("8")));
         QVERIFY(texts(rp).contains(QStringLiteral("2.5")));
 
+        // (D23) hidden axes are not drawn, but still place the points; Veusz
+        // draws them
+        const QImage shown = renderImage(rp.list, 100, Qt::white);
+        const QStringList axes{QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("z")};
+        CommandInterface pi(points);
+        for (const QString& a : axes)
+            pi.Set(QStringLiteral("/page1/s/g/%1/hide").arg(a), true);
+        const RenderResult hidden = renderTest(points, *pages(points)[0]);
+        QCOMPARE(hidden.skippedTypes, QStringList{});
+        QCOMPARE(texts(hidden), QStringList{});
+        const QImage without = renderImage(hidden.list, 100, Qt::white);
+        QVERIFY(meanDiff(without, shown) > 0.1);
+        // as with each part of the axes hidden
+        for (const QString& a : axes) {
+            pi.Set(QStringLiteral("/page1/s/g/%1/hide").arg(a), false);
+            for (const char* part : {"Line", "MajorTicks", "MinorTicks", "TickLabels", "Label"})
+                pi.Set(QStringLiteral("/page1/s/g/%1/%2/hide").arg(a, QLatin1String(part)), true);
+        }
+        QCOMPARE(meanDiff(without,
+                          renderImage(renderTest(points, *pages(points)[0]).list, 100, Qt::white)),
+                 0.0);
+
         // Veusz Function3D: a surface z=fn(x,y) over the x and y axes sets
         // the range of z (which needs x's and y's first); a line
         // x,y,z=fns(t) in the plotter's automatic colour

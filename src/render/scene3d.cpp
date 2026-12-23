@@ -78,6 +78,9 @@ public:
         // build 3d scene from children
         for (const auto& c : m_w.children()) {
             if (isAxis3D(*c)) {
+                // (D23: Veusz draws hidden axes. They still place plotters.)
+                if (settingBool(c->settings(), QStringLiteral("hide")))
+                    continue;
                 Axis3D& axis = *m_axes.at(c.get());
                 if (m_unknownRange.count(&axis)) {
                     m_skipped
