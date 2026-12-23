@@ -1156,3 +1156,28 @@ Decided by the owner; both differ from Veusz (`future_plan.md` §1.4).
   are left out; long 3D lines are cut into at most 10001 pieces; assigning a
   `PropSmartPtr` counts its references; unused, wrong `transpose()` removed;
   rows of fields in dataset plugins.
+
+### OLE, packaging, CI and README (2026-12-24)
+
+- A stored OLE plot without its document opened as a new, empty plot, and the
+  next save would have kept that. It is refused as damaged now. Test:
+  `malformedStorage`.
+- `feusz_ole` ended at once when a container let its lock go, even when it
+  asked for a plot right after. It waits a moment, as after the last plot
+  (`releaseServer()`). Test: `unlockedServer`.
+- The path of the registered server is read as Windows reads it: without
+  quotes it may have spaces, and was then reported as gone. Test:
+  `serverProblem`.
+- Packages: installing fails when a DLL that is needed is not found; the
+  Python DLLs are looked for in each of Python's library directories;
+  `smoke_test.py` starts `feusz_ole.exe` on Windows (nothing is registered),
+  and was seen to fail when a DLL is missing. Linux packages describe the file
+  types (`packaging/linux/io.github.feusz.Feusz.xml`).
+- CI compiles every Python file, checks `spec/feusz-extensions.json`, and
+  fails when `spectexts.cpp` is out of date. `veusz_load_check.py` removes its
+  temporary directory.
+- README: the status, Qt's modules, the layout, a damaged character in the
+  name of `feusz_ole.exe`, and references to an older plan.
+- Checked on Windows: a package installed from the Release build passes the
+  smoke test but for TIFF and WebP (that Qt has no Image Formats module). Not
+  run: the workflows, and the Linux package.

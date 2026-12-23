@@ -68,16 +68,30 @@ QString olePlotServerProblem(QString* other) {
 #endif
 }
 
+// The program of a registered command: "path" -Embedding, or without
+// quotes, where Windows takes the first file there is up to a space
+static QString programOf(const QString& command) {
+    QString rest = command;
+    if (command.startsWith(QLatin1Char('"'))) {
+        const qsizetype end = command.indexOf(QLatin1Char('"'), 1);
+        if (end > 0)
+            return command.mid(1, end - 1);
+        rest = command.mid(1);
+    }
+    for (qsizetype at = rest.indexOf(QLatin1Char(' ')); at > 0;
+         at = rest.indexOf(QLatin1Char(' '), at + 1))
+        if (QFileInfo(rest.left(at)).isFile())
+            return rest.left(at);
+    // (none: all but the options, to name it)
+    return QFileInfo(rest).isFile() ? rest : rest.section(QLatin1String(" -"), 0, 0);
+}
+
 QString olePlotServerProblem(const QString& registered, QString* other) {
     if (registered.trimmed().isEmpty())
         return QCoreApplication::translate(
             "OleClipboard", "Feusz plots are not registered (feusz_ole -regserverperuser), so "
                             "the plot pasted will not open for editing");
-    // ("path" -Embedding, or path -Embedding)
-    const QString command = registered.trimmed();
-    const QString program = command.startsWith(QLatin1Char('"'))
-                                ? command.mid(1, command.indexOf(QLatin1Char('"'), 1) - 1)
-                                : command.section(QLatin1Char(' '), 0, 0);
+    const QString program = programOf(registered.trimmed());
     const QFileInfo server(program);
     if (!server.isFile())
         return QCoreApplication::translate("OleClipboard",

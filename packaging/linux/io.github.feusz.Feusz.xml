@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The documents Feusz opens. Veusz' type is as Veusz itself describes it. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-feusz">
+    <comment>Feusz document</comment>
+    <glob pattern="*.fsz"/>
+    <glob pattern="*.fszh5"/>
+  </mime-type>
+  <mime-type type="application/x-veusz">
+    <comment>Veusz saved document</comment>
+    <glob pattern="*.vsz"/>
+    <glob pattern="*.vszh5"/>
+    <magic priority="50">
+      <match type="string" value="# Veusz saved document" offset="0"/>
+    </magic>
+  </mime-type>
+</mime-info>

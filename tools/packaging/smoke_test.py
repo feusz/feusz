@@ -80,6 +80,29 @@ Set('PlotLine/color','#13579b')
             and 'stroke="#13579b"' in target.read_text(encoding="utf-8").lower())
 
 
+def check_ole_server(server):
+    """The OLE server starts (its DLLs are in the package) and waits for
+    requests. Nothing is registered."""
+    if not server.is_file():
+        return False
+    import ctypes
+    # (a missing DLL ends the program at once, without a dialog to answer)
+    SEM_FAILCRITICALERRORS = 1
+    old = ctypes.windll.kernel32.SetErrorMode(SEM_FAILCRITICALERRORS)
+    try:
+        process = subprocess.Popen([str(server), "-Embedding"], env=environment())
+    finally:
+        ctypes.windll.kernel32.SetErrorMode(old)
+    try:
+        print("  feusz_ole ended with %#x" % (process.wait(timeout=5) & 0xffffffff))
+        return False
+    except subprocess.TimeoutExpired:
+        return True
+    finally:
+        process.kill()
+        process.wait()
+
+
 def main():
     feusz = pathlib.Path(sys.argv[1]).resolve()
     out = pathlib.Path(sys.argv[2]).resolve()
@@ -97,6 +120,8 @@ def main():
                                  capture_output=True, text=True, timeout=60, check=True)
         check(version.stdout.strip() == f"Feusz {expected}",
               f"expected Feusz {expected}, got {version.stdout.strip()!r}")
+    if os.name == "nt":
+        check(check_ole_server(feusz.with_name("feusz_ole.exe")), "feusz_ole starts")
     check(check_series(feusz, out), "SVG contains the XY series stroke")
     for name, ext in (("barplots", "pdf"), ("3d_surface", "png"), ("contour_labels", "svg")):
         target = out / (name + "." + ext)

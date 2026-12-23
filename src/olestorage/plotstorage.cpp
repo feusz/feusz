@@ -73,7 +73,9 @@ HRESULT readPlot(IStorage* storage, StoredPlot& plot) {
     qint32 cx = 0, cy = 0;
     QByteArray text;
     input >> cx >> cy >> text;
-    if (input.status() != QDataStream::Ok || !input.atEnd() || cx <= 0 || cy <= 0)
+    // (no document: damaged, as Feusz always writes one; read as an empty
+    // text it would become a new plot, and the next save would keep that)
+    if (input.status() != QDataStream::Ok || !input.atEnd() || cx <= 0 || cy <= 0 || text.isEmpty())
         return STG_E_INVALIDHEADER;
     // (one that cannot be presented is as none)
     QByteArray presentation;

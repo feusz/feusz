@@ -231,19 +231,17 @@ jobs:
           if-no-files-found: ignore
 
   spec-tool:
-    name: spec extractor (syntax)
+    name: Python tools and specs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.x'
-      - name: Compile extractor
-        run: python -m py_compile tools/spec_extract/extract_veusz_spec.py
+      - name: Compile the Python files
+        run: git ls-files -z '*.py' | xargs -0 python -m py_compile
       - name: Packaging tools
-        run: |
-          python -m py_compile tools/packaging/bundle_python.py tools/packaging/smoke_test.py
-          python -m doctest tools/packaging/check_version.py
+        run: python -m doctest tools/packaging/check_version.py
       - name: Translation import tool
         run: python -m doctest tools/translations/import_veusz.py
       - name: Validate bundled spec JSON
@@ -254,4 +252,16 @@ jobs:
           assert s['format'] == 'feusz-veusz-spec', s['format']
           assert 'document' in s['widgets']
           print(len(s['widgets']), 'widget types,', len(s['commands']), 'commands')
+          e = json.load(open('spec/feusz-extensions.json', encoding='utf-8'))
+          assert e['format'] == 'feusz-spec-extensions', e['format']
+          assert not set(e['newWidgets']) & set(s['widgets'])
+          assert set(e['widgets']) <= set(s['widgets'])
+          for name, entries in [*e['widgets'].items(), *e['groups'].items()]:
+              for entry in entries:
+                  assert entry['items'] if 'after' in entry else entry['setting'], name
+          print(len(e['newWidgets']), 'widget types of Feusz')
           EOF
+      - name: The specs' texts for translation are up to date
+        run: |
+          python tools/spec_extract/extract_spec_texts.py
+          git diff --exit-code src/app/spectexts.cpp

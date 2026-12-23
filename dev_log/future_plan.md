@@ -1,6 +1,6 @@
 # Feusz future plan
 
-Updated 2026-12-23. Work still to do, roughly in order of priority. The
+Updated 2026-12-24. Work still to do, roughly in order of priority. The
 plan is `project_plan.md`; background is in `knowledge.md`.
 
 ## 1. Priority corrections (review of `a8a5a30`)
@@ -168,20 +168,6 @@ The defects found in the second pass are corrected (2026-12-23; see
   colours in volume3d drew without a crash: check these two under UBSan.
 - **GUI and application (`src/app/`):** improve the contrast of the dark
   schemes (`uicolors.cpp`).
-- **OLE, packaging, CI and docs:**
-  - Fix `IPersistStorage::Load()` silently replacing an empty stream,
-    `CoReleaseServerProcess()` shutdown / `LockServer` `runningServer`
-    guard (`nativeserver.cpp`), and `olePlotServerProblem()` quote
-    parsing (`oleclipboard.cpp`).
-  - Check `feusz_unresolved` and multi-dir `Python_RUNTIME_LIBRARY_DIRS`
-    in `FeuszPackaging.cmake`; verify `feusz_ole.exe` in `smoke_test.py`;
-    validate `spec/feusz-extensions.json`, `spectexts.cpp` freshness,
-    and all Python tools in `ci.yml`; add `.fsz`/`.fszh5` MIME types to
-    Linux desktop packaging; clean up temp dirs in `veusz_load_check.py`.
-  - Fix `README.md` (corrupted `\x0c` byte in `bin\feusz_ole.exe` on
-    line 279, outdated status banner, missing `Network`/`PrintSupport`/
-    `Svg` Qt components, missing `src/render` in repo layout, broken
-    `plan §` references).
 
 ### 1.4 Behaviour inherited from Veusz 4.2.1
 

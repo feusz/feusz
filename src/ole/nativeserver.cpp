@@ -42,6 +42,18 @@ DWORD callerProcess() {
     return processId == GetCurrentProcessId() ? 0 : processId;
 }
 
+// Counts an object or a lock less. The server ends when none is left, a
+// moment later: a request may be on its way.
+void releaseServer() {
+    if (CoReleaseServerProcess() == 0 && runningServer)
+        QTimer::singleShot(250, QCoreApplication::instance(), [] {
+            // New activation may have arrived while the shutdown was queued.
+            if (CoAddRefServerProcess() == 1)
+                QCoreApplication::quit();
+            CoReleaseServerProcess();
+        });
+}
+
 // What the ActiveQt prototype registered (its ProgIDs, type library,
 // application and interfaces), under the same CLSID
 constexpr const char* legacyKeys[] = {
@@ -92,13 +104,7 @@ public:
         replace(oleAdvice, static_cast<IOleAdviseHolder*>(nullptr));
         replace(dataAdvice, static_cast<IDataAdviseHolder*>(nullptr));
         replace(viewAdvice, static_cast<IAdviseSink*>(nullptr));
-        if (CoReleaseServerProcess() == 0 && runningServer)
-            QTimer::singleShot(250, QCoreApplication::instance(), [] {
-                // New activation may have arrived while the shutdown was queued.
-                if (CoAddRefServerProcess() == 1)
-                    QCoreApplication::quit();
-                CoReleaseServerProcess();
-            });
+        releaseServer();
     }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out)
@@ -650,8 +656,8 @@ public:
     HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override {
         if (lock)
             CoAddRefServerProcess();
-        else if (!CoReleaseServerProcess())
-            QCoreApplication::quit();
+        else
+            releaseServer();
         return S_OK;
     }
 

@@ -14,7 +14,9 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
+#include <functional>
 #include <optional>
 #include <wrl/client.h>
 
@@ -364,6 +366,17 @@ private slots:
         QCOMPARE(stream->Write(bytes.constData(), static_cast<ULONG>(bytes.size()), nullptr), S_OK);
         stream.Reset();
         QCOMPARE(persist->Load(storage.Get()), STG_E_INVALIDHEADER);
+        // A plot without its document (Feusz always writes one) is damaged:
+        // refused, not shown as a new plot that the next save would keep
+        QCOMPARE(writePlot(storage.Get(), {QString(), QByteArray(), {10000, 10000}}), S_OK);
+        QCOMPARE(persist->Load(storage.Get()), STG_E_INVALIDHEADER);
+        // and a stream of no bytes
+        QCOMPARE(storage->CreateStream(L"FeuszDocument",
+                                       STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0,
+                                       &stream),
+                 S_OK);
+        stream.Reset();
+        QCOMPARE(persist->Load(storage.Get()), STG_E_INVALIDHEADER);
     }
     void notifications() {
         ComPtr<IOleObject> object;
@@ -649,6 +662,39 @@ private slots:
         QCOMPARE(connection->AddConnection(EXTCONN_STRONG, 0), 1UL);
         QCOMPARE(connection->ReleaseConnection(EXTCONN_STRONG, 0, TRUE), 0UL);
         setEditor({});
+    }
+    // A container lets the server go and makes a plot at once: the server
+    // must not end under it. Without a new plot it ends. (Last: this
+    // process is a server from here on.)
+    void unlockedServer() {
+        DWORD cookie = 0;
+        QCOMPARE(registerPlotFactory(&cookie), S_OK);
+        ComPtr<IClassFactory> factory;
+        QCOMPARE(CoGetClassObject(plotClassId, CLSCTX_INPROC_SERVER, nullptr,
+                                  IID_PPV_ARGS(&factory)),
+                 S_OK);
+        const auto ended = [](const std::function<void()>& calls) {
+            QTimer late;
+            late.setSingleShot(true);
+            QObject::connect(&late, &QTimer::timeout, qApp, [] { QCoreApplication::exit(7); });
+            late.start(1500);
+            QTimer::singleShot(0, qApp, calls);
+            return QCoreApplication::exec() != 7;
+        };
+        ComPtr<IOleObject> object;
+        QVERIFY(!ended([&] {
+            factory->LockServer(TRUE);
+            factory->LockServer(FALSE);
+            factory->CreateInstance(nullptr, IID_PPV_ARGS(&object));
+        }));
+        QVERIFY(object);
+        QVERIFY(ended([&] { object.Reset(); }));
+        QVERIFY(ended([&] {
+            factory->LockServer(TRUE);
+            factory->LockServer(FALSE);
+        }));
+        factory.Reset();
+        CoRevokeClassObject(cookie);
     }
 };
 namespace {

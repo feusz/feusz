@@ -51,6 +51,17 @@ if sys.argv[1] == "tests" and sys.prefix != sys.base_prefix:
 endif()
 target_compile_definitions(feusz_python PRIVATE FEUSZ_PYTHON_HOME="${FEUSZ_PYTHON_HOME}")
 
+# (Python_RUNTIME_LIBRARY_DIRS may name several directories)
+function(feusz_find_python_dll result name)
+    foreach(dir IN LISTS Python_RUNTIME_LIBRARY_DIRS)
+        if(EXISTS "${dir}/${name}")
+            set(${result} "${dir}/${name}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    message(FATAL_ERROR "${name} not found in: ${Python_RUNTIME_LIBRARY_DIRS}")
+endfunction()
+
 # Copy the Python DLL next to an executable (Windows has no rpath).
 # qt_standard_project_setup() puts every executable in one directory
 # (CMAKE_RUNTIME_OUTPUT_DIRECTORY) on Windows: one target copies the DLLs
@@ -61,8 +72,9 @@ function(feusz_copy_python_dll target)
     if(NOT WIN32)
         return()
     endif()
-    set(dlls "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.dll"
-             "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}.dll")
+    feusz_find_python_dll(versioned "python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.dll")
+    feusz_find_python_dll(stable "python${Python_VERSION_MAJOR}.dll")
+    set(dlls "${versioned}" "${stable}")
     if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
         # (each executable in its own directory: no copies to race)
         add_custom_command(TARGET ${target} POST_BUILD

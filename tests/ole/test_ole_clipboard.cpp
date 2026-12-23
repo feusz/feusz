@@ -14,6 +14,7 @@
 #include <QMimeData>
 #include <QElapsedTimer>
 #include <QProcess>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <crtdbg.h>
@@ -182,6 +183,25 @@ private slots:
                                       .filePath(QStringLiteral("System32/cmd.exe"));
         QVERIFY(olePlotServerProblem(elsewhere + QStringLiteral(" -Embedding"), &other).isEmpty());
         QCOMPARE(QDir(other), QFileInfo(elsewhere).absoluteDir());
+        // a path with spaces, without quotes: as Windows reads it, the
+        // first file there is
+        QTemporaryDir folder(QDir::tempPath() + QStringLiteral("/feusz ole XXXXXX"));
+        const QString spaced = folder.filePath(QStringLiteral("feusz_ole.exe"));
+        QFile file(spaced);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        for (const char* rest : {"", " -Embedding"}) {
+            other.clear();
+            QCOMPARE(olePlotServerProblem(spaced + QLatin1String(rest), &other), QString());
+            QCOMPARE(QDir(other), QDir(folder.path()));
+        }
+        // one that is gone is named whole, and so is one whose quote does
+        // not end
+        QVERIFY(olePlotServerProblem(QStringLiteral("C:/no such/feusz_ole.exe -Embedding"), &other)
+                    .contains(QDir::toNativeSeparators(
+                        QStringLiteral("server C:/no such/feusz_ole.exe is"))));
+        QCOMPARE(olePlotServerProblem('"' + spaced + QStringLiteral(" -Embedding"), &other),
+                 QString());
     }
 
     // Feusz exits with its plot on the clipboard: Windows keeps the plot

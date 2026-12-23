@@ -10,7 +10,7 @@ Also saves a document that uses Feusz' own settings and widgets.
     PYTHONPATH=build/python veusz_load_check.py --veusz veusz
 """
 
-import argparse, glob, os, shlex, shutil, subprocess, sys, tempfile, warnings
+import argparse, atexit, glob, os, shlex, shutil, subprocess, sys, tempfile, warnings
 
 def feusz_only_document(feusz, folder):
     d = feusz.Document()
@@ -74,6 +74,7 @@ def main():
     import feusz
 
     work = tempfile.mkdtemp(prefix='veusz-check-')
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     # (a copy of the test data: documents import files beside them)
     data = os.path.join(work, 'data')
     shutil.copytree(os.path.join(root, 'tests', 'data'), data)

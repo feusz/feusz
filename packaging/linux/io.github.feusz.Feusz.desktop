@@ -7,5 +7,5 @@ Exec=feusz %F
 Icon=io.github.feusz.Feusz
 Terminal=false
 Categories=Science;Education;Graphics;
-MimeType=application/x-veusz;
+MimeType=application/x-feusz;application/x-veusz;
 Keywords=plot;graph;chart;veusz;

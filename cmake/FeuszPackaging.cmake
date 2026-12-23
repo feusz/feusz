@@ -8,7 +8,7 @@
 #            bin/examples, LICENSE, THIRD_PARTY_LICENSES.md and README.md
 #   macOS    feusz.app (macdeployqt), Contents/Resources/python and examples
 #   Linux    bin/feusz, lib/feusz/python, share/feusz/examples, the desktop
-#            entry and icon;
+#            entry, file types and icon;
 #            linuxdeploy adds Qt and the libraries and makes the AppImage
 #            (.github/workflows/release.yml)
 # The wheel (component "python", pyproject.toml) is separate.
@@ -94,6 +94,10 @@ if(WIN32)
              DIRECTORIES ${feusz_dll_dirs_quoted}
              PRE_EXCLUDE_REGEXES \"^api-ms-\" \"^ext-ms-\" \"^[Qq]t6\"
              POST_EXCLUDE_REGEXES \"[Ss]ystem32\" \"[Ww]in[Ss]x[Ss]\")
+        # (a package without them would not start)
+        if(feusz_unresolved)
+            message(FATAL_ERROR \"DLLs not found: \${feusz_unresolved}\")
+        endif()
         foreach(dll IN LISTS feusz_deps)
             file(INSTALL \"\${dll}\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
         endforeach()
@@ -105,6 +109,8 @@ if(WIN32)
 elseif(UNIX AND NOT APPLE)
     install(FILES "${PROJECT_SOURCE_DIR}/packaging/linux/io.github.feusz.Feusz.desktop"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT app)
+    install(FILES "${PROJECT_SOURCE_DIR}/packaging/linux/io.github.feusz.Feusz.xml"
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages COMPONENT app)
     install(FILES "${PROJECT_SOURCE_DIR}/src/app/appicon/feusz.svg"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
             RENAME io.github.feusz.Feusz.svg COMPONENT app)
@@ -141,7 +147,8 @@ if(FEUSZ_BUNDLE_PYTHON)
         " COMPONENT bundled_python)
     if(WIN32)
         # (python3.dll: extension modules built for the stable ABI)
-        install(FILES "${Python_RUNTIME_LIBRARY_DIRS}/python${Python_VERSION_MAJOR}.dll"
+        feusz_find_python_dll(feusz_stable_dll "python${Python_VERSION_MAJOR}.dll")
+        install(FILES "${feusz_stable_dll}"
                 DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT bundled_python)
     endif()
 endif()
