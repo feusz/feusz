@@ -543,3 +543,25 @@ source code was changed.
   and 400 documents drawn as SVG and PNG by 8 threads.
 - Tests: `TestThreads` in `test_pymodule`, each case in its own process.
   All 22 CTest targets pass (Release). macOS and Linux were not run.
+
+### Reasons for datasets left empty
+
+- A failed expression still leaves an empty dataset, as in Veusz, but the
+  reason is reported. Unlinked `SetDataExpression` and the 2D commands
+  report it at once (`CommandInterface::takeWarnings()`).
+- A linked dataset (also of `CreateHistogram` and `FilterDatasets`) may be
+  defined before the data it needs, so it is reported where it is used: by
+  `GetData`, and by `renderPage()`, which collects the problems of every
+  dataset it evaluates (`EvaluationProblems`) in `RenderResult::warnings`.
+- Shown as: `RuntimeWarning` at the calling line in Python (drawing
+  warnings too, which named Feusz' own file); `LoadResult::warnings` with
+  the line, now also given by Python `Load()` and the batch export; text
+  in the console; a message after a tools plugin.
+- The GUI refuses instead of making an empty dataset: histograms,
+  parametric datasets, and `=EXPR` columns of the data editor.
+- An unknown input of a histogram or filter is now a problem too, so an xy
+  plot of it fails a strict export.
+- Tests: `expressionWarnings` (`test_python`),
+  `test_failed_expressions_warn` (`test_pymodule`), and cases added to
+  `histograms` and the dialogs' tests. All 22 CTest targets pass (Release,
+  Windows). macOS, Linux and a build without Python were not run.

@@ -16,9 +16,13 @@
 #include <QVariant>
 
 #include <functional>
+#include <memory>
+#include <utility>
 
 namespace feusz {
 
+class Dataset;
+class DerivedDataset;
 class Document;
 class Operation;
 class Widget;
@@ -68,6 +72,11 @@ public:
     // messages are in lastActionLog().
     void Action(const QString& action, const QString& widget = QStringLiteral("."));
     const QStringList& lastActionLog() const { return m_actionLog; }
+    // (Feusz) Problems of commands that were carried out all the same, such
+    // as an expression that failed and left its dataset empty (Veusz logs
+    // them): for the user. Taking them clears them.
+    void warn(const QString& message) { m_warnings << message; }
+    QStringList takeWarnings() { return std::exchange(m_warnings, {}); }
     void Rename(const QString& path, const QString& newName);
     // Move widget (MoveWidget in later Veusz versions); index -1 = append.
     void MoveWidget(const QString& path, const QString& newParent, int index = -1);
@@ -314,7 +323,13 @@ private:
     QStringList m_importPath;
     QStringList m_importTags;
     QHash<QString, int> m_invalids;
+    // (the values of `ds` now, warning of problems)
+    std::shared_ptr<const Dataset> computed(const QString& name, const DerivedDataset& ds);
+    // Veusz OperationDataset2DBase.do(): unless linked, a copy of the values
+    std::shared_ptr<const Dataset> link2D(const QString& name,
+                                          std::shared_ptr<const DerivedDataset> ds, bool linked);
     QStringList m_actionLog;
+    QStringList m_warnings;
 };
 
 } // namespace feusz

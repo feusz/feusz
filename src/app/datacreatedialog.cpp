@@ -344,8 +344,9 @@ void DataCreateDialog::create() {
             QStringList log;
             const auto values =
                 std::dynamic_pointer_cast<const Dataset1D>(expr->compute(*m_doc, log));
-            // (Veusz validateExpression(): expressions are checked first)
-            if (method() == Expression && !log.isEmpty())
+            // (Veusz validateExpression(): expressions are checked first;
+            // Feusz parametric ones too, instead of an empty dataset)
+            if (!log.isEmpty())
                 throw CreateError{log.first()};
             if (!linked) {
                 if (!values)

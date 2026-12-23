@@ -785,7 +785,8 @@ public:
 
     std::vector<PluginInfo> toolsPlugins() override { return pluginList("tools_plugin_list"); }
 
-    void toolsPlugin(Document& doc, const QString& name, const QVariantMap& fields) override {
+    QStringList toolsPlugin(Document& doc, const QString& name,
+                            const QVariantMap& fields) override {
         QString error;
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
@@ -806,6 +807,7 @@ public:
                 throw Error(QString::fromUtf8(e.what()));
             }
         });
+        return runner.takeWarnings();
     }
 
 private:
@@ -994,6 +996,18 @@ ScriptedDocument::ScriptedDocument()
     : doc(std::make_unique<Document>()),
       runner(std::make_unique<ScriptRunner>(*doc, ScriptRunner::Live{})) {}
 
+namespace {
+
+// Problems that did not stop a command, as warnings at the line of the
+// program that called feusz.Document's method
+void warnPython(const QStringList& warnings) {
+    for (const QString& w : warnings)
+        if (PyErr_WarnEx(PyExc_RuntimeWarning, w.toUtf8().constData(), 2) < 0)
+            throw nb::python_error();
+}
+
+} // namespace
+
 nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
     // Veusz embed.py's Node classes, as documents have them (nodes.py)
     m.def("_nodes", [] { return driverFunction("_nodes")(); });
@@ -1001,7 +1015,10 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
         .def(nb::init<>())
         .def("call",
              [](ScriptedDocument& d, nb::str name, nb::tuple args, nb::dict kwargs) {
-                 return runCommand(*d.runner, name, args, kwargs, 0);
+                 d.runner->takeWarnings(); // (of a command that then failed)
+                 nb::object result = runCommand(*d.runner, name, args, kwargs, 0);
+                 warnPython(d.runner->takeWarnings());
+                 return result;
              })
         .def("save",
              [](ScriptedDocument& d, nb::str filename) {
@@ -1030,6 +1047,7 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
             auto runner = std::make_unique<ScriptRunner>(*candidate, ScriptRunner::Live{});
             d.doc.swap(candidate);
             d.runner.swap(runner);
+            warnPython(r.warnings);
         });
 }
 
@@ -1178,6 +1196,8 @@ void Console::run(const QString& text, const Output& output) {
     } catch (const nb::python_error& e) {
         output(QString::fromUtf8(e.what()) + QLatin1Char('\n'), true);
     }
+    for (const QString& w : d->runner->takeWarnings())
+        output(w + QLatin1Char('\n'), true);
 }
 
 } // namespace feusz::python

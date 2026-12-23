@@ -214,6 +214,8 @@ QString exportDocument(const QString& document, const QString& output, const Bat
         }
         return QStringLiteral("Could not open %1: %2").arg(document, why);
     }
+    for (const QString& w : r.warnings)
+        qWarning().noquote() << QStringLiteral("%1: %2").arg(document, w);
     if (trusted)
         doc->setTrusted(true);
 

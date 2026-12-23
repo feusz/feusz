@@ -2285,6 +2285,11 @@ bool DataEditor::newColumn(const QString& name, const QString& value) {
         if (v.startsWith(QLatin1Char('='))) {
             // evaluated as any expression dataset is (the trust model)
             CommandInterface(*m_doc).SetDataExpression(n, v.mid(1).trimmed(), {}, {}, {}, true);
+            // (refused rather than made empty; without Python none can be
+            // evaluated, but the expression is kept)
+            if (const QStringList log = m_doc->evaluationLog(n);
+                expressionEvaluator() && !log.isEmpty())
+                throw Error(log.join(QLatin1Char('\n')));
         } else {
             qsizetype length = 1;
             for (const QString& s : m_names)

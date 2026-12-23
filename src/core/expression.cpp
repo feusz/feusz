@@ -37,7 +37,7 @@ EvaluatorScope::~EvaluatorScope() {
     g_override = m_previous;
 }
 
-void ExpressionEvaluator::toolsPlugin(Document&, const QString& name, const QVariantMap&) {
+QStringList ExpressionEvaluator::toolsPlugin(Document&, const QString& name, const QVariantMap&) {
     throw Error(QStringLiteral("Cannot find tools plugin '%1'").arg(name));
 }
 ExpressionEvaluator* expressionEvaluator() { return g_overridden ? g_override : g_evaluator.load(); }

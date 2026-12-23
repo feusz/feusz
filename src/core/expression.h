@@ -230,9 +230,10 @@ public:
     // and (Veusz OperationToolsPlugin) running one on `doc` with `fields`
     // (and "currentwidget", the path of the widget selected) as one
     // undoable step named after it. Throws feusz::Error with the problem
-    // (the document is then unchanged). Both throw feusz::Error.
+    // (the document is then unchanged). Both throw feusz::Error. Returns
+    // the warnings of its commands (CommandInterface::takeWarnings()).
     virtual std::vector<PluginInfo> toolsPlugins() { return {}; }
-    virtual void toolsPlugin(Document& doc, const QString& name, const QVariantMap& fields);
+    virtual QStringList toolsPlugin(Document& doc, const QString& name, const QVariantMap& fields);
 
     // Veusz minuitFit(): minimise `chi2` over the parameters `names` from
     // `start` with iminuit (migrad, hesse, minos), (Feusz) those not

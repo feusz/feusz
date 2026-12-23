@@ -42,7 +42,8 @@ struct RenderResult {
     DisplayList list;
     QStringList skippedTypes; // widget types not drawn yet, sorted
     // (Feusz) problems with the data drawn, such as values a log colour
-    // scale cannot show (drawn, unlike skippedTypes; see Context::warn())
+    // scale cannot show (drawn, unlike skippedTypes; see Context::warn()),
+    // or derived datasets that could not be computed (EvaluationProblems)
     QStringList warnings;
     std::vector<MarginBox> marginBoxes;
     std::vector<LabelBox> labelBoxes;

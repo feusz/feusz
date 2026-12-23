@@ -15,6 +15,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <cmath>
@@ -1191,6 +1192,10 @@ QVariant query(Document& doc, CommandInterface& ci, const ScriptStatement& st, b
         const auto ds = doc.evaluated(name);
         if (!ds)
             throw Error(QStringLiteral("No dataset '%1'").arg(name));
+        // (a linked dataset may be defined before the data it needs, so its
+        // problems are told when it is used)
+        if (const QString problem = doc.evaluationProblem(name); !problem.isEmpty())
+            ci.warn(problem);
         if (const auto* d1 = dynamic_cast<const Dataset1D*>(ds.get()))
             return QVariant::fromValue(PyTuple{{columnOrNone(d1->data()), columnOrNone(d1->serr()),
                                                 columnOrNone(d1->nerr()),
@@ -1364,6 +1369,8 @@ const QHash<QString, int>& ScriptRunner::invalidConversions() const {
     return d->ci.lastInvalidConversions();
 }
 
+QStringList ScriptRunner::takeWarnings() { return d->ci.takeWarnings(); }
+
 QStringList ScriptRunner::knownCommands() {
     QStringList out;
     for (const char* c :
@@ -1391,6 +1398,11 @@ QStringList ScriptRunner::knownCommands() {
 
 QVariant ScriptRunner::run(const ScriptStatement& st) {
     Document& doc = d->doc;
+    const auto keepWarnings = qScopeGuard([&] {
+        if (!d->live)
+            for (const QString& w : d->ci.takeWarnings())
+                d->warnings << QStringLiteral("Line %1: %2").arg(st.line).arg(w);
+    });
     switch (classify(st.function)) {
     case CommandClass::Apply: {
         if (st.function == QLatin1String("TagDatasets") && !tagsModelledDatasets(doc, st)) {

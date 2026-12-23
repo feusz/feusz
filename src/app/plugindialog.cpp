@@ -592,7 +592,9 @@ QString PluginDialog::run(QWidget* window, Document& doc, const QString& plugin,
     if (kind == Kind::Tools) {
         // Veusz OperationToolsPlugin: one undoable step, undone on a problem
         try {
-            evaluator->toolsPlugin(doc, plugin, fields);
+            const QStringList warnings = evaluator->toolsPlugin(doc, plugin, fields);
+            if (!warnings.isEmpty())
+                QMessageBox::warning(window, title, warnings.join(QLatin1Char('\n')));
             return tr("Done");
         } catch (const Error& e) {
             QMessageBox::warning(window, title, e.message());

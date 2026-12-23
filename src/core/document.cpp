@@ -489,7 +489,28 @@ void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEnt
     clearEvaluations();
 }
 
+namespace {
+
+thread_local EvaluationProblems* g_problems = nullptr;
+
+QString problemMessage(const QString& name, const QStringList& log) {
+    return QStringLiteral("Dataset '%1': %2")
+        .arg(name, log.join(QStringLiteral("; ")).replace(QLatin1Char('\n'), QLatin1Char(' ')));
+}
+
+} // namespace
+
+EvaluationProblems::EvaluationProblems() : m_outer(g_problems) { g_problems = this; }
+
+EvaluationProblems::~EvaluationProblems() { g_problems = m_outer; }
+
 std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
+    const auto report = [](const QString& name, const QStringList& log) {
+        if (!g_problems || log.isEmpty())
+            return;
+        if (const QString m = problemMessage(name, log); !g_problems->m_messages.contains(m))
+            g_problems->m_messages << m;
+    };
     // (the evaluations are kept by the canonical name)
     const QString key = datasetKey(spelt);
     const QString& name = key.isEmpty() ? spelt : key;
@@ -498,8 +519,10 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
     if (!derived)
         return ds;
     if (auto it = m_evaluations.find(name); it != m_evaluations.end()) {
-        if (it->second.values)
+        if (it->second.values) {
+            report(name, it->second.log);
             return it->second.values;
+        }
         // a dataset that depends on itself (Veusz returns its values so
         // far, which are empty)
         if (!it->second.log.contains(QLatin1String("circular")))
@@ -518,6 +541,7 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
     }
     e.values = values;
     e.log = log;
+    report(name, log);
     return values;
 }
 
@@ -526,6 +550,11 @@ QStringList Document::evaluationLog(const QString& name) const {
     const QString key = datasetKey(name);
     auto it = m_evaluations.find(key.isEmpty() ? name : key);
     return it == m_evaluations.end() ? QStringList{} : it->second.log;
+}
+
+QString Document::evaluationProblem(const QString& name) const {
+    const QStringList log = evaluationLog(name);
+    return log.isEmpty() ? QString() : problemMessage(name, log);
 }
 
 QString Document::scopedKey(const QString& ref) const {

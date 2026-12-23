@@ -432,7 +432,23 @@ void HistoDataDialog::apply() {
     }
     QStringList log;
     if (!evaluateExpression1D(*m_doc, p.expr, log)) {
-        m_status->setText(tr("Invalid expression"));
+        m_status->setText(log.isEmpty() ? tr("Invalid expression")
+                                        : tr("Invalid expression") + QStringLiteral(": ") +
+                                              log.join(QLatin1Char('\n')));
+        return;
+    }
+    // (Feusz) refused rather than made empty
+    const auto hp = std::make_shared<HistogramParams>();
+    hp->expr = p.expr;
+    hp->binparams = p.binparams;
+    hp->binmanual = p.binmanual;
+    hp->method = p.method;
+    hp->cumulative = p.cumulative;
+    hp->errors = p.errors;
+    log.clear();
+    DatasetHistoValues(hp).compute(*m_doc, log);
+    if (!log.isEmpty()) {
+        m_status->setText(tr("Invalid parameters: %1").arg(log.join(QLatin1Char('\n'))));
         return;
     }
     try {

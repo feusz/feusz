@@ -245,8 +245,8 @@ Also:
   `feuszOnlyFeatures()` / `Dialect::Veusz`)*.
 - Unknown items and missing data give diagnostics. A partial load is
   not reported as success *(gap: `ScriptRunner::finish()` currently
-  still sets `LoadResult::ok = true` with warnings, Python `Load()`
-  drops them, and text that is not UTF-8 is replaced silently)*.
+  still sets `LoadResult::ok = true` with warnings,
+  and text that is not UTF-8 is replaced silently)*.
 - Saves are atomic.
 - Export: PDF, SVG, PNG, JPG, TIFF, BMP, WebP, AVIF (if Qt has it) and
   EMF. No EPS/PS. Bitmap formats are listed from `QImageWriter`

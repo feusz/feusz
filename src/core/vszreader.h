@@ -128,6 +128,9 @@ public:
     // Values the last ImportFile() could not convert, by dataset name
     // (Veusz OperationDataImport.outinvalids)
     const QHash<QString, int>& invalidConversions() const;
+    // (for a live runner) CommandInterface::takeWarnings(); otherwise they
+    // are warnings of finish()
+    QStringList takeWarnings();
 
     // Commands a Python document can call (Veusz' safe, import and
     // unsafe commands).

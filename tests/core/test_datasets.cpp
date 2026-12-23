@@ -1580,6 +1580,8 @@ private slots:
             ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("many"),
                                QVariant::fromValue(PyTuple{{n, qlonglong(0), qlonglong(3), false}}));
             QVERIFY(oneD(doc, QStringLiteral("many"))->data().empty());
+            QVERIFY(doc.evaluationProblem(QStringLiteral("many"))
+                        .contains(QLatin1String("at most 10000000")));
         }
         ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("e"), bins3, {},
                            QStringLiteral("counts"), QStringLiteral("none"), true);

@@ -3806,6 +3806,15 @@ private slots:
         d.findChild<QRadioButton*>(QStringLiteral("fractions"))->click();
         apply->click();
         QCOMPARE(status->text(), QStringLiteral("Created datasets \"hb\" and \"hv\""));
+        // (refused with the reason, not made empty)
+        combo("InDataset")->setEditText(QStringLiteral("nosuch*2"));
+        combo("OutDataset")->setEditText(QStringLiteral("hbad"));
+        apply->click();
+        QVERIFY2(status->text().startsWith(QLatin1String("Invalid expression: ")),
+                 qPrintable(status->text()));
+        QVERIFY(!doc.datasets().count(QStringLiteral("hbad")));
+        combo("InDataset")->setEditText(QStringLiteral("a"));
+        combo("OutDataset")->setEditText(QStringLiteral("hv"));
         const auto hv =
             std::dynamic_pointer_cast<const feusz::Dataset1D>(doc.evaluated(QStringLiteral("hv")));
         QCOMPARE(hv->data(), (feusz::Column{0.5, 0.5}));
@@ -7879,6 +7888,12 @@ private slots:
         QCOMPARE(doc.dataset(QStringLiteral("p"))->saveText(QStringLiteral("p")),
                  QStringLiteral("SetDataExpression('p', 't', parametric=(0.0, 2.0, 5), "
                                 "linked=True)\n"));
+        // (refused, not made empty)
+        combo("NameEdit")->setEditText(QStringLiteral("pbad"));
+        combo("Value")->setEditText(QStringLiteral("t*nosuch"));
+        button("CreateButton")->click();
+        QVERIFY2(status().startsWith(QLatin1String("Creation failed: ")), qPrintable(status()));
+        QVERIFY(!doc.datasets().count(QStringLiteral("pbad")));
 
         // re-editing
         d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Reset)->click();
@@ -8370,6 +8385,12 @@ private slots:
         QVERIFY(!d.newColumn(QStringLiteral("a"), QStringLiteral("1")));
         QVERIFY(!d.newColumn(QStringLiteral("x`y"), QStringLiteral("1")));
         QCOMPARE(told.count(), 2);
+        // or an expression that fails (it made an empty dataset)
+        if (feusz::expressionEvaluator()) {
+            QVERIFY(!d.newColumn(QStringLiteral("f"), QStringLiteral("=nosuch*2")));
+            QCOMPARE(told.count(), 3);
+            QVERIFY(told.last().at(0).toString().contains(QLatin1String("nosuch")));
+        }
         QCOMPARE(doc.datasets().size(), size_t(4));
     }
 

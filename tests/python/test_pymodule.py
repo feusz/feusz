@@ -48,6 +48,49 @@ class TestModule(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             doc.SetData(" / ", [1])
 
+    # a failed expression makes an empty dataset, as in Veusz, but says why
+    def test_failed_expressions_warn(self):
+        import warnings
+        d = self.make()
+
+        def warned(f, *texts):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                f()
+            self.assertEqual(len(caught), len(texts), [str(w.message) for w in caught])
+            for w, text in zip(caught, texts):
+                self.assertIs(w.category, RuntimeWarning)
+                self.assertIn(text, str(w.message))
+                self.assertEqual(w.filename, __file__) # (not Feusz' own)
+
+        warned(lambda: d.SetDataExpression("a", "x*2"))
+        warned(lambda: d.SetDataExpression("a", "nosuch+1"), "nosuch")
+        warned(lambda: d.SetDataExpression("a", "x+*2"), "x+*2")
+        # linked: told when used, not when defined
+        warned(lambda: d.SetDataExpression("l", "later*2", linked=True))
+        warned(lambda: d.GetData("l"), "later")
+        warned(lambda: d.CreateHistogram("x", "b", "h", binparams=(10**10, "Auto", "Auto", False)))
+        warned(lambda: d.GetData("h"), "at most 10000000")
+        # as an error, if the program wants it
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with self.assertRaises(RuntimeWarning):
+                d.SetDataExpression("a", "nosuch+1")
+        # drawn by a widget that shows nothing without data
+        d.To("/page1/graph1")
+        d.Add("bar", lengths=("h",))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            d.svg()
+        self.assertTrue(any("at most 10000000" in str(w.message) and w.filename == __file__
+                            for w in caught), [str(w) for w in caught])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "bad.vsz")
+            with open(path, "w") as f:
+                f.write("SetDataExpression('a', 'nosuch+1')\n"
+                        "ImportFile('missing.dat', 'x', linked=True)\n")
+            warned(lambda: d.Load(path), "Line 1: Dataset 'a'", "missing.dat", "kept")
+
     def test_dotted_folder_rename(self):
         d = feusz.Document()
         d.SetData("run/x", [2., 5.], symerr=[1., 2.])

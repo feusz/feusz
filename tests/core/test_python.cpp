@@ -295,6 +295,72 @@ private slots:
         QVERIFY(valuesOf(doc, QStringLiteral("loop1")).empty());
     }
 
+    // (Feusz) a failed expression still makes an empty dataset, as in
+    // Veusz, but says why: these were silent
+    void expressionWarnings() {
+        Document doc;
+        CommandInterface ci(doc);
+        const auto one = [&](const char* name, const char* why) {
+            const QStringList w = ci.takeWarnings();
+            const bool ok = w.size() == 1 && w[0].contains(QLatin1String(name)) &&
+                            w[0].contains(QLatin1String(why)) && !w[0].contains(QLatin1Char('\n'));
+            if (!ok)
+                qWarning() << w;
+            return ok;
+        };
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.SetDataExpression(QStringLiteral("good"), QStringLiteral("x*2"));
+        QVERIFY(ci.takeWarnings().isEmpty());
+        ci.SetDataExpression(QStringLiteral("a"), QStringLiteral("nosuch+1"));
+        QVERIFY(one("'a'", "nosuch"));
+        QVERIFY(valuesOf(doc, QStringLiteral("a")).empty());
+        ci.SetDataExpression(QStringLiteral("a"), QStringLiteral("x+*2"));
+        QVERIFY(one("'a'", "x+*2"));
+        ci.SetDataExpression(QStringLiteral("a"), QStringLiteral("x.mean()"));
+        QVERIFY(one("'a'", "unsafe"));
+        // the error bars' expression
+        ci.SetDataExpression(QStringLiteral("a"), QStringLiteral("x"), QStringLiteral("nosuch"));
+        QVERIFY(one("'a'", "nosuch"));
+        ci.SetData2DExpression(QStringLiteral("d"), QStringLiteral("nosuch*2"));
+        QVERIFY(one("'d'", "nosuch"));
+        ci.SetData2DExpressionXYZ(QStringLiteral("d"), QStringLiteral("x"), QStringLiteral("x"),
+                                  QStringLiteral("nosuch"));
+        QVERIFY(one("'d'", "nosuch"));
+        const QVariant step = QVariant::fromValue(PyTuple{{0.0, 1.0, 0.5}});
+        ci.SetData2DXYFunc(QStringLiteral("d"), step, step, QStringLiteral("x*nosuch"));
+        QVERIFY(one("'d'", "nosuch"));
+
+        // linked: nothing when defined (its data may come later), but
+        // where it is used
+        ci.SetDataExpression(QStringLiteral("l"), QStringLiteral("later*2"), {}, {}, {}, true);
+        QVERIFY(ci.takeWarnings().isEmpty());
+        {
+            const EvaluationProblems outer;
+            {
+                const EvaluationProblems problems;
+                doc.evaluated(QStringLiteral("l"));
+                doc.evaluated(QStringLiteral("l")); // (computed before)
+                doc.evaluated(QStringLiteral("good"));
+                QCOMPARE(problems.messages(),
+                         QStringList{doc.evaluationProblem(QStringLiteral("l"))});
+            }
+            QVERIFY(outer.messages().isEmpty());
+        }
+        ci.SetData(QStringLiteral("later"), QVariantList{1});
+        QCOMPARE(doc.evaluationProblem(QStringLiteral("l")), QString());
+
+        // loading: the line, and only for what failed
+        const LoadResult r = loadCommandScript(
+            doc, QStringLiteral("SetDataExpression('l', 'later*2', linked=True)\n"
+                                "SetData('later', [1, 2])\n"
+                                "SetDataExpression('ok', 'later+1')\n"
+                                "SetDataExpression('a', 'nosuch+1')\n"));
+        QVERIFY(r.ok);
+        QCOMPARE(r.warnings.size(), 1);
+        QVERIFY2(r.warnings[0].startsWith(QLatin1String("Line 4: Dataset 'a'")),
+                 qPrintable(r.warnings[0]));
+    }
+
     // Veusz Dataset2DExpression, Dataset2DXYZExpression, Dataset2DXYFunc
     void expressions2D() {
         Document doc;

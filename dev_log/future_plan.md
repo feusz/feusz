@@ -26,21 +26,16 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    thread.** Done 2026-12-23: refused with an error, and
    `feusz.init_drawing()` prepares drawing on other threads. See
    `development_log.md`.
-3. **A failed expression silently gives an empty dataset.**
-   `SetDataExpression(name, expr)` is not linked by default.
-   `CommandInterface::SetDataExpression` (and `link2D`) computes the
-   values once and discards the log, so a syntax error, an unknown
-   dataset or an expression refused by the allow-list all make a static
-   empty dataset. There is no exception or warning, and
-   `Export(strict=True)` succeeds. Veusz creates the dataset too, but
-   writes the reason to the document's log. Return the log as warnings
-   (Python: `RuntimeWarning`; loading: `LoadResult::warnings`; GUI:
-   refuse, as Veusz' dialog does).
+3. **A failed expression silently gave an empty dataset.** Done
+   2026-12-23: the reason is a warning when the command runs, or for a
+   linked dataset when it is used. See `development_log.md`. Left: a
+   document in a trusted folder is read before it is trusted, so an
+   unlinked expression that needs trust is refused, now with a warning
+   (`MainWindow::openFile()`, `exportDocument()`); trust it first.
 4. **Documents made with the Python API are untrusted, silently.** In
    `feusz.Document()` and `feusz.embed`, the user's own program cannot
    use method calls (`b.mean() + b`), comprehensions or
-   `AddCustom('import', 'os', ...)`, and with item 3 gets `[]` without a
-   message. This contradicts "programs written for Veusz run unchanged".
+   `AddCustom('import', 'os', ...)`: they get `[]` and a warning. This contradicts "programs written for Veusz run unchanged".
    **Decided (D22):** documents made by the API are trusted, because
    the calling program already has all rights. Set this in
    `feusz.Document()` and `feusz.embed`. The decision does not name
@@ -48,9 +43,8 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    loading into a trusted document does not trust the file, and give
    the caller an explicit way to trust it.
 5. **Problems on loading are not reported.**
-   - Python `Load()` drops `LoadResult::warnings` (`bindDocument` checks
-     only `ok`). A missing linked file loads with no message and no
-     datasets.
+   - Done 2026-12-23: Python `Load()` and the batch export give
+     `LoadResult::warnings`.
    - Bytes that are not UTF-8 become U+FFFD without a warning
      (`loadDocumentFile`). Saving then loses the text for good. Report
      the position, or refuse.

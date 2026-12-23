@@ -951,6 +951,7 @@ private:
 
 RenderResult renderPage(const Document& doc, const Widget& page, const RenderOptions& options) {
     const CancelScope cancelScope(options.cancel);
+    const EvaluationProblems problems;
     PageRenderer r(doc, pageSize(doc, page), options);
     const QRectF all(QPointF(0, 0), pageSize(doc, page));
     try {
@@ -968,6 +969,7 @@ RenderResult renderPage(const Document& doc, const Widget& page, const RenderOpt
         return failed;
     }
     RenderResult result = r.finish();
+    result.warnings << problems.messages();
     // the pick sets in the order of the tree (Veusz draws children in
     // reverse)
     QHash<QString, int> order;

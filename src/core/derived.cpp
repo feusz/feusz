@@ -51,9 +51,13 @@ struct Histogram {
 
     // getData(): the finite values of the input expression, or none
     std::optional<Column> data() const {
+        const qsizetype logged = log.size();
         std::optional<Column> d = evaluateExpression1D(doc, p.expr, log);
-        if (!d)
+        if (!d) {
+            if (log.size() == logged)
+                log << QStringLiteral("'%1' is not a numeric dataset").arg(p.expr);
             return std::nullopt;
+        }
         d->erase(std::remove_if(d->begin(), d->end(), [](double v) { return !std::isfinite(v); }),
                  d->end());
         if (d->empty())
@@ -85,14 +89,13 @@ struct Histogram {
         if (p.binparams.isValid() && !p.binparams.isNull() &&
             (!pySequence(p.binparams, &bp) || bp.size() != 4))
             throw Error(QStringLiteral("binparams must be (numbins, minval, maxval, islog)"));
-        if (!isNumber(bp[0]) || bp[0].toLongLong() < 1)
-            throw Error(QStringLiteral("The number of bins must be a positive integer"));
-        const qlonglong numbins = bp[0].toLongLong();
         // (a file may ask for any number; the dialog allows 999999)
         constexpr qlonglong maxBins = 10000000;
-        if (numbins > maxBins || (bp[0].typeId() == QMetaType::Double &&
-                                  !(bp[0].toDouble() <= double(maxBins))))
+        if (isNumber(bp[0]) && bp[0].toDouble() > double(maxBins))
             throw Error(QStringLiteral("The number of bins must be at most %1").arg(maxBins));
+        if (!isNumber(bp[0]) || !(bp[0].toDouble() >= 1))
+            throw Error(QStringLiteral("The number of bins must be a positive integer"));
+        const qlonglong numbins = bp[0].toLongLong();
         auto limit = [&](const QVariant& v, bool isMax) {
             if (isNumber(v))
                 return v.toDouble();
@@ -291,8 +294,10 @@ std::shared_ptr<const Dataset> DatasetFiltered::compute(const Document& doc,
         keep.push_back((v != 0.0) != p.invert); // NaN is true, as in numpy
 
     const auto ds = doc.scopedEvaluated(m_input);
-    if (!ds)
+    if (!ds) {
+        log << QStringLiteral("Dataset '%1' is not defined").arg(m_input);
         return emptyDataset();
+    }
     if (ds->dimensions() != 1) {
         log << QStringLiteral("Filtered dataset '%1' has more than 1 dimension").arg(m_input);
         return emptyDataset();

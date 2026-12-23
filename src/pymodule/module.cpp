@@ -82,6 +82,7 @@ const Widget& pageOf(const Document& doc, int index) {
 
 render::DisplayList drawn(const Document& doc, int page, bool strict = false) {
     ensureGui();
+    // (warnings are for the line that calls feusz.Document's method)
     auto result = render::renderPage(doc, pageOf(doc, page));
     if (!result.error.isEmpty())
         throw std::runtime_error(result.error.toStdString());
@@ -89,12 +90,12 @@ render::DisplayList drawn(const Document& doc, int page, bool strict = false) {
         const auto message = result.skippedTypes.join(QStringLiteral("; ")).toStdString();
         if (strict)
             throw std::runtime_error(message);
-        if (PyErr_WarnEx(PyExc_RuntimeWarning, message.c_str(), 1) < 0)
+        if (PyErr_WarnEx(PyExc_RuntimeWarning, message.c_str(), 2) < 0)
             throw nb::python_error();
     }
     // (drawn, with a problem in the data: a warning, even when strict)
     for (const QString& w : result.warnings)
-        if (PyErr_WarnEx(PyExc_RuntimeWarning, w.toUtf8().constData(), 1) < 0)
+        if (PyErr_WarnEx(PyExc_RuntimeWarning, w.toUtf8().constData(), 2) < 0)
             throw nb::python_error();
     return std::move(result.list);
 }

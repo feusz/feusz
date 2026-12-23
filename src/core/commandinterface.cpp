@@ -538,26 +538,31 @@ void CommandInterface::SetDataExpression(const QString& name, const QString& val
     std::shared_ptr<const Dataset> ds = expr;
     if (!linked) {
         // Veusz OperationDatasetCreateExpression: a copy of the values
-        QStringList log;
-        const auto values = std::static_pointer_cast<const Dataset1D>(expr->compute(m_doc, log));
+        const auto values = std::static_pointer_cast<const Dataset1D>(computed(name, *expr));
         ds = std::make_shared<Dataset1D>(values->data(), values->serr(), values->nerr(),
                                          values->perr());
     }
     m_doc.applyOperation(OperationDatasetsSet::one(name, std::move(ds)));
 }
 
-namespace {
-
-// Veusz OperationDataset2DBase.do(): unless linked, a copy of the values
-std::shared_ptr<const Dataset> link2D(const Document& doc,
-                                      std::shared_ptr<const DerivedDataset> ds, bool linked) {
-    if (linked)
-        return ds;
+std::shared_ptr<const Dataset> CommandInterface::computed(const QString& name,
+                                                          const DerivedDataset& ds) {
     QStringList log;
-    return ds->compute(doc, log);
+    auto values = ds.compute(m_doc, log);
+    if (!log.isEmpty())
+        warn(QStringLiteral("Dataset '%1': %2")
+                 .arg(name, log.join(QStringLiteral("; "))
+                                .replace(QLatin1Char('\n'), QLatin1Char(' '))));
+    return values;
 }
 
-} // namespace
+std::shared_ptr<const Dataset> CommandInterface::link2D(const QString& name,
+                                                        std::shared_ptr<const DerivedDataset> ds,
+                                                        bool linked) {
+    if (linked)
+        return ds;
+    return computed(name, *ds);
+}
 
 // Veusz OperationDatasetHistogram
 void CommandInterface::CreateHistogram(const QString& inexpr, const QString& outbinsds,
@@ -638,13 +643,13 @@ void CommandInterface::FilterDatasets(const QString& filterexpr, const QStringLi
 void CommandInterface::SetData2DXYFunc(const QString& name, const QVariant& xstep,
                                        const QVariant& ystep, const QString& expr, bool linked) {
     m_doc.applyOperation(OperationDatasetsSet::one(
-        name, link2D(m_doc, std::make_shared<Dataset2DXYFunc>(xstep, ystep, expr), linked)));
+        name, link2D(name, std::make_shared<Dataset2DXYFunc>(xstep, ystep, expr), linked)));
 }
 
 void CommandInterface::SetData2DExpression(const QString& name, const QString& expr,
                                            bool linked) {
     m_doc.applyOperation(OperationDatasetsSet::one(
-        name, link2D(m_doc, std::make_shared<Dataset2DExpression>(expr), linked)));
+        name, link2D(name, std::make_shared<Dataset2DExpression>(expr), linked)));
 }
 
 void CommandInterface::SetData2DExpressionXYZ(const QString& name, const QString& xexpr,
@@ -652,7 +657,7 @@ void CommandInterface::SetData2DExpressionXYZ(const QString& name, const QString
                                               bool linked) {
     m_doc.applyOperation(OperationDatasetsSet::one(
         name,
-        link2D(m_doc, std::make_shared<Dataset2DXYZExpression>(xexpr, yexpr, zexpr), linked)));
+        link2D(name, std::make_shared<Dataset2DXYZExpression>(xexpr, yexpr, zexpr), linked)));
 }
 
 namespace {

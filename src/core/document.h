@@ -158,6 +158,8 @@ public:
     std::shared_ptr<const Dataset> evaluated(const QString& name) const;
     // Problems found when computing evaluated(name).
     QStringList evaluationLog(const QString& name) const;
+    // The same as a message for the user, empty without problems.
+    QString evaluationProblem(const QString& name) const;
 
     // (Feusz, dataset hierarchy H3) the key of the dataset reference
     // `ref` names in the data scope of the expressions this thread
@@ -260,6 +262,23 @@ private:
     // and trimming the oldest undo entries. Empty when unreachable.
     std::optional<qint64> m_savedOffset = 0;
     void recordEdit(bool joined = false);
+};
+
+// (Feusz) While it exists, collects the problems of the derived datasets
+// evaluated() on this thread, computed then or before: those a drawing
+// uses. Each message is kept once.
+class EvaluationProblems {
+public:
+    EvaluationProblems();
+    ~EvaluationProblems();
+    EvaluationProblems(const EvaluationProblems&) = delete;
+    EvaluationProblems& operator=(const EvaluationProblems&) = delete;
+    const QStringList& messages() const { return m_messages; }
+
+private:
+    friend class Document;
+    QStringList m_messages;
+    EvaluationProblems* m_outer;
 };
 
 } // namespace feusz
