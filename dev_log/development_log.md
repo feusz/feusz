@@ -819,3 +819,16 @@ source code was changed.
   of 255 for surfaces and volumes, 0.04 to 0.06 for lines with a Scale; the
   limit is 0.01). All 22 CTest targets pass (Release, Windows). macOS and
   Linux were not run.
+
+### Reverse of the text sort plugin
+
+- `Sort Text` ignored its Reverse option, as in Veusz (`dout[::1]`). It now
+  reverses the order, with and without a dataset to sort by, as `Sort` does
+  for numbers (D23, `future_plan.md` §1.4). Documents that set the option
+  show the other order when opened.
+- Corrected in `adapt_veusz_plugins.py` (step 6), which generates
+  `datasetplugin.py`. It stops if Veusz' line is not found once. Before the
+  change, its output was the same as the committed file.
+- Tests: cases added to `datasetPlugins` (`test_python`), seen to fail with
+  the old plugin. All 22 CTest targets pass (Release, Windows). macOS and
+  Linux were not run.

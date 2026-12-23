@@ -204,7 +204,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     `Ternary/fracsize == 0` & `binding` skip warnings, and latent
     `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
 - **Python runtime & plugins (`src/python/`):**
-  - (`SortTextPlugin` reverse: §1.4) add NULL
+  - add NULL
     checks after `PySet_New` / `PySequence_Tuple` (`runtime.cpp:170`);
     check `_MAX_LENGTH` before `_substitute` and skip backticks inside
     strings; fix `LANG({...})` in untrusted documents (`ast.Dict`);
@@ -281,7 +281,6 @@ the migration guide.
 |---|---|---|
 | Cumulative density histograms add the densities without the bins' widths, so they end at 1/width, not 1 (2 bins of 0.5: 1 and 2). With bins of different widths the sum, and its errors, mean nothing | `derived.cpp` / `histo.py` `getBinVals` | Decide with the owner: multiply by the widths, so that it ends at 1 |
 | `hide` of a 3D axis does nothing: its ticks and labels are drawn | `scene3d.cpp` / `axis3d.py` `drawToObject` | Honour it; check first that no document of Veusz' examples sets it |
-| Text sort plugin ignores Reverse (run: returns a, b, c) | `datasetplugin.py` in both (`dout[::1]`) | Fix in `adapt_veusz_plugins.py`, not by hand |
 | Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
 | Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
 | Fitting: fixed step `1e-5` for the derivatives, without regard to scale | `fit.cpp` / `fitlm.py` | Scale the step; check with parameters of 1e-10 and 1e10 |
@@ -294,6 +293,7 @@ Corrected so far (for the migration guide):
 | Surfaces of `function3d` (`z=fn(x,y)` and the like) over logarithmic axes | Drawn at the logarithms of the positions | Drawn at the positions |
 | `function3d` over axes with a Scale (`datascale`) other than 1, except `x,y,z=fns(t)` | The function gets the numbers on the axis, and is drawn at these times the scale | The function gets the numbers of the data (axis / scale), and covers the axis |
 | Boxes of `volume3d` on logarithmic axes with a Scale other than 1 | Misplaced | At their points |
+| Reverse of the dataset plugin `Sort Text` | Ignored | Reverses the order |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

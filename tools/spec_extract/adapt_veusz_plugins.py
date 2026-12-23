@@ -6,8 +6,9 @@ Usage: adapt_veusz_plugins.py VEUSZ_SOURCE_DIR FEUSZ_SOURCE_DIR
 Writes src/python/datasetplugin.py (from veusz/plugins/datasetplugin.py)
 and src/python/plugin_formatting.py (from veusz/utils/formatting.py).
 
-The plugin classes are kept as they are; the parts that touch Veusz'
-document (imports, the helper, the manager, qtloops) are replaced.
+The plugin classes are kept as they are, but for corrected mistakes (step
+6); the parts that touch Veusz' document (imports, the helper, the manager,
+qtloops) are replaced.
 """
 import re
 
@@ -27,7 +28,8 @@ header = lines[:19]  # Veusz copyright and licence
 new_head = header + [
     '#',
     '#    Adapted for Feusz from Veusz 4.2.1 veusz/plugins/datasetplugin.py:',
-    '#    the plugin classes are unchanged; the helper giving plugins the',
+    '#    the plugin classes are unchanged, but for Reverse of SortTextPlugin,',
+    '#    which Veusz ignores; the helper giving plugins the',
     '#    document\'s datasets, the dataset manager and the numerical helpers',
     '#    (Veusz qtloops, C++) are Feusz\'s. Feusz is distributed under',
     '#    GPL-3.0-or-later.',
@@ -253,6 +255,15 @@ text = text.replace(
 text = text.replace('import feusz_plugin_field as field\n',
                     'import feusz_plugin_field as field\n'
                     'import feusz_plugin_formatting as utils  # formatNumber\n')
+# 6. mistakes of Veusz (decision D23)
+def correct(old, new):
+    global text
+    if text.count(old) != 1:
+        raise SystemExit('not found once: %r' % old)
+    text = text.replace(old, new)
+
+correct('            dout = dout[::1]\n', '            dout = dout[::-1]\n')
+
 for bad in ('qt.', 'datasets.Dataset', 'DatasetPluginManager'):
     for i, line in enumerate(text.split('\n')):
         if bad in line and not line.lstrip().startswith(('#', '"', "'")):

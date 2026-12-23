@@ -19,7 +19,8 @@
 ##############################################################################
 #
 #    Adapted for Feusz from Veusz 4.2.1 veusz/plugins/datasetplugin.py:
-#    the plugin classes are unchanged; the helper giving plugins the
+#    the plugin classes are unchanged, but for Reverse of SortTextPlugin,
+#    which Veusz ignores; the helper giving plugins the
 #    document's datasets, the dataset manager and the numerical helpers
 #    (Veusz qtloops, C++) are Feusz's. Feusz is distributed under
 #    GPL-3.0-or-later.
@@ -1799,7 +1800,7 @@ class SortTextPlugin(_OneOutputDatasetPlugin):
             dout.sort()
 
         if fields['reverse']:
-            dout = dout[::1]
+            dout = dout[::-1]
         self.dsout.update(dout)
 
 class Histogram2D(DatasetPlugin):

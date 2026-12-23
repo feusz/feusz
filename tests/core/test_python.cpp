@@ -471,6 +471,25 @@ private slots:
         // several outputs: renamed or not made (datasetnames), saved by the
         // first one in the document
         ci.SetData(QStringLiteral("theta"), QVariantList{0, 0, 0, 0, 0});
+        // (D23) Veusz ignores Reverse of text; numbers and text sort alike
+        ci.SetDataText(QStringLiteral("st"), QVariantList{QStringLiteral("b"), QStringLiteral("c"),
+                                                         QStringLiteral("a")});
+        ci.SetData(QStringLiteral("sk"), QVariantList{3, 1, 2});
+        const auto sorted = [&](const QString& by, bool reverse) {
+            ci.DatasetPlugin(QStringLiteral("Sort Text"),
+                             fields({{"ds_in", QStringLiteral("st")},
+                                     {"ds_sort", by},
+                                     {"reverse", reverse},
+                                     {"ds_out", QStringLiteral("so")}}));
+            const auto* t =
+                dynamic_cast<const DatasetText*>(doc.evaluated(QStringLiteral("so")).get());
+            return t ? t->data().join(QChar(u',')) : QString();
+        };
+        QCOMPARE(sorted(QString(), false), QStringLiteral("a,b,c"));
+        QCOMPARE(sorted(QString(), true), QStringLiteral("c,b,a"));
+        QCOMPARE(sorted(QStringLiteral("sk"), false), QStringLiteral("c,a,b"));
+        QCOMPARE(sorted(QStringLiteral("sk"), true), QStringLiteral("b,a,c"));
+
         ci.DatasetPlugin(QStringLiteral("PolarToCartesian"),
                          fields({{"r_in", x}, {"theta_in", QStringLiteral("theta")},
                                  {"units", QStringLiteral("radians")},
