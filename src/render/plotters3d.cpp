@@ -49,34 +49,6 @@ ObjectContainer* makeClipContainer(Axis3D* const axes[3]) {
         Vec3(axes[0]->upperPosition(), axes[1]->upperPosition(), axes[2]->upperPosition()));
 }
 
-// Veusz Dataset1D.rangeVisit() with the updateRange() of Point3D.getRange()
-void updateRange(const PlotData& d, bool log, std::array<double, 2>& range) {
-    auto visit = [&](auto value) {
-        double lo = INFINITY, hi = -INFINITY;
-        for (size_t i = 0; i < d.data.size(); ++i) {
-            const double v = value(i);
-            if (!std::isfinite(v) || (log && !(v > 0)))
-                continue;
-            lo = std::min(lo, v);
-            hi = std::max(hi, v);
-        }
-        if (lo <= hi) {
-            range[0] = std::min(range[0], lo);
-            range[1] = std::max(range[1], hi);
-        }
-    };
-    auto err = [](const std::optional<Vec>& e, size_t i) { return i < e->size() ? (*e)[i] : NAN; };
-    visit([&](size_t i) { return d.data[i]; });
-    if (d.serr) {
-        visit([&](size_t i) { return d.data[i] - err(d.serr, i); });
-        visit([&](size_t i) { return d.data[i] + err(d.serr, i); });
-    }
-    if (d.nerr)
-        visit([&](size_t i) { return d.data[i] + err(d.nerr, i); });
-    if (d.perr)
-        visit([&](size_t i) { return d.data[i] + err(d.perr, i); });
-}
-
 // Veusz applyColorMap(cmap, 'linear', vals, 0, 1, transparency) as the
 // colours of a 3D property (setRGBs())
 RGBVec colorMapRGBs(const Context& ctx, const Vec& vals, const QString& cmapname, bool invert,
@@ -734,7 +706,7 @@ bool volumeRange(const Context& ctx, const Widget& p, Axis3D& axis, const QStrin
     bool unknown = false;
     const auto data = plotData(ctx.document(), p.settings().setting(kPointData[i]), unknown);
     if (data)
-        updateRange(*data, axis.log(), range);
+        data->extendRange(range, axis.log(), PlotData::ErrorRange::Separate);
     return !unknown;
 }
 
@@ -917,7 +889,7 @@ bool plotterRange3D(const Context& ctx, const Widget& p, Axis3D& axis, const QSt
         bool unknown = false;
         const auto data = plotData(ctx.document(), p.settings().setting(kPointData[i]), unknown);
         if (data)
-            updateRange(*data, axis.log(), range);
+            data->extendRange(range, axis.log(), PlotData::ErrorRange::Separate);
         return !unknown;
     }
     if (p.typeName() == QLatin1String("function3d"))

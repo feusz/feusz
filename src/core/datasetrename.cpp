@@ -691,8 +691,7 @@ void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
         if (todo.size() == before)
             throw Error(QStringLiteral("The datasets cannot be renamed in turn"));
     }
-    doc.beginBatch(descr);
-    try {
+    doc.applyBatch(descr, [&] {
         // ((the scopes first: their widgets' names then read in the new
         // folders, and are left as they are))
         if (references)
@@ -700,11 +699,7 @@ void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
                 doc.applyOperation(OperationSettingSet::value(path, v));
         for (const auto& [from, to] : ordered)
             doc.applyOperation(datasetRenameOperation(doc, from, to, references));
-    } catch (...) {
-        doc.abortBatch();
-        throw;
-    }
-    doc.endBatch();
+    });
 }
 
 } // namespace feusz

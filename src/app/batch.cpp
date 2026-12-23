@@ -218,7 +218,6 @@ QString exportDocument(const QString& document, const QString& output, const Bat
         doc->setTrusted(true);
 
     const std::vector<const Widget*> pages = render::pages(*doc);
-    std::vector<render::DisplayList> lists;
     for (int page : how.pages) {
         if (page < 0 || size_t(page) >= pages.size())
             return QStringLiteral("Could not export %1: it has no page %2 (pages are counted "
@@ -226,6 +225,13 @@ QString exportDocument(const QString& document, const QString& output, const Bat
                 .arg(document)
                 .arg(page)
                 .arg(pages.size());
+    }
+    const auto plan = render::planExport(output, how.pages, pages, render::ExportNaming::Literal);
+    if (!plan.error.isEmpty())
+        return QStringLiteral("Could not export %1 to %2: %3").arg(document, output, plan.error);
+    std::vector<render::DisplayList> lists;
+    lists.reserve(how.pages.size());
+    for (int page : plan.targets.front().pages) {
         auto result = render::renderPage(*doc, *pages[size_t(page)]);
         if (!result.error.isEmpty())
             return result.error;

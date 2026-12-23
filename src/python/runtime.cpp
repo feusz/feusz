@@ -796,19 +796,16 @@ public:
         nb::list commands;
         for (const QString& c : ScriptRunner::knownCommands())
             commands.append(toPyStr(c));
-        doc.beginBatch(name);
-        nb::object problem;
-        try {
-            problem = driverFunction("tools_plugin")(toPyStr(name), fromVariant(fields), commands);
-        } catch (const nb::python_error& e) {
-            doc.abortBatch();
-            throw Error(QString::fromUtf8(e.what()));
-        }
-        if (!problem.is_none()) {
-            doc.abortBatch();
-            throw Error(toQString(problem));
-        }
-        doc.endBatch();
+        doc.applyBatch(name, [&] {
+            try {
+                auto problem = driverFunction("tools_plugin")(toPyStr(name), fromVariant(fields),
+                                                              commands);
+                if (!problem.is_none())
+                    throw Error(toQString(problem));
+            } catch (const nb::python_error& e) {
+                throw Error(QString::fromUtf8(e.what()));
+            }
+        });
     }
 
 private:

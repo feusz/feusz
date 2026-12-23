@@ -533,49 +533,21 @@ bool ExportDialog::exportPages() {
     if (m_embed->isChecked() && (m_format == QLatin1String("png") || also.contains(QLatin1String("png"))))
         embedded = documentSaveText(*m_doc, QFileInfo(filename).absolutePath());
 
-    // a file a page, or the pages in one
-    std::vector<std::pair<QString, std::vector<int>>> outputs;
-    if (isMultiFile() || chosen.size() == 1) {
-        for (int pg : chosen)
-            outputs.emplace_back(
-                render::exportFileName(filename, pg + 1, pages[size_t(pg)]->name()),
-                std::vector<int>{pg});
-    } else {
-        outputs.emplace_back(render::exportFileName(filename, 0, QString(), tr("none")), chosen);
-    }
-    // the same, in the other formats
-    const auto withExtension = [](const QString& name, const QString& ext) {
-        const QFileInfo info(name);
-        QString out = name;
-        if (!info.suffix().isEmpty())
-            out.chop(info.suffix().size() + 1);
-        return out + QLatin1Char('.') + ext;
-    };
-    std::vector<std::pair<QString, int>> destinations;
-    for (const auto& [name, which] : outputs) {
-        destinations.emplace_back(name, which.front() + 1);
-        for (const QString& f : also)
-            destinations.emplace_back(withExtension(name, f), which.front() + 1);
-    }
-    if (const auto error = render::checkExportPaths(destinations); !error.isEmpty()) {
-        showMessage(error);
+    const auto naming = isMultiFile() || chosen.size() == 1
+                            ? render::ExportNaming::PerPage : render::ExportNaming::Combined;
+    auto plan = render::planExport(filename, chosen, pages, naming, also, tr("none"));
+    if (!plan.error.isEmpty()) {
+        showMessage(plan.error);
         return false;
     }
-    // (the files that may be written, asked here, before the work)
-    struct Todo {
+    std::vector<render::ExportTarget> todo;
+    for (auto& target : plan.targets) {
         QStringList files;
-        std::vector<int> pages;
-    };
-    std::vector<Todo> todo;
-    for (auto& [name, which] : outputs) {
-        QStringList files;
-        if (mayWrite(name))
-            files << name;
-        for (const QString& f : also)
-            if (const QString other = withExtension(name, f); mayWrite(other))
-                files << other;
+        for (const QString& file : target.files)
+            if (mayWrite(file))
+                files << file;
         if (!files.isEmpty())
-            todo.push_back({files, std::move(which)});
+            todo.push_back({files, std::move(target.pages)});
     }
 
     // Review 9eb892f #12: the pages are drawn and written on a worker,
@@ -594,7 +566,7 @@ bool ExportDialog::exportPages() {
     for (const Widget* page : pages)
         pagePaths << page->path();
     int total = 0;
-    for (const Todo& output : todo)
+    for (const auto& output : todo)
         total += int(output.pages.size());
 
     runInBackground(

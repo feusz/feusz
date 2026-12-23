@@ -2,6 +2,7 @@
 #include "render/export.h"
 
 #include "core/pngembed.h"
+#include "core/widget.h"
 #include "render/emfwriter.h"
 #include "render/painter.h"
 #include "render/svgwriter.h"
@@ -206,6 +207,46 @@ QString checkExportPaths(const std::vector<std::pair<QString, int>>& files) {
         seen.insert(key, page);
     }
     return {};
+}
+
+ExportPlan planExport(const QString& filename, const std::vector<int>& chosen,
+                      const std::vector<const Widget*>& pages, ExportNaming naming,
+                      const QStringList& also, const QString& none) {
+    if (chosen.empty())
+        return {{}, QStringLiteral("No pages to export")};
+    for (int pg : chosen)
+        if (pg < 0 || size_t(pg) >= pages.size())
+            return {{}, QStringLiteral("there is no page %1").arg(pg)};
+
+    ExportPlan plan;
+    if (naming == ExportNaming::PerPage) {
+        for (int pg : chosen) {
+            const QString path = exportFileName(filename, pg + 1, pages[size_t(pg)]->name());
+            plan.targets.push_back({{path}, {pg}});
+        }
+    } else {
+        const QString path = naming == ExportNaming::Literal
+                                 ? filename : exportFileName(filename, 0, QString(), none);
+        plan.targets.push_back({{path}, chosen});
+    }
+    std::vector<std::pair<QString, int>> destinations;
+    for (auto& target : plan.targets) {
+        QString base = target.files.front();
+        const QString suffix = QFileInfo(base).suffix();
+        if (!suffix.isEmpty())
+            base.chop(suffix.size() + 1);
+        for (const QString& ext : also)
+            target.files << base + QLatin1Char('.') + ext;
+        for (const QString& path : target.files) {
+            const QString ext = QFileInfo(path).suffix().toLower();
+            if (target.pages.size() > 1 && ext != QLatin1String("pdf"))
+                return {{}, QStringLiteral("Cannot write several pages to one %1 file").arg(ext)};
+            destinations.emplace_back(path, target.pages.front() + 1);
+        }
+    }
+    if (const auto error = checkExportPaths(destinations); !error.isEmpty())
+        return {{}, error};
+    return plan;
 }
 
 bool hasPagePlaceholder(const QString& templ) {

@@ -1879,12 +1879,12 @@ bool PageView::nudgeSelected(QPointF d) {
     const QStringList others = movedWith(m_selected);
     if (!current && others.isEmpty())
         return false;
-    m_doc->beginBatch(others.isEmpty() ? tr("move widget") : tr("move widgets"));
-    if (current)
-        moveWidget(m_selected, d);
-    for (const QString& p : others)
-        moveWidget(p, d);
-    m_doc->endBatch();
+    m_doc->applyBatch(others.isEmpty() ? tr("move widget") : tr("move widgets"), [&] {
+        if (current)
+            moveWidget(m_selected, d);
+        for (const QString& p : others)
+            moveWidget(p, d);
+    });
     return true;
 }
 
@@ -1955,11 +1955,11 @@ void PageView::arrange(const QStringList& paths, Arrange how) {
             }
         }
     }
-    m_doc->beginBatch(distribute ? tr("distribute widgets") : tr("align widgets"));
-    for (size_t i = 0; i < items.size(); ++i)
-        if (std::abs(moves[i].x()) > 1e-9 || std::abs(moves[i].y()) > 1e-9)
-            moveWidget(items[i].first, moves[i]);
-    m_doc->endBatch();
+    m_doc->applyBatch(distribute ? tr("distribute widgets") : tr("align widgets"), [&] {
+        for (size_t i = 0; i < items.size(); ++i)
+            if (std::abs(moves[i].x()) > 1e-9 || std::abs(moves[i].y()) > 1e-9)
+                moveWidget(items[i].first, moves[i]);
+    });
 }
 
 void PageView::applyShape(const render::ShapeBox& moved) {

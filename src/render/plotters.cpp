@@ -179,6 +179,42 @@ std::optional<PlotData> plotData(const Document& doc, const Setting* st, bool& u
     return out;
 }
 
+// Veusz updateRangeAuto (2D) combines errors, rangeVisit (3D) visits
+// each independently. Neither needs temporary upper and lower columns.
+void PlotData::extendRange(std::array<double, 2>& range, bool logAxis, ErrorRange mode) const {
+    const auto include = [&](double v) {
+        if (std::isfinite(v) && (!logAxis || v > 0)) {
+            range[0] = std::min(range[0], v);
+            range[1] = std::max(range[1], v);
+        }
+    };
+    if (!hasErrors()) {
+        for (double v : data)
+            include(v);
+        return;
+    }
+    for (size_t i = 0; i < data.size(); ++i) {
+        const double v = data[i];
+        include(v);
+        double lo = v, hi = v;
+        if (serr && i < serr->size()) {
+            lo -= (*serr)[i];
+            hi += (*serr)[i];
+            if (mode == ErrorRange::Separate) {
+                include(lo);
+                include(hi);
+                lo = hi = v;
+            }
+        }
+        if (nerr && i < nerr->size())
+            lo += (*nerr)[i];
+        if (perr && i < perr->size())
+            hi += (*perr)[i];
+        include(lo);
+        include(hi);
+    }
+}
+
 namespace {
 
 bool settingEmptyImpl(const Setting* st) {
@@ -186,41 +222,6 @@ bool settingEmptyImpl(const Setting* st) {
         return true;
     const QVariant v = st->value();
     return v.typeId() == QMetaType::QString ? v.toString().isEmpty() : sequenceItems(v).isEmpty();
-}
-
-// Veusz Dataset1D.updateRangeAuto()
-void updateRangeAuto(const Values& d, std::array<double, 2>& range, bool noneg) {
-    const size_t n = d.data.size();
-    Column pos = d.data, neg = d.data;
-    for (size_t i = 0; i < n; ++i) {
-        if (d.serr && i < d.serr->size()) {
-            pos[i] += (*d.serr)[i];
-            neg[i] -= (*d.serr)[i];
-        }
-        if (d.perr && i < d.perr->size())
-            pos[i] += (*d.perr)[i];
-        if (d.nerr && i < d.nerr->size())
-            neg[i] += (*d.nerr)[i];
-    }
-    for (const Column* col : std::initializer_list<const Column*>{&d.data, &pos, &neg}) {
-        double lo = INFINITY, hi = -INFINITY;
-        bool any = false;
-        for (double x : *col) {
-            if (noneg && !(x > 0))
-                continue;
-            any = true; // numpy nanmin ignores NaN
-            // (Feusz: and infinities, which would stretch the axis to
-            // its limit of 1e100 and flatten the finite data)
-            if (std::isfinite(x)) {
-                lo = std::min(lo, x);
-                hi = std::max(hi, x);
-            }
-        }
-        if (any && lo <= hi) {
-            range[0] = std::min(range[0], lo);
-            range[1] = std::max(range[1], hi);
-        }
-    }
 }
 
 } // namespace
@@ -246,7 +247,7 @@ bool plotterRange(const Document& doc, const Widget& p, const QString& dep, bool
         bool unknown = false;
         const auto data = plotData(doc, st, unknown);
         if (data && !data->data.empty()) {
-            updateRangeAuto(*data, range, logAxis);
+            data->extendRange(range, logAxis, PlotData::ErrorRange::Combined);
         } else if (settingEmpty(st)) {
             // no data: the other coordinate is plotted against its index
             const auto o = plotData(doc, p.settings().setting(other), unknown);

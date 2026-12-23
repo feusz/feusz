@@ -19,6 +19,7 @@
 #include "render/displaylist.h"
 #include "render/emfwriter.h"
 #include "render/export.h"
+#include "render/plotters.h"
 #include "render/fit.h"
 #include "render/histo.h"
 #include "core/readhdf5.h"
@@ -152,6 +153,24 @@ class TestRender : public QObject {
     Q_OBJECT
 
 private slots:
+    void plotErrorRanges() {
+        using ColumnType = std::vector<double>;
+        PlotData d{{5., std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::quiet_NaN(), -4.},
+                   ColumnType{2.}, ColumnType{-4.}, ColumnType{3.}};
+        std::array<double, 2> r{100., -100.};
+        d.extendRange(r, true, PlotData::ErrorRange::Combined);
+        QCOMPARE(r[0], 5.);
+        QCOMPARE(r[1], 10.);
+        r = {100., -100.};
+        d.extendRange(r, true, PlotData::ErrorRange::Separate);
+        QCOMPARE(r[0], 1.);
+        QCOMPARE(r[1], 8.);
+        d.extendRange(r, false, PlotData::ErrorRange::Combined);
+        QCOMPARE(r[0], -4.);
+        QCOMPARE(r[1], 10.);
+    }
+
     void initTestCase() {
         registerWidgetActions();
 #ifdef FEUSZ_WITH_PYTHON
@@ -1739,6 +1758,30 @@ private slots:
 
     // Veusz ExportDialog: file names for each page, and lists of pages
     void exportNamesAndPages() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.Add(QStringLiteral("page"));
+        const auto all = feusz::render::pages(doc);
+        const QString name = QStringLiteral("p%PAGE00%.png");
+        const auto plan = planExport(name, {1, 0}, all, ExportNaming::PerPage,
+                                     {QStringLiteral("svg")});
+        QVERIFY(plan.error.isEmpty());
+        QCOMPARE(plan.targets.size(), size_t(2));
+        QCOMPARE(plan.targets.front().files,
+                 QStringList({QStringLiteral("p02.png"), QStringLiteral("p02.svg")}));
+        QCOMPARE(plan.targets.back().pages.front(), 0);
+        const auto clash = planExport(name, {0}, all, ExportNaming::PerPage,
+                                      {QStringLiteral("png")});
+        QVERIFY(!clash.error.isEmpty());
+        QVERIFY(clash.targets.empty());
+        const auto combined = planExport(QStringLiteral("p%PAGE%.pdf"), {0, 1}, all,
+                                         ExportNaming::Combined, {}, QStringLiteral("all"));
+        QVERIFY(combined.error.isEmpty());
+        QCOMPARE(combined.targets.front().files.front(), QStringLiteral("pall.pdf"));
+        QCOMPARE(combined.targets.front().pages.size(), size_t(2));
+        QVERIFY(!planExport(name, {0, -1}, all, ExportNaming::PerPage).error.isEmpty());
+
         const QString t = QStringLiteral("a_%PAGE00%_%PAGE%_%PAGE000%_%PAGENAME%.png");
         QCOMPARE(exportFileName(t, 3, QStringLiteral("pg")), QStringLiteral("a_03_3_003_pg.png"));
         QCOMPARE(exportFileName(t, 12, QStringLiteral("x")), QStringLiteral("a_12_12_012_x.png"));

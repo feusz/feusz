@@ -46,6 +46,8 @@ bool plotterRange(const Document& doc, const Widget& plotter, const QString& dep
 struct PlotData {
     std::vector<double> data;
     std::optional<std::vector<double>> serr, nerr, perr;
+    enum class ErrorRange { Combined, Separate };
+    void extendRange(std::array<double, 2>& range, bool logAxis, ErrorRange mode) const;
     bool hasErrors() const { return serr || nerr || perr; }
     // Veusz Dataset1D.getPointRanges(): (minima, maxima)
     std::pair<std::vector<double>, std::vector<double>> pointRanges() const;

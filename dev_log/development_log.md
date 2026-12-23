@@ -344,3 +344,22 @@ to `project_plan.md`.
   The refreshed installed bundle passed the packaging smoke tests.
   Qt GUI tests ran offscreen. The palette tests used sample tables,
   as matplotlib was unavailable in the build environment.
+
+### Editing, export and axis ranges (stage 4)
+
+- Moved rollback for synchronous operation groups into the document.
+  Dataset renames, keyboard moves, alignment, distribution and Python
+  tools share the helper. A regression test interrupts an edit after undo
+  and checks the page count, saved state and redo branch.
+- The dialog, CLI and Python now use one export planner. It resolves page
+  order and secondary formats, rejects collisions and checks the PDF rule
+  before drawing. The CLI keeps literal paths, including percent tokens.
+- Shared the finite and logarithmic range checks between 2D and 3D.
+  The 2D scan no longer allocates two temporary double columns, saving
+  16 MB of temporary storage per million values. Mixed errors retain
+  separate 2D and 3D rules. Tests cover both, including short error columns.
+- Windows Release passed all 22 CTest targets in 47.47 seconds and the
+  installed package passed its smoke tests. The 100k scatter render took
+  19 ms (previous run 20 ms). Single runs do not establish a speedup.
+  The storage saving above is calculated from column sizes, not measured
+  process memory.

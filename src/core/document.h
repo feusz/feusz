@@ -85,6 +85,20 @@ public:
     void beginBatch(const QString& descr);
     void endBatch();
     void abortBatch();
+
+    // Group synchronous edits into one undo step. Only roll back a batch
+    // we successfully opened, and leave an existing redo branch on failure.
+    template<typename Edit>
+    void applyBatch(const QString& descr, Edit edit) {
+        beginBatch(descr);
+        try {
+            edit();
+        } catch (...) {
+            abortBatch();
+            throw;
+        }
+        endBatch();
+    }
     bool isBatching() const { return m_batch != nullptr; }
 
     bool canUndo() const { return !m_undo.empty(); }

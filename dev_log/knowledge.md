@@ -295,6 +295,21 @@ The owner reshaped this design several times. The final model:
 - A worker evaluating Python holds the GIL during each evaluation, so a
   console command waits.
 
+### 3.6 Shared editing and rendering rules (2026-12-23)
+
+- Use `Document::applyBatch` for synchronous edits that own their undo
+  step. Exceptions roll back the operations and preserve redo. The
+  callback must propagate failures and must not open a nested batch.
+  Gestures spanning events still use explicit begin and end calls.
+- `render::planExport` resolves destinations before rendering. Keep
+  CLI paths literal. Python selects per-page naming for placeholders.
+  The dialog chooses the mode and supplies the translated replacement
+  for a combined PDF. Only the dialog asks for overwrite confirmation.
+- `PlotData::extendRange` ignores nonfinite values and requires positive
+  values on logarithmic axes. Veusz 2D combines symmetric and asymmetric
+  errors on each side. Point3D visits each error separately. Keep these
+  choices explicit when adding plotters.
+
 ## 4. Windows Office integration
 
 ### 4.1 OLE plots

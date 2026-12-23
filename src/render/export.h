@@ -7,6 +7,7 @@
 
 #include <QImage>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 #include <utility>
@@ -14,7 +15,27 @@
 
 class QPagedPaintDevice;
 
+namespace feusz {
+class Widget;
+}
+
 namespace feusz::render {
+
+enum class ExportNaming { Literal, PerPage, Combined };
+struct ExportTarget {
+    QStringList files;
+    std::vector<int> pages;
+};
+struct ExportPlan {
+    std::vector<ExportTarget> targets;
+    QString error;
+};
+
+// Resolve all destinations before rendering. Only numeric page indices
+// cross the handoff to a worker drawing a document snapshot.
+ExportPlan planExport(const QString& filename, const std::vector<int>& chosen,
+                      const std::vector<const Widget*>& pages, ExportNaming naming,
+                      const QStringList& also = {}, const QString& none = QStringLiteral("none"));
 
 // A display list as a bitmap at `dpi` (Veusz' default export resolution
 // is 100). The page background is part of the list; elsewhere the image

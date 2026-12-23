@@ -15,6 +15,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <stdexcept>
+
 using namespace feusz;
 
 class TestDocument : public QObject {
@@ -201,6 +203,32 @@ private slots:
         fresh.applyOperationJoined(
             std::make_unique<OperationDataTag>(QStringLiteral("t"), QStringList{QStringLiteral("b")}));
         QCOMPARE(fresh.undoDescriptions().size(), 1);
+    }
+
+    void failedBatchKeepsRedo() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        doc.setModified(false);
+        ci.Add(QStringLiteral("page"));
+        doc.undo();
+        const auto redo = doc.redoDescription();
+        const auto fail = [&] {
+            doc.applyBatch(QStringLiteral("cancelled"), [&] {
+                ci.Add(QStringLiteral("page"));
+                throw std::runtime_error("cancel");
+            });
+        };
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, fail());
+        QVERIFY(!doc.isBatching());
+        QVERIFY(!doc.isModified());
+        QCOMPARE(doc.root()->children().size(), size_t(1));
+        QVERIFY(doc.canRedo());
+        QCOMPARE(doc.redoDescription(), redo);
+        doc.redo();
+        QVERIFY(doc.isModified());
+        doc.undo();
+        QVERIFY(!doc.isModified());
     }
 
     void savedHistoryPosition() {

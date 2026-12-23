@@ -161,6 +161,10 @@ private slots:
         QCOMPARE(data.count("/Type /Page") - data.count("/Type /Pages"), qsizetype(2));
         QVERIFY(
             !exportDocument(two, dir.filePath(QStringLiteral("two.png")), how, false).isEmpty());
+        const auto literal = dir.filePath(QStringLiteral("two-%PAGE%.png"));
+        how.pages = {1};
+        QCOMPARE(exportDocument(two, literal, how, false), QString());
+        QVERIFY(!QImage(literal).isNull());
         // a page it does not have
         how.pages = {2};
         QVERIFY(exportDocument(two, pdf, how, false).contains(QStringLiteral("no page 2")));

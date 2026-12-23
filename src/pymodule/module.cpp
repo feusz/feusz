@@ -126,20 +126,25 @@ NB_MODULE(_core, m) {
                 if (!o.background.isValid())
                     throw std::invalid_argument("not a colour: " + background);
                 const QString name = QString::fromStdString(filename);
+                const auto all = render::pages(*d.doc);
+                for (int page : pages)
+                    if (page < 0 || size_t(page) >= all.size())
+                        throw std::out_of_range("there is no page " + std::to_string(page));
+                const auto naming = render::hasPagePlaceholder(name)
+                                        ? render::ExportNaming::PerPage
+                                        : render::ExportNaming::Literal;
+                const auto plan = render::planExport(name, pages, all, naming);
+                if (!plan.error.isEmpty())
+                    throw std::runtime_error(plan.error.toStdString());
+                // Render every page before writing the first, including in strict mode.
                 std::vector<render::DisplayList> lists;
+                lists.reserve(pages.size());
                 for (int page : pages)
                     lists.push_back(drawn(*d.doc, page, strict));
                 QString err;
-                if (render::hasPagePlaceholder(name)) {
-                    const std::vector<const Widget*> all = render::pages(*d.doc);
-                    std::vector<std::pair<QString, int>> files;
-                    for (int page : pages)
-                        files.emplace_back(render::exportFileName(name, page + 1,
-                                                                  all[size_t(page)]->name()),
-                                           page + 1);
-                    err = render::checkExportPaths(files);
-                    for (size_t i = 0; i < files.size() && err.isEmpty(); ++i)
-                        err = render::exportList(lists[i], files[i].first, o);
+                if (naming == render::ExportNaming::PerPage) {
+                    for (size_t i = 0; i < lists.size() && err.isEmpty(); ++i)
+                        err = render::exportList(lists[i], plan.targets[i].files.front(), o);
                 } else {
                     std::vector<const render::DisplayList*> ptrs;
                     for (const render::DisplayList& l : lists)
