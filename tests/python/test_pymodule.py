@@ -252,6 +252,18 @@ class TestModule(unittest.TestCase):
             d.Export(os.path.join(tmp, "%PAGE%.png"), page=[0, 1], dpi=30)
             self.assertEqual(sorted(os.listdir(tmp)), ["1.png", "2.png"])
 
+    def test_export_page_names(self):
+        # a page's name is not a path
+        d = feusz.Document()
+        for name in ("..\\escaped", "a:b", "NUL"):
+            d.Add("page", name=name)
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = os.path.join(tmp, "sub")
+            os.mkdir(sub)
+            d.Export(os.path.join(sub, "%PAGENAME%.png"), page=[0, 1, 2], dpi=30)
+            self.assertEqual(os.listdir(tmp), ["sub"])
+            self.assertEqual(sorted(os.listdir(sub)), [".._escaped.png", "_NUL.png", "a_b.png"])
+
     def test_strict_export(self):
         d = self.make()
         d.Add("xy", xData="x", yData="missing_y")

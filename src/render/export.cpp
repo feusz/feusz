@@ -14,6 +14,7 @@
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QDir>
 #include <QHash>
@@ -170,6 +171,32 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
     return writeFile(filename, data);
 }
 
+namespace {
+
+// A page's name as part of a file name
+QString pageFileName(QString name) {
+    for (QChar& c : name)
+        if (c.unicode() < 32 || c.unicode() == 127 || QStringLiteral("/\\:*?\"<>|").contains(c))
+            c = QLatin1Char('_');
+    return name;
+}
+
+// A file or folder name made with a page's name: not "." or "..", nor
+// ending with what Windows drops ("name." is "name"), nor a device
+QString safePathPart(QString part) {
+    if (part.endsWith(QLatin1Char('.')) || part.endsWith(QLatin1Char(' ')))
+        part.back() = QLatin1Char('_');
+    // (a device with any extension is still the device: NUL.png)
+    static const QRegularExpression device(
+        QStringLiteral("^(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|(COM|LPT)[0-9\u00b9\u00b2\u00b3]) *(\\.|$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (device.match(part).hasMatch())
+        part.prepend(QLatin1Char('_'));
+    return part;
+}
+
+} // namespace
+
 QString exportFileName(const QString& templ, int page, const QString& pageName,
                        const QString& none) {
     QString out = templ;
@@ -180,8 +207,26 @@ QString exportFileName(const QString& templ, int page, const QString& pageName,
     out.replace(QLatin1String("%PAGE00%"), QStringLiteral("%1").arg(page, 2, 10, QLatin1Char('0')));
     out.replace(QLatin1String("%PAGE000%"),
                 QStringLiteral("%1").arg(page, 3, 10, QLatin1Char('0')));
-    out.replace(QLatin1String("%PAGENAME%"), pageName);
-    return out;
+    const QLatin1String placeholder("%PAGENAME%");
+    if (!out.contains(placeholder))
+        return out;
+    // (the folders of the template are the user's own)
+    static const QRegularExpression partOfPath(QDir::separator() == QLatin1Char('\\')
+                                                   ? QStringLiteral(R"([^/\\]+)")
+                                                   : QStringLiteral("[^/]+"));
+    const QString name = pageFileName(pageName);
+    QString path;
+    qsizetype done = 0;
+    for (auto it = partOfPath.globalMatch(out); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        QString part = m.captured();
+        if (part.contains(placeholder))
+            part = safePathPart(part.replace(placeholder, name));
+        path += QStringView(out).mid(done, m.capturedStart() - done);
+        path += part;
+        done = m.capturedEnd();
+    }
+    return path + out.mid(done);
 }
 
 bool writePng(const QImage& image, QIODevice& output) {

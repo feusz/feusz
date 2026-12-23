@@ -633,3 +633,20 @@ source code was changed.
   (`test_python`). Also `programFeuszComments` (`test_python`) and
   `feuszComments` (`test_vszio`). All 22 CTest targets pass (Release,
   Windows). macOS and Linux were not run.
+
+### Page names in exported file names
+
+- A page named `..\escaped`, exported with `%PAGENAME%`, wrote outside
+  the folder chosen (seen on Windows). In the page's name, characters
+  Windows does not allow in file names now become `_`, on all systems, so
+  that a document gives the same files everywhere. A file or folder name
+  made with it cannot be `.` or `..`, end with a dot or space, or be a
+  Windows device (`NUL.png` becomes `_NUL.png`). The rest of the template
+  is the user's own and is not changed.
+- Two pages that then give the same file are refused, as before.
+- Widgets can no longer be named `.` or `..`, which paths cannot reach. A
+  document that has such a widget no longer loads; its settings would
+  have gone to the parent.
+- Tests: `test_render`, `test_document` and `test_export_page_names`
+  (`test_pymodule`). All 22 CTest targets pass (Release, Windows). macOS
+  and Linux were not run.

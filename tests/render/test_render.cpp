@@ -1786,6 +1786,25 @@ private slots:
         QCOMPARE(exportFileName(t, 3, QStringLiteral("pg")), QStringLiteral("a_03_3_003_pg.png"));
         QCOMPARE(exportFileName(t, 12, QStringLiteral("x")), QStringLiteral("a_12_12_012_x.png"));
         QCOMPARE(exportFileName(t, 0, QString()), QStringLiteral("a_none_none_none_none.png"));
+        // a page's name cannot lead elsewhere
+        const auto named = [](const char* templ, const char* page) {
+            return exportFileName(QString::fromLatin1(templ), 1, QString::fromLatin1(page));
+        };
+        QCOMPARE(named("sub/%PAGENAME%.png", "..\\escaped"), QStringLiteral("sub/.._escaped.png"));
+        QCOMPARE(named("sub/%PAGENAME%.png", "../a/b"), QStringLiteral("sub/.._a_b.png"));
+        QCOMPARE(named("sub/%PAGENAME%.png", "C:\\a?*\"<>|\n"), QStringLiteral("sub/C__a_______.png"));
+        QCOMPARE(named("/x/%PAGENAME%/p.png", ".."), QStringLiteral("/x/._/p.png"));
+        QCOMPARE(named("/x/%PAGENAME%/p.png", "."), QStringLiteral("/x/_/p.png"));
+        QCOMPARE(named("/x/%PAGENAME%/p.png", ".. "), QStringLiteral("/x/.._/p.png"));
+        QCOMPARE(named("%PAGENAME%.png", "nul"), QStringLiteral("_nul.png"));
+        QCOMPARE(named("a/%PAGENAME%.png", "COM1.x"), QStringLiteral("a/_COM1.x.png"));
+        QCOMPARE(named("a/f_%PAGENAME%.png", "con"), QStringLiteral("a/f_con.png"));
+        QCOMPARE(named("a/%PAGENAME%.png", "console v1.2 (x)"),
+                 QStringLiteral("a/console v1.2 (x).png"));
+        QCOMPARE(named("a/%PAGENAME%.png", "%PAGE%"), QStringLiteral("a/%PAGE%.png"));
+        // (the rest of the template is the user's own)
+        QCOMPARE(named("../b/%PAGENAME%/%PAGENAME%_%PAGE%.png", "p"),
+                 QStringLiteral("../b/p/p_1.png"));
         QVERIFY(hasPagePlaceholder(t));
         QVERIFY(!hasPagePlaceholder(QStringLiteral("a.png")));
 

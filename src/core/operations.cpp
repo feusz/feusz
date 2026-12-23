@@ -79,6 +79,9 @@ QVariant OperationWidgetAdd::apply(Document& doc) {
         name = parent->createUniqueName(m_type);
     if (name.contains(QLatin1Char('/')))
         throw Error(QStringLiteral("name cannot contain \"/\""));
+    // (in a path these are the widget itself and its parent)
+    if (name == QLatin1String(".") || name == QLatin1String(".."))
+        throw Error(QStringLiteral("A widget cannot be named \"%1\"").arg(name));
     if (parent->child(name))
         throw Error(QStringLiteral("Widget '%1' already exists").arg(joinPath(parent->path(), name)));
 

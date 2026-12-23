@@ -306,6 +306,13 @@ private slots:
         QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("main"), QStringLiteral("graph2")}));
         QVERIFY_THROWS_EXCEPTION(Error, ci.Rename(QStringLiteral("main"), QStringLiteral("graph2")));
         QVERIFY_THROWS_EXCEPTION(Error, ci.Rename(QStringLiteral("main"), QStringLiteral("a/b")));
+        // (paths could not reach these)
+        for (const char* name : {".", ".."}) {
+            const QString n = QLatin1String(name);
+            QVERIFY_THROWS_EXCEPTION(Error, ci.Rename(QStringLiteral("main"), n));
+            QVERIFY_THROWS_EXCEPTION(
+                Error, ci.Add(QStringLiteral("graph"), KwArgs{{QStringLiteral("name"), n}}));
+        }
         doc.undo();
         QCOMPARE(ci.GetChildren(), (QStringList{QStringLiteral("graph1"), QStringLiteral("graph2")}));
         doc.redo();

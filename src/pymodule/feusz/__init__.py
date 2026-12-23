@@ -86,6 +86,8 @@ class Document:
         `filename`; the format follows its extension (pdf, svg, emf, png,
         jpg, ...). Several pages go to one PDF file, or with %PAGE% (or
         %PAGE00%, %PAGE000%, %PAGENAME%) in the name to one file each.
+        Characters of a page's name that file names cannot have, such as
+        ":" and "?", become "_".
 
         With strict=True, unresolved series prevent export.
 

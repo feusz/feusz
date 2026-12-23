@@ -52,11 +52,9 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    lists of lists, 2D grids and the guards' own names are checked, and
    `zeros(n, int)` works. A `#feusz:` line is restored only if it is one
    document command between statements. See `development_log.md`.
-8. **Page names are used as paths on export.** A page may be named
-   `..\escaped`. With `%PAGENAME%`, exporting to `sub/` then writes
-   outside `sub` (seen on Windows). Replace path separators, `:` and
-   reserved device names in `exportFileName()`. A widget may also be
-   named `..`, which paths cannot reach.
+8. **Page names are used as paths on export.** Done
+   2026-12-23: `exportFileName()` makes a file name of the page's name,
+   and widgets cannot be named `.` or `..`. See `development_log.md`.
 9. **FITS `BLANK` is ignored.** With `BLANK = -32768` and
    `BSCALE = 0.1`, an undefined pixel is plotted as -3276.8. Astropy,
    which Veusz uses, should give NaN for it (from its documentation, not

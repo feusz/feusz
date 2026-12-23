@@ -74,7 +74,8 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
 // Veusz ExportDialog.accept(): the file name for page `page` (counted
 // from 1) named `pageName`, from `templ` with %PAGE%, %PAGE00%, %PAGE000%
 // and %PAGENAME%; for several pages in one file (`page` 0) they become
-// `none`
+// `none`. The page's name only names: what would make a path of it, or
+// what Windows does not allow in file names, becomes "_" on all systems.
 QString exportFileName(const QString& templ, int page, const QString& pageName,
                        const QString& none = QStringLiteral("none"));
 // ... whether `templ` has one of those, as one file a page needs

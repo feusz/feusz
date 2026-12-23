@@ -60,6 +60,9 @@ void Widget::rename(const QString& newName) {
         throw Error(QStringLiteral("Names cannot be empty"));
     if (newName.contains(QLatin1Char('/')))
         throw Error(QStringLiteral("Names cannot contain \"/\""));
+    // (in a path these are the widget itself and its parent)
+    if (newName == QLatin1String(".") || newName == QLatin1String(".."))
+        throw Error(QStringLiteral("A widget cannot be named \"%1\"").arg(newName));
     for (const auto& s : m_parent->m_children)
         if (s.get() != this && s->m_name == newName)
             throw Error(QStringLiteral("New name \"%1\" already exists").arg(newName));
