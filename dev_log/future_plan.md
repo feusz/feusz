@@ -28,20 +28,13 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    `development_log.md`.
 3. **A failed expression silently gave an empty dataset.** Done
    2026-12-23: the reason is a warning when the command runs, or for a
-   linked dataset when it is used. See `development_log.md`. Left: a
-   document in a trusted folder is read before it is trusted, so an
-   unlinked expression that needs trust is refused, now with a warning
-   (`MainWindow::openFile()`, `exportDocument()`); trust it first.
-4. **Documents made with the Python API are untrusted, silently.** In
-   `feusz.Document()` and `feusz.embed`, the user's own program cannot
-   use method calls (`b.mean() + b`), comprehensions or
-   `AddCustom('import', 'os', ...)`: they get `[]` and a warning. This contradicts "programs written for Veusz run unchanged".
-   **Decided (D22):** documents made by the API are trusted, because
-   the calling program already has all rights. Set this in
-   `feusz.Document()` and `feusz.embed`. The decision does not name
-   documents read with `Load()`: keep them untrusted, make sure that
-   loading into a trusted document does not trust the file, and give
-   the caller an explicit way to trust it.
+   linked dataset when it is used. See `development_log.md`.
+4. **Documents made with the Python API were untrusted.** Done
+   2026-12-23 (D22): they are trusted, files read with `Load()` only with
+   `trusted=True`. See `development_log.md`. Left for the owner to decide:
+   `Load()` still runs a file that is a Python program without asking, as
+   Veusz does, so `trusted=False` does not make loading a stranger's file
+   safe. The alternative is to refuse such files without `trusted=True`.
 5. **Problems on loading are not reported.**
    - Done 2026-12-23: Python `Load()` and the batch export give
      `LoadResult::warnings`.
@@ -117,9 +110,7 @@ binary inputs, deep nesting, and runs with a limit on memory.
      hash-based trust per §5.3 (or explicitly amend §5.3); check
      `isUnsuitableTrustLocation()` in `Preferences > Security`; use
      case-insensitive + symlink-resolved (`canonicalFilePath()`) checks
-     on macOS/Windows; and
-     make documents of `feusz.Document` / `feusz.embed` trusted (D22,
-     §1.1 item 4).
+     on macOS/Windows.
 2. **Concurrency, snapshots and object lifetime (`knowledge.md` §3.5, §4.1).**
    - *Immutable snapshots:* remove shared mutable state from
      `PluginCall` (`src/core/derived.h/.cpp`) by moving plugin

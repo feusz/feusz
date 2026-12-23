@@ -5757,6 +5757,25 @@ private slots:
         QVERIFY(w.openFile(file, false));
         QVERIFY(w.document()->isTrusted());
 #ifdef FEUSZ_WITH_PYTHON
+        // expressions computed while loading are trusted there too
+        const QString mean = tmp.filePath(QStringLiteral("m.vsz"));
+        {
+            QFile f(mean);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("SetData('b', [1, 2, 3])\nSetDataExpression('m', 'b.mean() + b')\n");
+        }
+        const auto meanSize = [&] {
+            const auto d = std::dynamic_pointer_cast<const feusz::Dataset1D>(
+                w.document()->evaluated(QStringLiteral("m")));
+            return d ? int(d->data().size()) : -1;
+        };
+        QVERIFY(w.openFile(mean, false));
+        QCOMPARE(meanSize(), 3);
+        prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+        QVERIFY(w.openFile(mean, false));
+        QVERIFY(!w.document()->isTrusted());
+        QCOMPARE(meanSize(), 0);
+        prefs.setValue(QStringLiteral("secure_dirs"), QStringList{tmp.path()});
         // a Python program in a trusted folder runs without asking
         const QString program = tmp.filePath(QStringLiteral("p.vsz"));
         {

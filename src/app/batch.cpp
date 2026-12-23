@@ -187,14 +187,16 @@ std::optional<BatchExport> parseExportOptions(const QStringList& options, QStrin
 QString exportDocument(const QString& document, const QString& output, const BatchExport& how,
                        bool unsafeMode) {
     installDrawing();
-    auto doc = std::make_unique<Document>();
-    LoadResult r = loadDocumentFile(*doc, document);
     // as MainWindow::openFile(): a document from an image is never trusted
     // by its folder (plan §7.4)
     bool fromImage = false;
     if (QFile f(document); f.open(QIODevice::ReadOnly))
         fromImage = isPng(f.read(8));
     const bool trusted = unsafeMode || (!fromImage && MainWindow::isTrustedLocation(document));
+    auto doc = std::make_unique<Document>();
+    LoadOptions options;
+    options.trusted = trusted;
+    LoadResult r = loadDocumentFile(*doc, document, options);
 #ifdef FEUSZ_WITH_PYTHON
     // (plan §6) a Python program is run only if trusted; Veusz' export
     // runs any document as Python
@@ -216,8 +218,6 @@ QString exportDocument(const QString& document, const QString& output, const Bat
     }
     for (const QString& w : r.warnings)
         qWarning().noquote() << QStringLiteral("%1: %2").arg(document, w);
-    if (trusted)
-        doc->setTrusted(true);
 
     const std::vector<const Widget*> pages = render::pages(*doc);
     for (int page : how.pages) {

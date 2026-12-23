@@ -91,6 +91,51 @@ class TestModule(unittest.TestCase):
                         "ImportFile('missing.dat', 'x', linked=True)\n")
             warned(lambda: d.Load(path), "Line 1: Dataset 'a'", "missing.dat", "kept")
 
+    # plan D22: a document made by the program is trusted, a file it loads
+    # only if asked
+    def test_trust(self):
+        import warnings
+        from feusz.embed import Embedded
+        for d in (feusz.Document(), Embedded("t", hidden=True)):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                self.assertTrue(d.trusted)
+                d.SetData("b", [1, 2, 3])
+                d.SetDataExpression("m", "b.mean() + b")
+                d.SetDataExpression("l", "[v*2 for v in b]", linked=True)
+                d.AddCustom("import", "os", "getcwd")
+                d.SetDataExpression("n", "len(getcwd())*0 + b")
+                self.assertEqual(list(d.GetData("m")[0]), [3., 4., 5.])
+                self.assertEqual(list(d.GetData("l")[0]), [2., 4., 6.])
+                self.assertEqual(list(d.GetData("n")[0]), [1., 2., 3.])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "e.vsz")
+            with open(path, "w") as f:
+                f.write("SetData('b', [1, 2, 3])\n"
+                        "SetDataExpression('m', 'b.mean() + b')\n"
+                        "SetDataExpression('l', 'b.mean() + b', linked=True)\n")
+            # loading into a trusted document does not trust the file
+            with self.assertWarnsRegex(RuntimeWarning, "Line 2: Dataset 'm'.*unsafe"):
+                d.Load(path)
+            self.assertFalse(d.trusted)
+            self.assertEqual(list(d.GetData("m")[0]), [])
+            with self.assertWarnsRegex(RuntimeWarning, "unsafe"):
+                self.assertEqual(list(d.GetData("l")[0]), [])
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                d.Load(path, trusted=True)
+                for doc in (d, feusz.Document(path, trusted=True)):
+                    self.assertTrue(doc.trusted)
+                    self.assertEqual(list(doc.GetData("m")[0]), [3., 4., 5.])
+                    self.assertEqual(list(doc.GetData("l")[0]), [3., 4., 5.])
+            # a file that cannot be loaded changes nothing
+            with open(path, "w") as f:
+                f.write("Set('wrong', 2)\n")
+            with self.assertRaises(RuntimeError):
+                d.Load(path)
+            self.assertTrue(d.trusted)
+            self.assertEqual(list(d.GetData("m")[0]), [3., 4., 5.])
+
     def test_dotted_folder_rename(self):
         d = feusz.Document()
         d.SetData("run/x", [2., 5.], symerr=[1., 2.])

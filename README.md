@@ -293,6 +293,11 @@ doc.Add('xy', xData='x', yData='y')
 doc.Export('plot.pdf')      # or .svg, .emf, .png, ...
 ```
 
+Documents made this way are trusted: their expressions may use all of
+Python. Those read with `Load()` are not, unless you pass `trusted=True`.
+A file that is a Python program is always run, so load only files you
+trust.
+
 To draw on other threads (a web server, a thread pool), call
 `feusz.init_drawing()` on the main thread first.
 

@@ -1510,7 +1510,8 @@ void ScriptRunner::abort() {
     d->doc.setModified(false);
 }
 
-LoadResult loadCommandScript(Document& doc, const QString& text, const QString& directory) {
+LoadResult loadCommandScript(Document& doc, const QString& text, const QString& directory,
+                             bool trusted) {
     LoadResult r;
     std::vector<ScriptStatement> stmts;
     try {
@@ -1541,6 +1542,7 @@ LoadResult loadCommandScript(Document& doc, const QString& text, const QString& 
     }
 
     ScriptRunner runner(doc, directory);
+    doc.setTrusted(trusted);
     try {
         for (const ScriptStatement& st : stmts) {
             r.errorLine = st.line;
@@ -1549,6 +1551,7 @@ LoadResult loadCommandScript(Document& doc, const QString& text, const QString& 
     } catch (const Error& e) {
         r.error = QStringLiteral("Line %1: %2").arg(r.errorLine).arg(e.message());
         runner.abort();
+        doc.setTrusted(false);
         return r;
     }
     r.errorLine = 0;
@@ -1572,7 +1575,7 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
     const QString dir = QFileInfo(filename).absolutePath();
     doc.setFileName(path);
     h5.script = restoreFeuszStatements(h5.script);
-    r = loadCommandScript(doc, h5.script, dir);
+    r = loadCommandScript(doc, h5.script, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         r = options.runPython(doc, h5.script, path, dir);
     if (!r.ok)
@@ -1587,6 +1590,7 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
         r.ok = false;
         r.error = e.message();
         clearDocument(doc);
+        doc.setTrusted(false);
     }
     doc.clearHistory();
     doc.setModified(false);
@@ -1623,7 +1627,7 @@ LoadResult loadDocumentFile(Document& doc, const QString& filename,
     text = restoreFeuszStatements(text);
     const QString dir = QFileInfo(filename).absolutePath();
     doc.setFileName(QFileInfo(filename).absoluteFilePath());
-    LoadResult r = loadCommandScript(doc, text, dir);
+    LoadResult r = loadCommandScript(doc, text, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         return options.runPython(doc, text, QFileInfo(filename).absoluteFilePath(), dir);
     return r;

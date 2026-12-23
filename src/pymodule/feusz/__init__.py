@@ -60,12 +60,16 @@ def init_drawing():
 
 class Document:
     """A Feusz document. Veusz' commands are its methods (Add, Set, Get,
-    To, SetData, ImportFile, ...); Export, Save and Load act on files."""
+    To, SetData, ImportFile, ...); Export, Save and Load act on files.
 
-    def __init__(self, filename=None):
+    A document made here is trusted: its expressions may use all of Python,
+    as the program making it may. One read from a file is not, unless
+    trusted=True is given (see Load)."""
+
+    def __init__(self, filename=None, *, trusted=False):
         self._doc = _core.Document()
         if filename is not None:
-            self.Load(filename)
+            self.Load(filename, trusted=trusted)
 
     def __getattr__(self, name):
         # Veusz' commands start with a capital letter
@@ -103,10 +107,22 @@ class Document:
         """Save HDF5 for .fszh5 or .vszh5, otherwise a command script."""
         self._doc.save(os.fspath(filename))
 
-    def Load(self, filename):
-        """Replace the document by the one in `filename` (a program in it
-        is run: load only files you trust)."""
-        self._doc.load(os.fspath(filename))
+    def Load(self, filename, *, trusted=False):
+        """Replace the document by the one in `filename`.
+
+        Expressions in the document, also those added later, may only
+        compute with functions Feusz allows, unless trusted=True: then
+        they may use all of Python (methods, comprehensions, imports).
+
+        This does not make it safe to load files from others: a file that
+        is a Python program, not only commands, is always run, and the
+        document is then trusted."""
+        self._doc.load(os.fspath(filename), bool(trusted))
+
+    @property
+    def trusted(self):
+        """Whether the document's expressions may use all of Python."""
+        return self._doc.trusted
 
     def _widget_path(self, widget):
         if widget.startswith('/'):

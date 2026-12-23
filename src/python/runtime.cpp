@@ -994,7 +994,10 @@ bool initializeInProcess(QString* error) {
 
 ScriptedDocument::ScriptedDocument()
     : doc(std::make_unique<Document>()),
-      runner(std::make_unique<ScriptRunner>(*doc, ScriptRunner::Live{})) {}
+      runner(std::make_unique<ScriptRunner>(*doc, ScriptRunner::Live{})) {
+    // (plan D22) made by the calling program, which has all rights already
+    doc->setTrusted(true);
+}
 
 namespace {
 
@@ -1037,11 +1040,15 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
                              throw nb::python_error();
                      }
              })
-        .def("load", [](ScriptedDocument& d, nb::str filename) {
+        .def_prop_ro("trusted", [](ScriptedDocument& d) { return d.doc->isTrusted(); })
+        .def("load", [](ScriptedDocument& d, nb::str filename, bool trusted) {
             // (the caller's own Python asks for it: a program in the file
-            // runs, as Veusz' embedding API runs it)
+            // runs, as Veusz' embedding API runs it; a file of commands is
+            // trusted only if the caller says so: plan D22)
             auto candidate = std::make_unique<Document>();
-            const LoadResult r = loadDocumentFile(*candidate, toQString(filename), loadOptions());
+            LoadOptions options = loadOptions();
+            options.trusted = trusted;
+            const LoadResult r = loadDocumentFile(*candidate, toQString(filename), options);
             if (!r.ok)
                 throw Error(r.error);
             auto runner = std::make_unique<ScriptRunner>(*candidate, ScriptRunner::Live{});

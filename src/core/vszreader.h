@@ -95,6 +95,10 @@ struct LoadOptions {
     std::function<LoadResult(Document& doc, const QString& text, const QString& filename,
                              const QString& directory)>
         runPython;
+    // Trust the document (Document::setTrusted()) from the start, so that
+    // expressions computed while it is loaded may use all of Python too.
+    // Otherwise it is not trusted, unless it was run by runPython.
+    bool trusted = false;
 };
 
 // Builds a document from command statements one at a time: the
@@ -151,8 +155,10 @@ void runCommandsOnDocument(Document& doc, const QString& text, const QString& de
 // Replace the contents of `doc` with the commands of a script. On
 // failure the document is left empty. The undo history is cleared and
 // the document is marked unmodified. Files to import are looked up in
-// `directory` (the document's directory) first.
-LoadResult loadCommandScript(Document& doc, const QString& text, const QString& directory = {});
+// `directory` (the document's directory) first. The document is `trusted`
+// from the start or not at all (see LoadOptions).
+LoadResult loadCommandScript(Document& doc, const QString& text, const QString& directory = {},
+                             bool trusted = false);
 
 // Read a file (UTF-8) and load it with loadCommandScript(); a Python
 // program is run with `options.runPython`, if given. A document Veusz

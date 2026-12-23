@@ -565,3 +565,19 @@ source code was changed.
   `test_failed_expressions_warn` (`test_pymodule`), and cases added to
   `histograms` and the dialogs' tests. All 22 CTest targets pass (Release,
   Windows). macOS, Linux and a build without Python were not run.
+
+### Trust of documents made with the Python API (D22)
+
+- `feusz.Document()` and `feusz.embed.Embedded` make trusted documents, so
+  method calls, comprehensions and custom imports work in expressions.
+- `Load(filename, trusted=True)` and `Document(filename, trusted=True)`
+  trust a file. By default it is not trusted, also when loaded into a
+  trusted document; a failed load changes neither document nor trust. New
+  property: `Document.trusted`. Python programs are run as before.
+- `LoadOptions::trusted` trusts a document before its commands run. The
+  window and the batch export use it for trusted folders and
+  `--unsafe-mode`: they trusted the document after loading, too late for
+  unlinked expressions, whose datasets stayed empty.
+- Tests: `test_trust` (`test_pymodule`) and `trustDocument`
+  (`test_gui_smoke`). All 22 CTest targets pass (Release, Windows). macOS
+  and Linux were not run.

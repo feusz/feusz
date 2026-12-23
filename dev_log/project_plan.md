@@ -220,9 +220,9 @@ user together.
      does not check unsuitable folders; and macOS path checks need
      case-insensitive / symlink-resolved comparison.
    - *Python API (D22):* documents made by a program with
-     `import feusz` or `feusz.embed` are trusted *(gap: they are still
-     untrusted, without a message, so Veusz programs that use methods or
-     imports in expressions do not run unchanged)*.
+     `import feusz` or `feusz.embed` are trusted. Files read with
+     `Load()` are trusted only with `trusted=True`, except that a file
+     that is a Python program is run, as in Veusz, and is then trusted.
 
 Also:
 - Preferences are versioned, checked JSON. Trusted folders, permissions
