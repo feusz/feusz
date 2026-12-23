@@ -6,6 +6,7 @@
 #include "core/document.h"
 #include "core/error.h"
 #include "databrowser.h"
+#include "datasetpicker.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -37,7 +38,12 @@ FilterDialog::FilterDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
     setWindowTitle(tr("Filter data"));
 
     auto* filtering = new QGroupBox(tr("Filtering"), this);
-    m_expr = editableCombo(QStringLiteral("FilterExpr"), filtering);
+    auto* expr = new DatasetPicker(doc, filtering);
+    expr->setObjectName(QStringLiteral("FilterExpr"));
+    expr->setForExpressions(true);
+    expr->updateCompleter();
+    connect(doc, &Document::changed, expr, &DatasetPicker::updateCompleter);
+    m_expr = expr;
     m_expr->setToolTip(tr("Expression to filter datasets, e.g. ((x<3) | (x>10)) & (y>2)"));
     m_invert = new QCheckBox(filtering);
     m_invert->setObjectName(QStringLiteral("Invert"));

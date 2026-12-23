@@ -1692,7 +1692,11 @@ bool MainWindow::editOlePlot(const QString& name, const QString& key) {
         progress.exec();
     }
     if (socket->state() != QLocalSocket::ConnectedState) {
-        const QString why = socket->errorString();
+        const bool unavailable = socket->error() == QLocalSocket::ServerNotFoundError ||
+                                 socket->error() == QLocalSocket::ConnectionRefusedError;
+        const QString why = unavailable ? tr("The plot's document may have been closed. "
+                                             "Reopen it and try editing the plot again.")
+                                        : socket->errorString();
         delete socket;
         return fail(why);
     }

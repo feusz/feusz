@@ -299,3 +299,48 @@ to `project_plan.md`.
   build passed 22 of 22 CTest targets in 348 seconds. The six version
   doctests passed and the executable reported Feusz 0.0.2. Real Office
   applications and distribution packages remain to be checked.
+
+### Build and test environment (stage 2)
+
+- Configured a clean Windows x64 Release build with MSVC, Ninja,
+  Qt 6.9.1, Python 3.12.14, numpy 2.3.5, HDF5, OLE and warnings as
+  errors. Used the local nanobind checkout and installed vcpkg libraries.
+  Confirmed that Ninja tracked the OLE header in both test objects.
+- Configuration now reports the embedded Python home and checks numpy
+  for tests and application packages. A virtual environment without
+  numpy failed at configure time as expected.
+- All 22 CTest targets passed in 47 seconds, including the stage 1
+  regressions. Repeated with invalid inherited Python home settings,
+  all 22 passed in 45 seconds. Some cases within targets are conditional,
+  including the optional iminuit test and Linux-only resource checks.
+- Installed the Windows application and bundled Python into a staging
+  folder. The package reported Feusz 0.0.2 and passed the SVG stroke,
+  PDF, PNG, Python trust and bundled numpy checks. The smoke test now
+  clears its earlier outputs so it can be repeated in the same folder.
+- Parsed the workflow YAML locally. Hosted jobs, macOS and Linux
+  execution and real Office applications still need verification.
+
+### Dataset folders, list editing, palettes and output (stage 3)
+
+- Reference scans and renames follow dotted dataset paths in expressions,
+  including error parts and nested folders. Tests cover shadowing, method
+  names, quoted strings and a linked calculation after saving and reopening.
+- Create (1D and 2D), Filter and the rows of multi-dataset plugin fields
+  now use the dataset tree. Range and function modes keep their examples.
+- Batch import warns about mixed extensions and rejects duplicate
+  destination folders after substitution, before changing the document.
+  The GUI test already covered dropping several files. It now checks
+  these two cases as well.
+- Binding targets and other list rows move within the editor on mouse
+  release. The GUI test drives the handle in both directions and checks
+  Escape and a release outside the list.
+- The palette editor imports sampled RGB and RGBA JSON tables. Tests
+  cover malformed samples, alpha and undo. No matplotlib dependency is
+  needed to read the file.
+- Export checks cancellation between files. It reports committed files
+  on partial completion and honours a successful final write. An OLE
+  editor that cannot find its host now suggests reopening the document.
+- Windows Release validation passed all 22 CTest targets in 45.22 seconds.
+  The refreshed installed bundle passed the packaging smoke tests.
+  Qt GUI tests ran offscreen. The palette tests used sample tables,
+  as matplotlib was unavailable in the build environment.

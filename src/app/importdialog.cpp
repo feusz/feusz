@@ -30,6 +30,7 @@
 #include <QFileDialog>
 #include <QFileSystemModel>
 #include <QFileInfo>
+#include <QSet>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -1861,16 +1862,19 @@ void ImportDialog::reset() {
     updatePreview();
 }
 
-void ImportDialog::guessTab() {
-    // (the last tab reading the extension; .gz and .bz2 ignored)
-    QString name = fileName();
+static QString importExtension(QString name) {
     QString ext = QFileInfo(name).suffix().toLower();
     while ((ext == QLatin1String("gz") || ext == QLatin1String("bz2")) &&
            name.contains(QLatin1Char('.'))) {
         name = name.left(name.lastIndexOf(QLatin1Char('.')));
         ext = QFileInfo(name).suffix().toLower();
     }
-    ext.prepend(QLatin1Char('.'));
+    return QLatin1Char('.') + ext;
+}
+
+void ImportDialog::guessTab() {
+    // (the last tab reading the extension; .gz and .bz2 ignored)
+    const QString ext = importExtension(fileName());
     int found = -1;
     for (int i = 0; i < m_tabs->count(); ++i)
         if (static_cast<ImportTab*>(m_tabs->widget(i))->fileTypes().contains(ext))
@@ -1978,6 +1982,26 @@ bool ImportDialog::readsClipboard() const {
     return fileName() == clipboardFileName();
 }
 
+QString ImportDialog::batchFolderProblem(const QStringList& files) const {
+    if (files.size() < 2)
+        return {};
+    if (!folder().contains(QLatin1Char('$')))
+        return tr("Several files need a folder for each, such as $BASENAME, or each would "
+                  "replace the datasets of the one before");
+    QSet<QString> targets;
+    for (const auto& file : files) {
+        QString problem;
+        const QString path = folderFor(file, &problem);
+        if (!problem.isEmpty())
+            return tr("The folder cannot be used: %1").arg(problem);
+        if (targets.contains(path))
+            return tr("Several files would write to '%1'. Choose a unique folder for each file.")
+                .arg(path);
+        targets.insert(path);
+    }
+    return {};
+}
+
 void ImportDialog::updatePreview() {
     auto* tab = static_cast<ImportTab*>(m_tabs->currentWidget());
     const QString name = fileName();
@@ -2000,12 +2024,21 @@ void ImportDialog::updatePreview() {
     if (!problem.isEmpty()) {
         ok = false;
         target = tr("The folder cannot be used: %1").arg(problem);
-    } else if (files.size() > 1 && !folder().contains(QLatin1Char('$'))) {
+    } else if (const auto issue = batchFolderProblem(files); !issue.isEmpty()) {
         ok = false;
-        target = tr("Several files need a folder for each, such as $BASENAME, or each would "
-                    "replace the datasets of the one before");
+        target = issue;
     } else if (files.size() > 1) {
         target = tr("The datasets of each file go to a folder of its own, such as '%1'").arg(to);
+        const QString firstType = importExtension(first);
+        for (const QString& file : files) {
+            const QString ext = importExtension(file);
+            if (ext != firstType) {
+                target += tr("\nWarning: '%1' has a different extension. "
+                             "All files will use the same import settings.")
+                              .arg(QFileInfo(file).fileName());
+                break;
+            }
+        }
     } else if (to.isEmpty()) {
         target = tr("The datasets go to the top level");
     } else {
@@ -2047,6 +2080,10 @@ void ImportDialog::doImport() {
     if (fromClipboard)
         clip.emplace(QGuiApplication::clipboard()->text());
     const QStringList files = fromClipboard ? QStringList{clipboardFileName()} : fileNames();
+    if (const auto issue = batchFolderProblem(files); !issue.isEmpty()) {
+        m_target->setText(issue);
+        return;
+    }
     m_ci->setImportTags(m_tags->currentText().split(QLatin1Char(' '), Qt::SkipEmptyParts));
     Document& doc = m_ci->document();
     QStringList lines;

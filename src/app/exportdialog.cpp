@@ -585,7 +585,8 @@ bool ExportDialog::exportPages() {
         QString renderError, exportError, failedFile;
         QStringList warnings, dataWarnings;
         int count = 0;
-        bool cancelled = false;
+        int written = 0;
+        bool complete = false;
     };
     Outcome outcome;
     std::shared_ptr<const Document> copy = m_doc->snapshot();
@@ -596,12 +597,14 @@ bool ExportDialog::exportPages() {
     for (const Todo& output : todo)
         total += int(output.pages.size());
 
-    outcome.cancelled = !runInBackground(
+    runInBackground(
         this, tr("Exporting…"), total,
         [&](const std::atomic<bool>& cancel, std::atomic<int>& drawn) {
             render::RenderOptions renderOptions;
             renderOptions.cancel = &cancel;
             for (const auto& [files, which] : todo) {
+                if (cancel)
+                    return;
                 std::vector<render::DisplayList> lists;
                 lists.reserve(which.size());
                 for (int pg : which) {
@@ -616,7 +619,9 @@ bool ExportDialog::exportPages() {
                     outcome.warnings << result.skippedTypes;
                     outcome.dataWarnings << result.warnings;
                     lists.push_back(std::move(result.list));
-                    ++drawn;
+                    // Keep the progress dialog open until the final file is committed.
+                    if (lists.size() < which.size())
+                        ++drawn;
                 }
                 if (cancel)
                     return;
@@ -624,6 +629,8 @@ bool ExportDialog::exportPages() {
                 for (const render::DisplayList& list : lists)
                     pointers.push_back(&list);
                 for (const QString& name : files) {
+                    if (cancel)
+                        return;
                     render::ExportOptions o = options;
                     if (QFileInfo(name).suffix().toLower() == QLatin1String("png"))
                         o.document = embedded;
@@ -633,17 +640,16 @@ bool ExportDialog::exportPages() {
                         outcome.failedFile = name;
                         return;
                     }
+                    ++outcome.written;
                 }
                 outcome.count += int(which.size());
+                ++drawn;
             }
+            outcome.complete = true;
         });
     QStringList& warnings = outcome.warnings;
     QStringList& dataWarnings = outcome.dataWarnings;
     const int count = outcome.count;
-    if (outcome.cancelled) {
-        showMessage(tr("Export cancelled"));
-        return false;
-    }
     if (!outcome.renderError.isEmpty()) {
         showMessage(outcome.renderError);
         return false;
@@ -652,6 +658,13 @@ bool ExportDialog::exportPages() {
         QMessageBox::critical(this, tr("Error - Feusz"),
                               tr("Error exporting to file '%1'\n\n%2")
                                   .arg(outcome.failedFile, outcome.exportError));
+        return false;
+    }
+    // A cancellation during the final write cannot undo a committed file.
+    if (!outcome.complete) {
+        showMessage(outcome.written ? tr("Export stopped after writing %n file(s)", nullptr,
+                                         outcome.written)
+                                    : tr("Export cancelled"));
         return false;
     }
     if (const QString dir = QFileInfo(filename).path(); !dir.isEmpty())

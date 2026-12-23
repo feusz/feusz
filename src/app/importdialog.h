@@ -116,6 +116,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    QString batchFolderProblem(const QStringList& files) const;
     void updatePreview();
     // Veusz slotTabChanged(): file names completed with the tab's types
     void updateCompleter();

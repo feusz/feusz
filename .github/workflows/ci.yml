@@ -91,7 +91,20 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure --parallel 4
+        run: >
+          ctest --test-dir build --output-on-failure --parallel 4 --timeout 1200
+          --no-tests=error --output-junit "${{ github.workspace }}/build/Testing/results.xml"
+
+      - name: Keep test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-${{ matrix.os }}
+          path: |
+            build/Testing/results.xml
+            build/Testing/Qt/*.txt
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
 
       # Review 9eb892f #15: Veusz reads the .vsz files Feusz saves (what only
       # Feusz has is kept in comments Veusz skips). PyPI has only Veusz's
@@ -127,8 +140,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           FEUSZ_COMPARE_VERBOSE: 1
         run: |
+          render=build/tests/render/test_render
+          if [ "$RUNNER_OS" = Windows ]; then render=build/test_render.exe; fi
           for d in 3d_points 3d_surface; do
-            FEUSZ_COMPARE_DUMP=$d build/tests/render/test_render veuszComparison \
+            FEUSZ_COMPARE_DUMP=$d "$render" veuszComparison \
               -maxwarnings 0 > compare-$d.txt 2>&1 || true
           done
 
@@ -194,7 +209,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:quarantine_size_mb=64
           UBSAN_OPTIONS: print_stacktrace=1
           FEUSZ_SKIP_PERF: 1
-        run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1200
+        run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1200 --no-tests=error
       - name: Fuzz the document reader
         env:
           ASAN_OPTIONS: detect_leaks=0

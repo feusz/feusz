@@ -19,9 +19,36 @@ qt_add_resources(feusz_python "feusz_python_driver"
 
 # Development builds find the standard library of the Python they were
 # built with; FEUSZ_PYTHONHOME overrides it at run time.
-execute_process(COMMAND "${Python_EXECUTABLE}" -c "import sys; print(sys.base_prefix, end='')"
-    OUTPUT_VARIABLE FEUSZ_PYTHON_HOME)
+execute_process(COMMAND "${Python_EXECUTABLE}" -I -X utf8 -c
+    "import sys; print(sys.base_prefix, end='')"
+    OUTPUT_VARIABLE FEUSZ_PYTHON_HOME ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
 file(TO_CMAKE_PATH "${FEUSZ_PYTHON_HOME}" FEUSZ_PYTHON_HOME)
+message(STATUS "Feusz embedded Python ${Python_VERSION}: ${FEUSZ_PYTHON_HOME}")
+# The extension can be built in an isolated wheel build without numpy.
+# Tests also use the embedded interpreter, which sees the base installation.
+if(FEUSZ_BUILD_TESTS OR FEUSZ_BUNDLE_PYTHON)
+    if(FEUSZ_BUILD_TESTS)
+        set(FEUSZ_PYTHON_CHECK_MODE tests)
+    else()
+        set(FEUSZ_PYTHON_CHECK_MODE package)
+    endif()
+    execute_process(COMMAND "${Python_EXECUTABLE}" -I -c [=[
+import subprocess, sys
+import numpy
+print(numpy.__version__)
+if sys.argv[1] == "tests" and sys.prefix != sys.base_prefix:
+    # A venv's packages are invisible to PyConfig_InitIsolatedConfig.
+    subprocess.run([sys._base_executable, "-I", "-c", "import numpy"], check=True)
+]=] "${FEUSZ_PYTHON_CHECK_MODE}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE numpy_version
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_VARIABLE reason)
+    if(NOT result STREQUAL "0")
+        message(FATAL_ERROR "Cannot import numpy with ${Python_EXECUTABLE} -I. "
+                "Install numpy in the selected Python (also in the base installation "
+                "${FEUSZ_PYTHON_HOME} for tests) or select another Python_EXECUTABLE.\n${reason}")
+    endif()
+    message(STATUS "Feusz numpy: ${numpy_version}")
+endif()
 target_compile_definitions(feusz_python PRIVATE FEUSZ_PYTHON_HOME="${FEUSZ_PYTHON_HOME}")
 
 # Copy the Python DLL next to an executable (Windows has no rpath).

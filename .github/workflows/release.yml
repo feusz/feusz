@@ -15,6 +15,9 @@ on:
     branches: [main]
     tags: ['v*']
     paths: &packaging
+      - 'CMakeLists.txt'
+      - 'pyproject.toml'
+      - 'src/python/CMakeLists.txt'
       - 'cmake/FeuszPackaging.cmake'
       - 'tools/packaging/**'
       - 'packaging/**'

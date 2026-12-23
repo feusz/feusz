@@ -42,6 +42,7 @@ endif()
 if(FEUSZ_BUILD_TESTS)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     enable_testing()
+    include(cmake/FeuszTests.cmake)
 endif()
 
 qt_standard_project_setup()

@@ -100,11 +100,13 @@ def main():
     check(check_series(feusz, out), "SVG contains the XY series stroke")
     for name, ext in (("barplots", "pdf"), ("3d_surface", "png"), ("contour_labels", "svg")):
         target = out / (name + "." + ext)
+        target.unlink(missing_ok=True)
         code = run(feusz, ["--export", str(target), str(EXAMPLES / (name + ".vsz"))])
         check(code == 0 and target.is_file() and target.stat().st_size > 1000,
               "%s exported as %s" % (name, ext))
     # a document that is a Python program is refused without --unsafe-mode
     target = out / "mandelbrot.png"
+    target.unlink(missing_ok=True)
     code = run(feusz, ["--export", str(target), str(EXAMPLES / "mandelbrot.vsz")])
     check(code != 0 and not target.exists(), "a Python program needs --unsafe-mode")
     code = run(feusz, ["--unsafe-mode", "--export", str(target), str(EXAMPLES / "mandelbrot.vsz")])
@@ -112,12 +114,16 @@ def main():
 
     # the Python and numpy installed with Feusz, not the build's
     report = out / "python.txt"
+    report.unlink(missing_ok=True)
     probe = out / "probe.vsz"
+    image = out / "probe.png"
+    image.unlink(missing_ok=True)
     probe.write_text(PROBE % str(report), encoding="utf-8")
-    code = run(feusz, ["--unsafe-mode", "--export", str(out / "probe.png"), str(probe)])
+    code = run(feusz, ["--unsafe-mode", "--export", str(image), str(probe)])
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     print("\n".join("  " + line for line in lines))
-    check(code == 0 and len(lines) == 2, "the probe ran")
+    check(code == 0 and len(lines) == 2 and image.is_file() and image.stat().st_size > 0,
+          "the probe ran and exported a plot")
     if len(lines) == 2:
         home = pathlib.PurePath(lines[0])
         build = pathlib.Path(sys.base_prefix).resolve()

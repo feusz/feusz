@@ -39,6 +39,8 @@ public:
     // for a box of an expression: a name picked that is not an identifier
     // is back-quoted ("`run1/x`")
     void setForExpressions(bool on) { m_expressions = on; }
+    // Some dialogs reuse an expression editor for literal ranges or examples.
+    void setTreeEnabled(bool on) { m_treeEnabled = on; }
     Mode mode() const { return m_mode; }
     // the datasets offered (all by default)
     void setFilter(std::function<bool(const Dataset&)> filter) { m_filter = std::move(filter); }
@@ -83,6 +85,7 @@ private:
     const Document* m_doc;
     Mode m_mode = Mode::Datasets;
     bool m_expressions = false;
+    bool m_treeEnabled = true;
     bool m_multiple = false;
     QPushButton* m_apply = nullptr;
     std::function<bool(const Dataset&)> m_filter;

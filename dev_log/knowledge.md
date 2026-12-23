@@ -44,9 +44,13 @@ The plan is `project_plan.md`; what was built when is in
   developer shell. Import `Microsoft.VisualStudio.DevShell.dll` and run
   `Enter-VsDevShell -DevCmdArguments '-arch=x64'` first. Outside it the
   build can silently do nothing and leave old executables.
-- The local Ninja build does not track header dependencies. After
-  editing a header, touch the `.cpp` files that include it, or they
-  will not be rebuilt.
+- For MSVC and Ninja use `tools/ci/msvc-cmake.cmd` for configuration
+  and builds. A mismatch between the encoding of CMake's detected
+  `/showIncludes` prefix and the compiler's output can silently drop
+  header dependencies. The helper selects UTF-8 for both. Start with a
+  fresh build tree if dependency data was lost. In a developer prompt,
+  `ninja -C build-release -t deps` should list `oleplot.h` for both
+  `test_ole.cpp.obj` and `test_native_ole.cpp.obj`.
 - `build` is the Debug tree and `build-release` the Release tree.
 - In a Debug build, a failed MSVC assertion opens a dialog. Offscreen,
   that dialog is invisible, so a test seems to hang with no modal widget
@@ -54,7 +58,13 @@ The plan is `project_plan.md`; what was built when is in
 
 ### 1.3 Tests
 
-- CTest runs 22 targets. `test_gui_smoke` takes about 5 minutes.
+- CTest runs 22 targets in the full Windows build. `test_gui_smoke`
+  takes about 5 minutes in Debug and 45 seconds in Release on the
+  development machine. See `Testing/Qt/<test>.txt` for Qt assertions
+  even when the executable writes nothing to stdout.
+- `cmake/FeuszTests.cmake` clears Python home overrides for tests.
+  On Windows it supplies Qt's DLL directory and redirects each test's
+  profile and AppData into the build tree. This includes child processes.
 - Run them with `QT_QPA_PLATFORM=offscreen`, and run a single GUI test
   function by name with `QTEST_FUNCTION_TIMEOUT` set.
 - `test_golden` compares Feusz with Veusz itself on all of Veusz'
@@ -67,8 +77,9 @@ The plan is `project_plan.md`; what was built when is in
   drawn as boxes. Check text output with the `windows` platform.
   Setting `QT_QPA_FONTDIR` changes metrics and breaks `dragLabel`.
 - Qt details that tests depend on:
-  - `QApplication::sendEvent` does not deliver a synthetic drop outside
-    a real drag. Call `QObject::event()` on the target directly.
+  - Test file drops by sending a drag-enter event before the drop.
+    Reordering a list is local to the pressed handle. Send a mouse
+    move with the left button held, then release it or press Escape.
   - A dock that is tabified but not in front still reports
     `isVisible()`. Its `visibleRegion()` is empty, so use that to see
     which tab is in front.
@@ -176,7 +187,10 @@ How it works:
   Veusz.
 - **In expressions**, write names with `/` in backquotes, or use the
   attribute notation `run1.x`. A dataset wins over a folder of the same
-  name, so `x.mean()` still works.
+  name, so `x.mean()` still works. Reference scans and renames follow
+  the dataset prefix of a dotted chain, leaving later attributes intact.
+  Names that cannot be written as identifiers need backticks. A
+  backtick-quoted reference cannot carry an error suffix like `_serr`.
 - **The import dialog** passes the Folder as part of `prefix`, so commands
   and links stay Veusz'. Other options:
   - `blockfolders` (Standard), `groupfolders` (HDF5) and `splitcolumn`
@@ -231,6 +245,8 @@ The owner reshaped this design several times. The final model:
   - Previews show three colour-vision types and greyscale.
   - Imports read GIMP `.gpl`, ParaView JSON and the library's JSON.
   - The library is `palettes/*.json` in the settings folder.
+  - A JSON array of evenly spaced RGB or RGBA samples (channels 0–1)
+    imports as an sRGB map. See the matplotlib example in the README.
   - In a document, a palette is a Veusz colormap plus Feusz' custom
     `palette` definition. Renaming a palette updates the settings that
     use it.

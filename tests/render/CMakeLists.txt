@@ -13,8 +13,7 @@ feusz_set_warnings(test_render)
 if(FEUSZ_WITH_PYTHON)
     feusz_use_python(test_render)
 endif()
-add_test(NAME test_render COMMAND test_render)
-set_tests_properties(test_render PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+feusz_register_test(test_render)
 
 # plan §7.5: the copied part of a document
 qt_add_executable(test_excerpt test_excerpt.cpp)
@@ -22,8 +21,7 @@ target_link_libraries(test_excerpt PRIVATE Feusz::render Qt6::Test)
 target_compile_definitions(test_excerpt PRIVATE
     FEUSZ_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/data/golden")
 feusz_set_warnings(test_excerpt)
-add_test(NAME test_excerpt COMMAND test_excerpt)
-set_tests_properties(test_excerpt PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+feusz_register_test(test_excerpt)
 
 # review 9eb892f #15: performance budgets (FEUSZ_SKIP_PERF skips the timings)
 qt_add_executable(test_perf test_perf.cpp)
@@ -32,5 +30,5 @@ feusz_set_warnings(test_perf)
 # the budgets are for optimised code: a Debug build reports its timings
 # without failing on them
 target_compile_definitions(test_perf PRIVATE $<$<CONFIG:Debug>:FEUSZ_PERF_UNOPTIMIZED>)
-add_test(NAME test_perf COMMAND test_perf)
-set_tests_properties(test_perf PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" LABELS perf)
+feusz_register_test(test_perf)
+set_tests_properties(test_perf PROPERTIES LABELS perf)

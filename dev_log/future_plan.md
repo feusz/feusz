@@ -8,34 +8,23 @@ plan is `project_plan.md`; background is in `knowledge.md`.
 1. **Verify on real systems.**
    - Use the GUI on macOS and Linux. CI runs every test there, but
      offscreen only.
-   - Print on a real printer, and test a Release build with OLE.
+   - Print on a real printer, and exercise the Release build in Office.
    - Check PowerPoint's in-place behaviour, which needs a slide view.
-   - Run the packaged SVG smoke check against an installed bundle.
+   - Verify the installed macOS and Linux packages. Windows passed the
+     installed SVG and bundled Python checks.
 2. **First runs of CI jobs that have not run yet.**
    - The weekly fuzz job (`.github/workflows/fuzz.yml`) has not had a
      scheduled run.
+   - Check the revised CI jobs on all three hosted runners, including
+     failure log collection and package version checks.
    - The Veusz load check with `FDR_example` skipped (its data file is
      not in the repository).
-3. **Small gaps found in checks.**
-   - A Cancel that arrives while export writes the file still says
-     "Export cancelled", but the file is written. The flag is checked
-     only before writing starts.
-   - OLE: closing the container before the editor connects shows Qt's
-     "QLocalSocket::connectToServer: Invalid name". It should say that
-     the plot's document was closed.
-4. **Loose ends of recent designs.**
-   - Dataset folders:
-     - the `run1.x` notation does not follow renames;
-     - the plugins' multiple-dataset field (`FieldDatasetMulti`) is not
-       a tree;
-     - the Create and Filter dialogs do not use `DatasetPicker`;
-     - importing several files does not warn about files of another
-       type;
-     - no GUI test drops several files on the import dialog.
-   - Palettes: matplotlib colour maps cannot be imported (they have no
-     standard file format).
-   - Bindings: no GUI test drags a row through a real drag (the test
-     calls the drop handler directly).
+3. **Check the updated interactions on a desktop.**
+   - Try dragging binding targets with a mouse on each supported system,
+     including Escape and releasing outside the list. The offscreen test
+     drives the handle with press, move and release events.
+   - Check cancellation while the final file is being committed on a
+     slow drive. A write already in progress finishes before export stops.
 
 ### Follow-up on the review of 25a513a
 

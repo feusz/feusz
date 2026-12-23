@@ -125,9 +125,8 @@ class MultiEdit final : public QWidget {
     Q_OBJECT
 
 public:
-    // `items`: the choices of each (editable) entry, or none for text
-    MultiEdit(std::function<QStringList()> items, QWidget* parent)
-        : QWidget(parent), m_items(std::move(items)), m_grid(new QGridLayout(this)) {
+    MultiEdit(const Document* doc, const QVariantMap& options, QWidget* parent)
+        : QWidget(parent), m_doc(doc), m_options(options), m_grid(new QGridLayout(this)) {
         m_grid->setContentsMargins(0, 0, 0, 0);
         m_grid->setHorizontalSpacing(0);
     }
@@ -155,16 +154,16 @@ public:
         updateButtons();
     }
     void refresh() {
-        if (!m_items)
+        if (!m_doc)
             return;
-        const QStringList items = m_items();
+        const QStringList items = datasetNames(*m_doc, m_options);
         for (const Row& r : m_rows)
             populate(r.combo, items);
     }
 
 private:
     struct Row {
-        QComboBox* combo = nullptr;
+        DatasetPicker* combo = nullptr;
         QLineEdit* line = nullptr;
         QToolButton *add = nullptr, *sub = nullptr;
         QWidget* editor() const {
@@ -174,11 +173,12 @@ private:
 
     void addRow(const QString& value) {
         Row r;
-        if (m_items) {
-            r.combo = new QComboBox(this);
-            r.combo->setEditable(true);
-            r.combo->setInsertPolicy(QComboBox::NoInsert);
-            r.combo->addItems(m_items());
+        if (m_doc) {
+            r.combo = new DatasetPicker(m_doc, this);
+            r.combo->setFilter([opts = m_options](const Dataset& ds) {
+                return datasetWanted(ds, opts);
+            });
+            r.combo->addItems(datasetNames(*m_doc, m_options));
             r.combo->setEditText(value);
         } else {
             r.line = new QLineEdit(value, this);
@@ -217,7 +217,8 @@ private:
             r.sub->setEnabled(m_rows.size() > 1);
     }
 
-    std::function<QStringList()> m_items;
+    const Document* m_doc;
+    QVariantMap m_options;
     QGridLayout* m_grid;
     std::vector<Row> m_rows;
 };
@@ -403,12 +404,8 @@ void PluginDialog::addFields() {
             c.get = [w] { return QVariant(w->currentText()); };
         } else if (type == QLatin1String("FieldDatasetMulti") ||
                    type == QLatin1String("FieldTextMulti")) {
-            std::function<QStringList()> items;
-            if (type == QLatin1String("FieldDatasetMulti")) {
-                const Document* doc = m_doc;
-                items = [doc, opts] { return datasetNames(*doc, opts); };
-            }
-            auto* w = new MultiEdit(items, m_fieldBox);
+            const bool datasets = type == QLatin1String("FieldDatasetMulti");
+            auto* w = new MultiEdit(datasets ? m_doc : nullptr, opts, m_fieldBox);
             c.widget = w;
             c.refresh = [w] { w->refresh(); };
             c.set = [w](const QVariant& v) { w->setValues(stringList(v)); };

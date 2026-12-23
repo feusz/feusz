@@ -237,6 +237,8 @@ void DatasetPicker::fillTree() {
 }
 
 void DatasetPicker::showPopup() {
+    if (!m_treeEnabled)
+        return QComboBox::showPopup();
     if (!m_popup) {
         m_popup = new QFrame(this, Qt::Popup);
         m_popup->setObjectName(QStringLiteral("DatasetPickerPopup"));
@@ -309,6 +311,8 @@ void DatasetPicker::showPopup() {
 }
 
 void DatasetPicker::hidePopup() {
+    if (!m_treeEnabled)
+        return QComboBox::hidePopup();
     if (m_popup)
         m_popup->hide();
 }

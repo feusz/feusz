@@ -95,7 +95,8 @@ struct PaletteDef {
 std::optional<PaletteDef> documentPaletteDef(const Document& doc, const QString& name);
 
 // Palettes in other programs' files: GIMP palettes (.gpl, discrete) and
-// ParaView colour maps (JSON, "RGBPoints"); (name, palette) pairs, or an
+// ParaView colour maps (JSON, "RGBPoints"), or sampled RGB(A) arrays
+// from matplotlib (JSON, channels 0..1). (name, palette) pairs, or an
 // error message
 struct ImportedPalettes {
     std::vector<std::pair<QString, PaletteDef>> palettes;

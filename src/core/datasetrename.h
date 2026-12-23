@@ -44,8 +44,10 @@ struct DatasetReference {
 // (as a word between Python operators, possibly with a _data, _serr,
 // _perr or _nerr part, or `back-quoted`)
 // (Feusz, dataset hierarchy H3) words read in data scope `scope` ("x"
-// in "a" names "a/x")
-bool expressionNamesDataset(const QString& expr, const QString& name, const QString& scope = {});
+// in "a" names "a/x"). Pass the document to distinguish a folder path
+// "run.x" from an attribute of a dataset named "run".
+bool expressionNamesDataset(const QString& expr, const QString& name, const QString& scope = {},
+                            const Document* doc = nullptr);
 
 // `expr` with dataset `from` named `to` instead. `to` is back-quoted if
 // it is not a plain identifier. Sets `ok` false (and returns `expr`) if a
@@ -54,7 +56,8 @@ bool expressionNamesDataset(const QString& expr, const QString& name, const QStr
 // (Feusz, dataset hierarchy H3) in data scope `scope`, `to` written
 // relative to it if in it, else from the top level ("/b/x").
 QString renameDatasetInExpression(const QString& expr, const QString& from, const QString& to,
-                                  bool* ok = nullptr, const QString& scope = {});
+                                  bool* ok = nullptr, const QString& scope = {},
+                                  const Document* doc = nullptr);
 
 // The places in `doc` that refer to dataset `name`, whether or not it
 // exists (for a name that does not, the references a dataset of that

@@ -145,8 +145,8 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
     m_remove->setObjectName(QStringLiteral("PaletteRemove"));
     auto* import = new QPushButton(tr("&Import…"), page);
     import->setObjectName(QStringLiteral("PaletteImport"));
-    import->setToolTip(tr("Add the palettes of a GIMP palette (.gpl) or ParaView color map "
-                          "(.json) file"));
+    import->setToolTip(tr("Import a GIMP palette (.gpl), ParaView map or sampled matplotlib "
+                          "RGB or RGBA table (.json, values from 0 to 1)"));
     auto* toLibrary = new QPushButton(tr("Save to &library"), page);
     toLibrary->setObjectName(QStringLiteral("PaletteToLibrary"));
     toLibrary->setToolTip(tr("Keep this palette for other documents"));

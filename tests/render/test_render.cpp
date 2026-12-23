@@ -1273,6 +1273,26 @@ private slots:
         QCOMPARE(got.palettes[0].second.stops[1].place, 0.5);
         QCOMPARE(got.palettes[0].second.stops[2].color, QColor(Qt::red));
         const QString bad = tmp.filePath(QStringLiteral("bad.json"));
+        const QString samples = tmp.filePath(QStringLiteral("sampled.json"));
+        auto readSamples = [&](const QByteArray& table) {
+            QFile f(samples);
+            if (f.open(QIODevice::WriteOnly))
+                f.write(table);
+            f.close();
+            return importPalettes(samples);
+        };
+        got = readSamples("[[0,0,1,0.5],[1,0,0,1],[1,1,1,0]]");
+        QVERIFY2(got.error.isEmpty(), qPrintable(got.error));
+        QCOMPARE(got.palettes.at(0).first, QStringLiteral("sampled"));
+        const auto& stops = got.palettes.at(0).second.stops;
+        QCOMPARE(stops.size(), size_t(3));
+        QCOMPARE(stops[0].color.alpha(), 128);
+        QCOMPARE(stops[1].place, 0.5);
+        QCOMPARE(stops[2].color.alpha(), 0);
+        QCOMPARE(readSamples("[[0,0,1],[1,0,0]]").palettes.at(0).second.stops[0].color,
+                 QColor(Qt::blue));
+        for (const auto& invalid : {"[]", "[[0,0,1],[1,0]]", "[[2,0,0]]", "[[null,1,1]]"})
+            QVERIFY(!readSamples(invalid).error.isEmpty());
         {
             QFile f(bad);
             QVERIFY(f.open(QIODevice::WriteOnly));

@@ -81,6 +81,33 @@ changes as individual contributors.
   translucent paths require compositing. This preserves overlapping
   colors but limits detail when enlarging the result.
 
+## Dataset folders and colour maps
+
+Use the folder tree in Create, Filter and dataset plugins to pick values.
+In an expression, refer to `run1/x` as `run1.x` or with backticks, as in
+`` `run1/x` * 2 ``. A dataset named `run1` takes precedence over a folder
+of that name. Use the backtick form to disambiguate. When importing a
+batch, check the preview for different extensions. All files use the
+same settings and each needs a unique destination folder.
+
+To import a matplotlib colour map, save evenly spaced RGB or RGBA
+samples to JSON in a Python environment with matplotlib and numpy.
+Choose **Import** in the palette editor and select the JSON file.
+
+```python
+import json
+from pathlib import Path
+import matplotlib as mpl
+import numpy as np
+
+samples = mpl.colormaps["viridis"](np.linspace(0, 1, 256))
+Path("viridis.json").write_text(json.dumps(samples.tolist()), encoding="utf-8")
+```
+
+Each row must have the same number of channels, all between 0 and 1.
+Feusz uses the filename as the palette name and interpolates between
+samples. Sampling does not preserve a colour map's original function.
+
 ## HDF5 documents
 
 Use **File → Open** or drop a `.fszh5` or `.vszh5` file onto the window.
@@ -123,7 +150,11 @@ Widgets, Test), Python ≥ 3.12 with its development files and numpy
 (nanobind is downloaded at configure time), and the HDF5 C library.
 Use `-DFEUSZ_WITH_PYTHON=OFF` to build without Python; documents that are
 Python programs then cannot be opened. `-DPython_EXECUTABLE=...` selects
-the Python to embed.
+the Python to embed. For test builds, check that `python -I -c "import numpy"`
+works with that interpreter. If you use a virtual environment, the embedded
+interpreter also needs numpy in the base Python installation. CMake prints
+the base directory and checks imports at configure time. Use a fresh build
+directory when changing Python installations.
 
 HDF5 is installed with [vcpkg](https://vcpkg.io) from `vcpkg.json`, which
 pins the vcpkg baseline: give CMake vcpkg's toolchain file and it builds
@@ -137,6 +168,26 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/<platform> \
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+On Windows with Visual Studio and Ninja, run the following from the project
+root in PowerShell. Set `QT_ROOT_DIR` to the Qt kit directory and
+`VCPKG_ROOT` to the vcpkg checkout. Use a Python with its development
+headers and import libraries. The helper starts the x64 developer tools
+if needed and uses UTF-8 for both configuration and incremental builds.
+
+```powershell
+$python = python -I -c "import sys; print(sys.executable)"
+.\tools\ci\msvc-cmake.cmd -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release `
+    "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" "-DPython_EXECUTABLE=$python" `
+    "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+.\tools\ci\msvc-cmake.cmd --build build-release --parallel 4
+.\tools\ci\msvc-cmake.cmd --build build-release --target test
+```
+
+With CTest on your PATH, use `ctest --test-dir build-release -j 4 --output-on-failure`
+for parallel tests. Qt Test logs are under `Testing/Qt` in the build tree.
+On Windows, CTest sets the Qt DLL path and gives each test its own profile
+under `Testing/profiles`. Run through CTest to get this environment.
 
 ### Command line
 

@@ -48,6 +48,20 @@ class TestModule(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             doc.SetData(" / ", [1])
 
+    def test_dotted_folder_rename(self):
+        d = feusz.Document()
+        d.SetData("run/x", [2., 5.], symerr=[1., 2.])
+        d.SetDataExpression("result", "run.x + run.x_serr", linked=True)
+        d.RenameFolder("run", "archive/first")
+        self.assertEqual(list(d.GetData("result")[0]), [3., 7.])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "renamed.fsz")
+            d.Save(path)
+            d = feusz.Document(path)
+            self.assertEqual(list(d.GetData("result")[0]), [3., 7.])
+        d.SetData("archive/first/x", [5., 8.], symerr=[2., 3.])
+        self.assertEqual(list(d.GetData("result")[0]), [7., 11.])
+
     def test_folder_commands(self):
         # (Feusz, dataset hierarchy H5)
         doc = feusz.Document()

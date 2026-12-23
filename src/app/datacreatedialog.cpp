@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "datacreatedialog.h"
+#include "datasetpicker.h"
 
 #include "core/datapath.h"
 #include "core/dataset.h"
@@ -76,7 +77,12 @@ DataCreateDialog::DataCreateDialog(Document* doc, QWidget* parent) : QDialog(par
     setObjectName(QStringLiteral("DataCreateDialog"));
     setWindowTitle(tr("Create dataset"));
 
-    m_name = historyCombo(QStringLiteral("NameEdit"), this);
+    auto* namePicker = new DatasetPicker(doc, this);
+    namePicker->setObjectName(QStringLiteral("NameEdit"));
+    namePicker->setFilter([](const Dataset& ds) { return ds.dimensions() == 1; });
+    namePicker->updateCompleter();
+    connect(doc, &Document::changed, namePicker, &DatasetPicker::updateCompleter);
+    m_name = namePicker;
     auto* nameLabel = new QLabel(tr("&Name"), this);
     nameLabel->setBuddy(m_name);
     auto* nameRow = new QHBoxLayout;
@@ -137,7 +143,11 @@ DataCreateDialog::DataCreateDialog(Document* doc, QWidget* parent) : QDialog(par
                                   tr("Ne&gative error")};
     auto* grid = new QGridLayout;
     for (int i = 0; i < 4; ++i) {
-        m_parts[size_t(i)] = historyCombo(partNames[i], valuesGroup);
+        auto* picker = new DatasetPicker(doc, valuesGroup);
+        picker->setObjectName(partNames[i]);
+        picker->setForExpressions(true);
+        picker->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_parts[size_t(i)] = picker;
         auto* label = new QLabel(partLabels[i], valuesGroup);
         label->setBuddy(m_parts[size_t(i)]);
         grid->addWidget(label, i, 0);
@@ -202,6 +212,8 @@ void DataCreateDialog::methodChanged() {
     for (int i = 0; i < 3; ++i)
         m_helpers[size_t(i)]->setVisible(i == m);
     m_numSteps->setEnabled(m == Value);
+    for (auto* part : m_parts)
+        static_cast<DatasetPicker*>(part)->setTreeEnabled(m != Value);
     for (QComboBox* c : {m_tStart, m_tEnd, m_tSteps})
         c->setEnabled(m == Parametric);
     updateButtons();

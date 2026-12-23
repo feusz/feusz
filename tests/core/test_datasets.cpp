@@ -1577,6 +1577,27 @@ private slots:
 
     // Feusz (dataset_editor.md E9): renaming a dataset, with what refers
     // to it, in one undo step
+    void dottedReferences() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("run/x"), QVariantList{1, 2});
+        const QString expr = QStringLiteral("run.x.mean() + run.x_serr + x");
+        const QString from = QStringLiteral("run/x");
+        QVERIFY(expressionNamesDataset(expr, from, {}, &doc));
+        QCOMPARE(renameDatasetInExpression(expr, from, QStringLiteral("old/run/y"), nullptr,
+                                           {}, &doc),
+                 QStringLiteral("old.run.y.mean() + old.run.y_serr + x"));
+        QVERIFY(!expressionNamesDataset(expr, QStringLiteral("mean"), {}, &doc));
+        QCOMPARE(renameDatasetInExpression(QStringLiteral("run . x + 'keep run.x here'"), from,
+                                           QStringLiteral("new/y")),
+                 QStringLiteral("new.y + 'keep run.x here'"));
+        QCOMPARE(renameDatasetInExpression(QStringLiteral("run.x"), from,
+                                           QStringLiteral("folder with spaces/z")),
+                 QStringLiteral("`folder with spaces/z`"));
+        ci.SetData(QStringLiteral("run"), QVariantList{3, 4});
+        QVERIFY(!expressionNamesDataset(expr, from, {}, &doc));
+    }
+
     void datasetRename() {
         Document doc;
         CommandInterface ci(doc);

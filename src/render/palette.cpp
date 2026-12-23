@@ -348,6 +348,31 @@ ImportedPalettes importPalettes(const QString& filename) {
         out.error = QStringLiteral("Not a GIMP palette or JSON: %1").arg(err.errorString());
         return out;
     }
+    // A sampled matplotlib colormap, e.g. cmap(linspace(0, 1, 256)).tolist().
+    // Keep alpha and reject the entire table if any sample is malformed.
+    if (d.isArray() && !d.array().isEmpty() && d.array().first().isArray()) {
+        const QJsonArray samples = d.array();
+        const qsizetype channels = samples.first().toArray().size();
+        PaletteDef def;
+        for (qsizetype i = 0; i < samples.size(); ++i) {
+            const QJsonArray row = samples.at(i).toArray();
+            if ((channels != 3 && channels != 4) || row.size() != channels ||
+                !std::all_of(row.begin(), row.end(), [](const QJsonValue& v) {
+                    return v.isDouble() && v.toDouble() >= 0 && v.toDouble() <= 1;
+                })) {
+                out.error = QStringLiteral("Invalid RGB or RGBA sample at row %1. "
+                                           "Use values between 0 and 1.").arg(i + 1);
+                return out;
+            }
+            const double place = samples.size() == 1 ? 0. : double(i) / double(samples.size() - 1);
+            def.stops.push_back({place, QColor::fromRgbF(float(row[0].toDouble()),
+                                                         float(row[1].toDouble()),
+                                                         float(row[2].toDouble()),
+                                                         float(row.at(3).toDouble(1.)))});
+        }
+        out.palettes.emplace_back(base, std::move(def));
+        return out;
+    }
     // Feusz' own (library files)
     if (d.isObject() && d.object().contains(QStringLiteral("stops"))) {
         if (auto p = PaletteDef::fromJson(bytes)) {

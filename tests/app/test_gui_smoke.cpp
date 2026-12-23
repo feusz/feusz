@@ -514,7 +514,8 @@ private slots:
         QVERIFY(!w.editOlePlot(
             QStringLiteral("feusz-test-none-%1").arg(QCoreApplication::applicationPid()),
             QStringLiteral("key")));
-        QVERIFY(!boxText.isEmpty());
+        QVERIFY2(boxText.contains(QStringLiteral("document may have been closed")),
+                 qPrintable(boxText));
         QVERIFY(!w.editsOlePlot());
     }
 
@@ -1079,6 +1080,21 @@ private slots:
             QVERIFY2(t.elapsed() < soon, qPrintable(QString::number(t.elapsed())));
             QCOMPARE(d->status(), QStringLiteral("Export cancelled"));
             QVERIFY(!QFileInfo::exists(out));
+            // Page 1 commits before cancellation interrupts the slow second page.
+            timer.stop();
+            auto* multi = d->findChild<QAbstractButton*>(QStringLiteral("MultiPage"));
+            if (multi->isChecked())
+                multi->click();
+            d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("1,2"));
+            d->findChild<QLineEdit*>(QStringLiteral("FileName"))
+                ->setText(tmp.filePath(QStringLiteral("partial-%PAGE%.pdf")));
+            QTimer second;
+            cancelSoon(second, cancelled);
+            QVERIFY(!d->exportPages());
+            QVERIFY(cancelled);
+            QCOMPARE(d->status(), QStringLiteral("Export stopped after writing 1 file(s)"));
+            QVERIFY(QFileInfo::exists(tmp.filePath(QStringLiteral("partial-1.pdf"))));
+            QVERIFY(!QFileInfo::exists(tmp.filePath(QStringLiteral("partial-2.pdf"))));
             d->close();
         }
 
@@ -1316,27 +1332,34 @@ private slots:
         QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
         // (Feusz) dragged to another place: a drop between the rows
         const QString targets = QStringLiteral("/page1/graph1/binding1/targets");
-        const auto dropRow = [&](int row, bool atEnd) {
+        const auto dragRow = [&](int row, bool atEnd, bool escape = false, bool outside = false) {
             QWidget* cell = nullptr;
             QTRY_VERIFY((cell = editorOf(w, targets)) &&
                         cell->findChildren<QLabel*>(QStringLiteral("ListDrag")).size() == 2);
             QVERIFY(cell->objectName() == QLatin1String("ListCell") ||
                     (cell = cell->findChild<QWidget*>(QStringLiteral("ListCell"))));
-            QVERIFY(cell->findChildren<QLabel*>(QStringLiteral("ListDrag"))[0]->isVisible());
-            QMimeData mime;
-            mime.setData(QStringLiteral("application/x-feusz-list-row"),
-                         (targets + QLatin1Char('\n') + QString::number(row)).toUtf8());
-            QDropEvent drop(QPointF(5, atEnd ? cell->height() - 1 : 0), Qt::MoveAction, &mime,
-                            Qt::LeftButton, Qt::NoModifier);
-            // (the drop itself: QApplication sends drops only during a drag)
-            static_cast<QObject*>(cell)->event(&drop);
-            QVERIFY(drop.isAccepted());
+            auto* handle = cell->findChildren<QLabel*>(QStringLiteral("ListDrag"))[row];
+            QVERIFY(handle->isVisible());
+            const QPoint dest(outside ? -10 : 5, atEnd ? cell->height() - 1 : 0);
+            const QPoint end = handle->mapFrom(cell, dest);
+            QTest::mousePress(handle, Qt::LeftButton);
+            QMouseEvent move(QEvent::MouseMove, end, handle->mapToGlobal(end),
+                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(handle, &move);
+            QCOMPARE(handle->cursor().shape(), Qt::ClosedHandCursor);
+            if (escape)
+                QTest::keyClick(handle, Qt::Key_Escape);
+            QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, end);
         };
-        dropRow(0, true);
+        dragRow(0, true, true);
+        QCOMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
+        dragRow(0, true, false, true);
+        QCOMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
+        dragRow(0, true);
         QTRY_COMPARE(feusz::binding::targetPaths(*b),
                      (QStringList{QStringLiteral("../xy2/yData"), QStringLiteral("../xy1/yData")}));
         QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("a"));
-        dropRow(1, false);
+        dragRow(1, false);
         QTRY_COMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
         QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
 
@@ -3263,6 +3286,20 @@ private slots:
                                                   QDir::toNativeSeparators(two)}));
         }
 
+        // Different extensions are reported before committing a batch.
+        const QString other = tmp.filePath(QStringLiteral("exp 1/other.txt"));
+        QVERIFY(QFile::copy(two, other));
+        d->setFileNames({one, other});
+        d->setFolder(QStringLiteral("$BASENAME"));
+        QVERIFY(target->text().contains(QStringLiteral("other.txt")));
+        QVERIFY(d->importButton()->isEnabled());
+        d->setFolder(QStringLiteral("$DIRNAME"));
+        QVERIFY(!d->importButton()->isEnabled());
+        QVERIFY(target->text().contains(QStringLiteral("unique folder")));
+        const QString before = names();
+        d->doImport();
+        QCOMPARE(names(), before);
+
         // its text kept, not the document's folders
         d->setFolder(QStringLiteral("$DIRNAME"));
         d->close();
@@ -3680,6 +3717,7 @@ private slots:
         auto* create = d.findChild<QPushButton*>(QStringLiteral("CreateButton"));
         auto* status = d.findChild<QLabel*>(QStringLiteral("Status"));
         // 1D datasets offered, escaped as in expressions
+        QVERIFY(qobject_cast<feusz::app::DatasetPicker*>(combo("XExpr")));
         QCOMPARE(combo("XExpr")->itemText(0), QStringLiteral("a"));
         QCOMPARE(combo("XExpr")->itemText(1), QStringLiteral("`b c`"));
         QVERIFY(!create->isEnabled());
@@ -3833,6 +3871,10 @@ private slots:
         combo("Suffix")->setEditText(QStringLiteral("_f"));
         apply->click();
         QCOMPARE(status->text(), QStringLiteral("Enter a valid filter expression"));
+        auto* exprPicker = qobject_cast<feusz::app::DatasetPicker*>(combo("FilterExpr"));
+        QVERIFY(exprPicker);
+        exprPicker->pick(QStringLiteral("run/data"));
+        QCOMPARE(exprPicker->currentText(), QStringLiteral("`run/data`"));
         combo("FilterExpr")->setEditText(QStringLiteral("x > 2"));
         apply->click();
         QCOMPARE(status->text(), QStringLiteral("Choose at least one dataset to filter"));
@@ -4152,6 +4194,7 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         auto combos = list->findChildren<QComboBox*>();
         QCOMPARE(combos.size(), 2);
+        QCOMPARE(list->findChildren<feusz::app::DatasetPicker*>().size(), 2);
         combos[0]->setEditText(QStringLiteral("x"));
         combos[1]->setEditText(QStringLiteral("t"));
         c.findChild<QComboBox*>(QStringLiteral("ds_out"))->setEditText(QStringLiteral("cat"));
@@ -7726,6 +7769,18 @@ private slots:
         QCOMPARE(doc.customs(Kind::Palette).size(), size_t(1));
         QDir(feusz::app::PaletteDialog::libraryDir()).removeRecursively();
         QVERIFY(!d.importFile(QStringLiteral("/no/such.gpl")).isEmpty());
+        QTemporaryDir sampled;
+        QFile table(sampled.filePath(QStringLiteral("sampled.json")));
+        QVERIFY(table.open(QIODevice::WriteOnly));
+        table.write("[[0,0,1,1],[1,0,0,0.5]]");
+        table.close();
+        QCOMPARE(d.importFile(table.fileName()), QString());
+        QCOMPARE(d.current(), QStringLiteral("sampled"));
+        const auto imported = feusz::render::documentPaletteDef(doc, d.current());
+        QVERIFY(imported && imported->stops.size() == 2);
+        QCOMPARE(imported->stops.back().color.alpha(), 128);
+        doc.undo();
+        QVERIFY(!feusz::render::documentPaletteDef(doc, QStringLiteral("sampled")));
 
         // named colours: among the custom definitions, as Veusz
         QVERIFY(!d.findChild<QTableView*>(QStringLiteral("ColorView")));
@@ -7748,6 +7803,8 @@ private slots:
         ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0, 3.0});
         DataCreateDialog d(&doc);
         d.show();
+        QVERIFY(d.findChild<feusz::app::DatasetPicker*>(QStringLiteral("NameEdit")));
+        QVERIFY(d.findChild<feusz::app::DatasetPicker*>(QStringLiteral("Value")));
         const auto combo = [&](const char* name) {
             return d.findChild<QComboBox*>(QLatin1String(name));
         };

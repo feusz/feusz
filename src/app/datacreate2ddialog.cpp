@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "datacreate2ddialog.h"
+#include "datasetpicker.h"
 
 #include "core/dataset.h"
 #include "core/document.h"
@@ -58,11 +59,9 @@ void populate(QComboBox* combo, QStringList items) {
     combo->setEditText(current);
 }
 
-QComboBox* editableCombo(const QString& objectName, QWidget* parent) {
-    auto* c = new QComboBox(parent);
+DatasetPicker* editableCombo(Document* doc, const QString& objectName, QWidget* parent) {
+    auto* c = new DatasetPicker(doc, parent);
     c->setObjectName(objectName);
-    c->setEditable(true);
-    c->setInsertPolicy(QComboBox::NoInsert);
     c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return c;
 }
@@ -78,7 +77,7 @@ DataCreate2DDialog::DataCreate2DDialog(Document* doc, QWidget* parent)
     setObjectName(QStringLiteral("DataCreate2DDialog"));
     setWindowTitle(tr("Create 2D dataset"));
 
-    m_name = editableCombo(QStringLiteral("NameEdit"), this);
+    m_name = editableCombo(doc, QStringLiteral("NameEdit"), this);
     auto* nameLabel = new QLabel(tr("&Name"), this);
     nameLabel->setBuddy(m_name);
     auto* nameRow = new QHBoxLayout;
@@ -100,9 +99,9 @@ DataCreate2DDialog::DataCreate2DDialog(Document* doc, QWidget* parent)
     auto* values = new QGroupBox(tr("Values"), this);
     auto* help = new QLabel(tr("Enter range of values in form min:max:step or expression"), values);
     help->setWordWrap(true);
-    m_x = editableCombo(QStringLiteral("XExpr"), values);
-    m_y = editableCombo(QStringLiteral("YExpr"), values);
-    m_z = editableCombo(QStringLiteral("ZExpr"), values);
+    m_x = editableCombo(doc, QStringLiteral("XExpr"), values);
+    m_y = editableCombo(doc, QStringLiteral("YExpr"), values);
+    m_z = editableCombo(doc, QStringLiteral("ZExpr"), values);
     auto* grid = new QGridLayout;
     const QString labels[] = {tr("&X expression or range"), tr("&Y expression or range"),
                               tr("&Z expression")};
@@ -162,7 +161,7 @@ DataCreate2DDialog::Mode DataCreate2DDialog::mode() const {
 void DataCreate2DDialog::updateDatasetLists() {
     // Veusz updateDatasetLists(): the numeric 1D and 2D datasets, as
     // they would be written in expressions
-    QStringList oned, twod;
+    QStringList oned, twod, names;
     for (const auto& [name, entry] : m_doc->datasets()) {
         if (entry.dataset->dataType() != QLatin1String("numeric"))
             continue;
@@ -170,12 +169,21 @@ void DataCreate2DDialog::updateDatasetLists() {
             isIdentifier(name) ? name : QLatin1Char('`') + name + QLatin1Char('`');
         if (entry.dataset->dimensions() == 1)
             oned << escaped;
-        else if (entry.dataset->dimensions() == 2)
+        else if (entry.dataset->dimensions() == 2) {
             twod << escaped;
+            names << name;
+        }
     }
-    // (Veusz lists the 1D datasets here)
-    populate(m_name, twod);
+    populate(m_name, names);
     const Mode m = mode();
+    for (auto* picker : {m_name, m_x, m_y, m_z}) {
+        const int dims = picker == m_name || m == TwoDExpr ? 2 : 1;
+        picker->setFilter([dims](const Dataset& ds) {
+            return ds.dimensions() == dims && ds.dataType() == QLatin1String("numeric");
+        });
+        picker->setForExpressions(picker != m_name);
+        picker->setTreeEnabled(picker == m_name || m != XYFunc);
+    }
     m_x->setEnabled(m != TwoDExpr);
     m_y->setEnabled(m != TwoDExpr);
     if (m == XYZExpr) {

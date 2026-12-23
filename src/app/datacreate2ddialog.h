@@ -20,6 +20,8 @@ class Document;
 
 namespace feusz::app {
 
+class DatasetPicker;
+
 class DataCreate2DDialog : public QDialog {
     Q_OBJECT
 
@@ -39,7 +41,7 @@ private:
     void create();
 
     Document* m_doc;
-    QComboBox *m_name, *m_x, *m_y, *m_z;
+    DatasetPicker *m_name, *m_x, *m_y, *m_z;
     std::array<QRadioButton*, 3> m_modes{};
     QCheckBox* m_link;
     QLabel* m_notify;
