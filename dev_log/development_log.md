@@ -709,3 +709,27 @@ source code was changed.
   option.
 - Tests: `test_compatlevel` and `test_svg_text` (`test_pymodule`). All 22
   CTest targets pass (Release, Windows). macOS and Linux were not run.
+
+### TIFF and WebP export
+
+- Owner's decision: TIFF and WebP in every package, transparent where
+  nothing is drawn if the background colour is, as for PNG. Veusz makes
+  both opaque: a known difference. As the default background is
+  transparent, so are these files by default.
+- AVIF is offered only where Qt can write it. Qt has no plugin for it; a
+  third-party one (BSD-2-Clause) is 12 MB and published only for Windows.
+- WebP follows the quality setting (100: lossless). It does not keep the
+  resolution, and images over 16383 pixels on a side are refused with an
+  explanation.
+- CI and releases install Qt's `qtimageformats` module, and
+  `build_qt.py` builds it for the wheel with the libtiff and libwebp in
+  Qt's sources. The licence notices are in `THIRD_PARTY_LICENSES.md`.
+- Tests: `tiffAndWebpFiles` (`test_render`), `test_export_tiff_webp`
+  (`test_pymodule`), and cases in the export dialog's test and
+  `smoke_test.py`. They are skipped without the module, but fail if
+  `FEUSZ_REQUIRE_IMAGE_FORMATS` is set, as in CI.
+- All 22 CTest targets pass (Release, Windows) with the plugins of Qt
+  6.9.1; `test_render`, `test_gui_smoke` and `test_pymodule` also without
+  them. The module was built from source with `build_qt.py`'s options, but
+  without the infix. The changed workflows, packages, a built wheel,
+  macOS and Linux were not run. No AVIF file was written.

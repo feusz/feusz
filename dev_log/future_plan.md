@@ -22,15 +22,11 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
 The defects found in the second pass are corrected (2026-12-23; see
 `development_log.md`). Left:
 
-1. **WebP, AVIF and TIFF export.** All three are refused in this build.
-   Find out which Qt plugins they need (TIFF needs Qt Image Formats),
-   their size and licence, and whether the packages of all three systems
-   can hold them. The owner then decides. The work is in §1.2 item 4.
-2. **Owner's decision: files that are Python programs.** Python `Load()`
+1. **Owner's decision: files that are Python programs.** Python `Load()`
    runs them without asking, as Veusz does, so `trusted=False` does not
    make loading a stranger's file safe. The alternative is to refuse such
    files without `trusted=True`.
-3. **Fuzzing of the data readers.** The weekly job changes bytes of
+2. **Fuzzing of the data readers.** The weekly job changes bytes of
    `.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
    binary inputs, deep nesting, and runs with a limit on memory.
 
@@ -105,12 +101,9 @@ The defects found in the second pass are corrected (2026-12-23; see
      before `FetchContent` (pinning `FetchContent` to a commit SHA),
      fix the `LOCATION`-based Qt infix check in
      `src/pymodule/CMakeLists.txt` to fail closed on all platforms,
-     bundle `qtimageformats` / `os.add_dll_directory` on Windows, and
-     add Linux (`auditwheel`) and macOS (`delocate`) wheel builds.
+     use `os.add_dll_directory` on Windows, and add Linux
+     (`auditwheel`) and macOS (`delocate`) wheel builds.
 4. **Format contracts, Veusz dialect and API parity (`project_plan.md` §6, §7.4).**
-   - Support WebP and AVIF in `render::exportFormats()` (including
-     alpha), ship the Qt Image Formats plugins (TIFF, WebP), and
-     fill `ExportDialog` from `QImageWriter` (after §1.1 item 1).
    - Align `SetToReference` list round-trip and `ScriptRunner::finish()`
      partial-load status.
    - Align `feusz.Document.Export()` with `batch.cpp` (accept
@@ -341,6 +334,9 @@ Do not work on these again without new evidence.
      scheduled run.
    - Check the revised CI jobs on all three hosted runners, including
      failure log collection and package version checks.
+   - Qt Image Formats: that the CI finds the module on all three systems,
+     and that the packages and the wheel hold its TIFF and WebP plugins
+     (`smoke_test.py` and the wheel's test check it).
    - The Veusz load check with `FDR_example` skipped (its data file is
      not in the repository).
 3. **Check the updated interactions on a desktop.**

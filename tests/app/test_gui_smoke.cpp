@@ -7140,6 +7140,25 @@ private slots:
                      QVariant(true));
             QVERIFY(w2.document()->root()->children().size() == 2);
         }
+        // TIFF and WebP, where Qt can write them
+        for (const char* ext : {"tiff", "webp"}) {
+            const QByteArray button = "Format" + QByteArray(ext).toUpper();
+            auto* r = d->findChild<QRadioButton*>(QLatin1String(button));
+            QVERIFY(r);
+            QCOMPARE(r->isEnabled(),
+                     feusz::render::exportFormats().contains(QLatin1String(ext)));
+            if (!r->isEnabled())
+                continue;
+            click(button.constData());
+            QCOMPARE(d->findChild<QSpinBox*>(QStringLiteral("Quality"))->isHidden(),
+                     qstrcmp(ext, "tiff") == 0);
+            QVERIFY(!dpi->isHidden() && embed->isHidden());
+            QVERIFY(d->exportPages());
+            const QImage image(tmp.filePath(QStringLiteral("p_second.") + QLatin1String(ext)));
+            QCOMPARE(image.width(), 425);
+        }
+        QCOMPARE(d->findChild<QRadioButton*>(QStringLiteral("FormatAVIF")) != nullptr,
+                 feusz::render::exportFormats().contains(QStringLiteral("avif")));
         // EMF: a vector format, without the bitmap options
         click("FormatEMF");
         QVERIFY(embed->isHidden() && dpi->isHidden());

@@ -146,7 +146,8 @@ doc.Save("exchange.vszh5")
 ## Building
 
 Requirements: CMake ≥ 3.21, a C++20 compiler, Qt ≥ 6.8 (Core, Gui,
-Widgets, Test), Python ≥ 3.12 with its development files and numpy
+Widgets, Test; its Image Formats module for TIFF and WebP export),
+Python ≥ 3.12 with its development files and numpy
 (nanobind is downloaded at configure time), and the HDF5 C library.
 Use `-DFEUSZ_WITH_PYTHON=OFF` to build without Python; documents that are
 Python programs then cannot be opened. `-DPython_EXECUTABLE=...` selects
@@ -200,7 +201,10 @@ feusz --export a.pdf --export b.png --export-option dpi=300 a.vsz b.vsz
 
 - `--export FILE` (one for each document) exports without a window and
   exits: 0 when done, 1 when an export failed, 2 for wrong options. The
-  file's extension gives the format; several pages go to PDF only.
+  file's extension gives the format (`pdf`, `svg`, `emf`, `png`, `jpg`,
+  `bmp`, `tiff`, `webp`); several pages go to PDF only. PNG, TIFF and
+  WebP files are transparent by default (see `backcolor`). WebP is
+  lossless with `quality=100`, and does not keep the resolution.
 - `--export-option` values are the arguments of Veusz' `Export` command
   (`page=[0, 1]`, `dpi`, `antialias`, `quality`, `backcolor`), read as
   values and never run as Python. `color=False` (grey scale) is refused;

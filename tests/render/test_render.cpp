@@ -1710,8 +1710,9 @@ private slots:
         };
         QCOMPARE(pixel("png", o).alpha(), 0);
         QCOMPARE(pixel("bmp", o), QColor(Qt::white));
-        QCOMPARE(exportFormats().contains(QStringLiteral("tif")),
-                 QImageWriter::supportedImageFormats().contains("tif"));
+        for (const char* ext : {"tif", "tiff", "webp", "avif"})
+            QCOMPARE(exportFormats().contains(QLatin1String(ext)),
+                     QImageWriter::supportedImageFormats().contains(ext));
         o.background = QColor(255, 0, 0, 128);
         QCOMPARE(pixel("png", o), QColor(Qt::red));
         QCOMPARE(pixel("bmp", o), QColor(Qt::red));
@@ -1742,6 +1743,62 @@ private slots:
                  qPrintable(boxes.join(u'|')));
         QVERIFY(!exportLists({&list, &wide}, dir.filePath(QStringLiteral("two.svg"))).isEmpty());
         QVERIFY(!exportLists({}, pdf).isEmpty());
+    }
+
+    // TIFF and WebP (the Qt Image Formats module)
+    void tiffAndWebpFiles() {
+        const bool available = exportFormats().contains(QStringLiteral("tiff")) &&
+                               exportFormats().contains(QStringLiteral("webp"));
+        if (!available && qEnvironmentVariableIsSet("FEUSZ_REQUIRE_IMAGE_FORMATS"))
+            QFAIL("Qt Image Formats (TIFF, WebP) is not installed");
+        if (!available)
+            QSKIP("Qt Image Formats is not installed");
+        QTemporaryDir dir;
+        const DisplayList list = sampleList();
+        const auto written = [&](const char* name, const DisplayList& l, const ExportOptions& o) {
+            const QString f = dir.filePath(QLatin1String(name));
+            const QString error = exportList(l, f, o);
+            if (!error.isEmpty())
+                qWarning() << error;
+            return QImage(f).convertToFormat(QImage::Format_ARGB32);
+        };
+        // the pixels of the PNG file, transparent or not
+        for (const QColor& background : {QColor(255, 255, 255, 0), QColor(Qt::yellow)}) {
+            ExportOptions o;
+            o.background = background;
+            o.quality = 100; // (WebP: lossless)
+            const QImage png = written("a.png", list, o);
+            QCOMPARE(png.size(), QSize(278, 139));
+            for (const char* name : {"a.tif", "a.tiff", "a.webp"})
+                QVERIFY2(written(name, list, o) == png, name);
+        }
+        ExportOptions o;
+        const DisplayList empty(QSizeF(72, 72));
+        for (const char* name : {"b.tiff", "b.webp"}) {
+            o.background = QColor(255, 255, 255, 0);
+            QCOMPARE(written(name, empty, o).pixelColor(10, 10).alpha(), 0);
+            o.background = QColor(0, 0, 255, 128);
+            QCOMPARE(written(name, empty, o).pixelColor(10, 10).alpha(), 255);
+        }
+        // the resolution is kept in TIFF files (WebP has none)
+        o.dpi = 300;
+        QCOMPARE(written("c.tiff", empty, o).dotsPerMeterX(), 11811);
+        // lower quality, smaller files
+        const auto size = [&](int quality) {
+            o.quality = quality;
+            written("d.webp", list, o);
+            return QFileInfo(dir.filePath(QStringLiteral("d.webp"))).size();
+        };
+        const qint64 poor = size(10);
+        QVERIFY(poor > 0 && poor < size(95));
+        // the largest WebP image, and one too large
+        o = ExportOptions();
+        o.dpi = 72;
+        QCOMPARE(written("e.webp", DisplayList(QSizeF(16383, 2)), o).width(), 16383);
+        const QString large = dir.filePath(QStringLiteral("f.webp"));
+        const QString error = exportList(DisplayList(QSizeF(2, 16384)), large, o);
+        QVERIFY2(error.contains(QStringLiteral("2 x 16384")), qPrintable(error));
+        QVERIFY(!QFile::exists(large));
     }
 
     void pngEncoding() {

@@ -64,6 +64,8 @@ const Format kFormats[] = {
     {"bmp", QT_TRANSLATE_NOOP("ExportDialog", "BMP"), "", true},
     {"jpg", QT_TRANSLATE_NOOP("ExportDialog", "&JPG"), "", true},
     {"tiff", QT_TRANSLATE_NOOP("ExportDialog", "&TIFF"), "", true},
+    {"webp", QT_TRANSLATE_NOOP("ExportDialog", "WebP"), "", true},
+    {"avif", QT_TRANSLATE_NOOP("ExportDialog", "AVIF"), "", true},
 };
 
 const Format* findFormat(const QString& ext) {
@@ -180,6 +182,9 @@ ExportDialog::ExportDialog(Document* doc, const QString& docFilename, int curren
     const QStringList writable = render::exportFormats();
     int vcol = 1, bcol = 1;
     for (const Format& f : kFormats) {
+        // (Qt itself has no AVIF, so it is shown only where a plugin adds it)
+        if (qstrcmp(f.ext, "avif") == 0 && !writable.contains(QLatin1String(f.ext)))
+            continue;
         auto* r = new QRadioButton(tr(f.text), formatBox);
         r->setObjectName(QStringLiteral("Format") + QString::fromLatin1(f.ext).toUpper());
         if (*f.tip)
@@ -346,7 +351,8 @@ void ExportDialog::formatChosen(const QString& format) {
                                                       m_backgroundLabel})
         w->setVisible(bitmap);
     for (QWidget* w : std::initializer_list<QWidget*>{m_quality, m_qualityLabel})
-        w->setVisible(format == QLatin1String("jpg"));
+        w->setVisible(format == QLatin1String("jpg") || format == QLatin1String("webp") ||
+                      format == QLatin1String("avif"));
     m_embed->setVisible(format == QLatin1String("png"));
     updateAlso();
     updateSingleMulti();

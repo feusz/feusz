@@ -86,7 +86,7 @@ class Document:
                backcolor="#ffffff00", pdfdpi=150, svgdpi=96, svgtextastext=False, strict=False):
         """Write page `page` (from 0), or the pages in a list, to
         `filename`; the format follows its extension (pdf, svg, emf, png,
-        jpg, ...). Several pages go to one PDF file, or with %PAGE% (or
+        jpg, tiff, webp, ...). Several pages go to one PDF file, or with %PAGE% (or
         %PAGE00%, %PAGE000%, %PAGENAME%) in the name to one file each.
         Characters of a page's name that file names cannot have, such as
         ":" and "?", become "_".

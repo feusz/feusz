@@ -78,7 +78,7 @@ if(SKBUILD)
                 COMPONENT python)
         endif()
     endforeach()
-    foreach(plugin QJpegPlugin QGifPlugin QICOPlugin QSvgPlugin)
+    foreach(plugin QJpegPlugin QGifPlugin QICOPlugin QSvgPlugin QTiffPlugin QWebpPlugin)
         if(TARGET Qt6::${plugin})
             install(FILES $<TARGET_FILE:Qt6::${plugin}> DESTINATION feusz/plugins/imageformats
                 COMPONENT python)

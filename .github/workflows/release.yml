@@ -78,6 +78,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
+          modules: qtimageformats
           cache: true
 
       # D17: the Python embedded and shipped is the latest stable release

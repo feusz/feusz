@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build the Qt the feusz wheel bundles: Qt's qtbase and qtsvg with a
-library infix (owner's decision), so that its libraries (Qt6Core_feusz.dll,
+"""Build the Qt the feusz wheel bundles: Qt's qtbase, qtsvg and
+qtimageformats (TIFF and WebP) with a library infix (owner's decision), so that its libraries (Qt6Core_feusz.dll,
 libQt6Core_feusz.so.6, ...) never meet the Qt of PyQt or PySide when both
 are imported into one Python.
 
@@ -23,11 +23,16 @@ import tarfile
 import urllib.request
 
 INFIX = "_feusz"
-MODULES = ["qtbase", "qtsvg"]
+MODULES = ["qtbase", "qtsvg", "qtimageformats"]
 BASE_OPTIONS = [
     "-DQT_BUILD_TESTS=OFF",
     "-DQT_BUILD_EXAMPLES=OFF",
     "-DFEATURE_sql=OFF",
+]
+# (the libtiff and libwebp in Qt's sources, not ones the machine has)
+IMAGE_FORMATS_OPTIONS = [
+    "-DFEATURE_system_tiff=OFF",
+    "-DFEATURE_system_webp=OFF",
 ]
 
 
@@ -79,6 +84,8 @@ def main():
         else:
             options += [f"-DCMAKE_PREFIX_PATH={prefix}", "-DQT_BUILD_TESTS=OFF",
                         "-DQT_BUILD_EXAMPLES=OFF"]
+        if module == "qtimageformats":
+            options += IMAGE_FORMATS_OPTIONS
         run("cmake", "-G", "Ninja", "-S", source, "-B", binary,
             "-DCMAKE_BUILD_TYPE=Release", *options)
         run(*build, binary, *jobs)

@@ -52,11 +52,11 @@ QImage renderImage(const DisplayList& list, double dpi, const QColor& background
 }
 
 QStringList exportFormats() {
-    // (bitmap formats only if this Qt can write them: TIFF needs the Qt
-    // Image Formats module)
+    // (bitmap formats only if this Qt can write them: TIFF and WebP need the
+    // Qt Image Formats module, AVIF a plugin Qt does not have)
     QStringList out;
     const QList<QByteArray> writable = QImageWriter::supportedImageFormats();
-    for (const char* f : {"png", "jpg", "jpeg", "bmp", "tif", "tiff"})
+    for (const char* f : {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp", "avif"})
         if (writable.contains(QByteArray(f)))
             out << QLatin1String(f);
     out << QStringLiteral("pdf") << QStringLiteral("svg") << QStringLiteral("emf");
@@ -134,17 +134,27 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
     if (!exportFormats().contains(ext))
         return QStringLiteral("Unknown export format '%1'").arg(ext);
     // Veusz ExportRunnable.doExport(): PNG files may be transparent, others
-    // are opaque
+    // are opaque. Here every format that can be transparent may be.
     const bool png = ext == QLatin1String("png");
+    const bool tiff = ext.startsWith(QLatin1String("tif"));
+    const bool webp = ext == QLatin1String("webp");
+    const bool transparent =
+        (png || tiff || webp || ext == QLatin1String("avif")) && o.background.alpha() == 0;
     QColor background = o.background;
     background.setAlpha(255);
     QImage image = renderImage(
-        list, o.dpi, png && o.background.alpha() == 0 ? QColor(Qt::transparent) : background,
-        o.antialias);
+        list, o.dpi, transparent ? QColor(Qt::transparent) : background, o.antialias);
     if (image.isNull())
         return QStringLiteral("Cannot allocate bitmap (512 MiB limit). Check the page size "
                               "and DPI, or export as PDF or SVG.");
-    if (!png)
+    const int maxWebpSide = 16383; // (the format's limit)
+    if (webp && std::max(image.width(), image.height()) > maxWebpSide)
+        return QStringLiteral("WebP images are limited to %1 pixels on a side, and this one is "
+                              "%2 x %3. Use a lower DPI or another format.")
+            .arg(maxWebpSide)
+            .arg(image.width())
+            .arg(image.height());
+    if (!png && !transparent)
         image = std::move(image).convertToFormat(QImage::Format_RGB32);
     QByteArray data;
     QBuffer buffer(&data);
@@ -155,13 +165,13 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
         writer.setCompression(100);
         writer.setQuality(0);
     } else {
-        if (ext.startsWith(QLatin1String("tif")))
+        if (tiff)
             writer.setCompression(1); // LZW
         else if (ext.startsWith(QLatin1String("jp"))) {
             writer.setOptimizedWrite(true);
             writer.setProgressiveScanWrite(true);
         }
-        writer.setQuality(o.quality);
+        writer.setQuality(o.quality); // (WebP: 100 is lossless)
     }
     if (!writer.write(image))
         return QStringLiteral("Cannot write '%1' as %2").arg(filename, ext);

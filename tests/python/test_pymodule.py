@@ -347,6 +347,22 @@ class TestModule(unittest.TestCase):
             with self.assertRaises(NotImplementedError):
                 doc.Export(os.path.join(tmp, "x.svg"), color=False)
 
+    def test_export_tiff_webp(self):
+        doc = self.make()
+        with tempfile.TemporaryDirectory() as tmp:
+            for ext, magic in (("tiff", (b"II*\0", b"MM\0*")), ("webp", (b"RIFF",))):
+                path = os.path.join(tmp, "a." + ext)
+                try:
+                    doc.Export(path, dpi=50)
+                except RuntimeError as exc:
+                    # (a Qt without its Image Formats module)
+                    if "Unknown export format" in str(exc) and (
+                            "FEUSZ_REQUIRE_IMAGE_FORMATS" not in os.environ):
+                        self.skipTest(str(exc))
+                    raise
+                with open(path, "rb") as f:
+                    self.assertIn(f.read(4), magic)
+
     def test_svg_text(self):
         doc = self.make()
         doc.Set("x/label", "Time")

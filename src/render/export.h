@@ -50,11 +50,11 @@ QStringList exportFormats(); // e.g. "png", "pdf", "svg"
 
 struct ExportOptions {
     double dpi = 100; // bitmaps
-    int quality = 85; // JPEG
+    int quality = 85; // JPEG, WebP (100: lossless) and AVIF
     QString title;    // PDF and SVG
     // Veusz export_antialias and export_background (bitmaps): where
-    // nothing is drawn, PNG files are transparent if the colour is, and
-    // others take it opaque
+    // nothing is drawn, PNG, TIFF, WebP and AVIF files are transparent if
+    // the colour is, and others take it opaque
     bool antialias = true;
     QColor background = QColor(255, 255, 255, 0);
     // (plan §7.4) PNG: the document (as saved) embedded in the file;

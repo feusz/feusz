@@ -104,6 +104,13 @@ def main():
         code = run(feusz, ["--export", str(target), str(EXAMPLES / (name + ".vsz"))])
         check(code == 0 and target.is_file() and target.stat().st_size > 1000,
               "%s exported as %s" % (name, ext))
+    # Qt Image Formats' plugins are in the package
+    for ext, magic in (("tiff", (b"II*\0", b"MM\0*")), ("webp", (b"RIFF",))):
+        target = out / ("sin." + ext)
+        target.unlink(missing_ok=True)
+        code = run(feusz, ["--export", str(target), str(EXAMPLES / "sin.vsz")])
+        check(code == 0 and target.is_file() and target.read_bytes()[:4] in magic,
+              "sin exported as " + ext)
     # a document that is a Python program is refused without --unsafe-mode
     target = out / "mandelbrot.png"
     target.unlink(missing_ok=True)

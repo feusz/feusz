@@ -41,6 +41,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
+          modules: qtimageformats
           cache: true
 
       # D17: the embedded Python is the latest stable release; documents
@@ -91,6 +92,7 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
+          FEUSZ_REQUIRE_IMAGE_FORMATS: 1
         run: >
           ctest --test-dir build --output-on-failure --parallel 4 --timeout 1200
           --no-tests=error --output-junit "${{ github.workspace }}/build/Testing/results.xml"
@@ -174,6 +176,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.*'
+          modules: qtimageformats
           cache: true
       - name: Install Python
         id: python
@@ -209,6 +212,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:quarantine_size_mb=64
           UBSAN_OPTIONS: print_stacktrace=1
           FEUSZ_SKIP_PERF: 1
+          FEUSZ_REQUIRE_IMAGE_FORMATS: 1
         run: ctest --test-dir build --output-on-failure --parallel 4 --timeout 1200 --no-tests=error
       - name: Fuzz the document reader
         env:

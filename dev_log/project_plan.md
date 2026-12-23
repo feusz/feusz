@@ -239,10 +239,9 @@ Also:
   still sets `LoadResult::ok = true` with warnings)*.
 - Saves are atomic.
 - Export: PDF, SVG, PNG, JPG, TIFF, BMP, WebP, AVIF (if Qt has it) and
-  EMF. No EPS/PS. Bitmap formats are listed from `QImageWriter`
-  *(gap: `render::exportFormats()` and `ExportDialog` currently omit
-  WebP and AVIF, and TIFF is missing where Qt Image Formats is not
-  installed, as in the development build)*.
+  EMF. No EPS/PS. Bitmap formats are offered if `QImageWriter` can write
+  them. TIFF and WebP need the Qt Image Formats module, which the
+  packages and the wheel include; AVIF needs a plugin they do not have.
 - Data import: text, CSV, HDF5, FITS, NPY/NPZ, QDP, binary, 2D and
   plugins. Candidates for later: Parquet, Excel and SQLite, after
   demand is checked.
@@ -313,7 +312,7 @@ C++ plugins and plugins that add widgets or formats come later.
 | B: early GUI and risky prototypes | GUI on three systems, embedded CPython, HDF5, the full xy workflow, a minimal wheel, image embedding and OLE prototypes | Representative documents run on the new model, from the GUI and from Python | Done |
 | C: core alpha | Document, data, text, undo, basic GUI, 2D export, automated packages | GUI, Python and CLI give the same results; save and reload keep the meaning | Done (0.0.1–0.0.4) |
 | D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | In progress: GUI checks on macOS/Linux, `\marker{...}` / MathML text, the defects left in `future_plan.md` §1, correcting wrong numbers inherited from Veusz (D23), POSIX FIFO capture, and `feusz.embed` parity remain |
-| E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, WebP/AVIF export, Python runtime/wheel fixes, version sync, and signing remain |
+| E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |
 

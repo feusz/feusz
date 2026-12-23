@@ -86,7 +86,7 @@ jobs:
           py="$RUNNER_TEMP/venv/Scripts/python.exe"
           "$py" -m pip install numpy PyQt6 dist/*.whl
           cd "$RUNNER_TEMP"
-          QT_QPA_PLATFORM=offscreen "$py" "$GITHUB_WORKSPACE/tests/python/test_pymodule.py"
+          FEUSZ_REQUIRE_IMAGE_FORMATS=1 QT_QPA_PLATFORM=offscreen "$py" "$GITHUB_WORKSPACE/tests/python/test_pymodule.py"
 
       - uses: actions/upload-artifact@v4
         with:
