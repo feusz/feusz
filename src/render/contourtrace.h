@@ -27,9 +27,12 @@ public:
     // a level that values only touch is drawn along them).
     std::vector<ContourLine> lines(double level) const;
 
-    // The outlines of the regions where lower <= z < upper (holes are
-    // separate outlines, to be filled with the odd-even rule).
-    std::vector<ContourLine> band(double lower, double upper) const;
+    // The outlines of the regions where lower < z <= upper (or the other way
+    // round if upper is less), as in Veusz and between the lines() of both
+    // levels; holes are separate outlines, to be filled with the odd-even
+    // rule. With `withLower` also where z is the lower one, which Veusz
+    // leaves empty even for the lowest level.
+    std::vector<ContourLine> band(double lower, double upper, bool withLower = false) const;
 
 private:
     double z(size_t i, size_t j) const { return m_z[j * m_nx + i]; }

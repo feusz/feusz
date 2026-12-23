@@ -916,3 +916,21 @@ Found on the way:
 - Tests: `barsStackedRelativeMissing` (`test_render`), seen to fail before.
   All 22 CTest targets pass (Release, Windows). macOS and Linux were not
   run.
+
+### Contour fills and lines
+
+- The outlines of the fills (`ContourTracer::band`) now follow the same
+  rules as the lines. In a saddle the mean value says which corners are
+  joined; the fills always joined them. A value equal to a level belongs to
+  the fill below it, as in Veusz (`_nc_cntr.c`); it belonged to the one
+  above, so a flat area at the highest level was left empty.
+- One difference from Veusz is kept: the lowest fill includes its level.
+  Veusz leaves a flat area at the lowest value empty (now in
+  `future_plan.md` §1.4).
+- Levels given from high to low are filled between, too.
+- Levels that are not finite, such as those of a log scale with negative
+  limits, are left out. If none is left there is a warning.
+- Tests: `contourFillsMeetLines` checks 300 random grids: each line is the
+  border of the fills on both sides, and the fills cover the grid once. The
+  old code missed 5018 pieces of lines. `contourLevelsInvalid` checks the
+  levels.

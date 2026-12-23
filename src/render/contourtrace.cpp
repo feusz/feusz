@@ -138,7 +138,13 @@ std::vector<ContourLine> ContourTracer::lines(double level) const {
     return out;
 }
 
-std::vector<ContourLine> ContourTracer::band(double lower, double upper) const {
+std::vector<ContourLine> ContourTracer::band(double lower, double upper, bool withLower) const {
+    if (upper < lower)
+        std::swap(lower, upper);
+    if (!(lower < upper))
+        return {};
+    const auto aboveLower = [&](double v) { return withLower ? v >= lower : v > lower; };
+    const auto aboveUpper = [&](double v) { return v > upper; };
     using Key = std::pair<double, double>;
     auto key = [](const QPointF& p) { return Key{p.x(), p.y()}; };
     // the outline edges of the region in each cell; those between cells
@@ -160,32 +166,54 @@ std::vector<ContourLine> ContourTracer::band(double lower, double upper) const {
         for (size_t i = 0; i + 1 < m_nx; ++i) {
             if (!cellValid(i, j))
                 continue;
-            std::vector<QPointF> poly;
+            // saddles, as in lines(): if the mean value is outside the band,
+            // the region is in two pieces. They end where the outline leaves
+            // the band through the level at the saddle.
+            const double z0 = z(i, j), z1 = z(i + 1, j), z2 = z(i + 1, j + 1), z3 = z(i, j + 1);
+            const auto saddle = [&](const auto& above) {
+                return above(z0) == above(z2) && above(z1) == above(z3) && above(z0) != above(z1);
+            };
+            const double mean = (z0 + z1 + z2 + z3) / 4;
+            const bool splitLower = mean < lower && saddle(aboveLower);
+            const bool splitUpper = mean >= upper && saddle(aboveUpper);
+            std::vector<std::vector<QPointF>> pieces(1);
             for (size_t k = 0; k < 4; ++k) {
                 const size_t ia = i + size_t(kCorner[k][0]), ja = j + size_t(kCorner[k][1]);
                 const size_t ib = i + size_t(kCorner[(k + 1) % 4][0]);
                 const size_t jb = j + size_t(kCorner[(k + 1) % 4][1]);
                 const double za = z(ia, ja), zb = z(ib, jb);
-                if (za >= lower && za < upper)
-                    poly.push_back(at(ia, ja));
-                const bool crossLower = (za >= lower) != (zb >= lower);
-                const bool crossUpper = (za >= upper) != (zb >= upper);
+                if (aboveLower(za) && !aboveUpper(za))
+                    pieces.back().push_back(at(ia, ja));
+                const bool crossLower = aboveLower(za) != aboveLower(zb);
+                const bool crossUpper = aboveUpper(za) != aboveUpper(zb);
                 if (za <= zb) {
                     if (crossLower)
-                        poly.push_back(cross(ia, ja, ib, jb, lower));
-                    if (crossUpper)
-                        poly.push_back(cross(ia, ja, ib, jb, upper));
+                        pieces.back().push_back(cross(ia, ja, ib, jb, lower));
+                    if (crossUpper) {
+                        pieces.back().push_back(cross(ia, ja, ib, jb, upper));
+                        if (splitUpper)
+                            pieces.emplace_back();
+                    }
                 } else {
                     if (crossUpper)
-                        poly.push_back(cross(ia, ja, ib, jb, upper));
-                    if (crossLower)
-                        poly.push_back(cross(ia, ja, ib, jb, lower));
+                        pieces.back().push_back(cross(ia, ja, ib, jb, upper));
+                    if (crossLower) {
+                        pieces.back().push_back(cross(ia, ja, ib, jb, lower));
+                        if (splitLower)
+                            pieces.emplace_back();
+                    }
                 }
             }
-            if (poly.size() < 3)
-                continue;
-            for (size_t k = 0; k < poly.size(); ++k)
-                addEdge(poly[k], poly[(k + 1) % poly.size()]);
+            if (pieces.size() > 1) {
+                // (the last goes on in the first)
+                pieces.front().insert(pieces.front().begin(), pieces.back().begin(),
+                                      pieces.back().end());
+                pieces.pop_back();
+            }
+            for (const std::vector<QPointF>& poly : pieces)
+                if (poly.size() >= 3)
+                    for (size_t k = 0; k < poly.size(); ++k)
+                        addEdge(poly[k], poly[(k + 1) % poly.size()]);
         }
 
     // join the remaining edges into closed outlines

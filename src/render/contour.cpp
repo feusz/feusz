@@ -212,6 +212,9 @@ ContourLevels contourLevels(const Widget& w, double minval, double maxval) {
         if (scaling == QLatin1String("manual"))
             levels = floatList(s, QStringLiteral("manualLevels"));
     }
+    // (Feusz: such as logarithms of negative limits)
+    const auto invalid = [](double v) { return !std::isfinite(v); };
+    std::erase_if(levels, invalid);
     out.minval = minval;
     out.maxval = maxval;
 
@@ -244,6 +247,7 @@ ContourLevels contourLevels(const Widget& w, double minval, double maxval) {
             for (int d = 1; d < num; ++d)
                 out.sublevels.push_back(levels[k] + d * delta);
         }
+    std::erase_if(out.sublevels, invalid);
     return out;
 }
 
@@ -305,6 +309,9 @@ QString drawContour(const Context& ctx, DisplayList& out, const Widget& w, Axis&
     if (!data || data->size() == 0)
         return {};
     const ContourLevels lev = dataLevels(w, *data);
+    if (settingString(s, QStringLiteral("scaling")) == QLatin1String("log") && lev.levels.empty())
+        ctx.warn(QStringLiteral("%1: the limits of log contour levels must be positive")
+                     .arg(w.path()));
 
     // Veusz clipAxesBounds()
     xa.updateLocation(posn);
@@ -333,7 +340,12 @@ QString drawContour(const Context& ctx, DisplayList& out, const Widget& w, Axis&
         !settingBool(group(w, QStringLiteral("Fills")), QStringLiteral("hide")))
         for (size_t num = 0; num + 1 < lev.levels.size(); ++num) {
             QPainterPath path;
-            for (const ContourLine& poly : tracer.band(lev.levels[num], lev.levels[num + 1]))
+            // (Feusz: the lowest fill includes its level, usually the least
+            // value there is)
+            const bool lowest = std::min(lev.levels[num], lev.levels[num + 1]) ==
+                                *std::min_element(lev.levels.begin(), lev.levels.end());
+            for (const ContourLine& poly :
+                 tracer.band(lev.levels[num], lev.levels[num + 1], lowest))
                 path.addPolygon(clipPolygon(toPlotter(poly), clip));
             ctx.fillPath(out, fillSetBrush(ctx, fills, num), path);
         }

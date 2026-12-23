@@ -177,9 +177,7 @@ The defects found in the second pass are corrected (2026-12-23; see
   - *Scientific & plotting accuracy:* (broken axes and
     `DateTicks`: §1.4) check cropping in `image.cpp` for the claimed fatal error
     (images off the range, on reversed and on log axes drew normally);
-    align `ContourTracer::band()` saddle
-    disambiguation and boundary predicate with `lines()`; guard `log`/
-    `sqrt` edge cases in `contourLevels()`; replace $O(M^2)$ `joinLines`
+    replace $O(M^2)$ `joinLines`
     in `implicit.cpp` with hash-indexed $O(M)$, add cancellation,
     respect axis `parr1..parr2` bounds, and cap `quadtree` points; fix
     `palette.cpp` `"nonorthgraph"` -> `isNonOrthGraph`, negative/`NaN`
@@ -291,6 +289,7 @@ Corrected so far (for the migration guide):
 | Fits with Veusz' own fitter (`fitter='lm'`, or without iminuit) whose parameters are far from 1. A decay with a rate of 5e-11 | Wrong values, reported as a good fit | The same fit as in other units |
 | Fits limited to the range of an axis (`fitRange`) with a Scale (`datascale`) other than 1 | The scaled numbers on the axis are compared with the data: other points are fitted, or none | The points on the axis are fitted |
 | The function with its values (`outExpr`) of a fit: names with `_`; negative values before `**`; data given as an expression | `a_1` is taken as `a`, `_` and `1`; `-1.5**2`; `2.0*xd+1` | `a_1` is replaced; `(-1.5)**2`; `2.0*(xd+1)` |
+| Contour fills of a flat area at the lowest level | Empty | Filled |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

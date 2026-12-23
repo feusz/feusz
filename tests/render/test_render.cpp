@@ -56,7 +56,9 @@
 
 #include <cmath>
 #include <limits>
+#include <array>
 #include <map>
+#include <random>
 #include <numbers>
 #include <set>
 
@@ -3317,6 +3319,94 @@ private slots:
         const auto edge = floor.lines(0);
         QCOMPARE(edge.size(), size_t(1));
         QCOMPARE(edge[0], (ContourLine{{0, 1}, {0, 0}}));
+    }
+
+    // fills end where the lines are, also in saddles and where values are
+    // equal to a level, and cover everything once
+    void contourFillsMeetLines() {
+        using Segment = std::array<double, 4>;
+        const auto segments = [](const std::vector<ContourLine>& lines) {
+            std::map<Segment, int> out;
+            for (const ContourLine& l : lines)
+                for (size_t i = 0; i + 1 < l.size(); ++i)
+                    if (l[i] != l[i + 1])
+                        ++out[{l[i].x(), l[i].y(), l[i + 1].x(), l[i + 1].y()}];
+            return out;
+        };
+        const auto reversed = [](const Segment& s) { return Segment{s[2], s[3], s[0], s[1]}; };
+        const auto border = [](const Segment& s) {
+            return (s[0] == s[2] && (s[0] == 0 || s[0] == 5)) ||
+                   (s[1] == s[3] && (s[1] == 0 || s[1] == 5));
+        };
+        const auto area = [](const std::vector<ContourLine>& lines) {
+            double a = 0;
+            for (const ContourLine& l : lines)
+                for (size_t i = 0; i + 1 < l.size(); ++i)
+                    a += l[i].x() * l[i + 1].y() - l[i + 1].x() * l[i].y();
+            return a / 2;
+        };
+        std::mt19937 random(1);
+        int missing = 0, gaps = 0;
+        for (int run = 0; run < 300; ++run) {
+            // (whole numbers, for many ties and saddles; or any)
+            std::vector<double> x, y;
+            for (int i = 0; i < 6; ++i) {
+                x.push_back(i);
+                y.push_back(i);
+            }
+            std::vector<std::vector<double>> z(6, std::vector<double>(6));
+            for (auto& row : z)
+                for (double& v : row)
+                    v = run % 2 ? double(random() % 5) : double(random() % 100000) / 25000;
+            const ContourTracer tracer(x, y, z);
+            const std::vector<double> levels{0, 1, 2, 3, 4};
+            double total = 0;
+            for (size_t k = 0; k + 1 < levels.size(); ++k) {
+                const auto band = tracer.band(levels[k], levels[k + 1], k == 0);
+                total += area(band);
+                const auto edges = segments(band);
+                for (size_t side = k == 0 ? 1 : 0; side < 2; ++side) {
+                    const auto line = segments(tracer.lines(levels[k + side]));
+                    for (const auto& [s, count] : line)
+                        // (a line there and back has the same fill on both
+                        // sides; one along the border has none outside)
+                        if (!line.count(reversed(s)) && !edges.count(s) &&
+                            !edges.count(reversed(s)) && !border(s))
+                            ++missing;
+                }
+            }
+            gaps += std::abs(total - 25) > 1e-9;
+        }
+        QCOMPARE(missing, 0);
+        QCOMPARE(gaps, 0);
+    }
+
+    // levels that cannot be are left out
+    void contourLevelsInvalid() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("contour"));
+        ci.To(QStringLiteral("contour1"));
+        ci.Set(QStringLiteral("SubLines/hide"), false);
+        const Widget& c = *doc.resolveWidget(doc.root(), QStringLiteral("/page1/graph1/contour1"));
+        const auto levels = [&](const char* scaling, double min, double max) {
+            ci.Set(QStringLiteral("scaling"), QString::fromLatin1(scaling));
+            const ContourLevels l = contourLevels(c, min, max);
+            std::vector<double> all = l.levels;
+            all.insert(all.end(), l.sublevels.begin(), l.sublevels.end());
+            return all;
+        };
+        for (const char* scaling : {"linear", "log", "sqrt", "squared"}) {
+            QCOMPARE(levels(scaling, 1, 10).size(), size_t(21));
+            for (const auto& [min, max] : {std::pair{-1., 10.}, std::pair{10., 1.}, std::pair{0., 0.},
+                                           std::pair{-1e308, 1e308}, std::pair{10., -1.}})
+                for (double v : levels(scaling, min, max))
+                    QVERIFY(std::isfinite(v));
+        }
     }
 
     // a contour plot: its levels (Veusz calculateLevels()) traced on the
