@@ -239,8 +239,8 @@ the migration guide.
 |---|---|---|
 | Cumulative density histograms add the densities without the bins' widths, so they end at 1/width, not 1 (2 bins of 0.5: 1 and 2). With bins of different widths the sum, and its errors, mean nothing | `derived.cpp` / `histo.py` `getBinVals` | Decide with the owner: multiply by the widths, so that it ends at 1 |
 | The automatic range of `stacked` and `stacked-area` bars ends with the shortest dataset, so later bars may be cut off | `barplot.cpp` `barRange` / `bar.py` `singleBarDataRange` | Take all the bars, as `stacked-relative` does |
-| Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
-| Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
+| Automatic date axes that do not start at a tick always start one interval before the tick below the data: data from 1 January 01:00 with a tick each day start on 31 December (the sign of `deltamin`). Nothing is misplaced, but there is an empty interval | `axisticks.cpp` `bestTickFinder` / `axisticks.py` | Decide with the owner: extend to the tick below only. It changes the range of the date axes of Veusz documents |
+| Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
 
 Corrected so far (for the migration guide):
 
@@ -264,6 +264,7 @@ Corrected so far (for the migration guide):
 | Automatic range of an axis to which several axes are linked | From the plots on the last of them | From the plots on all |
 | Labels of an axis in the mode `labels` that goes from high to low | None | Shown |
 | The name of a dataset within a string of an expression: `len('a x b')` with a dataset `x` | Replaced, so the expression fails | Text |
+| Values in the gap of a vertical broken axis | Placed from the top: 5 above 9 | In the gap |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

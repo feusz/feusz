@@ -1069,3 +1069,13 @@ These dialogs stay open while the document is worked on.
   and used them. Test: `histogramDialog`.
 - The size of an OLE plot is worked out with 64 bits: a frame wider than 32 bits
   hold gave a size of 1. Test: `extentLimits`.
+
+### Values in the gap of a vertical broken axis
+
+- A value between two breaks is placed at the middle of the gap. On a vertical
+  axis the place was measured from the top, so with breaks at 2 and 8 and the
+  gap at 0.2 of the height, a label at 5 was above one at 9. The fault is
+  Veusz' (`future_plan.md` §1.4). Test: `brokenAxisGap`.
+- Date axes: the case for the sign of `deltamin` is in the test `dateTicks`: data
+  from 1 January 01:00 make the axis start on 31 December. It adds an empty
+  interval, not a wrong number, so it waits for the owner's decision.

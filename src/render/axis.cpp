@@ -849,9 +849,10 @@ double Axis::toPlotter(double v) const {
         const size_t k = size_t(i);
         if (v > m_breakStops[k] && i < num - 1) {
             const double c = 0.5 * (m_posStops[k] + m_posStarts[k + 1]);
-            // (as Veusz, from the top of a vertical axis)
+            // (D23: Veusz measures it from the top of a vertical axis, whose
+            // parts are measured from the bottom)
             return m_horizontal ? c * m_bounds.width() + m_bounds.left()
-                                : c * m_bounds.height() + m_bounds.top();
+                                : m_bounds.bottom() - c * m_bounds.height();
         }
         return toPlotterIn(v, m_breakStarts[k], m_breakStops[k], breakParr(m_posStarts[k]),
                            breakParr(m_posStops[k]));

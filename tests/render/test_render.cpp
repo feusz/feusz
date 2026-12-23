@@ -5370,6 +5370,39 @@ private slots:
             }
     }
 
+    // a value in the gap of a broken axis is at the gap, between the
+    // values beside it, on a vertical axis too
+    void brokenAxisGap() {
+        for (const QString& axis : {QStringLiteral("x"), QStringLiteral("y")}) {
+            std::vector<double> places;
+            for (double value : {1., 5., 9.}) {
+                Document doc;
+                const QString at = QStringLiteral("Set('l/%1Pos', [%2])\n");
+                const bool x = axis == QLatin1String("x");
+                QVERIFY(loadCommandScript(
+                            doc,
+                            QStringLiteral("Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                           "Add('graph', name='g')\nTo('g')\nRemove('%1')\n"
+                                           "Add('axis-broken', name='%1', direction='%2')\n"
+                                           "Set('%1/breakPoints', [2.0, 8.0])\nSet('%1/breakPosns', [0.2])\n"
+                                           "Set('x/min', 0.0)\nSet('x/max', 10.0)\n"
+                                           "Set('y/min', 0.0)\nSet('y/max', 10.0)\n"
+                                           "Add('label', name='l', label='MARK', positioning='axes')\n")
+                                    .arg(axis, x ? QStringLiteral("horizontal") : QStringLiteral("vertical")) +
+                                at.arg(QStringLiteral("x")).arg(x ? value : 5.) +
+                                at.arg(QStringLiteral("y")).arg(x ? 5. : value))
+                            .ok);
+                const RenderResult r = renderTest(doc, *pages(doc)[0]);
+                for (const Item& item : r.list.items())
+                    if (const auto* t = std::get_if<TextItem>(&item);
+                        t && t->text == QLatin1String("MARK"))
+                        places.push_back(x ? t->origin.x() : -t->origin.y());
+            }
+            QCOMPARE(places.size(), size_t(3));
+            QVERIFY2(places[0] < places[1] && places[1] < places[2], qPrintable(axis));
+        }
+    }
+
     // labels at the values of a reversed axis too
     void labelsReversedAxis() {
         const auto texts = [](const char* min, const char* max) {
