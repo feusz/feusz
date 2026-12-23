@@ -12,7 +12,7 @@ Also saves a document that uses Feusz' own settings and widgets.
 
 import argparse, glob, os, shlex, shutil, subprocess, sys, tempfile, warnings
 
-def feusz_only_document(feusz):
+def feusz_only_document(feusz, folder):
     d = feusz.Document()
     d.SetData('x', [1, 2, 3, 4])
     d.SetData('y', [1.1, 3.9, 9.2, 15.8])
@@ -24,6 +24,13 @@ def feusz_only_document(feusz):
     d.Add('fit', xData='x', yData='y', function='a*x**2+b', fitter='lm')
     d.Add('implicit')
     d.Set('implicit1/function', 'x**2+y**2-4')
+    # (values and an import argument that Veusz does not have)
+    d.Add('bar', lengths=('x', 'y'), mode='stacked-relative')
+    d.Add('key', horzPosn='outside-left')
+    blocks = os.path.join(folder, 'feusz-blocks.dat')
+    with open(blocks, 'w') as f:
+        f.write('1 10\n2 20\n\n3 30\n4 40\n')
+    d.ImportFile(blocks, 'a b', useblocks=True, linked=True, blockfolders=True)
     return d
 
 def annotate(name, why, text):
@@ -85,7 +92,7 @@ def main():
     target = os.path.join(data, 'golden', 'feusz-only.feusz-saved.vsz')
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
-        feusz_only_document(feusz).Save(target)
+        feusz_only_document(feusz, os.path.dirname(target)).Save(target)
     if not any('Veusz will ignore' in str(x.message) for x in w):
         sys.exit('saving Feusz-only features as .vsz gave no warning')
     saved.append(target)

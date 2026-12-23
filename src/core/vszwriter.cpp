@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace feusz {
@@ -68,25 +69,65 @@ QVariant withoutElementPalettes(const QVariant& v, bool& changed) {
     return items;
 }
 
+// What Veusz reads instead of the value of `s`, if that has something only
+// Feusz knows; invalid: the default. nullopt: Veusz knows the value.
+std::optional<QVariant> valueForVeusz(const Setting& s) {
+    if (s.state().reference || !s.state().value)
+        return std::nullopt;
+    const SettingSpec& sp = s.spec();
+    const QVariant& value = *s.state().value;
+    if (sp.feuszChoices.contains(value.toString())) {
+        // the choice nearest to it
+        QString near = value.toString();
+        if (near == QLatin1String("stacked-relative"))
+            near = QStringLiteral("stacked");
+        else if (near.startsWith(QLatin1String("outside-")))
+            near = near.mid(8);
+        const bool known = !sp.feuszChoices.contains(near) && sp.choices.contains(near);
+        return known ? QVariant(near) : QVariant();
+    }
+    // ((Feusz, colour design §1) an element's own palette, "auto:<name>",
+    // alone or in a bar's fills or lines)
+    if (sp.cls == QLatin1String("Color") || sp.cls == QLatin1String("FillSet") ||
+        sp.cls == QLatin1String("LineSet")) {
+        bool changed = false;
+        const QVariant out = withoutElementPalettes(value, changed);
+        if (changed)
+            return out;
+    }
+    return std::nullopt;
+}
+
+// The Feusz-only arguments a command kept as text (an import whose file
+// was missing) has
+QStringList feuszArgumentsIn(const QString& statement) {
+    QStringList out;
+    if (!statement.startsWith(QLatin1String("ImportFile")) ||
+        statement.startsWith(QLatin1String("ImportFilePlugin")))
+        return out;
+    try {
+        for (const ScriptStatement& st : parseCommandScript(statement))
+            for (const ScriptArg& a : st.args)
+                if (LinkedFile::feuszArguments().contains(a.keyword))
+                    out << a.keyword;
+    } catch (const ScriptSyntaxError&) {
+    }
+    return out;
+}
+
 QString settingSaveText(const Setting& s, const QString& rootname, bool saveAll,
                         Dialect dialect) {
     QString text = settingSaveTextImpl(s, rootname, saveAll);
     if (dialect == Dialect::Veusz && s.spec().feuszOnly && !text.isEmpty())
         text = commentedForVeusz(text);
-    // ((Feusz, colour design §1) an element's own palette, "auto:<name>",
-    // alone or in a bar's fills or lines: "auto" for Veusz, then the
-    // palette for Feusz)
-    else if (dialect == Dialect::Veusz && !text.isEmpty() && !s.state().reference &&
-             s.state().value &&
-             (s.spec().cls == QLatin1String("Color") || s.spec().cls == QLatin1String("FillSet") ||
-              s.spec().cls == QLatin1String("LineSet"))) {
-        bool changed = false;
-        const QVariant forVeusz = withoutElementPalettes(*s.state().value, changed);
-        if (changed)
-            text = QStringLiteral("Set('%1', %2)\n")
-                       .arg(rootname + s.spec().name, pyRepr(forVeusz)) +
-                   commentedForVeusz(text);
-    }
+    // (a value for Veusz, then its own for Feusz)
+    else if (dialect == Dialect::Veusz && !text.isEmpty())
+        if (const std::optional<QVariant> forVeusz = valueForVeusz(s)) {
+            text = commentedForVeusz(text);
+            if (forVeusz->isValid())
+                text.prepend(QStringLiteral("Set('%1', %2)\n")
+                                 .arg(rootname + s.spec().name, pyRepr(*forVeusz)));
+        }
     return text;
 }
 
@@ -179,7 +220,8 @@ QStringList feuszOnlyFeatures(const Document& doc) {
             if (node->isGroup())
                 settings(*static_cast<const SettingsGroup*>(node.get()));
             else if (const auto* s = static_cast<const Setting*>(node.get());
-                     s->spec().feuszOnly && !s->isDefault() && !s->spec().readonly)
+                     !s->isDefault() && !s->spec().readonly && !s->spec().isBackwardCompat() &&
+                     (s->spec().feuszOnly || valueForVeusz(*s)))
                 out << s->path();
         }
     };
@@ -193,6 +235,15 @@ QStringList feuszOnlyFeatures(const Document& doc) {
             widget(*c);
     };
     widget(*doc.root());
+    std::set<const LinkedFile*> links;
+    for (const auto& [name, entry] : doc.datasets())
+        if (entry.link && links.insert(entry.link.get()).second)
+            for (const QString& a : entry.link->feuszArgumentsUsed())
+                out << QStringLiteral("%1 %2 '%3'").arg(entry.link->command(), a,
+                                                        entry.link->filename());
+    for (const QString& stmt : doc.preservedStatements())
+        for (const QString& a : feuszArgumentsIn(stmt))
+            out << QStringLiteral("%1 %2").arg(stmt.section(QLatin1Char('('), 0, 0), a);
     return out;
 }
 
@@ -233,8 +284,21 @@ static QString dataScript(const Document& doc, const QString& saveDir, LinkedDat
     std::set<const LinkedFile*> savedLinks;
     const bool embedded = linked == LinkedData::Embedded;
     for (const auto& [name, entry] : doc.datasets())
-        if (entry.link && !embedded && savedLinks.insert(entry.link.get()).second)
-            text += entry.link->saveText(saveDir);
+        if (entry.link && !embedded && savedLinks.insert(entry.link.get()).second) {
+            const QString import = entry.link->saveText(saveDir);
+            if (dialect != Dialect::Veusz || entry.link->feuszArgumentsUsed().isEmpty()) {
+                text += import;
+                continue;
+            }
+            // (Feusz' own arguments, which Veusz refuses: the values for
+            // Veusz, then the link for Feusz, which replaces them. In the
+            // script also for HDF5, whose data would replace the link.)
+            for (const auto& [linkedName, linkedEntry] : doc.datasets())
+                if (linkedEntry.link == entry.link)
+                    if (const auto values = datasetCopy(doc, linkedName))
+                        text += values->saveText(linkedName);
+            text += commentedForVeusz(import);
+        }
     for (const auto& [name, entry] : doc.datasets())
         if (entry.link && embedded) {
             if (const auto values = datasetCopy(doc, name))
@@ -266,8 +330,12 @@ static QString dataScript(const Document& doc, const QString& saveDir, LinkedDat
             text += QLatin1Char('\n');
     };
     for (const QString& stmt : doc.preservedStatements())
-        if (!isCustom(stmt))
-            emitStatement(stmt);
+        if (!isCustom(stmt)) {
+            if (dialect == Dialect::Veusz && !feuszArgumentsIn(stmt).isEmpty())
+                emitStatement(commentedForVeusz(stmt));
+            else
+                emitStatement(stmt);
+        }
 
     // Veusz saveDatasetTags()
     std::map<QString, QVariantList> bytag;

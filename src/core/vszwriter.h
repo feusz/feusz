@@ -36,8 +36,11 @@ QString widgetSaveText(const Widget& widget, bool saveAll = false,
                        Dialect dialect = Dialect::Feusz);
 
 // (Feusz) What Veusz cannot read in the document: the paths of widgets of
-// Feusz' own types and of Feusz' own settings changed from their defaults
-// (a Veusz-format save keeps them only for Feusz, as comments)
+// Feusz' own types, of Feusz' own settings changed from their defaults and
+// of settings with a value of Feusz' own ("stacked-relative",
+// "auto:<palette>"), and imports with Feusz' own arguments. A Veusz-format
+// save keeps them only for Feusz, as comments, with the nearest value, or
+// the data of the import, for Veusz.
 QStringList feuszOnlyFeatures(const Document& doc);
 
 // The data part of a saved document: datasets, preserved statements,

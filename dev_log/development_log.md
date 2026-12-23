@@ -593,3 +593,19 @@ source code was changed.
 - Tests: `invalidUtf8` (`test_vszio`) and `test_load_not_utf8`
   (`test_pymodule`). All 22 CTest targets pass (Release, Windows). macOS
   and Linux were not run.
+
+### Values and imports only Feusz has, saved for Veusz
+
+- `stacked-relative` bars and `outside-*` key positions are saved for
+  Veusz as `stacked` and `left`, `right`, `top` or `bottom`, followed by
+  the real value in a `#feusz:` comment.
+- Linked imports with `blockfolders`, `groupfolders` or `splitcolumn` are
+  saved as their values, followed by the import in a comment. Feusz reads
+  the link back; Veusz has the data, which do not follow the file. An
+  import whose file was missing is only a comment.
+- All of these, and `auto:<palette>`, are now named in the message shown
+  when saving in a Veusz format.
+- Tests: `veuszDialectValues` (`test_vszio`), which also reads the file as
+  Veusz does, without the comments. `tools/ci/veusz_load_check.py` has
+  these features too, but needs Veusz and was not run. All 22 CTest
+  targets pass (Release, Windows).

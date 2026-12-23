@@ -43,10 +43,10 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    - Left: the same in the script and texts of an HDF5 document
      (`readhdf5.cpp`), and in stylesheets and custom definitions
      (`readTextFile()`).
-6. **Files saved for Veusz hold content Veusz cannot read, silently.**
-   `mode = 'stacked-relative'` and `ImportFile(..., blockfolders=True)`
-   are written as ordinary commands with no warning; see §1.2 item 4.
-   (`auto:<palette>` on a line is handled: `auto` plus a `#feusz:` line.)
+6. **Files saved for Veusz held content Veusz cannot read, silently.**
+   Done 2026-12-23: Feusz' own choices and import arguments are written
+   as `#feusz:` comments, with something Veusz can read, and reported.
+   See `development_log.md`.
 7. **Untrusted code: limits that can be passed.** In the evaluator:
    `array([1, 2], 'O')` is accepted, `zeros(3000, dtype='S100000')`
    takes 300 MB, `outer(a=..., b=...)` by keyword and
@@ -166,10 +166,7 @@ binary inputs, deep nesting, and runs with a limit on memory.
 4. **Format contracts, Veusz dialect and API parity (`project_plan.md` §6, §7.4).**
    - Support WebP and AVIF in `render::exportFormats()` (including
      alpha), ship the Qt Image Formats plugins (TIFF, WebP), and `ExportDialog` dynamically from `QImageWriter`.
-   - Complete `Dialect::Veusz` and `feuszOnlyFeatures()` for
-     `SettingSpec::feuszChoices`, `auto:<palette>`, `Palette` customs,
-     and Feusz-only `LinkedFile` arguments (`blockfolders`,
-     `groupfolders`, `splitcolumn`); align `SetToReference` list
+   - Align `SetToReference` list
      round-trip and `ScriptRunner::finish()` partial-load status.
    - Align `feusz.Document.Export()` with `batch.cpp` (accept
      `svgtextastext=True`, positive `pdfdpi`/`svgdpi`, and `DocColors`

@@ -36,12 +36,19 @@ public:
     // sorted by name.
     QString saveText(const QString& relDir = {}) const;
 
+    // (Feusz) The arguments of import commands that only Feusz has (Veusz
+    // refuses the command), and those of them saveText() writes
+    static const QStringList& feuszArguments();
+    QStringList feuszArgumentsUsed() const;
+
     // Veusz OperationDatasetRename.do(): this file with the dataset now
     // named `from` read as `to` (its renames parameter); nullptr if the
     // command has no renames parameter
     std::shared_ptr<const LinkedFile> withRename(const QString& from, const QString& to) const;
 
 private:
+    // (whether saveText() writes parameter `par` as a keyword)
+    bool writes(const QString& par) const;
     QString m_command;
     QStringList m_fixed;
     QVariantMap m_defaults, m_params;

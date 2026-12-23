@@ -42,6 +42,29 @@ LinkedFile::LinkedFile(QString command, QStringList fixed, QVariantMap defaults,
 
 QString LinkedFile::filename() const { return m_params.value(QStringLiteral("filename")).toString(); }
 
+bool LinkedFile::writes(const QString& par) const {
+    const QVariant def = m_defaults.value(par);
+    const QVariant val = m_params.value(par, def);
+    return pyTruth(val) && !pyEqual(def, val) && !m_fixed.contains(par) &&
+           par != QLatin1String("tags");
+}
+
+const QStringList& LinkedFile::feuszArguments() {
+    static const QStringList names{QStringLiteral("blockfolders"), QStringLiteral("groupfolders"),
+                                   QStringLiteral("splitcolumn")};
+    return names;
+}
+
+QStringList LinkedFile::feuszArgumentsUsed() const {
+    QStringList out;
+    // (a plugin's own parameters may have any names)
+    if (m_command != QLatin1String("ImportFilePlugin"))
+        for (const QString& par : feuszArguments())
+            if (m_defaults.contains(par) && writes(par))
+                out << par;
+    return out;
+}
+
 QString LinkedFile::saveText(const QString& relDir) const {
     QStringList args;
     for (const QString& par : m_fixed) {
@@ -57,11 +80,9 @@ QString LinkedFile::saveText(const QString& relDir) const {
     // QVariantMap iterates in sorted key order, as Veusz sorts
     for (auto it = m_defaults.constBegin(); it != m_defaults.constEnd(); ++it) {
         const QString& par = it.key();
-        const QVariant val = m_params.value(par, it.value());
-        if (!pyTruth(val) || pyEqual(it.value(), val) || m_fixed.contains(par) ||
-            par == QLatin1String("tags"))
-            continue;
-        args << QStringLiteral("%1=%2").arg(m_renamed.value(par, par), pyRepr(val));
+        if (writes(par))
+            args << QStringLiteral("%1=%2").arg(m_renamed.value(par, par),
+                                                pyRepr(m_params.value(par, it.value())));
     }
     return QStringLiteral("%1(%2)\n").arg(m_command, args.join(QStringLiteral(", ")));
 }

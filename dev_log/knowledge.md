@@ -116,11 +116,17 @@ The plan is `project_plan.md`; what was built when is in
   (`OperationFollowLinks`).
 - **Saving for Veusz.** Feusz-only content is reported, or written as
   `#feusz:` comments that Veusz skips. For example, `auto:<palette>` is
-  saved as `auto` with a comment line. `Dialect::Veusz` and
-  `feuszOnlyFeatures()` must cover `feuszChoices` (`stacked-relative`,
-  `outside-*`), `auto:<palette>`, `Palette` customs, and Feusz-only
-  `LinkedFile` arguments (`blockfolders`, `groupfolders`, `splitcolumn`)
-  (gaps tracked in `future_plan.md`). A `#feusz:` line may be
+  saved as `auto` with a comment line. A choice of
+  Feusz' own (`feuszChoices`) is saved as the nearest one of Veusz
+  (`valueForVeusz()`; without one, Veusz uses its default), then the
+  comment. A new choice needs an entry there. A linked import with an
+  argument of Feusz' own (`LinkedFile::feuszArguments()`; add new ones)
+  is saved as its values, then the import as a comment, which replaces
+  them in Feusz. Dropping the argument instead would give Veusz other
+  dataset names. In HDF5 files these values go in the script, because
+  the datasets of the file are set last and would replace the link.
+  `feuszOnlyFeatures()` reports all of these except `Palette` customs,
+  whose colormap Veusz reads. A `#feusz:` line may be
   restored only outside string literals and only if it is one known
   document command with literal arguments; now any text after it is
   restored, and run as code in a Python program. Do not simply skip the

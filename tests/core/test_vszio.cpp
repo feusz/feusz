@@ -356,6 +356,91 @@ private slots:
         QVERIFY(loadCommandScript(back, veusz).ok);
         QCOMPARE(saved(back), feusz);
     }
+
+    // values and import arguments of Feusz' own: these were written as if
+    // Veusz could read them
+    void veuszDialectValues() {
+        QTemporaryDir tmp;
+        const auto write = [&](const char* name, const QByteArray& bytes) {
+            QFile f(tmp.filePath(QLatin1String(name)));
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size())
+                qFatal("cannot write");
+        };
+        write("b.dat", "1 10\n2 20\n\n3 30\n4 40\n");
+        write("s.csv", "sample,v\np,1\nq,2\n");
+        Document doc;
+        const LoadResult r = loadCommandScript(
+            doc,
+            QStringLiteral("ImportFile('b.dat', 'x y', useblocks=True, linked=True, "
+                           "blockfolders=True)\n"
+                           "ImportFileCSV('s.csv', linked=True, splitcolumn='sample')\n"
+                           "ImportFile('b.dat', 'plain', linked=True)\n"
+                           "ImportFile('gone.dat', 'z', linked=True, blockfolders=True)\n"
+                           "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                           "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                           "Add('bar', name='b', autoadd=False)\n"
+                           "Set('b/mode', 'stacked-relative')\n"
+                           "Add('key', name='k', autoadd=False)\n"
+                           "Set('k/horzPosn', 'outside-left')\n"
+                           "Set('k/vertPosn', 'bottom')\n"),
+            tmp.path());
+        QVERIFY2(r.ok, qPrintable(r.error));
+        const auto datasets = [](const Document& d) {
+            QStringList out;
+            for (const auto& [name, entry] : d.datasets()) {
+                const auto* d1 = dynamic_cast<const Dataset1D*>(entry.dataset.get());
+                out << name + (entry.link ? QStringLiteral(" linked") : QString());
+                if (d1)
+                    for (double v : d1->data())
+                        out.last() += QStringLiteral(" %1").arg(v);
+            }
+            return out;
+        };
+        const QStringList before = datasets(doc);
+        QVERIFY2(before.contains(QStringLiteral("block2/y linked 30 40")),
+                 qPrintable(before.join(QLatin1Char('\n'))));
+
+        const QStringList only = feuszOnlyFeatures(doc);
+        QCOMPARE(only.size(), 5);
+        QVERIFY(only.contains(QStringLiteral("/p/g/b/mode")));
+        QVERIFY(only.contains(QStringLiteral("/p/g/k/horzPosn")));
+        QVERIFY(only.filter(QStringLiteral("blockfolders")).size() == 2);
+        QVERIFY(only.filter(QStringLiteral("splitcolumn")).size() == 1);
+
+        for (const char* file : {"a.vsz", "a.vszh5"}) {
+            const QString path = tmp.filePath(QLatin1String(file));
+            saveDocumentFile(doc, path);
+            Document back;
+            const LoadResult loaded = loadDocumentFile(back, path);
+            QVERIFY2(loaded.ok, qPrintable(loaded.error));
+            QCOMPARE(datasets(back), before);
+            QCOMPARE(feuszOnlyFeatures(back).size(), 5);
+            QCOMPARE(CommandInterface(back).Get(QStringLiteral("/p/g/b/mode")).toString(),
+                     QStringLiteral("stacked-relative"));
+        }
+        // as Veusz reads it, without the comments
+        const QString veusz =
+            documentSaveText(doc, tmp.path(), LinkedData::Linked, Dialect::Veusz);
+        QStringList lines = veusz.split(QLatin1Char('\n'));
+        lines.removeIf([](const QString& l) { return l.startsWith(QLatin1Char('#')); });
+        const QString seen = lines.join(QLatin1Char('\n'));
+        for (const char* word : {"folders", "splitcolumn", "relative", "outside", "gone.dat"})
+            QVERIFY2(!seen.contains(QLatin1String(word)), word);
+        QVERIFY(seen.contains(QLatin1String("Set('mode', 'stacked')")));
+        QVERIFY(seen.contains(QLatin1String("Set('horzPosn', 'left')")));
+        QVERIFY(seen.contains(QLatin1String("ImportFile('b.dat', 'plain', linked=True)")));
+        Document asVeusz;
+        QVERIFY(loadCommandScript(asVeusz, seen, tmp.path()).ok);
+        QStringList unlinked = before;
+        for (QString& d : unlinked)
+            if (!d.startsWith(QLatin1String("plain")))
+                d.remove(QStringLiteral(" linked"));
+        QCOMPARE(datasets(asVeusz), unlinked);
+        // Feusz' own format is as before
+        const QString feusz = documentSaveText(doc, tmp.path());
+        QVERIFY(!feusz.contains(QLatin1String(kFeuszCommentPrefix)));
+        QVERIFY(feusz.contains(QLatin1String("Set('mode', 'stacked-relative')")));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestVszIO)
