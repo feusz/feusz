@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <string_view>
 
 namespace feusz::ole {
@@ -181,7 +182,10 @@ SIZEL metafileExtent(const QByteArray& emf) {
     // (rclFrame, inclusive, at 24)
     qint32 frame[4];
     std::memcpy(frame, emf.constData() + 24, sizeof frame);
-    return {std::max(1, frame[2] - frame[0] + 1), std::max(1, frame[3] - frame[1] + 1)};
+    const auto length = [](qint32 from, qint32 to) {
+        return LONG(std::clamp<qint64>(qint64(to) - from + 1, 1, std::numeric_limits<qint32>::max()));
+    };
+    return {length(frame[0], frame[2]), length(frame[1], frame[3])};
 }
 
 } // namespace feusz::ole

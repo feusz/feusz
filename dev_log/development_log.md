@@ -1053,3 +1053,19 @@ Found on the way:
 - Export: `photo.jpeg` chosen as a JPEG became `photo.jpeg.jpg` (`.tif`
   also), and choosing a format for `t_0.5` made `t_0.svg` of it. Test:
   `exportFileNames`.
+
+### Dialogs keep what is chosen in them
+
+These dialogs stay open while the document is worked on.
+
+- Import: any change of the document read the file again, and what was checked,
+  named and sliced in an HDF5 or FITS file was lost, also after each import.
+  The file is now read again only when something in the dialog changes. Test:
+  `importHdf5`.
+- Export: a typed list of pages was replaced by "1-n" at each change of the
+  document. The options of bitmaps (DPI, quality, Embed) are shown also when
+  such a format is only one of "Also". Test: `exportDialog`.
+- Histogram: editing one again kept the manual bins of the one edited before,
+  and used them. Test: `histogramDialog`.
+- The size of an OLE plot is worked out with 64 bits: a frame wider than 32 bits
+  hold gave a size of 1. Test: `extentLimits`.

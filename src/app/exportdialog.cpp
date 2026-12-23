@@ -301,8 +301,11 @@ ExportDialog::ExportDialog(Document* doc, const QString& docFilename, int curren
     // Veusz updatePagePages(): all the pages, as the document changes
     auto updatePageList = [this] {
         const auto n = render::pages(*m_doc).size();
-        if (n > 0)
-            m_pageList->setText(QStringLiteral("1-%1").arg(n));
+        // (a list typed in is kept)
+        if (n > 0 && m_pageList->text() == m_allPages) {
+            m_allPages = QStringLiteral("1-%1").arg(n);
+            m_pageList->setText(m_allPages);
+        }
     };
     updatePageList();
     connect(m_doc, &Document::changed, this, updatePageList);
@@ -345,15 +348,6 @@ void ExportDialog::formatChosen(const QString& format) {
     prefs().setValue(QStringLiteral("export_format"), format);
     m_format = format;
     m_multiPage->setEnabled(format == QLatin1String("pdf"));
-    const Format* f = findFormat(format);
-    const bool bitmap = f && f->bitmap;
-    for (QWidget* w : std::initializer_list<QWidget*>{m_dpi, m_dpiLabel, m_antialias, m_background,
-                                                      m_backgroundLabel})
-        w->setVisible(bitmap);
-    for (QWidget* w : std::initializer_list<QWidget*>{m_quality, m_qualityLabel})
-        w->setVisible(format == QLatin1String("jpg") || format == QLatin1String("webp") ||
-                      format == QLatin1String("avif"));
-    m_embed->setVisible(format == QLatin1String("png"));
     updateAlso();
     updateSingleMulti();
     // the extension follows the format
@@ -392,6 +386,25 @@ void ExportDialog::updateAlso() {
         if (a->isChecked() && a->isEnabled())
             names << a->text();
     m_also->setText(names.isEmpty() ? tr("None") : names.join(QStringLiteral(", ")));
+    // the options of the formats written, these too
+    const QStringList written = QStringList{m_format} + alsoFormats();
+    const auto any = [&](auto&& wanted) {
+        return std::any_of(written.begin(), written.end(), wanted);
+    };
+    const bool bitmap = any([](const QString& ext) {
+        const Format* f = findFormat(ext);
+        return f && f->bitmap;
+    });
+    for (QWidget* w : std::initializer_list<QWidget*>{m_dpi, m_dpiLabel, m_antialias, m_background,
+                                                      m_backgroundLabel})
+        w->setVisible(bitmap);
+    const bool quality = any([](const QString& ext) {
+        return ext == QLatin1String("jpg") || ext == QLatin1String("webp") ||
+               ext == QLatin1String("avif");
+    });
+    for (QWidget* w : std::initializer_list<QWidget*>{m_quality, m_qualityLabel})
+        w->setVisible(quality);
+    m_embed->setVisible(written.contains(QLatin1String("png")));
 }
 
 void ExportDialog::pagesChosen(const QString& pages) {

@@ -59,6 +59,7 @@ private:
     QString m_format, m_pages;
     int m_multiFile = -1; // (Veusz _oldsinglemulti: unknown at first)
     QLineEdit* m_filename;
+    QString m_allPages; // the page list made for all pages
     QButtonGroup* m_formatGroup;
     QToolButton* m_also; // (Feusz, Veusz #113) the formats also written
     QStringList alsoFormats() const;

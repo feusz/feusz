@@ -1750,8 +1750,9 @@ ImportDialog::ImportDialog(Document* doc, QWidget* parent)
     connect(m_file, &QComboBox::editTextChanged, this, &ImportDialog::updatePreview);
     connect(m_folder, &QComboBox::editTextChanged, this, &ImportDialog::updatePreview);
     connect(doc, &Document::changed, this, [this] {
+        // (the file is not read again: that would lose what is chosen of it)
         updateFolders();
-        updatePreview();
+        updateTarget();
     });
     connect(m_encoding, &QComboBox::currentIndexChanged, this, &ImportDialog::updatePreview);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
@@ -2010,8 +2011,12 @@ void ImportDialog::updatePreview() {
     std::optional<ClipboardText> clip;
     if (readsClipboard())
         clip.emplace(QGuiApplication::clipboard()->text());
-    const bool previewed = !name.isEmpty() && tab->preview(name, m_encoding->currentText());
+    m_previewed = !name.isEmpty() && tab->preview(name, m_encoding->currentText());
+    updateTarget();
+}
 
+void ImportDialog::updateTarget() {
+    const QString name = fileName();
     // (Feusz, dataset hierarchy H2) how many files, and where they go
     const QStringList files = readsClipboard() ? QStringList{name} : fileNames();
     m_fileCount->setText(tr("%n file(s)", nullptr, int(files.size())));
@@ -2052,7 +2057,7 @@ void ImportDialog::updatePreview() {
                        : tr("The datasets go to the folder '%1'").arg(to);
     }
     m_target->setText(target);
-    m_import->setEnabled(previewed && ok);
+    m_import->setEnabled(m_previewed && ok);
 }
 
 QString ImportDialog::substituted(const QString& text, const QString& file) const {

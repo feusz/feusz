@@ -404,6 +404,7 @@ bool HistoDataDialog::reEdit(const QString& name) {
         m_log->setChecked(false);
     }
     QVariantList manual;
+    m_bins->setValues({}); // (those of another histogram)
     if (hp->binmanual.isValid() && !hp->binmanual.isNull() && pySequence(hp->binmanual, &manual)) {
         Column values;
         for (const QVariant& v : manual)

@@ -3843,6 +3843,13 @@ private slots:
             dynamic_cast<const feusz::DatasetHistoValues&>(*doc.dataset(QStringLiteral("hv2")));
         QCOMPARE(hv2.params()->binmanual.toList(), (QVariantList{2.5, 4.0, 5.0}));
 
+        // re-editing the first histogram: without the bins of the other
+        QCOMPARE(bins->rowCount(), 3);
+        QVERIFY(d.reEdit(QStringLiteral("hv")));
+        QCOMPARE(bins->rowCount(), 0);
+        QVERIFY(d.reEdit(QStringLiteral("hv2")));
+        QCOMPARE(bins->rowCount(), 3);
+
         // re-editing the first histogram, from its bins dataset
         d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Reset)->click();
         QCOMPARE(bins->rowCount(), 0);
@@ -7079,6 +7086,21 @@ private slots:
         QCOMPARE(name->text(), tmp.filePath(QStringLiteral("export-out.pdf")));
         QCOMPARE(d->findChild<QLineEdit*>(QStringLiteral("PageList"))->text(),
                  QStringLiteral("1-2"));
+        // (a list typed in is kept when the document changes)
+        d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("2"));
+        ci.SetData(QStringLiteral("other"), QVariantList{1.0});
+        QCOMPARE(d->findChild<QLineEdit*>(QStringLiteral("PageList"))->text(), QStringLiteral("2"));
+        d->findChild<QLineEdit*>(QStringLiteral("PageList"))->setText(QStringLiteral("1-2"));
+        // (the options of PNG and other bitmaps, when these are written also)
+        auto* dpiBox = d->findChild<QWidget*>(QStringLiteral("DPI"));
+        QVERIFY(dpiBox->isHidden());
+        for (QAction* a : d->findChild<QToolButton*>(QStringLiteral("AlsoFormats"))->menu()->actions())
+            if (a->data().toString() == QLatin1String("png")) {
+                a->setChecked(true);
+                QVERIFY(!dpiBox->isHidden());
+                a->setChecked(false);
+                QVERIFY(dpiBox->isHidden());
+            }
         d->findChild<QCheckBox*>(QStringLiteral("Overwrite"))->setChecked(true);
         QVERIFY(d->exportPages());
         QCOMPARE(d->status(), QStringLiteral("Exported 1 page(s)"));
@@ -7100,7 +7122,7 @@ private slots:
         click("FormatPNG");
         QCOMPARE(name->text(), tmp.filePath(QStringLiteral("export_%PAGE00%.png")));
         auto* dpi = d->findChild<QComboBox*>(QStringLiteral("DPI"));
-        QVERIFY(!dpi->isHidden());
+        QVERIFY(!dpiBox->isHidden());
         QVERIFY(d->findChild<QSpinBox*>(QStringLiteral("Quality"))->isHidden());
         dpi->setEditText(QStringLiteral("72"));
         click("PagePages");
@@ -9285,6 +9307,14 @@ private slots:
                                Qt::CheckStateRole));
         QVERIFY(model->setData(at(QStringLiteral("/group/a"), Model::ImportName),
                                QStringLiteral("x"), Qt::EditRole));
+        // (a change of the document leaves what is chosen as it is)
+        const QPointer<Model> kept = model;
+        feusz::CommandInterface(*w.document()).Add(QStringLiteral("page"));
+        QVERIFY2(kept, "the file was read again");
+        QCOMPARE(at(QStringLiteral("/group/a"), Model::ToImport).data(Qt::CheckStateRole).toInt(),
+                 int(Qt::Checked));
+        QCOMPARE(at(QStringLiteral("/group/a"), Model::ImportName).data().toString(),
+                 QStringLiteral("x"));
         // a group: all of it, its datasets then not checked themselves
         QVERIFY(model->setData(at(QStringLiteral("/dategrp/idxdate"), Model::ToImport), Qt::Checked,
                                Qt::CheckStateRole));

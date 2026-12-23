@@ -19,6 +19,7 @@
 #include <crtdbg.h>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <wrl/client.h>
 
 using Microsoft::WRL::ComPtr;
@@ -144,6 +145,22 @@ private slots:
         QVERIFY(!feusz::app::addOlePlot(&large, huge, m_presentation));
         QVERIFY(!large.hasFormat(QLatin1String(feusz::app::kOlePlotMimeType)));
         QVERIFY(!feusz::app::addOlePlot(&large, kDocument, QByteArray("not an EMF")));
+    }
+
+    // a picture whose frame is wider than a number of 32 bits holds
+    void extentLimits() {
+        QByteArray emf = m_presentation;
+        const auto frame = [&](qint32 left, qint32 top, qint32 right, qint32 bottom) {
+            const qint32 f[4] = {left, top, right, bottom};
+            std::memcpy(emf.data() + 24, f, sizeof f);
+            return feusz::ole::metafileExtent(emf);
+        };
+        constexpr qint32 least = std::numeric_limits<qint32>::min();
+        constexpr qint32 most = std::numeric_limits<qint32>::max();
+        QCOMPARE(frame(0, 0, 99, 199).cx, 100);
+        QCOMPARE(frame(least, least, most, 0).cx, most);
+        QCOMPARE(frame(least, least, most, 0).cy, most);
+        QCOMPARE(frame(most, 5, least, 4).cx, 1);
     }
 
     // What keeps a pasted plot from being edited: told from the server

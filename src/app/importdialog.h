@@ -118,6 +118,8 @@ protected:
 private:
     QString batchFolderProblem(const QStringList& files) const;
     void updatePreview();
+    // where the datasets go, and whether they can be imported
+    void updateTarget();
     // Veusz slotTabChanged(): file names completed with the tab's types
     void updateCompleter();
     void browse();
@@ -131,6 +133,7 @@ private:
     void updateFolders();
 
     std::unique_ptr<CommandInterface> m_ci;
+    bool m_previewed = false; // the tab could read the file
     QComboBox* m_file;
     QComboBox* m_encoding;
     QTabWidget* m_tabs;

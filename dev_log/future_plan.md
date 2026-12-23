@@ -194,16 +194,13 @@ The defects found in the second pass are corrected (2026-12-23; see
     duplicate undo steps; pass `dataScope()` in `PropertyEditor::withDataButton()`;
     fix `PageView::wheelEvent()` prioritizing `d.y()` over `d.x()` and
     cancel active drag cleanly on `showDrawn()`/`setSelectedPath()`;
-    stop `ImportDialog` from re-parsing files and wiping HDF5/FITS
-    selections on `Document::changed`; fix `ExportDialog`'s stale `m_currentPage`,
-    overwritten `m_pageList`, and hidden `m_embed` when `Also: PNG`;
+    fix `ExportDialog`'s stale `m_currentPage`;
     reset `QApplication::setPalette(QPalette())` instead of
     `startPalette` in `applyColorScheme()` and improve dark-mode
     contrast; resolve `Ctrl++`/`Ctrl+-` zoom conflict in Data mode and
     macOS `Cmd+H` Replace shortcut; fix locale mismatches in
     `DataCreateDialog::reEdit()` and `CaptureDialog::startCapture()`
-    (and timer `int` overflow / `reject()`); fix
-    `HistoDataDialog::reEdit()` clearing stale manual bins; update
+    (and timer `int` overflow / `reject()`); update
     `LineSet`/`FillSet` on palette rename and empty-state buttons in
     `PaletteDialog`; fix `DataBrowser` CSV default path with folder `/`,
     drag-drop in non-folder grouping, multi-select Edit Data, and
@@ -213,8 +210,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     `--ole-edit` and fix Windows `attachConsole()` clobbering
     redirected `stdout`.
 - **OLE, packaging, CI and docs:**
-  - Fix `metafileExtent()` signed 32-bit overflow (`plotstorage.cpp:178`),
-    `IPersistStorage::Load()` silently replacing an empty stream,
+  - Fix `IPersistStorage::Load()` silently replacing an empty stream,
     `CoReleaseServerProcess()` shutdown / `LockServer` `runningServer`
     guard (`nativeserver.cpp`), and `olePlotServerProblem()` quote
     parsing (`oleclipboard.cpp`).
