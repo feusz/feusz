@@ -5,6 +5,7 @@
 
 #include "core/document.h"
 #include "core/operations.h"
+#include "core/pyrepr.h"
 #include "core/setting.h"
 #include "core/widget.h"
 #include "render/colormap.h"
@@ -239,6 +240,8 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
     range->addWidget(new QLabel(tr("to"), page));
     range->addWidget(m_end);
     range->addStretch();
+    m_onPalette = {m_name,  m_remove,   m_kind,    m_space, m_stops, stopAdd,  stopRemove,
+                   stopColor, even, invert, m_start, m_end,   toLibrary};
     m_vision = new QComboBox(page);
     m_vision->setObjectName(QStringLiteral("PreviewVision"));
     m_vision->addItem(tr("Normal vision"), QString());
@@ -327,11 +330,11 @@ PaletteDialog::PaletteDialog(Document* doc, QWidget* parent) : QDialog(parent), 
         const int row = m_stops->currentRow();
         if (row < 0)
             return;
-        QTableWidgetItem* item = m_stops->item(row, 1);
-        const QColor c = QColorDialog::getColor(item->data(Qt::UserRole).value<QColor>(), this,
+        const QColor c = QColorDialog::getColor(m_stops->item(row, 1)->data(Qt::UserRole).value<QColor>(), this,
                                                 tr("Stop color"),
                                                 QColorDialog::ShowAlphaChannel);
-        if (c.isValid())
+        // (the document, and so the table, may have changed meanwhile)
+        if (QTableWidgetItem* item = m_stops->item(row, 1); item && c.isValid())
             item->setText(render::colorName(c)); // (itemChanged commits)
     });
     connect(stopAdd, &QPushButton::clicked, this, [this] {
@@ -418,7 +421,7 @@ void PaletteDialog::refreshList() {
     // in Custom definitions → Colors, theme1, theme2, …)
     setCurrent(seen.contains(was) ? was : seen.value(0));
     const bool any = !seen.isEmpty();
-    for (QWidget* e : std::initializer_list<QWidget*>{m_name, m_remove, m_kind, m_space, m_stops})
+    for (QWidget* e : m_onPalette)
         e->setEnabled(any);
     if (!any) {
         m_name->clear();
@@ -598,7 +601,26 @@ void PaletteDialog::rename(const QString& to) {
     // the settings that name it (palettes, colour maps, colours of an
     // element's palette "auto:<name>", and those of the style sheet) name
     // it still
-    std::vector<std::pair<QString, QString>> changes;
+    const auto renamedColor = [&](const QString& v) {
+        const QString palette = render::elementPalette(v);
+        return palette == from                      ? QStringLiteral("auto:") + unique
+               : palette == QLatin1Char('-') + from ? QStringLiteral("auto:-") + unique
+                                                    : v;
+    };
+    // (the lists of lines and fills: tuples with a colour in each)
+    std::function<QVariant(const QVariant&)> renamedIn = [&](const QVariant& v) -> QVariant {
+        if (v.metaType() == QMetaType::fromType<QString>())
+            return renamedColor(v.toString());
+        QVariantList items;
+        if (!pySequence(v, &items))
+            return v;
+        for (QVariant& item : items)
+            item = renamedIn(item);
+        if (v.metaType() == QMetaType::fromType<PyTuple>())
+            return QVariant::fromValue(PyTuple{items});
+        return items;
+    };
+    std::vector<std::pair<QString, QVariant>> changes;
     std::function<void(const Widget&)> walk = [&](const Widget& w) {
         w.settings().forEachSetting([&](const Setting* s) {
             if (s->state().reference)
@@ -607,11 +629,11 @@ void PaletteDialog::rename(const QString& to) {
             const QString v = s->value().toString();
             if ((cls == QLatin1String("Palette") || cls == QLatin1String("Colormap")) && v == from)
                 changes.emplace_back(s->path(), unique);
-            else if (cls == QLatin1String("Color") && render::elementPalette(v) == from)
-                changes.emplace_back(s->path(), QStringLiteral("auto:") + unique);
-            else if (cls == QLatin1String("Color") &&
-                     render::elementPalette(v) == QLatin1Char('-') + from)
-                changes.emplace_back(s->path(), QStringLiteral("auto:-") + unique);
+            else if (cls == QLatin1String("Color") && renamedColor(v) != v)
+                changes.emplace_back(s->path(), renamedColor(v));
+            else if (cls == QLatin1String("LineSet") || cls == QLatin1String("FillSet"))
+                if (const QVariant to = renamedIn(s->value()); pyRepr(to) != pyRepr(s->value()))
+                    changes.emplace_back(s->path(), to);
         });
         for (const auto& c : w.children())
             walk(*c);

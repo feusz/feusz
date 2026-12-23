@@ -10,8 +10,10 @@
 #include <QDialogButtonBox>
 #include <QDoubleValidator>
 #include <QDeadlineTimer>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -19,6 +21,7 @@
 #include <QIntValidator>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
@@ -27,6 +30,23 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <limits>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#ifdef Q_OS_WIN
+#include <io.h>
+#include <share.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace feusz::app {
 
@@ -45,13 +65,115 @@ public:
     }
     QString read(QString&) override {
         // (Veusz NonBlockingReaderThread with exiteof False: at the end
-        // of the file, waits for more)
-        return m_decoder(m_file.readAll());
+        // of the file, waits for more; a large file in parts, so that the
+        // window answers meanwhile)
+        return m_decoder(m_file.read(1 << 20));
     }
 
 private:
     QFile m_file;
 };
+
+// A named pipe, or another file that waits when it is opened or read: read
+// in a thread. That may never return, so it is left to end by itself; it
+// has its own share of the data, and nothing of the dialog.
+class PipeSource final : public CaptureSource {
+public:
+    explicit PipeSource(const QString& filename) {
+        m_name = filename;
+        std::thread(&PipeSource::run, m_shared, filename).detach();
+    }
+    ~PipeSource() override {
+        const std::lock_guard lock(m_shared->mutex);
+        m_shared->stop = true;
+    }
+    QString read(QString& finished) override {
+        QByteArray data;
+        {
+            const std::lock_guard lock(m_shared->mutex);
+            data = std::exchange(m_shared->data, QByteArray());
+            finished = m_shared->finished;
+        }
+        return m_decoder(data);
+    }
+
+private:
+    struct Shared {
+        std::mutex mutex;
+        QByteArray data;
+        QString finished;
+        bool stop = false;
+    };
+
+    static void run(std::shared_ptr<Shared> shared, QString filename) {
+        const auto pause = [] { std::this_thread::sleep_for(std::chrono::milliseconds(10)); };
+#ifdef Q_OS_WIN
+        const auto readSome = [](int f, char* to, unsigned n) { return qint64(_read(f, to, n)); };
+        int file = -1;
+        _wsopen_s(&file, reinterpret_cast<const wchar_t*>(filename.utf16()), _O_RDONLY | _O_BINARY,
+                  _SH_DENYNO, 0);
+#else
+        const auto readSome = [](int f, char* to, size_t n) { return qint64(::read(f, to, n)); };
+        const int file = ::open(QFile::encodeName(filename).constData(), O_RDONLY | O_CLOEXEC);
+#endif
+        const auto problem = [] {
+            return QString::fromStdString(std::generic_category().message(errno));
+        };
+        if (file < 0) {
+            const QString why = problem();
+            const std::lock_guard lock(shared->mutex);
+            shared->finished = why;
+            return;
+        }
+        std::vector<char> buffer(1 << 16);
+        for (;;) {
+            const qint64 n = readSome(file, buffer.data(), unsigned(buffer.size()));
+            if (n < 0 && errno == EINTR)
+                continue;
+            const QString why = n < 0 ? problem() : QString();
+            std::unique_lock lock(shared->mutex);
+            if (n > 0)
+                shared->data.append(buffer.data(), qsizetype(n));
+#ifdef Q_OS_WIN
+            if (n == 0) // (the pipe is gone)
+                shared->finished = QObject::tr("Pipe closed");
+#endif
+            if (n < 0)
+                shared->finished = why;
+            // (not more than is taken; and at the end, as a file's, for the
+            // next program that writes)
+            while (!shared->stop && (shared->data.size() > (16 << 20))) {
+                lock.unlock();
+                pause();
+                lock.lock();
+            }
+            if (shared->stop || !shared->finished.isEmpty())
+                break;
+            lock.unlock();
+            if (n == 0)
+                pause();
+        }
+#ifdef Q_OS_WIN
+        _close(file);
+#else
+        ::close(file);
+#endif
+    }
+
+    std::shared_ptr<Shared> m_shared = std::make_shared<Shared>();
+};
+
+// (without looking at a Windows pipe, which would connect to it)
+bool isPipe(const QString& filename) {
+#ifdef Q_OS_WIN
+    const QString path = QDir::fromNativeSeparators(filename);
+    if (path.startsWith(QLatin1String("//./")) ||
+        path.startsWith(QLatin1String("//?/pipe/"), Qt::CaseInsensitive))
+        return true;
+#endif
+    const QFileInfo info(filename);
+    return info.exists() && !info.isFile() && !info.isDir();
+}
 
 class SocketSource final : public CaptureSource {
 public:
@@ -139,6 +261,10 @@ std::optional<int> toInt(const QLineEdit* e) {
 } // namespace
 
 std::unique_ptr<CaptureSource> CaptureSource::file(const QString& filename, QString& error) {
+    if (isPipe(filename)) {
+        error.clear();
+        return std::make_unique<PipeSource>(filename);
+    }
     auto s = std::make_unique<FileSource>(filename);
     return s->open(error) ? std::move(s) : nullptr;
 }
@@ -195,9 +321,9 @@ CapturingDialog::CapturingDialog(Document* doc, std::unique_ptr<DataCapture> cap
     m_updateTimer = new QTimer(this);
     connect(m_updateTimer, &QTimer::timeout, this, &CapturingDialog::updateDocument);
     if (updateInterval)
-        m_updateTimer->start(int(*updateInterval * 1000));
-    if (timeout)
-        QTimer::singleShot(*timeout * 1000, this, [this] { m_timedOut = true; });
+        m_updateTimer->start(
+            int(std::min(*updateInterval * 1000, double(std::numeric_limits<int>::max()))));
+    m_timeout = timeout;
     showProgress();
     m_displayTimer->start(1000);
     m_readTimer->start(10);
@@ -211,7 +337,7 @@ void CapturingDialog::readMore() {
         return;
     if (m_capture->maxLinesRead())
         return stop(tr("Maximum number of lines read"));
-    if (m_timedOut)
+    if (m_timeout && m_started.elapsed() >= qint64(*m_timeout) * 1000)
         return stop(tr("Maximum time period occurred"));
     QString finished;
     const QString text = m_source->read(finished);
@@ -287,9 +413,14 @@ void CapturingDialog::finish() {
 }
 
 void CapturingDialog::cancel() {
+    reject();
+}
+
+void CapturingDialog::reject() {
+    // (also after finish(), which has nothing left to take back)
     stop(QString());
     revertUpdate();
-    close();
+    QDialog::reject();
 }
 
 CaptureDialog::CaptureDialog(Document* doc, QWidget* parent) : QDialog(parent), m_doc(doc) {
@@ -452,7 +583,12 @@ CapturingDialog* CaptureDialog::startCapture() {
         ok = timeout.has_value();
     }
     if (ok && m_updateCheck->isChecked()) {
-        const double v = m_update->text().trimmed().toDouble(&ok);
+        // (in the user's language, as its validator)
+        const QString text = m_update->text().trimmed();
+        double v = QLocale().toDouble(text, &ok);
+        if (!ok)
+            v = text.toDouble(&ok);
+        ok = ok && v >= 0.01;
         if (ok)
             update = v;
     }

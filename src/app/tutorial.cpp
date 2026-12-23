@@ -462,7 +462,7 @@ const std::vector<Step>& steps() {
         s.push_back({QCoreApplication::translate(
                          "Tutorial",
                          "\n<h1>Exporting</h1>\n\n<p>The document can be exported in scalable "
-                         "(EPS, PDF, SVG and EMF) or\nbitmap formats.</p>\n\n<p>The \"Export…\" "
+                         "(PDF, SVG and EMF) or\nbitmap formats.</p>\n\n<p>The \"Export…\" "
                          "command under the File menu exports the selected\npage. Alternatively, "
                          "click on the Export icon (flashing).</p>\n\n<p class=\"usercmd\">Click "
                          "Next to continue</p>\n"),
@@ -605,6 +605,11 @@ TutorialDock::TutorialDock(MainWindow* window) : QDockWidget(window), m_window(w
     changeStep(0);
 }
 
+TutorialDock::~TutorialDock() {
+    if (m_oldFlash)
+        m_oldFlash->setStyleSheet(m_oldStyle);
+}
+
 void TutorialDock::next() {
     if (m_step + 1 < stepCount())
         changeStep(m_step + 1);
@@ -649,12 +654,14 @@ void TutorialDock::changeStep(int step) {
 void TutorialDock::flashTimeout() {
     // Veusz slotFlashTimeout() (the widgets may have been deleted)
     if (m_oldFlash && m_flash != m_oldFlash) {
-        m_oldFlash->setStyleSheet(QString());
+        m_oldFlash->setStyleSheet(m_oldStyle);
         m_oldFlash = nullptr;
     }
     if (!m_flash)
         return;
-    m_flash->setStyleSheet(m_flashOn ? QStringLiteral("background: magenta;") : QString());
+    if (!m_oldFlash)
+        m_oldStyle = m_flash->styleSheet();
+    m_flash->setStyleSheet(m_flashOn ? QStringLiteral("background: magenta;") : m_oldStyle);
     m_flashOn = !m_flashOn;
     m_oldFlash = m_flash;
     if (--m_flashCount == 0)

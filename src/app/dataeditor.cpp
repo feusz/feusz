@@ -1155,7 +1155,11 @@ DataEditor::DataEditor(Document* doc, DataBrowser* browser, QWidget* parent)
         {{}, {}, {}},
         // (Feusz, dataset_editor.md §6.3)
         {tr("Find…"), QKeySequence::Find, [this] { showFind(); }},
+#ifdef Q_OS_MACOS // (Cmd+H hides the application)
+        {tr("Replace…"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F), [this] { showFind(true); }},
+#else
         {tr("Replace…"), QKeySequence(Qt::CTRL | Qt::Key_H), [this] { showFind(true); }},
+#endif
         {{}, {}, {}},
         // (Feusz, dataset_editor.md E8)
         {tr("Sort ascending"), {}, [this] { sortRows(false); }},

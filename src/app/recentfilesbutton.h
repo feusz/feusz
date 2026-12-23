@@ -23,8 +23,10 @@ signals:
     void fileChosen(const QString& filename);
 
 private:
-    // Veusz fillMenu(): the files that still exist, at most 10
+    // Veusz fillMenu(): at most 10 files (not looked for: one that is gone
+    // is left out once it is chosen)
     void fillMenu();
+    void choose(const QString& filename);
 
     QString m_key;
 };

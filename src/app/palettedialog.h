@@ -66,6 +66,7 @@ private:
     QComboBox* m_source;
     QToolButton* m_fromLibrary;
     QPushButton* m_remove;
+    std::vector<QWidget*> m_onPalette; // (off when there is no palette)
     QLineEdit* m_name;
     QComboBox* m_kind;
     QComboBox* m_space;

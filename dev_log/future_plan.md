@@ -184,31 +184,8 @@ The defects found in the second pass are corrected (2026-12-23; see
     `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
 - **Python runtime & plugins (`src/python/`):**
   - flatten tuple rows in `dataset_plugin`.
-- **GUI and application (`src/app/`):**
-  - *Crashes & responsiveness:* remove synchronous
-    `QFileInfo::exists()` from `RecentFilesButton::fillMenu()` (D15 /
-    §4.3) and stop calling `watchFile(false)` from `updateTitle()` on
-    every edit; make `CaptureDialog::FileSource` non-blocking /
-    threaded so POSIX named pipes (FIFOs) do not hang the UI.
-  - *Interaction & portability:* fix `listEditor()` pushing
-    duplicate undo steps; pass `dataScope()` in `PropertyEditor::withDataButton()`;
-    fix `PageView::wheelEvent()` prioritizing `d.y()` over `d.x()` and
-    cancel active drag cleanly on `showDrawn()`/`setSelectedPath()`;
-    fix `ExportDialog`'s stale `m_currentPage`;
-    reset `QApplication::setPalette(QPalette())` instead of
-    `startPalette` in `applyColorScheme()` and improve dark-mode
-    contrast; resolve `Ctrl++`/`Ctrl+-` zoom conflict in Data mode and
-    macOS `Cmd+H` Replace shortcut; fix locale mismatches in
-    `DataCreateDialog::reEdit()` and `CaptureDialog::startCapture()`
-    (and timer `int` overflow / `reject()`); update
-    `LineSet`/`FillSet` on palette rename and empty-state buttons in
-    `PaletteDialog`; fix `DataBrowser` CSV default path with folder `/`,
-    drag-drop in non-folder grouping, multi-select Edit Data, and
-    Delete in checkable mode; clean up `TutorialDock` flash/tab buttons
-    on close and remove dropped EPS text; allow digits and empty symbol
-    lists in `CustomDialog`; skip `offerTutorial()` / update check on
-    `--ole-edit` and fix Windows `attachConsole()` clobbering
-    redirected `stdout`.
+- **GUI and application (`src/app/`):** improve the contrast of the dark
+  schemes (`uicolors.cpp`).
 - **OLE, packaging, CI and docs:**
   - Fix `IPersistStorage::Load()` silently replacing an empty stream,
     `CoReleaseServerProcess()` shutdown / `LockServer` `runningServer`
@@ -270,6 +247,9 @@ Corrected so far (for the migration guide):
 
 Do not work on these again without new evidence.
 
+- `PageView::wheelEvent()`: no fault in the order of the two directions.
+- `applyColorScheme()` with the palette the application started with: Qt
+  takes it as the system's, which it follows again.
 - Automatic date axes may start one interval before the tick below the data
   (the sign of `deltamin`, `bestTickFinder()`), as in Veusz: kept so by the
   owner's decision (2026-12-24).

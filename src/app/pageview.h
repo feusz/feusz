@@ -265,6 +265,8 @@ private:
     // (Feusz) a page drawn on a worker (see setRenderWait())
     struct RenderJob;
     void showDrawn(RenderJob& job);
+    // a drag ended without its effect
+    void cancelDrag();
     std::shared_ptr<RenderJob> m_job; // the page being drawn, or null
     QThread* m_jobWorker = nullptr;   // (drawing m_job)
     std::vector<QThread*> m_workers;  // (running, or finished but not yet told)

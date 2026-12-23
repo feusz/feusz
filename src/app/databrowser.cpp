@@ -335,8 +335,8 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
     del->setShortcut(QKeySequence::Delete);
     del->setShortcutContext(Qt::WidgetShortcut);
     connect(del, &QAction::triggered, this, &DataBrowser::deleteSelected);
-    m_view->addAction(del);
-    if (!checkable) {
+    if (!checkable) { // (a list to choose in deletes nothing)
+        m_view->addAction(del);
         // (Feusz, dataset hierarchy H2) datasets and folders dragged into
         // folders
         m_view->setDragEnabled(true);
@@ -363,7 +363,7 @@ DataBrowser::DataBrowser(Document* doc, QWidget* parent, bool checkable)
         // (dataset_editor.md §4) its values shown in the Data mode
         connect(m_view, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
             if (const QString n = item->data(Name, kNameRole).toString(); !n.isEmpty())
-                emit editDataRequested(n);
+                emit editDataRequested({n});
         });
     } else {
         m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -721,6 +721,9 @@ void DataBrowser::rebuild() {
     // the names as a tree, before the datasets in each, open unless
     // closed before
     const bool byFolder = m_grouping == QLatin1String("folder");
+    // (rows are dragged into folders only where these show)
+    if (!m_checkable)
+        m_view->setDragEnabled(byFolder);
     std::map<QString, QTreeWidgetItem*> folderItems;
     if (byFolder) {
         std::map<QString, int> counts;
@@ -938,10 +941,7 @@ QMenu* DataBrowser::createContextMenu() {
                 emit editRequested(n);
         });
     if (!plain.isEmpty())
-        menu->addAction(tr("Edit data"), this, [this, plain] {
-            for (const QString& n : plain)
-                emit editDataRequested(n);
-        });
+        menu->addAction(tr("Edit data"), this, [this, plain] { emit editDataRequested(plain); });
     if (names.size() == 1)
         menu->addAction(tr("Rename"), QKeySequence(Qt::Key_F2), this, &DataBrowser::editName);
     menu->addAction(tr("Delete"), this, &DataBrowser::deleteSelected);
@@ -1025,7 +1025,7 @@ QMenu* DataBrowser::createContextMenu() {
             return;
         }
         const QString fn = QFileDialog::getSaveFileName(
-            this, tr("Export datasets"), names.size() == 1 ? names.front() + QStringLiteral(".csv")
+            this, tr("Export datasets"), names.size() == 1 ? datapath::leafOf(names.front()) + QStringLiteral(".csv")
                                                            : QStringLiteral("datasets.csv"),
             tr("CSV files (*.csv);;All files (*)"));
         if (fn.isEmpty())

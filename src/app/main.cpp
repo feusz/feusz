@@ -26,11 +26,14 @@ namespace {
 // used, unless its output is redirected.
 void attachConsole() {
 #ifdef Q_OS_WIN
-    if (GetStdHandle(STD_ERROR_HANDLE) || !AttachConsole(ATTACH_PARENT_PROCESS))
+    const bool out = GetStdHandle(STD_OUTPUT_HANDLE), err = GetStdHandle(STD_ERROR_HANDLE);
+    if ((out && err) || !AttachConsole(ATTACH_PARENT_PROCESS))
         return;
     FILE* f = nullptr;
-    freopen_s(&f, "CONOUT$", "w", stdout);
-    freopen_s(&f, "CONOUT$", "w", stderr);
+    if (!out)
+        freopen_s(&f, "CONOUT$", "w", stdout);
+    if (!err)
+        freopen_s(&f, "CONOUT$", "w", stderr);
 #endif
 }
 
@@ -182,11 +185,13 @@ int main(int argc, char** argv) {
             for (const QString& p : problems)
                 QMessageBox::critical(&w, QStringLiteral("Error starting - Feusz"), p);
         });
-    // Veusz CreateWindow(): the tutorial offered on the first start
-    if (!testMode)
+    // Veusz CreateWindow(): the tutorial offered on the first start (but not
+    // over a plot opened from another program, nor looking for updates then)
+    const bool greet = !testMode && !parser.isSet(oleEdit);
+    if (greet)
         QTimer::singleShot(0, &w, [&w] { w.offerTutorial(); });
     // (in the background: the window does not wait for it)
-    if (!testMode)
+    if (greet)
         w.startUpdateCheck();
     return QApplication::exec();
 }

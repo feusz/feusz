@@ -37,6 +37,9 @@ public:
     ExportDialog(Document* doc, const QString& docFilename, int currentPage,
                  QWidget* parent = nullptr);
 
+    // the page shown has changed
+    void setCurrentPage(int page) { m_currentPage = page; }
+
     // Veusz accept(): the pages exported; false (and the status says why)
     // if nothing was
     bool exportPages();

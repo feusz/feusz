@@ -1236,8 +1236,11 @@ QWidget* PropertyEditor::withDataButton(QComboBox* combo) {
     connect(toData, &QToolButton::clicked, this, [this, combo] {
         const QString text = combo->currentText().trimmed();
         QStringList names;
+        const QString scope = dataScope(); // (what the names are relative to)
+        const DataScopeGuard in(scope);
+        const QString key = m_doc->scopedKey(text);
         for (const auto& [name, entry] : m_doc->datasets())
-            if (name == text || expressionNamesDataset(text, name, {}, m_doc))
+            if (name == key || expressionNamesDataset(text, name, scope, m_doc))
                 names << name;
         emit showDataRequested(names);
     });
@@ -1383,14 +1386,27 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
     // (an empty list shown as one empty item, to type into)
     const QStringList shown = values.isEmpty() ? QStringList{QString()} : values;
     const bool datasets = sp.cls == QLatin1String("Datasets");
-    auto set = [this, path](const QStringList& list) {
+    // (Enter sends more than one signal: a list set once, one undo step)
+    auto last = std::make_shared<QStringList>(shown);
+    auto set = [this, path, last](const QStringList& list) {
+        if (list == std::exchange(*last, list))
+            return;
         QVariantList items;
         for (const QString& v : list)
             items << v;
         commitValue(path, QVariant::fromValue(PyTuple{items}));
     };
-    cell->setMove([set, shown](int from, int to) {
-        QStringList list = shown;
+    // the rows as they are now, with what is being typed
+    const auto typed = [cell] {
+        QStringList list;
+        for (QWidget* w : cell->rows) {
+            const auto* combo = qobject_cast<QComboBox*>(w);
+            list << (combo ? combo->currentText() : static_cast<QLineEdit*>(w)->text());
+        }
+        return list;
+    };
+    cell->setMove([set, typed](int from, int to) {
+        QStringList list = typed();
         list.move(from, to);
         set(list);
     });
@@ -1404,28 +1420,14 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
             combo->addItems(datasetNames(sp));
             combo->updateCompleter();
             combo->setEditText(shown[row]);
-            connect(combo->lineEdit(), &QLineEdit::editingFinished, this, [set, shown, row, combo] {
-                if (combo->currentText() == shown[row])
-                    return;
-                QStringList list = shown;
-                list[row] = combo->currentText();
-                set(list);
-            });
-            connect(combo, &QComboBox::activated, this, [set, shown, row, combo](int) {
-                QStringList list = shown;
-                list[row] = combo->currentText();
-                if (list != shown)
-                    set(list);
-            });
+            connect(combo->lineEdit(), &QLineEdit::editingFinished, this, [set, typed] { set(typed()); });
+            connect(combo, &QComboBox::activated, this, [set, typed](int) { set(typed()); });
             control = combo;
         } else {
             auto* edit = new QLineEdit(shown[row]);
-            connect(edit, &QLineEdit::editingFinished, this, [set, shown, row, edit] {
-                if (!edit->isModified())
-                    return;
-                QStringList list = shown;
-                list[row] = edit->text();
-                set(list);
+            connect(edit, &QLineEdit::editingFinished, this, [set, typed, edit] {
+                if (edit->isModified())
+                    set(typed());
             });
             control = edit;
         }
@@ -1435,8 +1437,8 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
         add->setText(QStringLiteral("+"));
         add->setToolTip(tr("Add another item"));
         add->setAutoRaise(true);
-        connect(add, &QToolButton::clicked, this, [set, shown, row] {
-            QStringList list = shown;
+        connect(add, &QToolButton::clicked, this, [set, typed, row] {
+            QStringList list = typed();
             list.insert(row + 1, QString());
             set(list);
         });
@@ -1446,8 +1448,8 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
         sub->setToolTip(tr("Remove item"));
         sub->setAutoRaise(true);
         sub->setEnabled(shown.size() > 1);
-        connect(sub, &QToolButton::clicked, this, [set, shown, row] {
-            QStringList list = shown;
+        connect(sub, &QToolButton::clicked, this, [set, typed, row] {
+            QStringList list = typed();
             list.removeAt(row);
             set(list);
         });

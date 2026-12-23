@@ -37,7 +37,7 @@ const QRegularExpression& identifierRe() {
     return re;
 }
 const QRegularExpression& moduleRe() {
-    static const QRegularExpression re(QStringLiteral("^[A-Za-z_.]+$"));
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$"));
     return re;
 }
 const QRegularExpression& functionRe() {
@@ -127,8 +127,9 @@ public:
             if (!v)
                 return false;
             stored = *v;
-        } else if (text.trimmed().isEmpty()) {
-            return false;
+        } else if (text.trimmed().isEmpty() &&
+                   (m_kind != Kind::Import || index.row() >= int(list().size()))) {
+            return false; // (no symbols: the module itself is imported)
         }
         CustomList l = list();
         while (int(l.size()) < index.row() + 1) {

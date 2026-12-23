@@ -328,7 +328,7 @@ void PageView::showDrawn(RenderJob& job) {
     m_axes = std::move(r.axisBoxes);
     m_scenes = std::move(r.sceneBoxes);
     m_picks = std::move(r.pickSets);
-    m_drag = -1;
+    cancelDrag();
     // the point picked, where its plotter's point is now (Veusz leaves
     // the cross where it was)
     if (m_pick) {
@@ -350,9 +350,20 @@ void PageView::showDrawn(RenderJob& job) {
     emit drawn();
 }
 
+void PageView::cancelDrag() {
+    if (m_drag < 0)
+        return;
+    m_drag = -1;
+    m_bodyPress = false;
+    m_cropEdge = -1;
+    m_guides.clear();
+    unsetCursor();
+}
+
 void PageView::setSelectedPath(const QString& path) {
     if (path == m_selected)
         return;
+    cancelDrag(); // (it is of what was selected)
     m_selected = path;
     update();
 }
@@ -2315,12 +2326,8 @@ void PageView::keyPressEvent(QKeyEvent* event) {
         // (plan §8.2, as PowerPoint) Esc stops a drag, or chooses nothing
         // but the page; Ctrl+A chooses all on it
         if (k == Qt::Key_Escape && (m_drag >= 0 || m_band)) {
-            m_drag = -1;
-            m_bodyPress = false;
-            m_cropEdge = -1;
+            cancelDrag();
             m_band.reset();
-            m_guides.clear();
-            unsetCursor();
             update();
             event->accept();
             return;

@@ -70,6 +70,8 @@ public:
     // Veusz slotFinish(), slotCancel()
     void finish();
     void cancel();
+    // (Esc and closing the window: as Cancel)
+    void reject() override;
 
 private:
     void readMore();
@@ -86,7 +88,7 @@ private:
     std::unique_ptr<CaptureSource> m_source;
     QElapsedTimer m_started;
     qint64 m_charsRead = 0;
-    bool m_timedOut = false;
+    std::optional<int> m_timeout; // (s)
     QTimer* m_readTimer;
     QTimer* m_displayTimer;
     QTimer* m_updateTimer;

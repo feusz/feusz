@@ -594,8 +594,7 @@ void MainWindow::createDocks() {
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });
-    connect(m_data, &DataBrowser::editDataRequested, this,
-            [this](const QString& name) { showDataEditor(name); });
+    connect(m_data, &DataBrowser::editDataRequested, this, showData);
 
     // Feusz (dataset_editor.md E1): the dataset editor, shown in the Data
     // mode; the Data pane chooses its datasets
@@ -1088,6 +1087,10 @@ void MainWindow::createActions() {
     statusBar()->addPermanentWidget(m_changedOnDisk);
     m_changedOnDisk->hide();
     m_fileWatcher = new QFileSystemWatcher(this);
+    connect(m_fileWatcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        if (QFileInfo::exists(m_watchedFile))
+            fileChangedOnDisk(m_watchedFile);
+    });
     connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this,
             &MainWindow::fileChangedOnDisk);
 
@@ -1327,6 +1330,9 @@ void MainWindow::watchFile(bool restamp) {
     }
     if (m_watchedFile.isEmpty())
         return;
+    // (its folder is watched only while the file is gone)
+    if (const QStringList folders = m_fileWatcher->directories(); !folders.isEmpty())
+        m_fileWatcher->removePaths(folders);
     // (editors often write a new file in its place: watched again)
     if (!m_fileWatcher->files().contains(m_watchedFile) && QFileInfo::exists(m_watchedFile))
         m_fileWatcher->addPath(m_watchedFile);
@@ -1347,8 +1353,12 @@ void MainWindow::fileChangedOnDisk(const QString& path) {
             return;
         watchFile(false);
         const QFileInfo info(path);
-        if (info.exists() && info.lastModified() == m_fileStamp && info.size() == m_fileStampSize)
+        if (info.exists() && info.lastModified() == m_fileStamp && info.size() == m_fileStampSize) {
+            m_changedOnDisk->hide();
             return; // (as written here)
+        }
+        if (!info.exists())
+            m_fileWatcher->addPath(info.absolutePath()); // (it may come back)
         m_changedOnDisk->setText(info.exists() ? tr("%1 changed on disk: reload").arg(info.fileName())
                                                : tr("%1 was deleted").arg(info.fileName()));
         m_changedOnDisk->setEnabled(info.exists());
@@ -1373,7 +1383,9 @@ void MainWindow::updateTitle() {
     // (Feusz) the file's path, for macOS' menu of its folders on the
     // title (Veusz #834)
     setWindowFilePath(m_oleLink ? QString() : m_filename);
-    watchFile(false);
+    // (not at each change of the document: it looks at the disk)
+    if (m_watchedFile != m_filename)
+        watchFile(false);
     setWindowModified(document()->isModified());
     // Veusz slotModifiedDoc(): a saved document with changes to lose
     if (m_fileReload)
@@ -2856,6 +2868,12 @@ void MainWindow::updateActions() {
                                     : tr("Page %1/%2").arg(std::max(page, 0) + 1).arg(pages));
     m_prevPage->setEnabled(page > 0);
     m_nextPage->setEnabled(page >= 0 && page + 1 < pagePaths().size());
+    if (auto* d = findChild<ExportDialog*>())
+        d->setCurrentPage(page);
+    // (Feusz: the page is not shown in the Data mode, whose table has the
+    // same keys)
+    for (QAction* a : m_zoomActions)
+        a->setEnabled(!m_dataMode);
 }
 
 QStringList MainWindow::pagePaths() const {

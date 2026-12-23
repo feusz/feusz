@@ -1095,3 +1095,42 @@ Decided by the owner; both differ from Veusz (`future_plan.md` §1.4).
 - Automatic date axes stay as in Veusz: they may start one interval before
   the tick below the data. Nothing is misplaced, and a change would shift the
   axes of Veusz documents.
+
+### Faults of the interface (2026-12-24)
+
+- **Crash:** choosing another widget (also by a change of the document) while
+  the handle of an axis was dragged read the axis no longer selected. A drag
+  now ends when the selection changes or the page is drawn again
+  (`PageView::cancelDrag()`). Test: `selectionChangedInDrag`.
+- Capture: a named pipe is read in a thread (`PipeSource`); it held the window
+  up until something was sent. Large files are read in parts. The update
+  interval takes the decimal comma its box asks for, long times do not
+  overflow, and Esc takes the datasets back as Cancel does. Tests:
+  `capturePipe`, `captureDialogDetails`.
+- Recent files of the custom definitions and style sheet dialogs are not looked
+  for when the dialog opens, and the document's file not at each change: both
+  are slow on network drives. While the file is gone its folder is watched, so
+  that it is offered again when it is back. Tests: `customDialog`,
+  `changedOnDisk`.
+- Lists of datasets and texts: Enter made two undo steps, and + and - lost what
+  was being typed. Test: `listEditorSteps`.
+- The → beside a dataset setting follows the widget's data scope. Zoom is off
+  in the Data mode, where Ctrl++ and Ctrl+- were ambiguous with the table's
+  keys and did nothing. Test: `listEditorSteps`.
+- Creating a parametric dataset again writes the numbers in the user's language,
+  as they are read. Test: `captureDialogDetails`.
+- Palettes: renaming one renames it in the lists of lines and fills too, and
+  the buttons are off when there is none. Test: `paletteRenameSets`.
+- Data pane: Edit data shows all datasets selected; rows are dragged only in
+  the Folder grouping; Delete is off in lists to choose in; the CSV name
+  offered has no folder. Test: `dataBrowserDetails`.
+- Custom definitions: modules with digits in their names, and an empty list of
+  symbols, which imports the module. Test: `customModules`.
+- Export: "the current page" is the one shown now, not when the dialog opened.
+  Test: `exportPageShown`.
+- The tutorial stops the flashing when it is closed, and does not name EPS.
+  Test: `tutorialClosed`.
+- Without a test: a plot opened from another program (`--ole-edit`) is not
+  covered by the tutorial's offer nor starts the update check; output sent to
+  a file is not taken by the console on Windows; Replace is Cmd+Alt+F on
+  macOS, where Cmd+H hides the application.

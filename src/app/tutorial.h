@@ -25,6 +25,7 @@ class TutorialDock : public QDockWidget {
 public:
     // Veusz TutorialDock: shown with its first step
     explicit TutorialDock(MainWindow* window);
+    ~TutorialDock() override;
 
     // the step shown (counted from 0) and their number
     int step() const { return m_step; }
@@ -49,6 +50,7 @@ private:
     // the connections of the step shown, removed with it
     QObject* m_stepContext = nullptr;
     QPointer<QWidget> m_flash, m_oldFlash;
+    QString m_oldStyle; // of m_oldFlash, put back
     bool m_flashOn = false;
     int m_flashCount = 0;
 };

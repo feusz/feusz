@@ -259,8 +259,12 @@ bool DataCreateDialog::reEdit(const QString& name) {
         QVariantList p;
         if (pySequence(x->parametric(), &p) && p.size() == 3) {
             m_methods[Parametric]->click();
-            m_tStart->setEditText(pyG(p[0].toDouble()));
-            m_tEnd->setEditText(pyG(p[1].toDouble()));
+            // (in the user's language, as they are typed and read)
+            QLocale locale;
+            locale.setNumberOptions(locale.numberOptions() | QLocale::OmitGroupSeparator);
+            for (const auto& [box, value] : {std::pair{m_tStart, p[0]}, std::pair{m_tEnd, p[1]}})
+                box->setEditText(
+                    locale.toString(value.toDouble(), 'g', QLocale::FloatingPointShortest));
             m_tSteps->setEditText(QString::number(p[2].toLongLong()));
         } else {
             m_methods[Expression]->click();

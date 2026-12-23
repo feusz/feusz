@@ -109,7 +109,7 @@ signals:
     // Veusz _edit() and _edit_data(): dataset `name` to make again in the
     // dialog that made it, or to edit in the data editor
     void editRequested(const QString& name);
-    void editDataRequested(const QString& name);
+    void editDataRequested(const QStringList& names);
     // Veusz filenameContextMenu() _reload(): the datasets linked to these
     // files to read again
     void reloadRequested(const QStringList& filenames);
