@@ -1597,6 +1597,27 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
     return r;
 }
 
+// Where `bytes` are not UTF-8, for the user, or empty. (A line feed is
+// never within a character, so that lines can be looked at one by one.)
+QString invalidUtf8(const QByteArray& bytes) {
+    if (bytes.isValidUtf8())
+        return {};
+    int first = 0, count = 0, line = 0;
+    for (qsizetype at = 0; at < bytes.size();) {
+        qsizetype end = bytes.indexOf('\n', at);
+        if (end < 0)
+            end = bytes.size();
+        ++line;
+        if (!QUtf8StringView(bytes.constData() + at, end - at).isValidUtf8() && ++count == 1)
+            first = line;
+        at = end + 1;
+    }
+    return count == 1 ? QStringLiteral("Line %1 is not valid UTF-8 text").arg(first)
+                      : QStringLiteral("%1 lines are not valid UTF-8 text, the first is line %2")
+                            .arg(count)
+                            .arg(first);
+}
+
 } // namespace
 
 LoadResult loadDocumentFile(Document& doc, const QString& filename,
@@ -1609,9 +1630,9 @@ LoadResult loadDocumentFile(Document& doc, const QString& filename,
         r.error = QStringLiteral("Cannot open '%1': %2").arg(filename, f.errorString());
         return r;
     }
-    // Python 3 source files are UTF-8 unless declared otherwise.
+    // (Feusz reads and saves only UTF-8, whatever encoding is declared)
     const QByteArray bytes = f.readAll();
-    QString text;
+    QString text, invalid;
     if (isPng(bytes)) {
         // (plan §7.4) the document embedded in an exported PNG
         const PngDocument embedded = documentFromPng(bytes);
@@ -1623,13 +1644,22 @@ LoadResult loadDocumentFile(Document& doc, const QString& filename,
         text = embedded.text;
     } else {
         text = QString::fromUtf8(bytes);
+        invalid = invalidUtf8(bytes);
     }
     text = restoreFeuszStatements(text);
     const QString dir = QFileInfo(filename).absolutePath();
     doc.setFileName(QFileInfo(filename).absoluteFilePath());
     LoadResult r = loadCommandScript(doc, text, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
-        return options.runPython(doc, text, QFileInfo(filename).absoluteFilePath(), dir);
+        r = options.runPython(doc, text, QFileInfo(filename).absoluteFilePath(), dir);
+    if (!invalid.isEmpty()) {
+        if (r.ok)
+            r.warnings.prepend(invalid + QStringLiteral(": the characters that could not be read "
+                                                        "were replaced, and saving over this file "
+                                                        "would lose them"));
+        else
+            r.error += QStringLiteral(" (%1)").arg(invalid);
+    }
     return r;
 }
 

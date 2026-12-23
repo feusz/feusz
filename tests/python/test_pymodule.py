@@ -91,6 +91,18 @@ class TestModule(unittest.TestCase):
                         "ImportFile('missing.dat', 'x', linked=True)\n")
             warned(lambda: d.Load(path), "Line 1: Dataset 'a'", "missing.dat", "kept")
 
+    # in a file of commands, and in one that is a program
+    def test_load_not_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "latin.vsz")
+            for start in (b"", b"import math\n"):
+                with open(path, "wb") as f:
+                    f.write(start + b"Add('page')\nSet('page1/notes', 'caf\xe9')\n")
+                line = 2 + start.count(b"\n")
+                with self.assertWarnsRegex(RuntimeWarning, "Line %i is not valid UTF-8" % line):
+                    d = feusz.Document(path)
+                self.assertEqual(d.Get("/page1/notes"), "caf\ufffd")
+
     # plan D22: a document made by the program is trusted, a file it loads
     # only if asked
     def test_trust(self):

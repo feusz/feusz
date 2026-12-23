@@ -581,3 +581,15 @@ source code was changed.
 - Tests: `test_trust` (`test_pymodule`) and `trustDocument`
   (`test_gui_smoke`). All 22 CTest targets pass (Release, Windows). macOS
   and Linux were not run.
+
+### Documents that are not UTF-8
+
+- Such a file still opens, with U+FFFD for what cannot be read, but
+  `loadDocumentFile()` now warns with the line, and says that saving over
+  the file would lose the text. If the file does not load (UTF-16, for
+  example), the error says so too.
+- Only UTF-8 is read, also if the file declares another encoding. PNG
+  exports need no check: their document has a checksum.
+- Tests: `invalidUtf8` (`test_vszio`) and `test_load_not_utf8`
+  (`test_pymodule`). All 22 CTest targets pass (Release, Windows). macOS
+  and Linux were not run.

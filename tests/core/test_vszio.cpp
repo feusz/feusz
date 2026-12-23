@@ -9,6 +9,7 @@
 #include "core/vszwriter.h"
 
 #include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <cmath>
@@ -161,6 +162,45 @@ private slots:
         QVERIFY(!r.ok);
         QCOMPARE(r.errorLine, 2);
         QVERIFY(doc.root()->children().empty());
+    }
+
+    // bytes that are not UTF-8 were replaced without a word
+    void invalidUtf8() {
+        QTemporaryDir tmp;
+        const auto load = [&](Document& doc, const QByteArray& bytes) {
+            const QString path = tmp.filePath(QStringLiteral("a.vsz"));
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size())
+                qFatal("cannot write");
+            f.close();
+            return loadDocumentFile(doc, path);
+        };
+        Document doc;
+        LoadResult r = load(doc, "Add('page')\r\nSet('page1/notes', 'caf\xe9')\r\n");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.warnings.size(), 1);
+        QVERIFY2(r.warnings[0].startsWith(QLatin1String("Line 2 is not valid UTF-8")),
+                 qPrintable(r.warnings[0]));
+        QCOMPARE(CommandInterface(doc).Get(QStringLiteral("/page1/notes")).toString(),
+                 QStringLiteral("caf\uFFFD"));
+        // several lines; a character cut off at the end of its line, and of
+        // the file
+        r = load(doc, "# \xe3\x81\nAdd('page')\n# \xff\n# \xc3");
+        QVERIFY(r.ok);
+        QCOMPARE(r.warnings.size(), 1);
+        QVERIFY2(r.warnings[0].startsWith(QLatin1String("3 lines ")) &&
+                     r.warnings[0].contains(QLatin1String("the first is line 1:")),
+                 qPrintable(r.warnings[0]));
+        // valid: other alphabets, a byte order mark, and U+FFFD itself
+        r = load(doc, "\xef\xbb\xbf"
+                      "Add('page')\nSet('page1/notes', '\xe8\xaa\x9e \xf0\x9f\x98\x80 "
+                      "\xef\xbf\xbd')\n");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QVERIFY(r.warnings.isEmpty());
+        // not loaded: the error says it too (UTF-16)
+        r = load(doc, QByteArray("\xff\xfe" "A\0d\0d\0(\0", 10));
+        QVERIFY(!r.ok);
+        QVERIFY2(r.error.contains(QLatin1String("not valid UTF-8")), qPrintable(r.error));
     }
 
     void loadsAndSaves() {

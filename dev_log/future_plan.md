@@ -38,9 +38,11 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
 5. **Problems on loading are not reported.**
    - Done 2026-12-23: Python `Load()` and the batch export give
      `LoadResult::warnings`.
-   - Bytes that are not UTF-8 become U+FFFD without a warning
-     (`loadDocumentFile`). Saving then loses the text for good. Report
-     the position, or refuse.
+   - Done 2026-12-23: bytes that are not UTF-8 in a document are reported
+     with their line. See `development_log.md`.
+   - Left: the same in the script and texts of an HDF5 document
+     (`readhdf5.cpp`), and in stylesheets and custom definitions
+     (`readTextFile()`).
 6. **Files saved for Veusz hold content Veusz cannot read, silently.**
    `mode = 'stacked-relative'` and `ImportFile(..., blockfolders=True)`
    are written as ordinary commands with no warning; see §1.2 item 4.
