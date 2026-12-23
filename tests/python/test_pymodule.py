@@ -182,8 +182,12 @@ class TestModule(unittest.TestCase):
         self.assertGreater(svg.count("<path"), 5)
         self.assertEqual(doc._repr_svg_(), svg)
         with self.assertRaisesRegex(RuntimeError, "DPI"):
-            doc.png(dpi=float("inf"))
+            doc.png(dpi=1e6)
         self.assertTrue(doc.png(dpi=30).startswith(b"\x89PNG"))
+        self.assertEqual(doc._repr_png_(), doc.png())
+        # nothing to show
+        self.assertIsNone(feusz.Document()._repr_svg_())
+        self.assertIsNone(feusz.Document()._repr_png_())
         with tempfile.TemporaryDirectory() as tmp:
             for ext in ("png", "pdf", "svg", "emf"):
                 path = os.path.join(tmp, "plot." + ext)
@@ -191,6 +195,40 @@ class TestModule(unittest.TestCase):
                 self.assertGreater(os.path.getsize(path), 100, ext)
             with self.assertRaises(IndexError):
                 doc.Export(os.path.join(tmp, "x.png"), page=3)
+
+    def test_wrong_dpi(self):
+        doc = self.make()
+        with tempfile.TemporaryDirectory() as tmp:
+            for dpi in (0, -1, float("nan"), float("inf")):
+                with self.assertRaisesRegex(ValueError, "dpi must be a positive number, not"):
+                    doc.png(dpi=dpi)
+                with self.assertRaisesRegex(ValueError, "dpi must be a positive number, not"):
+                    doc.Export(os.path.join(tmp, "a.png"), dpi=dpi)
+            self.assertEqual(os.listdir(tmp), [])
+
+    def test_version(self):
+        self.assertRegex(feusz.__version__, r"^\d+\.\d+\.\d+")
+        # the wheel's own version, given separately
+        project = os.path.join(os.path.dirname(__file__), "..", "..", "pyproject.toml")
+        if os.path.exists(project):
+            import tomllib
+            with open(project, "rb") as f:
+                self.assertEqual(tomllib.load(f)["project"]["version"], feusz.__version__)
+
+    def test_colormap(self):
+        import numpy
+        from feusz.embed import Embedded
+        for doc in (feusz.Document(), Embedded(hidden=True)):
+            grey = doc.GetColormap("grey")
+            self.assertIsInstance(grey, numpy.ndarray)
+            self.assertEqual((grey.shape, grey.dtype), ((256, 4), numpy.uint8))
+            self.assertEqual(grey[0].tolist(), [0, 0, 0, 255])
+            self.assertEqual(grey[-1].tolist(), [255, 255, 255, 255])
+            two = doc.GetColormap("grey", invert=True, nvals=2)
+            self.assertEqual(two.tolist(), [[255, 255, 255, 255], [0, 0, 0, 255]])
+            self.assertEqual(doc.GetColormap("grey", nvals=1).shape, (1, 4))
+            with self.assertRaises(RuntimeError):
+                doc.GetColormap("grey", nvals=0)
 
     def test_save_load(self):
         doc = self.make()

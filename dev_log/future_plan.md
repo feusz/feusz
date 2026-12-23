@@ -59,10 +59,9 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
    in Veusz (§1.4). See `development_log.md`.
 10. **Python API gaps.** Export refuses WebP, AVIF and also TIFF in this
     build (TIFF needs Qt Image Formats); `svgtextastext=True` and
-    `compatlevel=-1` raise `NotImplementedError`; `_repr_png_()` and
-    `__version__` are missing; `GetColormap` returns a list;
-    `dpi=0` and `dpi=nan` report "Cannot allocate bitmap" instead of a
-    wrong value.
+    `compatlevel=-1` raise `NotImplementedError`. Done 2026-12-23:
+    `_repr_png_()`, `__version__`, a numpy array from `GetColormap`, and
+    `ValueError` for a wrong `dpi`. See `development_log.md`.
 
 The weekly fuzz job does not cover the data readers. It changes bytes of
 `.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
@@ -148,10 +147,8 @@ binary inputs, deep nesting, and runs with a limit on memory.
      round-trip and `ScriptRunner::finish()` partial-load status.
    - Align `feusz.Document.Export()` with `batch.cpp` (accept
      `svgtextastext=True`, positive `pdfdpi`/`svgdpi`, and `DocColors`
-     names; validate `dpi`/`quality`); implement `compatlevel` in
-     `feusz.embed.Embedded`, `_repr_png_()` for Jupyter, `numpy.ndarray`
-     return from `GetColormap()`, optional `mode=` on `Load`/`Save`,
-     `feusz.__version__`, and clear dropped-feature messages for
+     names; validate `quality`); implement `compatlevel` in
+     `feusz.embed.Embedded`, optional `mode=` on `Load`/`Save`, and clear dropped-feature messages for
      `.eps`/`.ps` and `Embedded` methods.
 5. **Release process, supply chain and licence compliance (`project_plan.md` §10, §11).**
    - Synchronize versions in `CMakeLists.txt`, `pyproject.toml`, and

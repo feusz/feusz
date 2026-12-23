@@ -42,7 +42,7 @@ def _get_colormap(name, invert=False, nvals=256):
         import numpy
     except ImportError:
         return vals
-    return numpy.array(vals, dtype=numpy.intc).reshape((-1, 4))
+    return numpy.array(vals, dtype=numpy.uint8).reshape((-1, 4))
 
 class _Interface:
     """The document commands as attributes (Veusz CommandInterface), with

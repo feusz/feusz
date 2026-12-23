@@ -299,8 +299,7 @@ error bars.
   control.
 - Later candidates: wind roses, streamlines, probability axes, and
   importing matplotlib figures.
-- In Jupyter, `import feusz` shows figures as SVG or PNG *(currently
-  `_repr_svg_()` only; `_repr_png_()` remains to be added)*.
+- In Jupyter, `import feusz` shows figures as SVG or PNG.
 
 ### 7.5 Plugins
 

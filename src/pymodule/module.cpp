@@ -80,6 +80,13 @@ const Widget& pageOf(const Document& doc, int index) {
     return *all[size_t(index)];
 }
 
+void checkDpi(double dpi) {
+    if (!std::isfinite(dpi) || dpi <= 0)
+        throw nb::value_error(
+            ("dpi must be a positive number, not " + nb::cast<std::string>(nb::str(nb::float_(dpi))))
+                .c_str());
+}
+
 render::DisplayList drawn(const Document& doc, int page, bool strict = false) {
     ensureGui();
     // (warnings are for the line that calls feusz.Document's method)
@@ -120,6 +127,7 @@ NB_MODULE(_core, m) {
         g_ownApp = nullptr;
     });
     m.def("_init_drawing", &ensureGui);
+    m.attr("__version__") = FEUSZ_VERSION;
     m.def("_add_library_path", [](const std::string& path) {
         QCoreApplication::addLibraryPath(QString::fromStdString(path));
     });
@@ -134,6 +142,7 @@ NB_MODULE(_core, m) {
                const std::string& background, bool strict) {
                 if (pages.empty())
                     throw std::invalid_argument("no page to export");
+                checkDpi(dpi);
                 render::ExportOptions o;
                 o.dpi = dpi;
                 o.antialias = antialias;
@@ -252,6 +261,7 @@ NB_MODULE(_core, m) {
         .def(
             "png",
             [](python::ScriptedDocument& d, int page, double dpi) {
+                checkDpi(dpi);
                 const QImage image = render::renderImage(drawn(*d.doc, page), dpi, Qt::white, true);
                 if (image.isNull())
                     throw std::runtime_error("Cannot allocate bitmap (512 MiB limit). "

@@ -12,7 +12,7 @@ Veusz' embedding API, and drawn without a screen::
     doc.SetData('x', [1, 2, 3])
     doc.Export('plot.png')
 
-In Jupyter a document shows itself as SVG (its first page).
+In Jupyter a document shows itself (its first page), as SVG or PNG.
 
 To draw on other threads, call feusz.init_drawing() on the main thread
 first.
@@ -48,6 +48,8 @@ if os.path.isdir(_plugins):
     _core._add_library_path(_plugins)
 
 __all__ = ["Document", "embed", "init_drawing"]
+
+__version__ = _core.__version__
 
 
 def init_drawing():
@@ -126,6 +128,13 @@ class Document:
         """Whether the document's expressions may use all of Python."""
         return self._doc.trusted
 
+    def GetColormap(self, name, invert=False, nvals=256):
+        """The colour map `name` as a numpy array of `nvals` rows of red,
+        green, blue and alpha, from 0 to 255 (uint8, as in Veusz)."""
+        import numpy
+        values = self._doc.call("GetColormap", (name, invert, nvals), {})
+        return numpy.array(values, dtype=numpy.uint8).reshape((-1, 4))
+
     def _widget_path(self, widget):
         if widget.startswith('/'):
             return widget
@@ -158,6 +167,10 @@ class Document:
 
     def _repr_svg_(self):
         return self._doc.svg(0) if self._doc.page_count() else None
+
+    # (where SVG is not shown: nbconvert to PDF, some viewers)
+    def _repr_png_(self):
+        return self.png() if self._doc.page_count() else None
 
 
 from . import embed  # noqa: E402 (it uses Document)

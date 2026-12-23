@@ -681,3 +681,18 @@ source code was changed.
 - Tests: `invalidUtf8Document` (`test_hdf5`), `invalidUtf8CommandFile`
   (`test_vszio`) and the stylesheet dialog in `test_gui_smoke`. All 22
   CTest targets pass (Release, Windows). macOS and Linux were not run.
+
+### Small gaps in the Python API
+
+- `feusz.__version__` is CMake's project version. A test compares it with
+  `pyproject.toml`, so that the two cannot differ.
+- `Document._repr_png_()` (100 dpi) beside `_repr_svg_()`. Jupyter asks
+  for both, so a figure is drawn twice and a notebook holds both.
+- `GetColormap()` gives a numpy array. Its type is `uint8`, as in Veusz
+  (checked with PyQt6), also in the console and in Python programs, where
+  it was `intc`. Sums of its values can therefore overflow, as in Veusz.
+- A `dpi` that is not a positive number, or is infinite, raises
+  `ValueError` in `png()` and `Export()`, for all formats. The batch
+  export refuses an infinite one too.
+- Tests: `test_pymodule`. All 22 CTest targets pass (Release, Windows).
+  macOS, Linux, a built wheel and a real Jupyter were not run.

@@ -12,6 +12,7 @@ foreach(config ${CMAKE_CONFIGURATION_TYPES})
         RUNTIME_OUTPUT_DIRECTORY_${c} "${CMAKE_BINARY_DIR}/python/feusz")
 endforeach()
 target_link_libraries(feusz_pymodule PRIVATE Feusz::render Feusz::python Qt6::Gui)
+target_compile_definitions(feusz_pymodule PRIVATE FEUSZ_VERSION="${PROJECT_VERSION}")
 feusz_set_warnings(feusz_pymodule)
 
 # the package beside it; in a development build, where Qt's DLLs are

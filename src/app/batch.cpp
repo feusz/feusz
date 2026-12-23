@@ -21,6 +21,7 @@
 #include <QMetaType>
 
 #include <array>
+#include <cmath>
 #include <memory>
 
 namespace feusz::app {
@@ -146,7 +147,7 @@ std::optional<BatchExport> parseExportOptions(const QStringList& options, QStrin
                 out.pages.push_back(*page);
             }
         } else if (name == QLatin1String("dpi")) {
-            if (!isNumber(v) || v.toDouble() <= 0)
+            if (!isNumber(v) || !std::isfinite(v.toDouble()) || v.toDouble() <= 0)
                 return wrong("not a positive number");
             out.dpi = v.toDouble();
         } else if (name == QLatin1String("strict")) {

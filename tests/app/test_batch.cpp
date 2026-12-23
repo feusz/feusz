@@ -111,7 +111,7 @@ private slots:
             QStringLiteral("page=4294967296"), QStringLiteral("page=[0, -4294967296]"),
             QStringLiteral("dpi=100*3"),    QStringLiteral("__import__('os')"),
             QStringLiteral("size=3"),       QStringLiteral("color=False"),
-            QStringLiteral("dpi='high'"),   QStringLiteral("dpi=0"),
+            QStringLiteral("dpi='high'"),   QStringLiteral("dpi=0"),      QStringLiteral("dpi=1e999"),
             QStringLiteral("quality=101"),  QStringLiteral("quality=8.5"),
             QStringLiteral("page='1'"),     QStringLiteral("page=[0, 1.5]"),
             QStringLiteral("backcolor=1"),  QStringLiteral("antialias='no'"),
