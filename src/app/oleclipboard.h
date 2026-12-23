@@ -40,6 +40,11 @@ QString olePlotServerProblem(const QString& registered, QString* other);
 // Makes the clipboard offer what addOlePlot adds as OLE's "Embed Source"
 // and "Object Descriptor" (with the Windows platform)
 void registerOlePlotClipboardFormats();
+// Makes Windows keep what Feusz copied when it exits, also when another
+// program has the clipboard open at that moment (with the Windows platform;
+// both registerOlePlotClipboardFormats() and registerEmfClipboardFormat()
+// call it)
+void keepClipboardOnExit();
 
 #ifdef Q_OS_WIN
 // (for the converter and tests) the formats OLE reads, and one of them

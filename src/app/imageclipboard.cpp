@@ -2,6 +2,7 @@
 #include "imageclipboard.h"
 
 #include "core/clipboard.h"
+#include "oleclipboard.h"
 #include "render/emfwriter.h"
 #include "render/svgwriter.h"
 
@@ -144,6 +145,7 @@ void registerEmfClipboardFormat() {
         // clipboard is flushed while the integration is torn down, which needs it
         static const auto* const converter = new EmfConverter;
         Q_UNUSED(converter);
+        keepClipboardOnExit();
     }
 #endif
 }

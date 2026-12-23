@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "oleclipboard.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIODevice>
@@ -170,6 +172,45 @@ void registerOlePlotClipboardFormats() {
         // clipboard is flushed while the integration is torn down, which needs it
         static const auto* const converter = new OlePlotConverter;
         Q_UNUSED(converter);
+        keepClipboardOnExit();
+    }
+#endif
+}
+
+#ifdef Q_OS_WIN
+namespace {
+
+// Qt flushes the clipboard once as the platform is torn down. That fails
+// while another program has it open (clipboard viewers open it at each
+// change), and the formats not made yet are lost. So flush before, and try
+// again for a while.
+void flushClipboard() {
+    if (!QGuiApplication::clipboard()->ownsClipboard())
+        return;
+    HANDLE never = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    QElapsedTimer timer;
+    timer.start();
+    while (FAILED(OleFlushClipboard()) && timer.elapsed() < 2000) {
+        // (answering the others meanwhile: one may keep the clipboard open
+        // until it gets a format from here)
+        DWORD index = 0;
+        if (!never || CoWaitForMultipleHandles(0, 20, 1, &never, &index) != RPC_S_CALLPENDING)
+            Sleep(20);
+    }
+    if (never)
+        CloseHandle(never);
+}
+
+} // namespace
+#endif
+
+void keepClipboardOnExit() {
+#ifdef Q_OS_WIN
+    static bool added = false;
+    if (!added && QGuiApplication::platformName() == QLatin1String("windows")) {
+        added = true;
+        // (called before the platform integration is torn down)
+        qAddPostRoutine(flushClipboard);
     }
 #endif
 }

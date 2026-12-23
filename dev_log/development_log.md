@@ -958,8 +958,6 @@ Found on the way:
   was compared with a name that no graph has). Tests: `paletteDefs`,
   `autoPaletteNonOrth`. Negative and NaN fractions were found to be handled
   already.
-- `test_ole_clipboard` (`copiedThenExit`) fails while Veusz is open on the same
-  desktop, with and without these changes: see `future_plan.md` §1.2.
 
 ### Colour scales from high to low, and of one value
 
@@ -967,3 +965,14 @@ Found on the way:
   everywhere, and `log` with equal limits, as for a constant image, gave no
   colour. Both are inherited from Veusz (`future_plan.md` §1.4). Test:
   `colorScaling`.
+
+### A copied plot kept when Feusz exits
+
+- Qt asks Windows once, as it is torn down, to keep what was copied. While
+  another program has the clipboard open this fails, and the plot (its OLE
+  object and its EMF) was lost. Programs that watch the clipboard open it at each
+  change; with Veusz open on the desktop it failed every time.
+- `keepClipboardOnExit()` asks before the teardown, and again for up to 2
+  seconds, answering the other program meanwhile.
+- Tests: `copiedThenExit` passes with Veusz open;
+  `copiedThenExitWhileOpen` keeps the clipboard open for 0.6 seconds.

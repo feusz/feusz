@@ -199,11 +199,6 @@ The defects found in the second pass are corrected (2026-12-23; see
     `setColorFunctions` unconditionally in `NB_MODULE(_core)` and guard
     post-`_shutdown` `ensureGui()` in `src/pymodule/module.cpp`.
 - **GUI and application (`src/app/`):**
-  - *Clipboard on exit:* a plot copied before Feusz exits can be lost when
-    another program opens the clipboard at that moment. Seen with Veusz open:
-    of the formats of the plot only a part is kept, and `test_ole_clipboard`
-    (`copiedThenExit`) fails each time. Qt flushes the clipboard once; try
-    again until it is kept, before the integration is torn down.
   - *Crashes & responsiveness:* catch `feusz::Error` in
     `DataEditor::updateUsages()` (grouped settings such as
     `Color/points`: `resolveWidget()` throws on the path of a settings

@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMimeData>
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QTest>
 
@@ -181,6 +182,39 @@ private slots:
         QCOMPARE(feusz.exitCode(), 0);
         QVERIFY(IsClipboardFormatAvailable(RegisterClipboardFormatW(L"Embed Source")));
         QVERIFY(IsClipboardFormatAvailable(RegisterClipboardFormatW(L"Object Descriptor")));
+        QVERIFY(IsClipboardFormatAvailable(CF_ENHMETAFILE));
+    }
+
+    // (also when another program, here this one, opens the clipboard as
+    // soon as it changes, and has it open while Feusz exits)
+    void copiedThenExitWhileOpen() {
+        const auto open = [] {
+            for (int i = 0; i < 200; ++i) {
+                if (OpenClipboard(nullptr))
+                    return true;
+                Sleep(5);
+            }
+            return false;
+        };
+        QVERIFY(open());
+        EmptyClipboard();
+        CloseClipboard();
+        QProcess feusz;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("windows"));
+        feusz.setProcessEnvironment(env);
+        const UINT source = RegisterClipboardFormatW(L"Embed Source");
+        feusz.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--copy-and-exit")});
+        QElapsedTimer timer;
+        timer.start();
+        while (!IsClipboardFormatAvailable(source) && timer.elapsed() < 30000)
+            Sleep(1);
+        QVERIFY(open());
+        Sleep(600);
+        CloseClipboard();
+        QVERIFY(feusz.waitForFinished(60000));
+        QCOMPARE(feusz.exitCode(), 0);
+        QVERIFY(IsClipboardFormatAvailable(source));
         QVERIFY(IsClipboardFormatAvailable(CF_ENHMETAFILE));
     }
 };
