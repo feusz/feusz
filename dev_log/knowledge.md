@@ -1,0 +1,361 @@
+# Feusz knowledge
+
+Updated 2026-12-23. This file holds what was learned while building
+Feusz:
+- facts about Veusz;
+- design decisions and how the designs work now;
+- pitfalls in building and testing.
+
+The plan is `project_plan.md`; what was built when is in
+`development_log.md`.
+
+## 1. Working on Feusz
+
+### 1.1 Rules
+
+- **The spec is the contract.** Widget types, settings, defaults and
+  commands come from `spec/veusz-4.2.1.json`, made by
+  `tools/spec_extract`. Fix the extractor rather than editing the file.
+  Feusz' additions go in `spec/feusz-extensions.json`, and
+  `tools/spec_extract/extract_spec_texts.py` is run after editing it.
+  Its modifiers:
+  - `"after": ""` puts a setting first;
+  - `"hide"` hides a Veusz setting in the UI but keeps it in files;
+  - `usertext` gives a setting another label.
+  When reproducing Veusz behaviour, cite the Veusz source in a comment.
+- **Every document change goes through `Document::applyOperation()`**
+  (or `CommandInterface`), so that it can be undone and observers hear
+  of it. Operations refer to widgets and settings by path.
+- **GUI code never keeps a `Widget*` across document changes.** Undo can
+  delete widgets; keep paths and resolve them when used.
+- **Python value fidelity:** settings keep Python types (int or float,
+  tuple or list) through `src/core/pyrepr.h`, so `.vsz` files round-trip
+  exactly.
+- `src/core` depends on Qt Core only. In `src/python`, include the
+  Python and nanobind headers before Qt's, because Qt's `slots` macro
+  breaks them.
+- Builds are warning-free (`FEUSZ_WARNINGS_AS_ERRORS=ON` in CI). Style is
+  `.clang-format`. Files start with an SPDX line.
+- Private documents are kept in `corpus_private/`, which is git-ignored.
+
+### 1.2 Building on Windows
+
+- `cmake` and `ninja` are on the PATH only inside the Visual Studio
+  developer shell. Import `Microsoft.VisualStudio.DevShell.dll` and run
+  `Enter-VsDevShell -DevCmdArguments '-arch=x64'` first. Outside it the
+  build can silently do nothing and leave old executables.
+- The local Ninja build does not track header dependencies. After
+  editing a header, touch the `.cpp` files that include it, or they
+  will not be rebuilt.
+- `build` is the Debug tree and `build-release` the Release tree.
+- In a Debug build, a failed MSVC assertion opens a dialog. Offscreen,
+  that dialog is invisible, so a test seems to hang with no modal widget
+  shown. Suspect an assertion, such as `std::clamp(x, 0, -1)`.
+
+### 1.3 Tests
+
+- CTest runs 22 targets. `test_gui_smoke` takes about 5 minutes.
+- Run them with `QT_QPA_PLATFORM=offscreen`, and run a single GUI test
+  function by name with `QTEST_FUNCTION_TIMEOUT` set.
+- `test_golden` compares Feusz with Veusz itself on all of Veusz'
+  examples. Regenerate its data with `tools/spec_extract/make_golden.py`
+  only when the reference Veusz changes.
+- `FEUSZ_TEST_MODE` sends preferences to a test location and turns off
+  the update check. `FEUSZ_SMOKE_SCREENSHOT=<file.png>` saves a
+  rendering for review.
+- With offscreen Qt on Windows, no fonts are found, so exported text is
+  drawn as boxes. Check text output with the `windows` platform.
+  Setting `QT_QPA_FONTDIR` changes metrics and breaks `dragLabel`.
+- Qt details that tests depend on:
+  - `QApplication::sendEvent` does not deliver a synthetic drop outside
+    a real drag. Call `QObject::event()` on the target directly.
+  - A dock that is tabified but not in front still reports
+    `isVisible()`. Its `visibleRegion()` is empty, so use that to see
+    which tab is in front.
+  - `QProgressDialog::cancel()` does not emit `canceled()`. Click the
+    Cancel button instead.
+- On CI, macOS needs generic font names and wider tolerances in
+  excerpt comparisons. GCC 15 is stricter than MSVC.
+
+### 1.4 Compatibility patterns
+
+- **Old values converted on reading.** `CommandInterface::Set` converts
+  settings that Feusz no longer uses, before the value is set and in the
+  same undo step:
+  - `convertOldColorSetting`: the old `Color/palette` and
+    `paletteInvert`;
+  - `withThemePalettesAsAuto`: `auto:theme…` becomes `auto`;
+  - `convertOldBindingSetting`: a binding's old `mode`, `dataset` and
+    `list`.
+  The old settings stay in the spec as hidden, so old files still load.
+- **Veusz' own commands keep their meaning.** For example, `Rename` and
+  `MoveWidget` do not rewrite links; only GUI operations do
+  (`OperationFollowLinks`).
+- **Saving for Veusz.** Feusz-only content is reported, or written as
+  `#feusz:` comments that Veusz skips. For example, `auto:<palette>` is
+  saved as `auto` with a comment line.
+- Expanding a Veusz setting into several Feusz settings when reading
+  breaks `test_golden` round trips, `SETTING()` references (#597) and
+  plugins that set the setting again. Hide the setting instead.
+
+## 2. Facts about Veusz 4.2.1
+
+- Undo is limited to 10 steps (`doc.py:217`). `.vsz` is run with `exec`
+  (`loader.py:164`). `safe_eval` uses a blacklist. Preferences are read
+  with `eval`.
+- **Automatic colours:** `auto` takes the theme's k-th colour. k counts
+  the plotters that use `auto`, and restarts for each graph
+  (`widgets/graph.py:276`, also graph3d and non-orthogonal graphs).
+- The colour map of `MarkerFill` has no "none"; its default is `grey`.
+  Points are coloured by value only when `Color/points` has a dataset.
+- A colour map whose first value is negative is stepped, so discrete
+  themes and continuous maps can share one representation.
+- Text datasets cannot pick datasets: `names[1]` in an expression gives
+  an empty dataset, and there is no function that looks a dataset up by
+  name.
+- Dataset names may contain anything except backquotes. HDF5 import
+  makes names like `/grp/x` when leaf names repeat. `$FILENAME` in the
+  import dialog includes the extension.
+- #758 (assigning several datasets to several widgets in turn) is in
+  4.2.1: `onSettingChangedIteratively`, `vals[i % len(vals)]`.
+- Veusz itself cannot export `FDR_example`, because its data file is
+  missing from the examples.
+- The tutorial and many dialogs come from Qt Designer files, which is
+  why their sizes differ from Feusz' dialogs.
+
+## 3. Designs in use
+
+### 3.1 Data mode and dataset editor (E1–E12, 2026-12-09)
+
+| # | Decision |
+|---|---|
+| E1 | The dataset editor is part of the main window, not a separate window, and is never shown with the plot |
+| E2 | A vertical bar on the far left switches between Plot and Data modes |
+| E3 | The Data pane, History and Console are shared by both modes and stay in place |
+| E4 | Dataset kinds are shown by an icon plus small marks for origin and state |
+| E5 | Copy and paste with Excel and CSV editors; Veusz' `{clipboard}` import |
+| E6 | Editing a dataset linked to a file first asks to unlink it |
+| E7 | Sheets: folders by default, or tags (a dataset with several tags is on several sheets) |
+| E8 | Sorting by one column sorts the shown columns together, in one undo step |
+| E9 | Renaming a dataset finds what refers to it and offers to update it |
+| E10 | Ctrl+E switches modes. In Data mode, Ctrl+D fills down |
+| E11 | References that a rename connects to an existing name are only reported |
+| E12 | Copied tables also carry an HTML table |
+
+New in the Data pane switches to Data mode and puts the new dataset's
+name into editing in the table header.
+
+### 3.2 Dataset folders and data scopes (H1–H5, 2026-12-22)
+
+Owner's decisions:
+- H-D1: hierarchy and import first;
+- H-D2: `/` as the separator;
+- H-D3: the import Folder defaults to `$BASENAME`;
+- H-D4: the data browser groups by folder by default;
+- H-D5: data scopes, which also narrow the dataset choices.
+
+How it works:
+- **Folders are virtual**, derived from names. `run1/x` makes a folder
+  `run1`. The file format is unchanged, and Veusz sees a dataset named
+  `run1/x`.
+- **Names** (`src/core/datapath.*`) are canonical:
+  - no leading `/`, no empty parts, no `.` or `..`;
+  - `/a` and `a` are the same dataset;
+  - a dataset `a` and a dataset `a/b` may both exist.
+- **References** follow file-system rules: `/` is absolute, anything
+  else is relative to the scope, and `..` goes up.
+- **Scopes are strict.** A relative name is looked up only inside the
+  scope, never in its parents, because silently using the root's `y` for
+  a missing `run2/y` would plot wrong data.
+- **`dataScope`** is a setting first in the Properties of containers and
+  plotters, not of axes, keys or colour bars. Scopes compose down the
+  tree: empty means inherit, `/a` is absolute, `b` and `..` are relative
+  to the parent. Going above the root finds nothing.
+- **Derived datasets** (expressions, filters, histograms) and the Python
+  API resolve from the root, so their commands mean the same as in
+  Veusz.
+- **In expressions**, write names with `/` in backquotes, or use the
+  attribute notation `run1.x`. A dataset wins over a folder of the same
+  name, so `x.mean()` still works.
+- **The import dialog** passes the Folder as part of `prefix`, so commands
+  and links stay Veusz'. Other options:
+  - `blockfolders` (Standard), `groupfolders` (HDF5) and `splitcolumn`
+    (CSV) are Feusz' arguments, False by default, and kept in links;
+  - several files at once need a variable in the Folder.
+- **Renaming** a dataset or folder updates settings, expressions,
+  derived datasets and `dataScope`s in one undo step. A name is written
+  relative if it is inside the scope, otherwise absolute.
+- **Commands:**
+  - `GetDatasets(folder, recursive)`, `GetFolders`, `RenameFolder`,
+    `MoveDatasets`, `DeleteFolder`;
+  - `DatasetReference(name, widget)` gives the name as written in a
+    widget's scope (used by plugins);
+  - Export as HDF5 writes folders as groups.
+
+### 3.3 Colours (2026-12-22 and 12-23)
+
+The owner reshaped this design several times. The final model:
+
+- **Fixed:** a colour (`red`, `#rrggbb`, `theme3`, a custom name) or
+  `auto`, which is Veusz' automatic colour. `auto` uses the theme
+  colours, numbered over all plotters in the graph (`AutoColors`). Theme
+  colours and named colours are edited in Custom definitions → Colors.
+- **Series:** `auto:<palette>`, or `auto:-<palette>` for reversed.
+  Plotters that use the same palette share it out in tree order,
+  counted per palette, from 0.1 to 0.9 for continuous palettes. A
+  plotter can instead be placed by its Series value. Each part (line,
+  marker fill, marker line, error bars, bar fills and lines) can use its
+  own palette.
+- **Points:** the part's `colorMap` with the values of `Color/points`.
+  `MarkerLine/colorMap` and `ErrorBarLine/colorMap` are Feusz'.
+- **Choosing the mode:** the F, S and P buttons beside each colour
+  field. The mode is read from the existing values, so there is no new
+  file format. P is detected when `colorMap` is not "none"; for Veusz'
+  `MarkerFill` (default `grey`), only when Points has a dataset.
+- **Color mapping:** the `Color` group in Properties, always shown under
+  a collapsed heading. Its fields:
+  - Series value;
+  - Point values;
+  - Min value, Max value, Value scaling;
+  - Hide outside range.
+- **The main `color`** of xy, function, fit, histo, nonorthpoint,
+  point3d and function3d is hidden but kept in files. Parts still refer
+  to it by default.
+- **Apply to other parts** copies a colour to the other parts of the
+  same widget, for each selected widget. A part in Points mode gets
+  "none" when the source has no colour map.
+- **Palettes** are colour maps only. The categorical `theme:` palettes
+  were removed, and old values are converted to `auto`.
+  - Edit → Palettes edits them: stops, interpolation in sRGB, OKLab,
+    OKLCH or HSV, discrete or continuous, reverse, range.
+  - Previews show three colour-vision types and greyscale.
+  - Imports read GIMP `.gpl`, ParaView JSON and the library's JSON.
+  - The library is `palettes/*.json` in the settings folder.
+  - In a document, a palette is a Veusz colormap plus Feusz' custom
+    `palette` definition. Renaming a palette updates the settings that
+    use it.
+
+### 3.4 Bindings (2026-12-22 and 12-23)
+
+- A `binding` widget, a child of a page, graph or grid, sets one setting
+  of many widgets.
+- **Settings:**
+  - `values`, one field read in this order: a dataset name; a comma
+    list (quoted items stay text); a quoted text; a number; an
+    identifier as text; a Python expression;
+  - `targets`, relative paths whose order matters (reordered by
+    dragging);
+  - `onShort`: `keep` warns, `cycle` repeats as in #758.
+- **Push, not pull.** On each document change, values are written into
+  the targets in the same undo step. Saved files, and Veusz, keep the
+  values.
+- A setting held by two bindings goes to the first. Loops write nothing.
+  Both cases show as problems.
+- Bound settings are greyed, with "Go to binding" and "Unbind (keep the
+  value)". "Bind to dataset…" in the setting menu of several selected
+  widgets creates a binding.
+- Moving or renaming a target rewrites the paths.
+- In the data browser, "Create text dataset of names" makes a list of
+  dataset names to bind to dataset settings.
+- A binding has no Formatting. When Properties and Formatting are tabs
+  of one dock, Properties comes to the front for such widgets, and
+  Formatting returns for the next widget that has some, unless the user
+  chose a tab in between.
+
+### 3.5 Threads and document lifetime
+
+- Export, printing, fits and page drawing work on document snapshots
+  (`Document::snapshot()`) on workers, with `CancelScope`. A snapshot's
+  results are adopted only if the data has not changed
+  (`adoptEvaluations`).
+- `EvaluatorScope` lets a thread use its own expression evaluator.
+- One `DocumentSession` owns the document, its command interface and
+  every view, dock and dialog bound to it. They are closed in reverse
+  order while the document still exists. `noWidgetOutlivesItsDocument`
+  tests this.
+- Still on the UI thread: the first 150 ms of drawing a page, painting
+  on printers (Qt printers are not thread-safe), and fits run from
+  Python.
+- A worker evaluating Python holds the GIL during each evaluation, so a
+  console command waits.
+
+## 4. Windows Office integration
+
+### 4.1 OLE plots
+
+- ActiveQt failed: Word's site answered `CanInPlaceActivate()` with
+  S_FALSE, `DoVerb(SHOW)` failed, and the object stayed blank. A small
+  native COM server replaced it (`src/ole`).
+- The server is an STA local server registered with
+  `CoRegisterClassObject`. It implements `IOleObject`, `IDataObject`,
+  `IPersistStorage` and `IViewObject2`.
+- Editing starts the normal `feusz.exe`. The two are linked by a local
+  socket, not files. Each save sends the picture back
+  (`SaveObject`, view and data advise).
+- The storage stream `FeuszDocument` holds a magic number, the size in
+  HIMETRIC and the command script. Reading checks the size (64 MiB at
+  most) and lengths before allocating. The script is read as commands,
+  never run as Python.
+- The picture is vector EMF from `render::writeEmf()`. The EMF frame
+  and reference device are set to the object's extent; otherwise Word
+  adopts the page's physical size on update.
+- Registration is a separate, explicit command (`-regserverperuser`).
+  Builds never register. Registration must run in the real user's
+  session to be visible to Office.
+- Verified 2026-12-13 in Word and PowerPoint, Debug build: insert,
+  edit, save, resize, closing the container first, and saving and
+  reopening the `.docx` and `.pptx`.
+
+### 4.2 Clipboard
+
+- Edit > Copy offers the OLE plot (`Embed Source`, `Object Descriptor`)
+  before EMF, `image/png` and DIB, so that Ctrl+V in Word and PowerPoint
+  embeds an editable plot. Copy as Image offers Office's PNG and SVG.
+- Making Ctrl+V embed the OLE plot and also offering PNG and SVG in
+  Paste Special could not be done together. This covered:
+  - every combination of standard formats tried;
+  - the formats Office offers when it copies its own embedded objects;
+  - a custom `IDataObject`.
+- This is not proven impossible: no public specification fixes Office's
+  choice of formats. It holds for the Office version tested
+  (16.0.20625). Imitating Office's private formats was rejected as
+  fragile.
+- Ctrl+V in the GUI and COM's `Paste` choose the same formats, so COM
+  can be used to test pasting.
+- Clipboard converters must stay alive after Feusz exits.
+
+### 4.3 EMF
+
+- Gradients and translucent paths are composited into a 300 dpi raster.
+- Checked in Word and PowerPoint against Feusz' PNG. The mean difference
+  was 1.5–4.6 of 255. Word places the picture 2–7 px lower on its page.
+
+## 5. Accepted risks and limits
+
+- **Untrusted Python stays in process** (owner's decision, 2026-12-13).
+  - It is protected by the allow-list, a deadline checked at each Python
+    call, and size limits of about 4M elements per array or the size of
+    the document's data.
+  - Work inside one C call and memory beyond the size checks are not
+    bounded.
+  - Rejected alternatives: a numpy allocator with a byte budget
+    (`PyDataMem_SetHandler`), and a worker process with OS limits.
+- The untrusted allow-list refuses comprehensions and method calls. Code
+  that Feusz itself needs to run on document values (for example
+  `evaluate_texts` for binding values) is a dedicated function in
+  `driver.py`, not a wrapper expression.
+- Resource failures are tested on Linux with `RLIMIT_FSIZE` and
+  `RLIMIT_AS`. Saves in all four formats keep the earlier file, and
+  exports fail cleanly.
+
+## 6. Working with AI agents
+
+- Several agents (Claude, GPT/Codex) were used. A claim from another
+  agent's plan was checked against the source before it was adopted.
+- Agents' sandboxes may run as another Windows account. Registry
+  changes made there (OLE registration) are invisible to the user's
+  Office.
+- Commits must not contain local absolute paths, user names or the
+  private corpus. Check the staged diff before committing.
+- Planning notes that are not for the repository (`CLAUDE.md`,
+  `docs/plan`, `CL*.md`) are git-ignored.

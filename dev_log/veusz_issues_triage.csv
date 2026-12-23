@@ -152,7 +152,7 @@ issue,title,url,status,muse_v3,note
 415,Crash and bug reporter didn’t work,https://github.com/veusz/veusz/issues/415,not relevant,R2,Veusz traceback
 416,Feature Request: Alternate styles for broken axes. ,https://github.com/veusz/veusz/issues/416,open,R1,broken-axis symbol styles
 419,Different major date ticks on different computers,https://github.com/veusz/veusz/issues/419,not relevant,R2,"Different results on two computers, no file to reproduce"
-420,Feature suggestion: Grouping of variables in 'Properties' window ,https://github.com/veusz/veusz/issues/420,fixed,R1,Fixed: dataset choices grouped under their files' names when from several
+420,Feature suggestion: Grouping of variables in 'Properties' window ,https://github.com/veusz/veusz/issues/420,fixed,R1,"Fixed: dataset choices shown as a tree of folders, with linked files in tooltips (14f94d5)"
 422,"Question: Font-management, Latex",https://github.com/veusz/veusz/issues/422,not relevant,R3,question LaTeX
 423,Bug crash related to min/max on axis,https://github.com/veusz/veusz/issues/423,resolved,R2,"Axis bounds accept numbers, Auto, ISO dates (#40) or expressions; leaving the box sets the shown text, which reads back as the same value"
 426,Feature Request: Set marker style by value,https://github.com/veusz/veusz/issues/426,resolved,R1,partial: per-point markers dataset (no per-category key)
@@ -208,7 +208,7 @@ issue,title,url,status,muse_v3,note
 511,Boldface problem,https://github.com/veusz/veusz/issues/511,resolved,R2,=435: bold works on Windows
 512,Bug: The axis function does not match linked axis until some user event occurs,https://github.com/veusz/veusz/issues/512,resolved,R2,Checked with the reporter's document: the linked axis-function matches its axis on the first draw (axes are ranged before drawing)
 513,Two Suggestions: Automatically move to next line is dataset editor and auto negative values for negative error,https://github.com/veusz/veusz/issues/513,resolved,R1,Enter moves down in the data editor; negative errors still need '-'
-514,Feature request: Batch import files,https://github.com/veusz/veusz/issues/514,open,R1,batch import
+514,Feature request: Batch import files,https://github.com/veusz/veusz/issues/514,fixed,R1,"Fixed: several files imported at once, each into its own folder ($BASENAME) (9ff2cee)"
 515,"Feature request: Combine page with grid in one container object, introduce objects references (clones)",https://github.com/veusz/veusz/issues/515,open,R1,clones / page+grid
 516,Feature request: option to not to clip xy beyond its axis,https://github.com/veusz/veusz/issues/516,fixed,R1,Fixed: xy clip = none draws beyond the axes
 517,Feature request: Add Keys to Shapes,https://github.com/veusz/veusz/issues/517,open,R1,key entries for shapes
@@ -343,7 +343,7 @@ issue,title,url,status,muse_v3,note
 736,PDF export condensed,https://github.com/veusz/veusz/issues/736,resolved,U6,=658
 737,[HELP] Plotting a Circle in 3D,https://github.com/veusz/veusz/issues/737,not relevant,R3,question
 741,Problems trying to relearn Veusz,https://github.com/veusz/veusz/issues/741,not relevant,R3,question
-742,Plotting many groups of samples with same variables,https://github.com/veusz/veusz/issues/742,open,R1,plot groups by category (=426)
+742,Plotting many groups of samples with same variables,https://github.com/veusz/veusz/issues/742,open,R1,"plot groups by category (=426). Partly met by dataset folders, data scopes and Clone for folders"
 743,"Veusz on Apple Silicon Mac - arm64 binary app / compiling tutorial, please.",https://github.com/veusz/veusz/issues/743,resolved,R1,Apple silicon package
 746,plotting in Veusz,https://github.com/veusz/veusz/issues/746,not relevant,R3,question
 755,external python for v4.1,https://github.com/veusz/veusz/issues/755,open,U5,"FEUSZ_PYTHONHOME selects a Python home, but only one built with the same version"
@@ -351,7 +351,7 @@ issue,title,url,status,muse_v3,note
 761,How to translate the UI,https://github.com/veusz/veusz/issues/761,resolved,R3,zh_CN and six other translations are included
 762,CSV Import Issue,https://github.com/veusz/veusz/issues/762,not relevant,R2,no info (Veusz 4.1 CSV)
 764,Access to file tags from Plugin function getDatasets,https://github.com/veusz/veusz/issues/764,open,R1,plugin API tags
-765,property selection for colormap sequence,https://github.com/veusz/veusz/issues/765,open,R1,colormap sequence for chosen colour setting
+765,property selection for colormap sequence,https://github.com/veusz/veusz/issues/765,fixed,R1,"Fixed: each colour setting has its own mode (Fixed, Series, Points) and palette, so line, marker and fill colours are chosen separately (dd29787, 0bc5b19)"
 767,Expressions in axis min or max not working??,https://github.com/veusz/veusz/issues/767,fixed,R2,"Fixed with #731: the expression is evaluated when entered, stored as its value"
 769,How to create 3D data surface Plot from csv file?   How to create Datasets after import csv files?,https://github.com/veusz/veusz/issues/769,not relevant,R3,question
 770,Export PDF page format chsnged in 4.1,https://github.com/veusz/veusz/issues/770,resolved,U6,=658
@@ -402,6 +402,6 @@ issue,title,url,status,muse_v3,note
 839,Low contrast check boxes and tabs,https://github.com/veusz/veusz/issues/839,fixed,U5,Fixed: in the Breeze dark scheme (Fusion) check boxes and tabs get light edges; Fusion drew them darker than the window
 843,Axis direction not saved/read correctly in VSZ file,https://github.com/veusz/veusz/issues/843,resolved,R2,Checked: axis directions survive saving
 844,Allow removing textLength XML attribute on SVG export,https://github.com/veusz/veusz/issues/844,resolved,U6,The SVG writer writes no textLength
-845,safe-eval sandbox escape gives arbitrary file write (and code execution) when opening a document (.vsz),https://github.com/veusz/veusz/issues/845,resolved,U6,partial: untrusted documents limited (CODE_REVIEW accepted risk)
+845,safe-eval sandbox escape gives arbitrary file write (and code execution) when opening a document (.vsz),https://github.com/veusz/veusz/issues/845,resolved,U6,partial: untrusted documents limited (accepted risk: knowledge.md §5)
 846,Missing Data At Top of Columns Is Not Converted to NaNs With Cells Deleted,https://github.com/veusz/veusz/issues/846,fixed,R2,Works with 'blanks as data'; without headers fixed with #331
 848,Radian labelling of Polar Coordinates are incorrect !,https://github.com/veusz/veusz/issues/848,fixed,R2,Fixed: only a coefficient of 1 is dropped

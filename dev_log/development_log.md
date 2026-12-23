@@ -1,0 +1,249 @@
+# Feusz development log
+
+What was built, in order, from 2026-12-02 to 2026-12-23. Commit IDs are
+given so the details can be found with `git show`. From 12-03 to 12-06
+many commits appear twice in `git log`, once from the fork and once from
+`main`; only one ID is given. Plan references (D1–D20, stages A–G) are
+to `project_plan.md`.
+
+## 2026-12-02: plan
+
+- The owner wrote the first request.
+- Claude wrote plans v1 and v2, and GPT wrote two plans. Each of GPT's
+  claims was checked against Veusz' source before it was used.
+- After four rounds of questions, plan v3 settled D1–D19.
+
+## 2026-12-03: scaffold, data and rendering
+
+- Scaffold: document model, GUI shell, compatibility spec, CI (e8fa4e6).
+- Loading and saving Veusz documents, checked against Veusz itself
+  (c2e3b48).
+- Static datasets, 2D datasets, the Data dock, linked files, CSV with
+  Veusz' date formats, 2D and nD data (852a2bd–71419eb).
+- Documents written as Python programs, run in embedded CPython
+  (83efc62).
+- Expression datasets, custom definitions, 2D expressions, histograms,
+  filters, and Veusz' dataset plugins (802610c–eda98a4).
+- Rendering through display lists (a0e42a3). Then Veusz' rich text,
+  grids, axes, xy, functions, bars, labels, keys, label axes, date axes,
+  vector fields, colour maps, images and colour bars, function axes,
+  shapes, fits, box plots, histograms, broken axes, polar and ternary
+  graphs (4c081f1–4616e6b).
+- Contours are traced by Feusz' own code; the plan was amended so that
+  nc_cntr is not used (0cf6bec, d3bd653).
+- Rendering is compared with Veusz' self-test output and documents
+  (cdeceb9, 609b3fd). Veusz' bundled import plugins and FITS are read
+  natively (1cd2c7a, 410436b).
+
+## 2026-12-04: HDF5, 3D, page editing and dialogs
+
+- HDF5 import and `.vszh5` documents (22e7c32, 0107ff2).
+- Veusz' 3D engine ported. 3D scenes, points, functions, surfaces and
+  volumes drawn (dff7004–91317ab).
+- Unpublished documents compared too (c877d47).
+- On the page: selecting by clicking, zoom and paging, dragging graphs,
+  labels, shapes, keys, lines, axes, page corners and 3D controls
+  (3416eac–2ff022a).
+- Property editors for colours, integers, datasets, axes, fonts, styles
+  with icons, distances in other units, sliders and notes
+  (76a2c95–b3f4542).
+- Import dialog with every tab, dataset editor, create dialogs, Python
+  console, histogram, filter and dataset plugin dialogs
+  (f25e741–77b0672).
+
+## 2026-12-05: the rest of Veusz' GUI, and the first improvements
+
+- Reload, widget clipboard and ordering, Custom definitions, Default
+  styles, File > New, View and Help items, Print, preferences as checked
+  JSON, Open Recent (7a8d341–c8dbb29).
+- Graph tools, data picker (also polar and ternary), Capture, Export
+  dialog, page menu, Copy as Image, toolbars and icons, update check,
+  multiple selection, dropped documents (b3676b4–e81e248).
+- Data navigator menu, grouping, filtering and dataset copy/paste.
+  Trusting documents and folders from the GUI (5ec199d–343b4c6).
+- The Δ field (D13) (edc88d5). It was removed on 12-09.
+- Tree drag and drop, page scrolling, axis values in the status bar,
+  list editors, colour map and style choosers, Tools menu with Veusz'
+  tools plugins (bd998cd–dcb036b).
+- History pane, undo limited by memory and count (4ca3f17–975c71a).
+- Selecting inside shapes, Alt for widgets below, rubber band; arrow
+  keys; snapping with guides; align and distribute; 3D rotate and zoom
+  with presets; colour schemes; changeable shortcuts (27414ff–c875267).
+
+## 2026-12-06: Veusz PRs, embedding, the wheel
+
+- Image and SVG file widgets with crop, and Ctrl+drag cropping (a3fd39a,
+  0d612c2).
+- Veusz PR #840 (label formatting) and PR #842 (EMF export, EMF/DIB/PNG
+  on the clipboard) (7834292, 7f6f617).
+- Snapping to ticks and a grid; panning 3D with Shift (f934024, de49210).
+- The document embedded in exported PNG files; documents from images
+  never trusted by folder; pasting a copied page back as widgets
+  (8e6e5f0, 2b09237, d8ab942).
+- `import feusz` as a package and a wheel, with Qt, HDF5 and the C++
+  runtime bundled (2e672e7, edd41a4).
+
+## 2026-12-07: plan items of stage E
+
+- `import feusz` beside PyQt6; `feusz.embed` (also `veusz.embed`);
+  Windows wheel in CI (9d97171–4184c6e).
+- D20 recorded: Veusz need not open Feusz' documents (d474f70).
+- 2D lines coloured by data, fill between, a marker per point, gradient
+  fills, exact ticks (d15c601–9a5836d).
+- Fitting: LM in C++, iminuit, lmfit-named statistics, bands, fixed
+  parameters and bounds (e6338c6–d6e0dd8).
+- Implicit functions and relative bar stacking (f5e4543, 98e2c9c).
+- OLE: an ActiveQt prototype (b5462e2). Word refused in-place
+  activation and showed a blank object. The owner approved replacing it
+  with a small native COM server (a76f85d).
+- Startup documents are loaded after the event loop starts, which fixed
+  a crash when OLE started Feusz (248c8df).
+
+## 2026-12-08: OLE, command line, translations, packages
+
+- OLE plots drawn at their page's size; edits read back through a local
+  socket; presentation kept while editing; copying a plot to paste into
+  Word as an object; storage versioned (b46afd1–82a8aec).
+- Edit > Copy: the copied part as its own document; the OLE plot offered
+  before its EMF so that Word embeds it (a2cd42b–f11e4bd). The clipboard
+  study is summarised in `knowledge.md` ("OLE and the clipboard").
+- `feusz_ole` built by default on Windows (85dd4c5).
+- Veusz' command-line options; macOS FileOpen; translations carried over
+  and the settings' texts translated; program packages for three
+  systems (27ffc31–86c6fd6).
+
+## 2026-12-09: shapes like PowerPoint, the Data mode
+
+- All selected shapes show controls, move, resize and turn together;
+  front/back ordering; labels edited in place (1a6a337–296acef).
+- Δ field removed (df01828).
+- Dataset editor design E1–E12 (cb42bb1, 74a9995).
+- Renaming datasets updates what refers to them; clipboard in the
+  editor and import dialog; Plot and Data modes; kind icons; spreadsheet
+  input, fills and the formula bar; statistics, find and replace, row
+  filter; tag sheets and sorting; copying as CSV, Markdown or LaTeX;
+  pasting tables as new datasets; fill handle; unlinking to edit;
+  "Show data"; usages and "→" from settings; two-level headers
+  (ae6b39f–3bea6ef).
+- Property editors with Veusz' tabs, labels and setting menu
+  (525aee7, ba1535a).
+
+## 2026-12-10 and 12-11: Veusz details
+
+- Bezier lines, plot update policy, matched axes, stone binning, marker
+  fills, key entries for contours, NPZ (deflated, datetime64, ZIP64),
+  non-linear images, arrow fills, date labels and broken date axes
+  (9b0d252–0e221d7).
+- Example documents and Veusz' tutorial, offered on the first start
+  (c583110, 499a79d, f73f286). This reversed the tutorial part of D8.
+- Dataset editor header with names and types (66cfa82).
+
+## 2026-12-12 and 12-13: joining `main`, CI and review
+
+- The fork's history was joined to `feusz/feusz` `main` (a5230ec). From
+  here, work goes directly to `main` (D18 changed).
+- CI on Linux and macOS; fixes for GCC 15, Clang and macOS fonts;
+  package builds (031c1df–b0e9dff). Tag v0.0.1.
+- `.fszh5` documents (33df658).
+- Two code reviews, of 33df658 (18 findings) and 9eb892f (15 findings).
+  All findings were fixed with regression tests (ce0069e, c79725b). They
+  covered precision, transactional loading, fit statistics, weighted
+  histograms, reversed axes, export diagnostics, strict export, memory
+  and lifetime.
+- Workers for drawing, fitting and printing; a thread-safe evaluator
+  (`EvaluatorScope`); full-disk and out-of-memory tests (bc187a7,
+  af90d6e).
+- Weekly fuzzing (d06eff6). The Veusz load check skips documents that
+  Veusz itself cannot export (55d816c).
+- `DocumentSession` owns every view, dock and dialog bound to a document
+  (0fa7a47).
+- Checked on Windows 11: EMF playback in Word and PowerPoint, OLE round
+  trips, cancelling print, export and fits (d4bf89b, a962220, 85c7041).
+- The owner accepted the risk of untrusted Python in process (237a804).
+- Feusz 0.0.2.
+
+## 2026-12-14: side-by-side check with Veusz
+
+- Feusz and Veusz 4.2.1 compared screen by screen. Panes, editors,
+  icons, help texts and sizes fixed (8664b68, bd8238b). The remaining
+  differences are listed in `knowledge.md`.
+
+## 2026-12-20: Veusz' open issues
+
+- All open issues of Veusz were triaged against Feusz.
+  `veusz_issues_triage.csv` has one row per issue.
+- Reproduced bugs fixed: polar radian labels, 3D axis labels, `\phi`,
+  CSV blanks, repeated headers and ISO dates, lambdas, `BASENAME()`,
+  stacked bars, status bar values, cap styles (90ab399–64085e9).
+- Settings that refused input: ISO dates as bounds, ticks and breaks;
+  expressions in float and colour settings; datasets of one value in
+  functions (2bce046–8c7162c).
+- GUI gaps: opening an open file, layout reset, tutorial steps, tree
+  check boxes, CSV export, resizable columns, grouped dataset choices,
+  several export formats at once, documents changed on disk, folder in
+  the title, dark schemes (60eb070–c891657).
+- Features asked more than once: every nth tick label, xy clipping,
+  thousands separators, extra and suppressed ticks, hiding points
+  outside the colour range, key improvements (on top, column and symbol
+  gaps, contours, empty plots left out, outside the graph, title font),
+  `MoveWidget`, relative `SETTING()` paths, None/null in CSV, full-length
+  colour bars (e8fc2fe–dc9fa23).
+- Errors carried through data expressions (4d40679). Tags v0.0.3 and
+  v0.0.4.
+- Leaving a setting's box sets only what was typed; Feusz' settings
+  placed among their panel's (a3b769a, a700574).
+
+## 2026-12-21: import dialog
+
+- The import dialog laid out as Veusz', with remembered boxes and help
+  (af8f2ed).
+
+## 2026-12-22: dataset folders, bindings, palettes
+
+- The owner's memo about colours, assigning settings in bulk, and
+  dataset hierarchy was checked and turned into designs. The owner chose
+  the recommended answers. The designs are summarised in
+  `knowledge.md`.
+- Dataset folders, in stages H1–H5:
+  - H1: names as paths (1d42541);
+  - H2: folders in the browser, editor and import (9ff2cee);
+  - H3: data scopes (d27ed38);
+  - H4: `DatasetPicker` as a tree (14f94d5);
+  - H5: folder commands, HDF5 export, Clone for folders, CSV split by
+    column (800e5f2).
+- Veusz #758, datasets assigned to several widgets in turn (04557d4).
+- Links follow widgets renamed and moved in the GUI (bc36707).
+- Colours, stages 3–6:
+  - palettes for automatic colours (6490f51);
+  - the palette editor and library (8c69a17);
+  - the binding widget, and loops of bindings detected (7fedae3,
+    c08263c);
+  - Fixed/Series/Points modes (dd29787);
+  - palette renames followed (26c8ccb);
+  - `auto:<palette>` per part (0bc5b19);
+  - error bars coloured by point (b5d383e);
+  - palettes in bar fills and lines (2273b75, 400e5ea).
+- The owner asked twice for the colour settings to be simplified. Each
+  colour choice now has one place, and the Color tab shows only what the
+  parts use (e1354e4, f4793ed).
+
+## 2026-12-23: colour model settled, bindings and editor polish
+
+- Color mapping back among the properties, under a collapsed heading
+  that is always shown (d1a5593, a0b1a13).
+- `auto` is Veusz' automatic colour again (theme colours, numbered over
+  the graph's plotters). Series means `auto:<palette>`. Theme colours
+  are edited in Custom definitions → Colors again. Apply to other parts
+  works on every selected widget (edb875c).
+- A binding's values in one field, read as a dataset, a list, a number,
+  text or an expression (463072a).
+- Categorical palettes (`theme:…`) removed; old values are converted
+  when read (252de46).
+- Review of the colour changes: the implicit plotter's Color group,
+  conversion order, Apply to other parts in Points mode, palette rename
+  (c76a90b).
+- List editors reordered by dragging; Properties raised automatically
+  for widgets with no formatting; New in the Data pane opens the new
+  dataset with its name being edited (8571acc).
+- Planning documents merged into `dev_log` (this file and its three
+  companions).
