@@ -733,3 +733,33 @@ source code was changed.
   them. The module was built from source with `build_qt.py`'s options, but
   without the infix. The changed workflows, packages, a built wheel,
   macOS and Linux were not run. No AVIF file was written.
+
+### Python programs in `Load()`, and fuzzing of the data readers
+
+- Owner's decision (D24): Python `Load()` and `Document(filename)` refuse
+  a file that is a Python program unless `trusted=True` is given; the
+  error says so. Before, such a file was always run, as in Veusz. Also a
+  document that calls `BASENAME()`, for example, is such a program.
+- `tools/ci/fuzz_data.py` changes copies of the tests' FITS, HDF5, NPY,
+  NPZ, QDP, CSV, text and raw binary files and imports them, after 25
+  fixed cases with deep nesting and extreme sizes (3 of them need h5py). A
+  crash, a sanitizer's report, 3000 MiB of memory or a run past the time
+  limit fails. It runs in CI and in the weekly job; `fuzz_documents.py`
+  has the memory limit too.
+- It found these, now fixed:
+  - HDF5 groups inside themselves or nested 3000 deep used up the stack.
+    A group already being read is skipped; more than 100 levels or 200000
+    objects are refused. The import dialog's tree has the same limits.
+  - A large HDF5 dataset of which nothing is stored ended the program.
+    One over 512 MiB is refused if it is more than 1100 times larger than
+    what is stored, and running out of memory is an ordinary error.
+  - Many blank lines together in n-dimensional text used up the stack, and
+    about 60 took practically for ever: `ndShape()` measured the first
+    child twice at each level. Arrays now have at most 64 dimensions, as
+    in numpy.
+- Tests: `test_python_programs` (`test_pymodule`), `hostileFiles`
+  (`test_hdf5`), `manyDimensions` (`test_datasets`). All 22 CTest targets
+  pass (Release, Windows). After the fixes, 1800 documents with about
+  13,000 changed files gave no failure. The sanitized build, the changed
+  workflows, macOS and Linux were not run. `.npz` bombs are not tried,
+  because they are not limited yet (`future_plan.md` §1.3).

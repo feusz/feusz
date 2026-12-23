@@ -8,8 +8,7 @@ plan is `project_plan.md`; background is in `knowledge.md`.
 The first review read the code only. A second pass on 2026-12-23 ran the
 riskiest claims against the Release build and compared them with the
 Veusz 4.2.1 source (method and results in `development_log.md`). So:
-- §1.1 holds what is left of the defects that were **reproduced**. Do
-  these first;
+- §1.1 holds defects that were **reproduced**. Do these first;
 - §1.2 and §1.3 hold the other findings. Unless an item says otherwise,
   it comes from reading the code and has **not been run**: reproduce it
   with a failing test before changing anything;
@@ -20,15 +19,7 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
 ### 1.1 Reproduced defects
 
 The defects found in the second pass are corrected (2026-12-23; see
-`development_log.md`). Left:
-
-1. **Owner's decision: files that are Python programs.** Python `Load()`
-   runs them without asking, as Veusz does, so `trusted=False` does not
-   make loading a stranger's file safe. The alternative is to refuse such
-   files without `trusted=True`.
-2. **Fuzzing of the data readers.** The weekly job changes bytes of
-   `.vsz` files only. Add `.fits`, `.npy`/`.npz`, `.h5`, `.qdp`, CSV and
-   binary inputs, deep nesting, and runs with a limit on memory.
+`development_log.md`). None is left.
 
 ### 1.2 Overall design and architecture corrections
 
@@ -140,10 +131,10 @@ The defects found in the second pass are corrected (2026-12-23; see
   - *Memory safety & parser limits:* eliminate O(F²×R) reparsing and accept
     `QMetaType::Int` in `fitsHduIndex()`; fix `NaN` sort UB in `importGnuplot2D()`
     (`importplugins.cpp`); give a negative `offset` in `importBinary()`
-    its own message (it is refused now, as "shorter than its array"); cap inflated bytes in `.npz` `zipMembers()`
-    and HDF5 `readValues()` (with RAII `H5Treclaim`) and guard cyclic
-    HDF5 links + 2D axis validation (`readhdf5.cpp`); limit deep blank-line recursion in `readND()` /
-    `DatasetND` (`simpleread.cpp`, `dataset.cpp`); fix `sliceIndices()`
+    its own message (it is refused now, as "shorter than its array"); cap inflated bytes in `.npz`
+    `zipMembers()` (HDF5 refuses data over 512 MiB only if they are more
+    than 1100 times larger than what is stored); RAII `H5Treclaim` and 2D
+    axis validation (`readhdf5.cpp`); fix `sliceIndices()`
     overflow and catch `ScriptSyntaxError` in `arrayimport.cpp`; fix
     `floatToDateParts()` `int64_t` overflow and `year == 0` ->
     `days[-1]` OOB read in `dates.cpp`.
@@ -331,7 +322,8 @@ Do not work on these again without new evidence.
      installed SVG and bundled Python checks.
 2. **First runs of CI jobs that have not run yet.**
    - The weekly fuzz job (`.github/workflows/fuzz.yml`) has not had a
-     scheduled run.
+     scheduled run. `fuzz_data.py` has run on Windows only, without
+     sanitizers, which may find more.
    - Check the revised CI jobs on all three hosted runners, including
      failure log collection and package version checks.
    - Qt Image Formats: that the CI finds the module on all three systems,

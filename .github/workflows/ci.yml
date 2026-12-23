@@ -218,6 +218,10 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: python tools/ci/fuzz_documents.py --feusz build/src/app/feusz --cases 150 --timeout 120 --out fuzz-out
+      - name: Fuzz the data readers
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: python tools/ci/fuzz_data.py --feusz build/src/app/feusz --cases 60 --timeout 120 --out fuzz-out
       - name: Upload failing fuzz cases
         if: failure()
         uses: actions/upload-artifact@v4

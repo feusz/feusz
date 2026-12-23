@@ -5,14 +5,19 @@
 
 #include <QtGlobal>
 
+#include <cstddef>
 #include <limits>
 #include <optional>
 #include <vector>
 
 namespace feusz {
 
+// The most dimensions of an array, as in numpy. Code that goes through an
+// array calls itself for each dimension.
+inline constexpr size_t maxDimensions = 64;
+
 // The product of `shape` (C order; 1 for no dimensions), or nullopt if a
-// size is negative or the array cannot be held. An array with a dimension
+// size is negative, or the array has too many dimensions or cannot be held. An array with a dimension
 // of 0 has no elements, but its other sizes are still looped over (its
 // rows) or allocated (its indices), so they are limited too.
 inline std::optional<qsizetype> arraySize(const std::vector<qsizetype>& shape) {
@@ -23,6 +28,8 @@ inline std::optional<qsizetype> arraySize(const std::vector<qsizetype>& shape) {
     qsizetype rows = 1; // (of those before the first 0)
     qsizetype largest = 0;
     bool empty = false;
+    if (shape.size() > maxDimensions)
+        return std::nullopt;
     for (qsizetype n : shape) {
         if (n < 0)
             return std::nullopt;

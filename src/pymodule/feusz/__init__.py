@@ -118,9 +118,9 @@ class Document:
         compute with functions Feusz allows, unless trusted=True: then
         they may use all of Python (methods, comprehensions, imports).
 
-        This does not make it safe to load files from others: a file that
-        is a Python program, not only commands, is always run, and the
-        document is then trusted."""
+        A file that is a Python program, not only commands, is run with
+        trusted=True and refused (RuntimeError) without it. Veusz always
+        runs it."""
         self._doc.load(os.fspath(filename), bool(trusted))
 
     @property

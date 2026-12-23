@@ -434,8 +434,9 @@ std::vector<qsizetype> ndShape(const NDNode& n) {
     if (n.children.empty())
         return s;
     const std::vector<qsizetype> sub = ndShape(n.children.front());
-    for (const NDNode& c : n.children)
-        if (ndShape(c) != sub)
+    // (each child once: twice would double the time with every dimension)
+    for (auto c = n.children.begin() + 1; c != n.children.end(); ++c)
+        if (ndShape(*c) != sub)
             throw Error(QStringLiteral("Could not convert data to n-D matrix"));
     s.insert(s.end(), sub.begin(), sub.end());
     return s;
@@ -497,6 +498,11 @@ std::map<QString, std::shared_ptr<const Dataset>> readND(const QString& name,
         if (!line.empty()) {
             if (dimidx != int(dimstack.size())) {
                 // insert new dimensions, if required
+                if (dimidx < 0 &&
+                    dimstack.size() + size_t(-(qint64(dimidx))) + 2 > maxDimensions)
+                    throw Error(QStringLiteral("too many blank lines together: arrays have at "
+                                               "most %1 dimensions")
+                                    .arg(maxDimensions));
                 while (dimidx < 0) {
                     dimstack.insert(dimstack.begin(), 0);
                     ++dimidx;

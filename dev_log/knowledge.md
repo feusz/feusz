@@ -83,6 +83,11 @@ The plan is `project_plan.md`; what was built when is in
 - `FEUSZ_TEST_MODE` sends preferences to a test location and turns off
   the update check. `FEUSZ_SMOKE_SCREENSHOT=<file.png>` saves a
   rendering for review.
+- `tools/ci/fuzz_data.py` changes the tests' data files and imports them.
+  Give a new reader or import option an entry in `SOURCES`, and an
+  extreme size or nesting a case in `fixed_cases()`. A function that calls
+  itself for nested data needs a limit on depth, and must go through each
+  child only once.
 - With offscreen Qt on Windows, no fonts are found, so exported text is
   drawn as boxes. Check text output with the `windows` platform.
   Setting `QT_QPA_FONTDIR` changes metrics and breaks `dragLabel`.
@@ -491,7 +496,7 @@ The owner reshaped this design several times. The final model:
   unbounded work inside a single C call) is an accepted risk, whereas
   ways around the size checks, unrestricted clipboard
   `ScriptRunner::Live`,
-  `.npz`/HDF5 decompression bombs, and FITS/QDP/ND bounds errors are
+  `.npz` decompression bombs, and FITS/QDP/ND bounds errors are
   unintended bugs tracked for fixing in `future_plan.md` §1. File reads
   by untrusted documents are not among them (next item).
 - **Untrusted documents may read any file** (owner's decision D21,

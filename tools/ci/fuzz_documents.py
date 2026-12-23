@@ -5,13 +5,16 @@
 Takes the test documents, changes a few bytes of each copy (tokens that
 parse badly, numbers at the limits, deletions) and exports it with
 `feusz --export`. Each must end with an exit code (an error is fine): a
-crash (a signal, or a sanitizer's report) or a run past the time limit is a
-failure, and the document is kept in the output folder to reproduce it.
+crash (a signal, or a sanitizer's report), a run past the time limit or one
+using too much memory is a failure, and the document is kept in the output
+folder to reproduce it. fuzz_data.py does the same with data files.
 
     fuzz_documents.py --feusz build/src/app/feusz --cases 300 --seed 1 --out fuzz-out
 """
 
-import argparse, glob, os, random, subprocess, sys
+import argparse, glob, os, random, sys
+
+from fuzz_run import run_feusz
 
 TOKENS = [b"(", b")", b"[", b"]", b"'", b'"', b",", b"\\", b"1e308", b"-1", b"nan",
           b"inf", b"0", b"999999999", b"\n", b"None", b"=", b"u'", b"b'", b"#",
@@ -40,6 +43,7 @@ def main():
     ap.add_argument('--seed', type=int, default=None)
     ap.add_argument('--timeout', type=float, default=60,
                     help='seconds a case may take (untrusted evaluations stop at 10)')
+    ap.add_argument('--memory', type=int, default=3000, help='MiB of memory a case may use')
     ap.add_argument('--out', default='fuzz-out', help='folder for failing cases')
     args = ap.parse_args()
 
@@ -50,7 +54,6 @@ def main():
     if not sources:
         sys.exit('no test documents found')
     os.makedirs(args.out, exist_ok=True)
-    env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
     failures = 0
     print('seed', seed, '-', len(sources), 'documents')
     for n in range(args.cases):
@@ -60,22 +63,9 @@ def main():
         case = os.path.join(os.path.abspath(args.out), 'case_%d_%d.vsz' % (seed, n))
         with open(case, 'wb') as f:
             f.write(data)
-        problem = None
-        try:
-            # (from the source's folder: the data files it imports)
-            r = subprocess.run([os.path.abspath(args.feusz), '--export', case + '.svg', case],
-                               env=env, capture_output=True, timeout=args.timeout,
-                               cwd=os.path.dirname(source))
-            stderr = r.stderr.decode('utf-8', 'replace')
-            if r.returncode < 0 or r.returncode > 128:
-                problem = 'crash (exit %d)' % r.returncode
-            elif 'ERROR: AddressSanitizer' in stderr or 'runtime error:' in stderr:
-                problem = 'sanitizer report'
-        except subprocess.TimeoutExpired:
-            stderr = ''
-            problem = 'no result after %g s' % args.timeout
-        if os.path.exists(case + '.svg'):
-            os.remove(case + '.svg')
+        # (from the source's folder: the data files it imports)
+        problem, stderr = run_feusz(args.feusz, case, args.timeout, args.memory,
+                                    os.path.dirname(source))
         if problem:
             failures += 1
             print('FAIL %s: %s (from %s)\n%s' % (case, problem, os.path.relpath(source, root),

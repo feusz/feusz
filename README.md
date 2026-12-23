@@ -299,8 +299,9 @@ doc.Export('plot.pdf')      # or .svg, .emf, .png, ...
 
 Documents made this way are trusted: their expressions may use all of
 Python. Those read with `Load()` are not, unless you pass `trusted=True`.
-A file that is a Python program is always run, so load only files you
-trust.
+A file that is a Python program (with loops or imports, for example) is
+refused without `trusted=True`, and run with it. Veusz' `Load()` always
+runs such files, so scripts that load them need the argument in Feusz.
 
 To draw on other threads (a web server, a thread pool), call
 `feusz.init_drawing()` on the main thread first.

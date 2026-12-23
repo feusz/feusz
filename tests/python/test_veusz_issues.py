@@ -152,7 +152,8 @@ class TestVeuszIssues(unittest.TestCase):
         path = self.path("named.vsz")
         with open(path, "w", encoding="utf-8") as f:
             f.write("SetDataText('b', [BASENAME()])\n")
-        self.assertEqual(list(feusz.Document(path).GetData("b")), ["named.vsz"])
+        self.assertEqual(list(feusz.Document(path, trusted=True).GetData("b")),
+                         ["named.vsz"])
 
     def test_40_date_axis_bounds(self):
         doc = graph()

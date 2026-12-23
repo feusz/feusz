@@ -1102,6 +1102,26 @@ private slots:
         QVERIFY(!arraySize(S{big, big, 0}));
         QVERIFY(!arraySize(S{big, 0})); // (too many empty rows)
         QVERIFY(!arraySize(S{0, big}));
+        QCOMPARE(arraySize(S(64, 1)), std::optional<qsizetype>(1));
+        QVERIFY(!arraySize(S(65, 1)));
+    }
+
+    // Blank lines together add dimensions
+    void manyDimensions() {
+        const auto rank = [](int blankLines) {
+            Document doc;
+            CommandInterface ci(doc);
+            const QString blank(blankLines, QLatin1Char('\n'));
+            ci.ImportStringND(QStringLiteral("n"),
+                              QStringLiteral("1 2\n") + blank + QStringLiteral("3 4\n"));
+            return int(static_cast<const DatasetND&>(*doc.datasets().at(QStringLiteral("n")).dataset)
+                           .shape()
+                           .size());
+        };
+        QCOMPARE(rank(1), 3);
+        QCOMPARE(rank(62), 64);
+        QVERIFY_THROWS_EXCEPTION(Error, rank(63));
+        QVERIFY_THROWS_EXCEPTION(Error, rank(100000));
     }
 
     // Undefined values are NaN: BLANK in images (as astropy 8.0.3 gives

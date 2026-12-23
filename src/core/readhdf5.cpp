@@ -33,8 +33,10 @@ bool isHdf5File(const QString& filename) {
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -55,6 +57,52 @@ QString objectName(hid_t obj) {
     H5Iget_name(obj, buf.data(), size_t(n) + 1);
     return QString::fromUtf8(buf.constData(), qsizetype(n));
 }
+
+// The way down the groups of a file. Links can make a group its own
+// descendant, or lead to the same groups in very many ways.
+class GroupPath {
+public:
+    // Go into `group`: false if already in it
+    bool enter(hid_t group) {
+        const QByteArray id = identity(group);
+        if (std::find(m_groups.begin(), m_groups.end(), id) != m_groups.end())
+            return false;
+        if (m_groups.size() >= maxDepth)
+            throw Error(QStringLiteral("The groups of the HDF5 file are nested more than %1 deep")
+                            .arg(maxDepth));
+        m_groups.push_back(id);
+        return true;
+    }
+    void leave() { m_groups.pop_back(); }
+    void countObject() {
+        if (++m_objects > maxObjects)
+            throw Error(QStringLiteral("The HDF5 file has more than %1 objects").arg(maxObjects));
+    }
+
+private:
+    static constexpr size_t maxDepth = 100;
+    static constexpr int maxObjects = 200000;
+
+    // the file and the place in it
+    static QByteArray identity(hid_t obj) {
+#if H5_VERSION_GE(1, 12, 0)
+        H5O_info2_t info;
+        if (H5Oget_info3(obj, &info, H5O_INFO_BASIC) < 0)
+            throw Error(QStringLiteral("Cannot read a group of the HDF5 file"));
+        const auto& place = info.token;
+#else
+        H5O_info_t info;
+        if (H5Oget_info(obj, &info) < 0)
+            throw Error(QStringLiteral("Cannot read a group of the HDF5 file"));
+        const auto& place = info.addr;
+#endif
+        return QByteArray(reinterpret_cast<const char*>(&info.fileno), sizeof info.fileno) +
+               QByteArray(reinterpret_cast<const char*>(&place), sizeof place);
+    }
+
+    std::vector<QByteArray> m_groups;
+    int m_objects = 0;
+};
 
 // --------------------------------------------------------------------------
 // Values (Veusz convertDatasetToObject(): numbers or text)
@@ -138,6 +186,21 @@ struct Source {
     }
 };
 
+// Refuse a dataset that claims to be large but holds next to nothing: a
+// small file could otherwise use up the memory. Deflate, the strongest usual
+// filter, makes data at most 1032 times smaller.
+void checkStoredSize(hid_t dataset, size_t count, size_t elementSize) {
+    constexpr double alwaysAllowed = 512.0 * 1024 * 1024;
+    constexpr double maxRatio = 1100;
+    const double size = double(count) * double(elementSize);
+    if (size <= alwaysAllowed || size <= maxRatio * double(H5Dget_storage_size(dataset)))
+        return;
+    // (the data of a virtual dataset are in other files)
+    const Id plist(H5Dget_create_plist(dataset), H5Pclose);
+    if (H5Pget_layout(plist.get()) != H5D_VIRTUAL)
+        throw Error(QStringLiteral("HDF5 array is too large for the data stored"));
+}
+
 double rawInteger(const char* p, size_t size, bool isSigned) {
     auto get = [&](auto v) {
         std::memcpy(&v, p, sizeof v);
@@ -171,8 +234,8 @@ struct InvalidTexts {
 // The values of a dataset or attribute, or of one member of a compound
 // dataset, as h5py reads them; nullopt where Veusz' convertDatasetToObject()
 // raises ConvertError (types that are not numbers or text).
-std::optional<ImportArray> readValues(const Source& src, const char* member = nullptr,
-                                      InvalidTexts* invalid = nullptr) {
+std::optional<ImportArray> readValuesUnguarded(const Source& src, const char* member,
+                                               InvalidTexts* invalid) {
     InvalidTexts unused;
     InvalidTexts& texts = invalid ? *invalid : unused;
     const Id fileType = src.type();
@@ -225,6 +288,8 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
     }
     if (!elemSize || count > size_t(std::numeric_limits<qsizetype>::max()) / elemSize)
         throw Error(QStringLiteral("HDF5 array is too large"));
+    if (!src.attribute)
+        checkStoredSize(src.id, count, H5Tget_size(fileType.get()));
     if (e.kind == Kind::Number) {
         // The conversion type is double or an array of doubles. HDF5 can
         // populate the final vector directly, including compound members.
@@ -273,6 +338,20 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
         break;
     }
     return out;
+}
+
+std::optional<ImportArray> readValues(const Source& src, const char* member = nullptr,
+                                      InvalidTexts* invalid = nullptr) {
+    const auto tooLarge = [] {
+        return Error(QStringLiteral("There is not enough memory for the HDF5 array"));
+    };
+    try {
+        return readValuesUnguarded(src, member, invalid);
+    } catch (const std::bad_alloc&) {
+        throw tooLarge();
+    } catch (const std::length_error&) {
+        throw tooLarge();
+    }
 }
 
 // numpy array.tolist(), or the item of a 0-dimensional array
@@ -437,6 +516,7 @@ private:
 
     // Veusz walkFile()
     void walkFile(hid_t item, const QStringList& names) {
+        m_path.countObject();
         const QString name = objectName(item);
         if (H5Iget_type(item) == H5I_DATASET) {
             const Id type = typeId(H5Dget_type(item));
@@ -473,6 +553,8 @@ private:
                 readDataset(Source{item, false}, nullptr, attrs, item, name);
             }
         } else if (H5Iget_type(item) == H5I_GROUP) {
+            if (!m_path.enter(item))
+                return; // (its data are being read)
             QStringList children = linkNames(item);
             std::sort(children.begin(), children.end()); // Python sorted()
             for (const QString& c : children) {
@@ -480,11 +562,13 @@ private:
                 if (child) // (dangling links: "this does happen!")
                     walkFile(child.get(), {});
             }
+            m_path.leave();
         }
     }
 
     const Hdf5ImportParams& m_params;
     ArrayImport m_import;
+    GroupPath m_path;
 };
 
 } // namespace
@@ -557,19 +641,22 @@ std::vector<qsizetype> spaceShape(hid_t dataset) {
 }
 
 // Veusz addsub(): the children of a group, by name
-void addTreeChildren(ImportTreeNode& parent, hid_t group) {
+void addTreeChildren(ImportTreeNode& parent, hid_t group, GroupPath& path) {
+    if (!path.enter(group))
+        return;
     QStringList names = linkNames(group);
     std::sort(names.begin(), names.end());
     for (const QString& n : names) {
         const Id child(H5Oopen(group, n.toUtf8().constData(), H5P_DEFAULT), H5Oclose);
         if (!child)
             continue;
+        path.countObject();
         ImportTreeNode node;
         node.fullName = objectName(child.get());
         node.name = node.fullName.section(QLatin1Char('/'), -1);
         if (H5Iget_type(child.get()) == H5I_GROUP) {
             node.type = ImportTreeNode::Type::Group;
-            addTreeChildren(node, child.get());
+            addTreeChildren(node, child.get(), path);
         } else if (H5Iget_type(child.get()) == H5I_DATASET) {
             const Id type = typeId(H5Dget_type(child.get()));
             const std::vector<qsizetype> shape = spaceShape(child.get());
@@ -623,6 +710,7 @@ void addTreeChildren(ImportTreeNode& parent, hid_t group) {
         }
         parent.children.push_back(std::move(node));
     }
+    path.leave();
 }
 
 } // namespace
@@ -633,7 +721,8 @@ ImportTreeNode hdf5Tree(const QString& filename) {
     const Id root(H5Oopen(file.get(), "/", H5P_DEFAULT), H5Oclose);
     ImportTreeNode tree;
     tree.name = QStringLiteral("/");
-    addTreeChildren(tree, root.get());
+    GroupPath path;
+    addTreeChildren(tree, root.get(), path);
     return tree;
 }
 

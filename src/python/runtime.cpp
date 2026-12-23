@@ -1042,13 +1042,18 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
              })
         .def_prop_ro("trusted", [](ScriptedDocument& d) { return d.doc->isTrusted(); })
         .def("load", [](ScriptedDocument& d, nb::str filename, bool trusted) {
-            // (the caller's own Python asks for it: a program in the file
-            // runs, as Veusz' embedding API runs it; a file of commands is
-            // trusted only if the caller says so: plan D22)
+            // (plan D22, D24: the file is trusted, and a Python program in
+            // it run, only if the caller says so. Veusz always runs it.)
             auto candidate = std::make_unique<Document>();
-            LoadOptions options = loadOptions();
+            LoadOptions options;
+            if (trusted)
+                options = loadOptions();
             options.trusted = trusted;
             const LoadResult r = loadDocumentFile(*candidate, toQString(filename), options);
+            if (!r.ok && r.needsTrustedPython && !trusted)
+                throw Error(QStringLiteral("%1, which is not run unless you trust it. If you do, "
+                                           "use Load(filename, trusted=True)")
+                                .arg(r.error));
             if (!r.ok)
                 throw Error(r.error);
             auto runner = std::make_unique<ScriptRunner>(*candidate, ScriptRunner::Live{});

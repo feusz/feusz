@@ -87,6 +87,7 @@ These are the owner's decisions. Do not re-open them.
 | D21 | Files read by documents (2026-12-23) | A document may read local files, network paths and devices, whether it is trusted or not, as in Veusz. The risk is accepted (`knowledge.md` §5) |
 | D22 | Trust in the Python API (2026-12-23) | Documents made with `import feusz` or `feusz.embed` are trusted |
 | D23 | Wrong numbers inherited from Veusz (2026-12-23) | Corrected one by one. Each is recorded as a known difference |
+| D24 | Python programs in `Load()` (2026-12-23) | The Python API refuses a file that is a Python program unless `trusted=True` is given. Veusz always runs it |
 
 Later decisions on single features are listed in `knowledge.md`, with
 their designs. These cover the dataset editor (E1–E12), dataset folders
@@ -210,10 +211,10 @@ user together.
      trusted locations" in `askRunPython()`; `Preferences > Security`
      does not check unsuitable folders; and macOS path checks need
      case-insensitive / symlink-resolved comparison.
-   - *Python API (D22):* documents made by a program with
+   - *Python API (D22, D24):* documents made by a program with
      `import feusz` or `feusz.embed` are trusted. Files read with
-     `Load()` are trusted only with `trusted=True`, except that a file
-     that is a Python program is run, as in Veusz, and is then trusted.
+     `Load()` are trusted only with `trusted=True`. Without it, a file
+     that is a Python program is refused.
 
 Also:
 - Preferences are versioned, checked JSON. Trusted folders, permissions
@@ -327,8 +328,7 @@ helps but is never assumed in estimates.
   tests against Veusz' output (`test_golden`, `test_render`).
 - GUI scenario tests, offscreen (`test_gui_smoke`).
 - Performance (`test_perf`), resource failures (full disk, refused
-  memory), sanitizers, fuzzing *(gap: only `.vsz` text is fuzzed, not
-  the readers of FITS, NPY, HDF5, QDP and CSV files)*.
+  memory), sanitizers, fuzzing of documents and of the data readers.
 - Install-to-uninstall tests on clean systems.
 
 ### 9.2 Judging compatibility

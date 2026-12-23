@@ -100,7 +100,7 @@ class TestModule(unittest.TestCase):
                     f.write(start + b"Add('page')\nSet('page1/notes', 'caf\xe9')\n")
                 line = 2 + start.count(b"\n")
                 with self.assertWarnsRegex(RuntimeWarning, "Line %i is not valid UTF-8" % line):
-                    d = feusz.Document(path)
+                    d = feusz.Document(path, trusted=bool(start))
                 self.assertEqual(d.Get("/page1/notes"), "caf\ufffd")
 
     # plan D22: a document made by the program is trusted, a file it loads
@@ -147,6 +147,33 @@ class TestModule(unittest.TestCase):
                 d.Load(path)
             self.assertTrue(d.trusted)
             self.assertEqual(list(d.GetData("m")[0]), [3., 4., 5.])
+
+    # plan D24: a file that is a Python program is run only if trusted
+    def test_python_programs(self):
+        from feusz.embed import Embedded
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "program.vsz")
+            ran = os.path.join(tmp, "ran")
+            with open(path, "w") as f:
+                f.write("open(%r, 'w').close()\nfor i in range(2):\n    Add('page')\n" % ran)
+            for d in (feusz.Document(), Embedded("t", hidden=True)):
+                d.SetData("kept", [1])
+                with self.assertRaisesRegex(RuntimeError, "Python program.*trusted=True"):
+                    d.Load(path)
+                with self.assertRaisesRegex(RuntimeError, "Python program.*trusted=True"):
+                    feusz.Document(path)
+                self.assertFalse(os.path.exists(ran))
+                self.assertEqual(list(d.GetDatasets()), ["kept"])
+                self.assertTrue(d.trusted)
+                d.Load(path, trusted=True)
+                self.assertTrue(os.path.exists(ran) and d.trusted)
+                self.assertEqual(list(d.GetChildren("/")), ["page1", "page2"])
+                os.remove(ran)
+            # an error in the program is reported as before
+            with open(path, "w") as f:
+                f.write("import math\nAdd('nothing')\n")
+            with self.assertRaisesRegex(RuntimeError, "Line 2"):
+                feusz.Document(path, trusted=True)
 
     def test_dotted_folder_rename(self):
         d = feusz.Document()

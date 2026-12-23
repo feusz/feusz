@@ -375,6 +375,75 @@ private slots:
         QVERIFY(!r.warnings.isEmpty());
     }
 
+    // Files that would use up the stack or the memory
+    void hostileFiles() {
+        QTemporaryDir dir;
+        const auto path = [&](const char* name) { return dir.filePath(QLatin1String(name)); };
+        const auto create = [&](const char* name) {
+            return H5Fcreate(path(name).toUtf8().constData(), H5F_ACC_TRUNC, H5P_DEFAULT,
+                             H5P_DEFAULT);
+        };
+        const auto group = [](hid_t loc, const char* name) {
+            return H5Gcreate2(loc, name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        };
+        const auto import = [&](const char* name) {
+            Document doc;
+            CommandInterface ci(doc);
+            CommandInterface::Hdf5Import m;
+            m.items = QVariantList{QStringLiteral("/")};
+            ci.ImportFileHDF5(path(name), m);
+            QStringList names;
+            for (const auto& [n, d] : doc.datasets())
+                names << n;
+            return names;
+        };
+        const double x[] = {1, 2};
+        // a group inside itself: its data are read once
+        hid_t f = create("cycle.h5");
+        hid_t a = group(f, "a");
+        write1d(a, "x", H5T_NATIVE_DOUBLE, x, 2);
+        const hid_t b = group(a, "b");
+        H5Lcreate_hard(f, "a", b, "up", H5P_DEFAULT, H5P_DEFAULT);
+        H5Gclose(b);
+        H5Gclose(a);
+        H5Fclose(f);
+        QCOMPARE(import("cycle.h5"), QStringList{QStringLiteral("x")});
+        QCOMPARE(hdf5Tree(path("cycle.h5")).children.size(), size_t(1));
+        // groups nested in one another
+        for (int depth : {90, 3000}) {
+            f = create("deep.h5");
+            hid_t g = H5Gopen2(f, "/", H5P_DEFAULT);
+            for (int i = 0; i < depth; ++i) {
+                const hid_t next = group(g, "g");
+                H5Gclose(g);
+                g = next;
+            }
+            write1d(g, "x", H5T_NATIVE_DOUBLE, x, 2);
+            H5Gclose(g);
+            H5Fclose(f);
+            if (depth == 90) {
+                QCOMPARE(import("deep.h5"), QStringList{QStringLiteral("x")});
+            } else {
+                QVERIFY_THROWS_EXCEPTION(Error, import("deep.h5"));
+                QVERIFY_THROWS_EXCEPTION(Error, hdf5Tree(path("deep.h5")));
+            }
+        }
+        // large datasets of which nothing is stored
+        for (hsize_t n : {hsize_t(1) << 27, hsize_t(1) << 40}) {
+            f = create("huge.h5");
+            const hid_t space = H5Screate_simple(1, &n, nullptr);
+            const hid_t plist = H5Pcreate(H5P_DATASET_CREATE);
+            const hsize_t chunk = 65536;
+            H5Pset_chunk(plist, 1, &chunk);
+            H5Dclose(H5Dcreate2(f, "x", H5T_NATIVE_DOUBLE, space, H5P_DEFAULT, plist,
+                                H5P_DEFAULT));
+            H5Pclose(plist);
+            H5Sclose(space);
+            H5Fclose(f);
+            QVERIFY_THROWS_EXCEPTION(Error, import("huge.h5"));
+        }
+    }
+
     // (Feusz, dataset hierarchy H5) datasets written as a plain file, the
     // folders as groups, read back the same with groupfolders
     void exportedDatasets() {
