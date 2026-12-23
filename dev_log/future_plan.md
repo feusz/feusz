@@ -183,14 +183,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     `Ternary/fracsize == 0` & `binding` skip warnings, and latent
     `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
 - **Python runtime & plugins (`src/python/`):**
-  - add NULL
-    checks after `PySet_New` / `PySequence_Tuple` (`runtime.cpp:170`);
-    check `_MAX_LENGTH` before `_substitute` and skip backticks inside
-    strings; fix `LANG({...})` in untrusted documents (`ast.Dict`);
-    flatten tuple rows in `dataset_plugin`; validate `y`-prefix in
-    `datasetValues`; return `NotImplemented` in `Node.__eq__`; register
-    `setColorFunctions` unconditionally in `NB_MODULE(_core)` and guard
-    post-`_shutdown` `ensureGui()` in `src/pymodule/module.cpp`.
+  - flatten tuple rows in `dataset_plugin`.
 - **GUI and application (`src/app/`):**
   - *Crashes & responsiveness:* catch `feusz::Error` in
     `DataEditor::updateUsages()` (grouped settings such as
@@ -284,6 +277,7 @@ Corrected so far (for the migration guide):
 | Automatic range of an axis with a fit whose data have a missing value | The data are left out | The other values |
 | Automatic range of an axis to which several axes are linked | From the plots on the last of them | From the plots on all |
 | Labels of an axis in the mode `labels` that goes from high to low | None | Shown |
+| The name of a dataset within a string of an expression: `len('a x b')` with a dataset `x` | Replaced, so the expression fails | Text |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

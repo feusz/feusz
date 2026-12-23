@@ -51,7 +51,7 @@ class _Color:
         self._c = _feusz.color(str(text))
 
     def __eq__(self, other):
-        return self._c == other._c
+        return self._c == other._c if isinstance(other, _Color) else NotImplemented
 
     def hue(self):
         return self._c[4] if self._c else -1

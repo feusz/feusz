@@ -30,6 +30,8 @@ namespace {
 // already has it (plan §11: without a screen where there is none)
 // The application ensureGui() made, if it did (not one of the program's)
 QGuiApplication* g_ownApp = nullptr;
+// Python is about to exit (see _shutdown)
+bool g_exiting = false;
 
 // Whether this is Python's main thread (called with the GIL held)
 bool onMainThread() {
@@ -38,6 +40,8 @@ bool onMainThread() {
 }
 
 void ensureGui() {
+    if (g_exiting)
+        throw std::runtime_error("Feusz cannot draw any more: Python is about to exit");
     if (QCoreApplication* app = QCoreApplication::instance()) {
         if (!qobject_cast<QGuiApplication*>(app))
             throw std::runtime_error("Feusz needs a QGuiApplication, but this program made a "
@@ -62,15 +66,6 @@ void ensureGui() {
     static char* argv[] = {name, nullptr};
     // (until the interpreter exits: see _shutdown)
     g_ownApp = new QGuiApplication(argc, argv);
-    python::setColorFunctions(
-        {[](const QString& text) -> std::optional<std::array<int, 7>> {
-             const QColor c = QColor::fromString(text);
-             if (!c.isValid())
-                 return std::nullopt;
-             return std::array<int, 7>{c.red(),    c.green(),         c.blue(), c.alpha(),
-                                       c.hsvHue(), c.hsvSaturation(), c.value()};
-         },
-         [](int h, int s, int v) { return QColor::fromHsv(h, s, v).name(); }});
 }
 
 const Widget& pageOf(const Document& doc, int index) {
@@ -119,10 +114,20 @@ NB_MODULE(_core, m) {
     python::installExpressionEvaluator();
     render::installColormapProvider();
     render::registerWidgetActions();
+    python::setColorFunctions(
+        {[](const QString& text) -> std::optional<std::array<int, 7>> {
+             const QColor c = QColor::fromString(text);
+             if (!c.isValid())
+                 return std::nullopt;
+             return std::array<int, 7>{c.red(),    c.green(),         c.blue(), c.alpha(),
+                                       c.hsvHue(), c.hsvSaturation(), c.value()};
+         },
+         [](int h, int s, int v) { return QColor::fromHsv(h, s, v).name(); }});
     // At interpreter exit (atexit): the application ensureGui() made goes
     // before Qt's static data, which otherwise is destroyed first and
     // complains ("QThreadStorage: entry destroyed before end of thread")
     m.def("_shutdown", [] {
+        g_exiting = true;
         delete g_ownApp;
         g_ownApp = nullptr;
     });

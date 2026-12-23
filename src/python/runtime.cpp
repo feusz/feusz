@@ -157,13 +157,20 @@ nb::object fromVariant(const QVariant& v) {
         nb::list l;
         for (const QVariant& x : v.value<PyTuple>().items)
             l.append(fromVariant(x));
-        return nb::steal(PySequence_Tuple(l.ptr()));
+        nb::object o = nb::steal(PySequence_Tuple(l.ptr()));
+        if (!o)
+            throw nb::python_error();
+        return o;
     }
     if (v.metaType() == QMetaType::fromType<PySet>()) {
         nb::list l;
         for (const QVariant& x : v.value<PySet>().items)
             l.append(fromVariant(x));
-        return nb::steal(PySet_New(l.ptr()));
+        // (null for a value that cannot be in a set)
+        nb::object o = nb::steal(PySet_New(l.ptr()));
+        if (!o)
+            throw nb::python_error();
+        return o;
     }
     return toPyStr(v.toString());
 }
@@ -241,6 +248,8 @@ nb::object datasetValues(nb::str pyname, nb::str pypart) {
         // the coordinates of a 2D dataset (for plugins): a range as a
         // [min, max] list, edges and centres as arrays, or None
         const bool isX = part.startsWith(QLatin1Char('x'));
+        if (!isX && !part.startsWith(QLatin1Char('y')))
+            return missing();
         const Dataset2D::Axis& axis = isX ? d2->xAxis() : d2->yAxis();
         if (part.mid(1) == QLatin1String("range")) {
             if (!axis.range)

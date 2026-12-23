@@ -22,7 +22,8 @@
 #    given to documents and plugins as Root): unchanged, except that a
 #    path that is not in the document is noticed from the RuntimeError
 #    Feusz' commands raise as well as ValueError. Feusz is distributed
-#    under GPL-3.0-or-later.
+#    under GPL-3.0-or-later. (A node compared with anything else is
+#    different from it, not an error.)
 #
 ##############################################################################
 
@@ -40,10 +41,14 @@ class Node:
 
     def __eq__(self, other):
         """Is this the same node?"""
+        if not isinstance(other, Node):
+            return NotImplemented
         return self._ci is other._ci and self._path == other._path
 
     def __ne__(self, other):
         """Is this a different node?"""
+        if not isinstance(other, Node):
+            return NotImplemented
         return self._ci is not other._ci or self._path != other._path
 
     def __repr__(self):

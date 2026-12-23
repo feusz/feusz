@@ -1014,3 +1014,26 @@ Found on the way:
 - `vertManual` of a colour bar is measured from the top, unlike that of a key.
   Veusz does the same, and a change would move the colour bars of its documents,
   so it stays.
+
+### Python runtime: texts, sets and comparisons
+
+- Names of datasets within strings are text: with a dataset `x`,
+  `len('a x b')` failed, as `x` was replaced within the string (as Veusz
+  does); backticks there also.
+- An untrusted document's expression may have 10000 characters as it is
+  written. The length was checked with the datasets put in, so shorter ones were
+  refused, and a long one was parsed before it was refused.
+- `LANG({'en': 'one', ...})` works in untrusted documents. A dict is allowed only
+  as the argument of `LANG`, with texts only: in others the limits of sizes would
+  not see what it holds.
+- `import feusz`: colours work in plugins before the first drawing and in
+  programs that have their own Qt application; a drawing after Python has
+  begun to exit is refused with an error instead of making another Qt
+  application.
+- A node (`Root.page1`) can be compared with anything (`== None` raised
+  `AttributeError`). A value that cannot be in a set is an error, not a null
+  pointer. The parts of 2D datasets start with `x` or `y`; others were taken
+  as `y`.
+- Tests: `untrustedLang`, `substitutionTexts`, `test_nodes_compared`,
+  `test_colors_with_another_application`, `test_no_drawing_after_exit`. The
+  null pointer was found by reading; no document is known that reached it.

@@ -111,6 +111,8 @@ import ast, collections, functools, importlib, re
 
 _split_re = re.compile(r'(`.*?`|[\.+\-*/\(\)\[\],<>=!|%^~& ])')
 _quote_re = re.compile(r'^`.*`$')
+# a dataset name in backticks, or a string
+_literal_re = re.compile(r"""(`.*?`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")""")
 _PARTS = ('data', 'serr', 'perr', 'nerr')
 _identifier_re = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 _identifier_split_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -186,11 +188,13 @@ def _substitute_scoped(names, expression, thispart):
     quoted = []
 
     def unquote(m):
+        if m.group(0)[0] != '`':
+            return m.group(0)
         quoted.append(m.group(0)[1:-1])
         return '_FEUSZ_BQ_%i_' % (len(quoted) - 1)
 
     try:
-        tree = ast.parse(re.sub(r'`.*?`', unquote, expression), mode='eval')
+        tree = ast.parse(_literal_re.sub(unquote, expression), mode='eval')
     except SyntaxError:
         return None
     def through_folder(n):
@@ -264,7 +268,13 @@ def _substitute(names, expression, thispart):
     scoped = _substitute_scoped(names, expression, thispart)
     if scoped is not None:
         return scoped
-    bits = _split_re.split(expression)
+    # (what is within strings is left as it is; Veusz replaces it too)
+    bits = []
+    for i, piece in enumerate(_literal_re.split(expression)):
+        if i % 2 and piece[0] != '`':
+            bits.append(piece)
+        else:
+            bits += _split_re.split(piece)
     for i, bit in enumerate(bits):
         part = thispart
         if _quote_re.match(bit):
@@ -336,11 +346,22 @@ def _big_number(node):
             isinstance(node.value, (int, float, complex)) and
             not isinstance(node.value, bool) and abs(node.value) > _MAX_EXPONENT)
 
+def _lang_texts(tree):
+    """The ids of the dicts of texts given to LANG({'en': 'one', ...}):
+    the only dicts allowed."""
+    def text(n):
+        return isinstance(n, ast.Constant) and isinstance(n.value, str)
+    return {id(n.args[0]) for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and
+            n.func.id == 'LANG' and len(n.args) == 1 and isinstance(n.args[0], ast.Dict) and
+            all(map(text, n.args[0].keys + n.args[0].values))}
+
 def _validate(tree, names):
     """Raise UnsafeExpression unless the expression only computes with
     allowed names: no attribute access, lambdas, comprehensions, ..."""
+    lang = _lang_texts(tree)
     for node in ast.walk(tree):
-        if not isinstance(node, _ALLOWED_NODES):
+        if not isinstance(node, _ALLOWED_NODES) and id(node) not in lang:
             raise UnsafeExpression('%s is not allowed' % type(node).__name__)
         if isinstance(node, ast.Name):
             if node.id not in names:
@@ -1214,15 +1235,21 @@ def _dataset(name, part):
 
 _compiled = {}
 
-def _compile(expr, trusted, names, what='<expression>'):
+def _check_length(expr, trusted):
+    if not trusted and len(expr) > _MAX_LENGTH:
+        raise UnsafeExpression('expression is too long')
+
+def _compile(expr, trusted, names, what='<expression>', substituted=False):
+    """The code of an expression (`substituted`: with datasets put in, its
+    length checked before by _check_length())."""
     key = (expr, trusted, frozenset(names) if not trusted else None)
     code = _compiled.get(key)
     if code is None:
         if trusted:
             code = compile(expr, what, 'eval')
         else:
-            if len(expr) > _MAX_LENGTH:
-                raise UnsafeExpression('expression is too long')
+            if not substituted:
+                _check_length(expr, trusted)
             tree = ast.parse(expr, mode='eval')
             _validate(tree, names)
             code = compile(_guarded(tree), what, 'eval')
@@ -1356,11 +1383,12 @@ def _evaluate(ctx, names, trusted, expr, part, parametric=None, ds=None):
     """Evaluate a dataset expression (dataset names replaced by their part);
     `ds` gives the datasets' values in place of _dataset."""
     import numpy as N
+    _check_length(expr, trusted)
     newexpr = _substitute(frozenset(names), expr, part)
     allowed = _allowed_names(ctx) | {'_DS_'}
     if parametric is not None:
         allowed.add('t')
-    code = _compile(newexpr, trusted, allowed)
+    code = _compile(newexpr, trusted, allowed, substituted=True)
     env = dict(ctx)
     env['_DS_'] = ds or _dataset
     if parametric is not None:
@@ -1808,19 +1836,22 @@ def evaluate2d(kind, args, names, imports, definitions, trusted):
             yrange = (ys[0] - ys[2]*0.5, ys[1] + ys[2]*0.5)
         elif kind == 'expression':
             expr = args[0]
+            _check_length(expr, trusted)
             newexpr = _substitute(names, expr, 'data')
             substituted = [a.value for a in _ds_calls(newexpr)]
-            data = _result(eval(_compile(newexpr, trusted, allowed), env), trusted)
+            data = _result(eval(_compile(newexpr, trusted, allowed, substituted=True), env),
+                           trusted)
             data = N.array(data, dtype=N.float64)
             if data.ndim != 2:
                 raise RuntimeError('Expression has wrong dimensions')
         elif kind == 'xyz':
             vals = []
             for expr in args:
+                _check_length(expr, trusted)
                 newexpr = _substitute(names, expr, 'data')
                 try:
-                    vals.append(_result(eval(_compile(newexpr, trusted, allowed), env),
-                                        trusted))
+                    vals.append(_result(eval(_compile(newexpr, trusted, allowed,
+                                                      substituted=True), env), trusted))
                 except UnsafeExpression:
                     raise
                 except Exception as e:

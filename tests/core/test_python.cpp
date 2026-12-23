@@ -764,6 +764,51 @@ private slots:
         QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{1000}));
     }
 
+    // texts by language, in an untrusted document too: a dict of texts
+    // only there
+    void untrustedLang() {
+        Document doc;
+        const auto text = [&](const char* expr) {
+            return expressionEvaluator()->evaluateText(doc, QString::fromLatin1(expr));
+        };
+        QCOMPARE(text("LANG({'default': 'hello'})"), QStringLiteral("hello"));
+        QCOMPARE(text("LANG({'default': 'a' 'b', 'xx': 'c'})"), QStringLiteral("ab"));
+        for (const char* bad :
+             {"{'default': 'hello'}", "str({1: 2})", "LANG({'default': [0]*10})", "LANG({**x})",
+              "LANG({'default': {'a': 'b'}})", "LANG({x: 'a'})", "len({'a': 'b'})",
+              "[{'a': 'b'}]*2", "LANG(opts={'default': open('f')})"})
+            QVERIFY2(text(bad).startsWith(QLatin1String("* Evaluation error")), bad);
+        doc.setTrusted(true);
+        QCOMPARE(text("LANG({'default': 'he' + 'llo'})"), QStringLiteral("hello"));
+    }
+
+    // names of datasets in a text are text; the length of an untrusted
+    // expression is that written, not that with the datasets put in
+    void substitutionTexts() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1., 2.});
+        const auto value = [&](const char* expr) {
+            ci.SetDataExpression(QStringLiteral("e"), QString::fromLatin1(expr), {}, {}, {}, true);
+            return valuesOf(doc, QStringLiteral("e"));
+        };
+        QCOMPARE(value("x + len('a x b')"), (Column{6, 7}));
+        QCOMPARE(value("x + len(\"a `x` b\")"), (Column{8, 9}));
+        QCOMPARE(value("`x` + len('it\\'s x ')"), (Column{8, 9}));
+        QCOMPARE(value("(lambda q: q + len('a `x` b'))(x)"), (Column{8, 9}));
+
+        doc.setTrusted(false);
+        const auto sum = [](int n) {
+            return QStringLiteral("sum([") + QStringLiteral("x,").repeated(n) + QStringLiteral("])");
+        };
+        QCOMPARE(value(sum(2000).toLatin1().constData()), (Column{2000, 4000}));
+        const QString longer = sum(6000);
+        value(longer.toLatin1().constData());
+        const QString log = doc.evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'));
+        QVERIFY2(log.contains(QLatin1String("too long")), qPrintable(log));
+    }
+
     // review 9eb892f #1: an untrusted document cannot compute for ever or
     // fill the memory: each evaluation has a deadline, and results that
     // would be too large are refused before they are made

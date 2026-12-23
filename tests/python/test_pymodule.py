@@ -25,6 +25,19 @@ class TestModule(unittest.TestCase):
         doc.Add("function", function="x**2")
         return doc
 
+    def test_nodes_compared(self):
+        from feusz.embed import Embedded
+        g = Embedded("nodes", hidden=True)
+        page = g.Root.Add("page")
+        graph = page.Add("graph")
+        self.assertTrue(page == g.Root.page1)
+        self.assertFalse(page != g.Root.page1)
+        self.assertTrue(page != graph)
+        for other in (None, 3, "page1"):
+            self.assertFalse(page == other)
+            self.assertTrue(page != other)
+        self.assertNotIn(page, [None, "a"])
+
     def test_commands(self):
         doc = self.make()
         self.assertEqual(doc.Get("/page1/graph1/xy1/xData"), "x")
@@ -734,6 +747,20 @@ def on_threads(n):
                            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
                            capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr[-2000:])
+
+    def test_colors_with_another_application(self):
+        # (colours work before the first drawing, and so in a program that
+        # has its own Qt application)
+        self.run_script("import feusz, _feusz\n"
+                        "assert tuple(_feusz.color('red'))[:3] == (255, 0, 0)\nprint('ok')")
+
+    def test_no_drawing_after_exit(self):
+        # refused once Python's exit has taken the application away
+        self.run_script("import feusz\nfrom feusz import _core\nfeusz.init_drawing()\n"
+                        "_core._shutdown()\n"
+                        "try:\n    feusz.init_drawing()\n"
+                        "except RuntimeError as e:\n    assert 'exit' in str(e), e\n"
+                        "else:\n    raise SystemExit('drawn')\nprint('ok')")
 
     def test_first_drawing_on_a_thread(self):
         # refused (also when that thread imports feusz); then the main
