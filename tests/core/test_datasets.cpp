@@ -874,6 +874,47 @@ private slots:
         QVERIFY(doc64.dataset(QStringLiteral("x")));
         QCOMPARE(oneD(doc64, QStringLiteral("x"))->data(), big);
         QCOMPARE(oneD(doc64, QStringLiteral("y"))->data(), (std::vector<double>{1.5, 2.5}));
+
+        // small files that would use up the memory: the problem, if any
+        const auto problem = [&](const QByteArray& file) {
+            const QString path = tmp.filePath(QStringLiteral("large.npz"));
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly) || f.write(file) != file.size())
+                return QStringLiteral("not written");
+            f.close();
+            try {
+                Document d;
+                CommandInterface(d).ImportFilePlugin(QStringLiteral("Numpy NPZ import"), path, {});
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        const auto array = [&](const char* type, int count, int size) {
+            QByteArray a = npy({});
+            a.replace("'<f8'", type).replace("(0,)", "(" + QByteArray::number(count) + ",)");
+            const int header = 10 + (uchar(a[8]) | uchar(a[9]) << 8);
+            // (the header's length is kept by its padding)
+            a = a.leftJustified(header, ' ', true);
+            return a + QByteArray(qsizetype(count) * size, '\0');
+        };
+        const QString tooLarge = QStringLiteral("too large");
+        // much smaller packed, but not large
+        QCOMPARE(problem(zip({{"a.npy", array("'|b1'", 5000000, 1), true}})), QString());
+        // a size stated as 2 GB: refused before unpacking
+        QByteArray one = zip({{"a.npy", npy(big), true}});
+        const qsizetype central = one.indexOf("PK\x01\x02");
+        QByteArray stated = one;
+        qToLittleEndian<quint32>(0x7fffffff, stated.data() + central + 24);
+        QVERIFY(problem(stated).contains(tooLarge));
+        // 30 MB of text, for which strings would take 2 GB
+        QVERIFY(problem(zip({{"a.npy", array("'|S1'", 35000000, 1), true}})).contains(tooLarge));
+        // many members with the same data
+        const qsizetype end = one.indexOf("PK\x05\x06");
+        const QByteArray entry = one.mid(central, end - central);
+        QByteArray shared = one.left(central) + entry.repeated(1000) + one.mid(end);
+        qToLittleEndian<quint16>(1000, shared.data() + shared.size() - 12);
+        QCOMPARE(problem(shared), QStringLiteral("File is not in NPZ format"));
     }
 
     // Veusz cnvtImportNumpyArray(): datetime64 arrays as date datasets,

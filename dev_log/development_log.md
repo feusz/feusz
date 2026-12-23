@@ -761,5 +761,24 @@ source code was changed.
   (`test_hdf5`), `manyDimensions` (`test_datasets`). All 22 CTest targets
   pass (Release, Windows). After the fixes, 1800 documents with about
   13,000 changed files gave no failure. The sanitized build, the changed
-  workflows, macOS and Linux were not run. `.npz` bombs are not tried,
-  because they are not limited yet (`future_plan.md` §1.3).
+  workflows, macOS and Linux were not run. `.npz` bombs were
+  not tried (next section).
+
+### Limits on the size of `.npz` files
+
+- Small files could use up the memory. In the old build, 100 MB of text
+  packed very small, and 1000 members sharing the same data, each took
+  more than 3000 MiB.
+- All sizes are now checked before anything is unpacked. Members may take
+  512 MiB together, and the arrays made of them 2 GiB (text is counted
+  with its strings), or 200 times the size of the file if that is more.
+  Members sharing data are refused, as damaged files are.
+- So real arrays that hold nearly one value only are refused if they are
+  that large. The error says to save them with `numpy.savez()`, which does
+  not compress. HDF5 still allows 1100 times, because large and mostly
+  empty datasets are common there.
+- Running out of memory in any import plugin is an ordinary error.
+- Tests: `compressedNpz` (`test_datasets`), and 3 more fixed cases in
+  `fuzz_data.py`. All 22 CTest targets pass (Release, Windows), and 400
+  fuzzed documents gave no failure. macOS, Linux and the sanitized build
+  were not run.

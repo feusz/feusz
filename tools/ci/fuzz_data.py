@@ -144,6 +144,26 @@ def fixed_cases():
         yield 'npy_shape_%d' % n, numpy, npy(shape, data=b'\0' * 64)
     for dtype in ('<U100000000', '<f0', '|S0', '<M8[as]', '<f16'):
         yield 'npy_type_' + re.sub(r'\W', '', dtype), numpy, npy((4,), dtype, b'\0' * 64)
+    npz = "ImportFilePlugin('Numpy NPZ import', FILE)"
+    for name, dtype, size in (('npz_zeros', '<f8', 600 * 2**20), ('npz_text', '|S1', 10**8)):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+            with z.open('a.npy', 'w') as f:
+                f.write(npy((size // int(dtype[2:]),), dtype))
+                for at in range(0, size, 10**7):
+                    f.write(bytes(min(10**7, size - at)))
+        yield name, npz, out.getvalue()
+    # (all the names lead to the same data)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('a.npy', npy((10**6,), data=bytes(8 * 10**6)))
+        first = z.infolist()[0]
+        for n in range(1000):
+            info = zipfile.ZipInfo('a%d.npy' % n)
+            for key in ('compress_type', 'CRC', 'compress_size', 'file_size', 'header_offset'):
+                setattr(info, key, getattr(first, key))
+            z.filelist.append(info)
+    yield 'npz_shared', npz, out.getvalue()
     try:
         import h5py
     except ImportError:

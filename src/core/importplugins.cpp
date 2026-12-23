@@ -21,6 +21,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <optional>
 
@@ -491,7 +492,35 @@ T npyLoad(const char* p, bool swap) {
     return v;
 }
 
-NpyArray parseNpy(const QByteArray& bytes) {
+// How much a compressed file may grow. Deflate makes data up to 1032 times
+// smaller, so a small file could otherwise use up the memory. (Real data
+// that shrink as much are nearly all the same value.)
+class GrowthLimit {
+public:
+    explicit GrowthLimit(qsizetype fileSize)
+        : m_unpacked(std::max(512 * mib, maxRatio * double(fileSize))),
+          m_decoded(std::max(2048 * mib, maxRatio * double(fileSize))) {}
+    // the members' bytes, and the arrays made of them
+    void addUnpacked(qsizetype size) { take(m_unpacked, double(size)); }
+    void addDecoded(qsizetype count, qsizetype elementSize) {
+        take(m_decoded, double(count) * double(elementSize));
+    }
+
+private:
+    static constexpr double mib = 1024 * 1024;
+    static constexpr double maxRatio = 200;
+    static void take(double& left, double size) {
+        left -= size;
+        if (left < 0)
+            throw Error(QStringLiteral("The arrays are too large for the size of the compressed "
+                                       "file. If this is correct, save them uncompressed, with "
+                                       "numpy.savez()"));
+    }
+    double m_unpacked, m_decoded; // (left)
+};
+
+// `limit`: for data from a compressed file
+NpyArray parseNpy(const QByteArray& bytes, GrowthLimit* limit = nullptr) {
     if (bytes.size() < 10 || !bytes.startsWith("\x93NUMPY"))
         throw Error(QStringLiteral("Not the correct format file"));
     const int major = uchar(bytes[6]);
@@ -545,6 +574,10 @@ NpyArray parseNpy(const QByteArray& bytes) {
     const char* data = bytes.constData() + start + headerLen;
     if (itemBytes <= 0 || (bytes.size() - start - headerLen) / itemBytes < count)
         throw Error(QStringLiteral("The file is shorter than its array"));
+    if (limit) {
+        const bool text = kind == QLatin1Char('U') || kind == QLatin1Char('S');
+        limit->addDecoded(count, text ? 64 + 2 * itemBytes : qsizetype(sizeof(double)));
+    }
 
     // the index in the file of element i (in C order)
     auto fileIndex = [&](qsizetype i) {
@@ -703,7 +736,7 @@ T littleEndianAt(const QByteArray& b, qsizetype at) {
 }
 
 // the members of a ZIP file (stored or deflated)
-std::map<QString, QByteArray> zipMembers(const QByteArray& zip) {
+std::map<QString, QByteArray> zipMembers(const QByteArray& zip, GrowthLimit& limit) {
     auto u16 = [&](qsizetype at) {
         if (at < 0 || at + 2 > zip.size())
             throw Error(QStringLiteral("File is not in NPZ format"));
@@ -745,7 +778,15 @@ std::map<QString, QByteArray> zipMembers(const QByteArray& zip) {
         entries = u64(z64 + 32);
         at = u64(z64 + 48);
     }
-    std::map<QString, QByteArray> out;
+    // all the sizes are checked before anything is unpacked
+    struct Member {
+        QString name;
+        qsizetype dataAt, csize, usize;
+        quint32 crc;
+        bool deflated;
+    };
+    std::vector<Member> members;
+    qsizetype stored = 0;
     for (qsizetype e = 0; e < entries; ++e) {
         if (u32(at) != 0x02014b50)
             throw Error(QStringLiteral("File is not in NPZ format"));
@@ -788,12 +829,21 @@ std::map<QString, QByteArray> zipMembers(const QByteArray& zip) {
         const qsizetype dataAt = local + 30 + u16(local + 26) + u16(local + 28);
         if (dataAt + csize > zip.size())
             throw Error(QStringLiteral("File is not in NPZ format"));
-        QByteArray data = zip.mid(dataAt, csize);
-        if (method == 8)
-            data = inflateRaw(data, usize);
-        if (data.size() != usize || crc32(data) != crc)
+        // (members do not share data, which would multiply them)
+        stored += csize;
+        if (stored > zip.size())
             throw Error(QStringLiteral("File is not in NPZ format"));
-        out[name] = data;
+        limit.addUnpacked(usize);
+        members.push_back({name, dataAt, csize, usize, crc, method == 8});
+    }
+    std::map<QString, QByteArray> out;
+    for (const Member& m : members) {
+        QByteArray data = zip.mid(m.dataAt, m.csize);
+        if (m.deflated)
+            data = inflateRaw(data, m.usize);
+        if (data.size() != m.usize || crc32(data) != m.crc)
+            throw Error(QStringLiteral("File is not in NPZ format"));
+        out[m.name] = data;
     }
     return out;
 }
@@ -809,11 +859,13 @@ ImportedDatasets importNpy(const QString& filename, const QVariantMap& fields) {
 ImportedDatasets importNpz(const QString& filename, const QVariantMap& fields) {
     const bool errorsin2d = fieldBool(fields, QStringLiteral("errorsin2d"), true);
     ImportedDatasets out;
-    for (const auto& [member, bytes] : zipMembers(readBinaryFile(filename))) {
+    const QByteArray zip = readBinaryFile(filename);
+    GrowthLimit limit(zip.size());
+    for (const auto& [member, bytes] : zipMembers(zip, limit)) {
         // numpy names the arrays by their members without ".npy"
         const QString name =
             member.endsWith(QLatin1String(".npy")) ? member.chopped(4) : member;
-        out[name] = numpyDataset(parseNpy(bytes), errorsin2d);
+        out[name] = numpyDataset(parseNpy(bytes, &limit), errorsin2d);
     }
     return out;
 }
@@ -929,8 +981,8 @@ bool hasImportPlugin(const QString& name) {
     return name == kQdp || name == kNpy || name == kNpz || name == kBinary || name == kGnuplot2D;
 }
 
-ImportedDatasets importWithPlugin(const QString& name, const QString& filename,
-                                  const QString& encoding, const QVariantMap& fields) {
+static ImportedDatasets importUnguarded(const QString& name, const QString& filename,
+                                        const QString& encoding, const QVariantMap& fields) {
     if (name == kQdp)
         return importQdp(filename, encoding, fields);
     if (name == kNpy)
@@ -942,6 +994,15 @@ ImportedDatasets importWithPlugin(const QString& name, const QString& filename,
     if (name == kGnuplot2D)
         return importGnuplot2D(filename, encoding, fields);
     throw Error(QStringLiteral("Unknown import plugin '%1'").arg(name));
+}
+
+ImportedDatasets importWithPlugin(const QString& name, const QString& filename,
+                                  const QString& encoding, const QVariantMap& fields) {
+    try {
+        return importUnguarded(name, filename, encoding, fields);
+    } catch (const std::bad_alloc&) {
+        throw Error(QStringLiteral("There is not enough memory to import '%1'").arg(filename));
+    }
 }
 
 const std::vector<ImportPluginInfo>& importPlugins() {
@@ -1126,8 +1187,9 @@ ImportPluginPreview importPluginPreview(const QString& name, const QString& file
                 return {QStringLiteral("Not an NPZ file"), false};
             }
             QStringList lines;
-            for (const auto& [member, data] : zipMembers(bytes)) {
-                const NpyArray a = parseNpy(data);
+            GrowthLimit limit(bytes.size());
+            for (const auto& [member, data] : zipMembers(bytes, limit)) {
+                const NpyArray a = parseNpy(data, &limit);
                 lines << QStringLiteral("Name: %1")
                              .arg(member.endsWith(QLatin1String(".npy")) ? member.chopped(4)
                                                                          : member);
@@ -1137,6 +1199,8 @@ ImportPluginPreview importPluginPreview(const QString& name, const QString& file
             }
             return {lines.join(QLatin1Char('\n')), true};
         } catch (const Error&) {
+            return {QStringLiteral("Cannot read file"), false};
+        } catch (const std::bad_alloc&) {
             return {QStringLiteral("Cannot read file"), false};
         }
     }

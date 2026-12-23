@@ -131,9 +131,7 @@ The defects found in the second pass are corrected (2026-12-23; see
   - *Memory safety & parser limits:* eliminate O(F²×R) reparsing and accept
     `QMetaType::Int` in `fitsHduIndex()`; fix `NaN` sort UB in `importGnuplot2D()`
     (`importplugins.cpp`); give a negative `offset` in `importBinary()`
-    its own message (it is refused now, as "shorter than its array"); cap inflated bytes in `.npz`
-    `zipMembers()` (HDF5 refuses data over 512 MiB only if they are more
-    than 1100 times larger than what is stored); RAII `H5Treclaim` and 2D
+    its own message (it is refused now, as "shorter than its array"); RAII `H5Treclaim` and 2D
     axis validation (`readhdf5.cpp`); fix `sliceIndices()`
     overflow and catch `ScriptSyntaxError` in `arrayimport.cpp`; fix
     `floatToDateParts()` `int64_t` overflow and `year == 0` ->
