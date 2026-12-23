@@ -1293,6 +1293,31 @@ private slots:
         QCOMPARE(got.palettes[0].second.space, Space::OKLab);
         QCOMPARE(got.palettes[0].second.stops[1].place, 0.5);
         QCOMPARE(got.palettes[0].second.stops[2].color, QColor(Qt::red));
+        {
+            // from high to low, and points not in order
+            QFile f(pv);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"([{"Name": "Down", "RGBPoints": [3, 1, 0, 0, 2, 0, 1, 0, 1, 0, 0, 1]},
+                        {"Name": "Same", "RGBPoints": [1, 1, 0, 0, 1, 0, 0, 1]}])");
+        }
+        got = importPalettes(pv);
+        QCOMPARE(got.error, QString());
+        const PaletteDef& down = got.palettes.at(0).second;
+        QCOMPARE(down.colorAt(0), QColor(Qt::blue));
+        QCOMPARE(down.colorAt(0.5), QColor(Qt::green));
+        QCOMPARE(down.colorAt(1), QColor(Qt::red));
+        QCOMPARE(got.palettes.at(1).second.colorAt(0), QColor(Qt::red));
+        QCOMPARE(got.palettes.at(1).second.colorAt(1), QColor(Qt::blue));
+
+        // turned round with its range
+        PaletteDef part = down;
+        part.start = 0.1;
+        part.end = 0.6;
+        const PaletteDef turned = part.inverted();
+        QVERIFY(std::abs(turned.start - 0.4) < 1e-12 && std::abs(turned.end - 0.9) < 1e-12);
+        const PaletteDef twice = turned.inverted();
+        QVERIFY(std::abs(twice.start - 0.1) < 1e-12 && std::abs(twice.end - 0.6) < 1e-12);
+
         const QString bad = tmp.filePath(QStringLiteral("bad.json"));
         const QString samples = tmp.filePath(QStringLiteral("sampled.json"));
         auto readSamples = [&](const QByteArray& table) {
@@ -4919,6 +4944,87 @@ private slots:
 #endif
     }
 
+    // many pieces are joined quickly; the curve stays within its axes; a
+    // drawing that is not wanted any more stops
+    void implicitLarge() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        const auto script = [](const QString& extra) {
+            return QStringLiteral("Set('width', '10cm')\nSet('height', '10cm')\n"
+                                  "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                  "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                  "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                                  "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                                  "Set('Border/hide', True)\n"
+                                  "Add('axis', name='x', autoadd=False)\n"
+                                  "Add('axis', name='y', autoadd=False)\n"
+                                  "Set('x/min', -2.0)\nSet('x/max', 2.0)\n"
+                                  "Set('y/min', -2.0)\nSet('y/max', 2.0)\n"
+                                  "Set('y/direction', 'vertical')\n"
+                                  "Set('x/hide', True)\nSet('y/hide', True)\n"
+                                  "Add('implicit', name='c', autoadd=False)\nTo('c')\n"
+                                  "Set('precision', 'quadtree')\n") +
+                   extra;
+        };
+        const auto strokes = [](const RenderResult& r) {
+            int n = 0;
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item))
+                    n += p->stroke.has_value();
+            return n;
+        };
+        {
+            // about 30000 cells crossed by closed curves
+            Document doc;
+            QVERIFY(loadCommandScript(doc, script(QStringLiteral(
+                                               "Set('function', 'sin(20*x)+sin(20*y)-0.5')\n"
+                                               "Set('steps', 600)\nSet('depth', 1)\n")))
+                        .ok);
+            QElapsedTimer timer;
+            timer.start();
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            qInfo() << "joined" << strokes(r) << "lines in" << timer.elapsed() << "ms";
+            // (ovals, some cut by the edges, and none in pieces)
+            QVERIFY(strokes(r) > 100 && strokes(r) < 200);
+            QVERIFY(timer.elapsed() < 5000);
+        }
+        {
+            // a circle that reaches into cells between their corners
+            Document doc;
+            QVERIFY(loadCommandScript(doc, script(QStringLiteral(
+                                               "Set('function', 'x**2+(y-0.5)**2-1.05**2')\n"
+                                               "Set('steps', 4)\nSet('depth', 5)\n")))
+                        .ok);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            QCOMPARE(strokes(r), 1);
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                    const double unit = 2.5 * 720.0 / 25.4;
+                    QVERIFY(std::abs(p->path.boundingRect().width() - 2.1 * unit) < 0.01 * unit);
+                    QCOMPARE(p->path.elementAt(0).x, p->path.currentPosition().x());
+                }
+        }
+        {
+            // axes over a quarter of the graph
+            Document doc;
+            QVERIFY(loadCommandScript(doc, script(QStringLiteral(
+                                               "Set('function', 'x-y')\nSet('steps', 20)\n"
+                                               "Set('../x/upperPosition', 0.5)\n"
+                                               "Set('../y/upperPosition', 0.5)\n")))
+                        .ok);
+            const RenderResult r = renderTest(doc, *pages(doc)[0]);
+            QCOMPARE(strokes(r), 1);
+            const double half = 5 * 720.0 / 25.4;
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                    const QRectF b = p->path.boundingRect();
+                    QVERIFY(b.right() < half + 2 && b.top() > half - 2 && b.width() > half - 2);
+                }
+        }
+#endif
+    }
+
     // (Feusz, plan §8.4) relative stacking: each bar from the end of the
     // one beneath it, positive up and negative down; missing values add
     // nothing; the key's order reversed if asked
@@ -5192,6 +5298,89 @@ private slots:
     }
 
     // Veusz' line and polygon clipping (qtloops)
+    // the automatic colour of a plotter in a polar or ternary graph, told
+    // for its settings, is the one drawn
+    void autoPaletteNonOrth() {
+        for (const QString& type : {QStringLiteral("polar"), QStringLiteral("ternary")}) {
+            Document doc;
+            QVERIFY(loadCommandScript(
+                        doc, QStringLiteral("SetData('a', [0.2, 0.3])\nSetData('b', [0.3, 0.4])\n"
+                                            "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                            "Add('%1', name='g')\nTo('g')\n")
+                                 .arg(type) +
+                                 QStringLiteral(
+                                     "Add('nonorthpoint', name='p1', data1='a', data2='b')\n"
+                                     "Add('nonorthpoint', name='p2', data1='b', data2='a')\n"
+                                     "Set('p1/MarkerFill/color', 'auto:viridis')\n"
+                                     "Set('p2/MarkerFill/color', 'auto:viridis')\n"))
+                        .ok);
+            const Widget& p1 = *doc.resolveWidget(nullptr, QStringLiteral("/page1/g/p1"));
+            const Widget& p2 = *doc.resolveWidget(nullptr, QStringLiteral("/page1/g/p2"));
+            QCOMPARE(autoColorNames(doc, p1).size(), 1);
+            const Context ctx(doc, QSizeF(1, 1));
+            const QString pal = QStringLiteral("viridis");
+            const QColor c1 = ctx.color(autoPaletteColorName(doc, p1, pal));
+            const QColor c2 = ctx.color(autoPaletteColorName(doc, p2, pal));
+            QVERIFY(c1 != c2);
+            std::set<QRgb> drawn;
+            const DisplayList list = renderTest(doc, *pages(doc)[0]).list.expanded();
+            for (const Item& item : list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->fill)
+                    drawn.insert(p->fill->color.rgba());
+            QVERIFY(drawn.count(c1.rgba()) && drawn.count(c2.rgba()));
+        }
+    }
+
+    // a constant image on a log scale has a colour, and scales from high to
+    // low go all the way
+    void colorScaling() {
+        const auto scaled = [](double v, const char* mode, double lo, double hi) {
+            return applyScaling(v, QLatin1String(mode), lo, hi);
+        };
+        QCOMPARE(scaled(5, "log", 5, 5), 0.);
+        QVERIFY(std::isnan(scaled(-1, "log", 5, 5)));
+        QCOMPARE(scaled(10, "log", 1, 100), 0.5);
+        for (const char* mode : {"linear", "sqrt", "squared", "log"}) {
+            QCOMPARE(scaled(1, mode, 1, 9), 0.);
+            QCOMPARE(scaled(9, mode, 1, 9), 1.);
+            QCOMPARE(scaled(9, mode, 9, 1), 0.);
+            QCOMPARE(scaled(1, mode, 9, 1), 1.);
+        }
+        QCOMPARE(scaled(5, "squared", 9, 1), 0.25);
+        QCOMPARE(scaled(5, "squared", 1, 9), 0.25);
+        QCOMPARE(scaled(0, "squared", 1, 9), 0.);
+        QCOMPARE(scaled(10, "squared", 9, 1), 0.);
+    }
+
+    // lines with steps too small to draw stay whole
+    void clippingSmallSteps() {
+        const QRectF box(0, 0, 100, 100);
+        const auto length = [](const QPolygonF& p) {
+            double l = 0;
+            for (qsizetype i = 1; i < p.size(); ++i)
+                l += QLineF(p[i - 1], p[i]).length();
+            return l;
+        };
+        QPolygonF dense, mixed, through;
+        for (int i = 0; i <= 20000; ++i) // (steps of 0.004)
+            dense << QPointF(10 + i * 0.004, 50);
+        for (int i = 0; i <= 80; ++i) // (each long step followed by a small one)
+            mixed << QPointF(10 + i, 50) << QPointF(10 + i + 0.001, 50);
+        for (const QPolygonF& p : {dense, mixed}) {
+            const QList<QPolygonF> parts = clipPolyline(box, p);
+            QCOMPARE(parts.size(), 1);
+            QVERIFY(std::abs(length(parts[0]) - 80) < 0.02);
+            QVERIFY(parts[0].size() < 10000); // (small steps are left out)
+        }
+        // out of the box and in again: two parts
+        for (int i = 0; i <= 40000; ++i)
+            through << QPointF(50 + i * 0.001, 60 + 60 * std::sin(i * 0.0004));
+        const QList<QPolygonF> parts = clipPolyline(box, through);
+        QVERIFY2(parts.size() >= 2 && parts.size() < 10, qPrintable(QString::number(parts.size())));
+        // a line of no size is not drawn, as before
+        QVERIFY(clipPolyline(box, QPolygonF{{5, 5}, {5.001, 5}}).isEmpty());
+    }
+
     void clipping() {
         const QRectF box(0, 0, 10, 10);
         QPointF a(-5, 5), b(15, 5);

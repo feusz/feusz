@@ -88,24 +88,22 @@ QList<QPolygonF> clipPolyline(const QRectF& clip, const QPolygonF& poly) {
         if (pout.size() >= 2)
             out << pout;
     };
+    // where the line drawn so far ends. (D23: Veusz takes the last point
+    // kept, so that it cuts the line at each step too small to keep, and
+    // draws nothing of a line with small steps only.)
+    QPointF end;
     QPointF last = poly.first();
     for (qsizetype i = 1; i < poly.size(); ++i) {
         QPointF p1 = last, p2 = poly[i];
         if (clipLine(clip, p1, p2)) {
-            if (pout.isEmpty()) {
-                pout << p1;
-                if (!smallDelta(p1, p2))
-                    pout << p2;
-            } else if (p1 == pout.last()) {
-                if (!smallDelta(p1, p2))
-                    pout << p2;
-            } else {
+            if (pout.isEmpty() || p1 != end) {
                 flush();
                 pout.clear();
                 pout << p1;
-                if (!smallDelta(p1, p2))
-                    pout << p2;
             }
+            if (!smallDelta(pout.last(), p2))
+                pout << p2;
+            end = p2;
         } else {
             flush();
             pout.clear();

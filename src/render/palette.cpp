@@ -5,6 +5,7 @@
 #include "core/pyrepr.h"
 #include "core/widget.h"
 #include "render/barplot.h"
+#include "render/nonorth.h"
 #include "render/plotters.h"
 #include "render/plotters3d.h"
 #include "render/style.h"
@@ -177,6 +178,8 @@ PaletteDef PaletteDef::inverted() const {
     std::reverse(out.stops.begin(), out.stops.end());
     for (Stop& s : out.stops)
         s.place = 1 - s.place;
+    out.start = 1 - end;
+    out.end = 1 - start;
     return out;
 }
 
@@ -396,10 +399,15 @@ ImportedPalettes importPalettes(const QString& filename) {
                         ? PaletteDef::Space::OKLab
                     : space == QLatin1String("hsv") ? PaletteDef::Space::HSV
                                                     : PaletteDef::Space::SRGB;
-        const double lo = pts[0].toDouble(), hi = pts[pts.size() - 4].toDouble();
+        // (the points may go from high to low)
+        double lo = pts[0].toDouble(), hi = lo;
+        for (qsizetype i = 0; i + 3 < pts.size(); i += 4) {
+            lo = std::min(lo, pts[i].toDouble());
+            hi = std::max(hi, pts[i].toDouble());
+        }
         for (qsizetype i = 0; i + 3 < pts.size(); i += 4)
             def.stops.push_back(
-                {hi > lo ? (pts[i].toDouble() - lo) / (hi - lo) : 0.,
+                {hi > lo ? (pts[i].toDouble() - lo) / (hi - lo) : double(i) / double(pts.size() - 4),
                  QColor::fromRgbF(float(std::clamp(pts[i + 1].toDouble(), 0., 1.)),
                                   float(std::clamp(pts[i + 2].toDouble(), 0., 1.)),
                                   float(std::clamp(pts[i + 3].toDouble(), 0., 1.)))});
@@ -486,7 +494,7 @@ std::optional<AutoColors> graphAutoColors(const Context& ctx, const Widget& plot
     const QString gt = graph->typeName();
     auto counts = [&](const Widget& c) -> int {
         const QString t = c.typeName();
-        if (gt == QLatin1String("nonorthgraph"))
+        if (isNonOrthGraph(*graph))
             return t == QLatin1String("nonorthpoint") || t == QLatin1String("nonorthfunc") ? 1 : 0;
         if (gt == QLatin1String("graph3d"))
             return d3::isPlotter3D(c) ? 1 : 0;

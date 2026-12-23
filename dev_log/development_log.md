@@ -934,3 +934,36 @@ Found on the way:
   border of the fills on both sides, and the fills cover the grid once. The
   old code missed 5018 pieces of lines. `contourLevelsInvalid` checks the
   levels.
+
+### Lines with small steps, implicit curves and palettes
+
+- `clipPolyline` compared each step with the last point it had kept.
+  Points closer than 0.01pt are left out, so after such a step the next one
+  did not seem to follow, and the line was cut. A function with 30000 steps
+  over 10cm lost a sixth of its length, and one with 100000 was not drawn at
+  all; dashes started again at each cut. The code is Veusz' (`polylineclip.cpp`),
+  so this is a known difference (`future_plan.md` §1.4). It now remembers
+  where the line ends. Test: `clippingSmallSteps`.
+- Implicit curves: the pieces of the cells are joined by an index of their
+  ends (84ms for a curve that took 1.3s, and the time no longer grows with the
+  square of the pieces). The end of a piece is compared with a tolerance, not by
+  rounding, which could tell equal ends apart. The curve is traced within its
+  axes, which may cover a part of the graph. `quadtree` also follows the curve
+  into cells whose corners do not show it, uses a smaller depth if it
+  would need more than 20 million points, and stops when the drawing is
+  cancelled. Test: `implicitLarge`.
+- Palettes: "Turn round" also turns the range used; ParaView palettes whose
+  points go from high to low are read (all colours fell on 0); a colour made
+  fixed in polar and ternary graphs is the one drawn (the type of these graphs
+  was compared with a name that no graph has). Tests: `paletteDefs`,
+  `autoPaletteNonOrth`. Negative and NaN fractions were found to be handled
+  already.
+- `test_ole_clipboard` (`copiedThenExit`) fails while Veusz is open on the same
+  desktop, with and without these changes: see `future_plan.md` §1.2.
+
+### Colour scales from high to low, and of one value
+
+- `applyScaling`: `squared` from a high to a low value gave the first colour
+  everywhere, and `log` with equal limits, as for a constant image, gave no
+  colour. Both are inherited from Veusz (`future_plan.md` §1.4). Test:
+  `colorScaling`.

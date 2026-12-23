@@ -182,8 +182,9 @@ ColorMap colorMap(const Document& doc, const QString& name, bool invert) {
 
 double applyScaling(double v, const QString& mode, double minval, double maxval) {
     if (minval == maxval) {
-        minval = 0.;
-        maxval = 1.;
+        // (D23: on a log scale from 0, as in Veusz, nothing has a colour)
+        minval = mode == QLatin1String("log") ? minval : 0.;
+        maxval = mode == QLatin1String("log") ? minval * 10 : 1.;
     }
     if (mode == QLatin1String("sqrt")) {
         const double d = (v - minval) * (1. / (maxval - minval));
@@ -195,7 +196,9 @@ double applyScaling(double v, const QString& mode, double minval, double maxval)
         return std::isfinite(d) ? d : std::nan("");
     }
     if (mode == QLatin1String("squared")) {
-        if (v < minval)
+        // (below the start of the scale, which may go from high to low; D23:
+        // in Veusz such a scale is all of its first colour)
+        if (maxval > minval ? v < minval : v > minval)
             return 0.;
         return (v - minval) * (v - minval) / ((maxval - minval) * (maxval - minval));
     }

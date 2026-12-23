@@ -177,12 +177,7 @@ The defects found in the second pass are corrected (2026-12-23; see
   - *Scientific & plotting accuracy:* (broken axes and
     `DateTicks`: §1.4) check cropping in `image.cpp` for the claimed fatal error
     (images off the range, on reversed and on log axes drew normally);
-    replace $O(M^2)$ `joinLines`
-    in `implicit.cpp` with hash-indexed $O(M)$, add cancellation,
-    respect axis `parr1..parr2` bounds, and cap `quadtree` points; fix
-    `palette.cpp` `"nonorthgraph"` -> `isNonOrthGraph`, negative/`NaN`
-    fraction clamping, `inverted()` `start`/`end`, and ParaView
-    descending `RGBPoints`; support `nonorthpoint` and 2D line/marker-line/
+    support `nonorthpoint` and 2D line/marker-line/
     errorbar colormaps in `colorbar.cpp` (and fix `vertManual`
     direction); propagate `logAxis` and `NaN` filtering across `fit`,
     `boxplot`, `barplot`, `image`, and `vectorfield` auto-ranges; fix
@@ -190,8 +185,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     `renderer.cpp` `toLinked`, `RecordingEngine::drawPolygon`
     unclosed 3D seams and `dashOffset`, `DisplayList` transparent-start
     gradients, `widgetsAt()` clip check, `clipLine()` `NaN`/`Inf`,
-    `round2delt(0.0, ...)` / `DBL_MAX`, `colormap.cpp` reversed
-    `"squared"` and `log` `min == max`, `emfwriter.cpp` raster check
+    `round2delt(0.0, ...)` / `DBL_MAX`, `emfwriter.cpp` raster check
     before `expanded()`, `text.cpp` `\marker{...}` stub, `nonorth.cpp`
     `Ternary/fracsize == 0` & `binding` skip warnings, and latent
     `Mat3`/`Mat4::transpose()` & `PropSmartPtr::operator=`.
@@ -205,6 +199,11 @@ The defects found in the second pass are corrected (2026-12-23; see
     `setColorFunctions` unconditionally in `NB_MODULE(_core)` and guard
     post-`_shutdown` `ensureGui()` in `src/pymodule/module.cpp`.
 - **GUI and application (`src/app/`):**
+  - *Clipboard on exit:* a plot copied before Feusz exits can be lost when
+    another program opens the clipboard at that moment. Seen with Veusz open:
+    of the formats of the plot only a part is kept, and `test_ole_clipboard`
+    (`copiedThenExit`) fails each time. Qt flushes the clipboard once; try
+    again until it is kept, before the integration is torn down.
   - *Crashes & responsiveness:* catch `feusz::Error` in
     `DataEditor::updateUsages()` (grouped settings such as
     `Color/points`: `resolveWidget()` throws on the path of a settings
@@ -290,6 +289,9 @@ Corrected so far (for the migration guide):
 | Fits limited to the range of an axis (`fitRange`) with a Scale (`datascale`) other than 1 | The scaled numbers on the axis are compared with the data: other points are fitted, or none | The points on the axis are fitted |
 | The function with its values (`outExpr`) of a fit: names with `_`; negative values before `**`; data given as an expression | `a_1` is taken as `a`, `_` and `1`; `-1.5**2`; `2.0*xd+1` | `a_1` is replaced; `(-1.5)**2`; `2.0*(xd+1)` |
 | Contour fills of a flat area at the lowest level | Empty | Filled |
+| Lines with steps under 0.01pt: functions with many steps, contours, implicit curves. A function with 100000 steps over 10cm | Cut at each such step, or not drawn at all | Drawn whole |
+| Colours with the scaling `squared` from a high to a low value | All the first colour | The whole colour map |
+| Colours with the scaling `log` when all values are equal | Transparent | The first colour |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped
