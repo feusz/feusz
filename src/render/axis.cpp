@@ -714,8 +714,12 @@ void Axis::computeTicks(bool allowAuto) {
 void Axis::fixedTicks(const SettingsGroup& major, const SettingsGroup& minor,
                       const std::array<double, 2>& dataRange, bool extendMin, bool extendMax) {
     const double step = settingNumber(major, QStringLiteral("step"), 0);
-    if (step > 0 && std::isfinite(step)) {
-        const double offset = settingNumber(major, QStringLiteral("offset"), 0);
+    double offset = settingNumber(major, QStringLiteral("offset"), 0);
+    if (step > 0 && std::isfinite(step) && std::isfinite(offset)) {
+        // (the same ticks from an offset near 0: with a large one, the k
+        // of neighbouring ticks could not be told apart)
+        if (std::abs(offset) > step * 1e6)
+            offset = std::remainder(offset, step);
         const auto at = [&](double k) {
             const double v = offset + k * step;
             return std::abs(v) < step * 1e-9 ? 0.0 : v;
@@ -730,8 +734,11 @@ void Axis::fixedTicks(const SettingsGroup& major, const SettingsGroup& minor,
         if (last - first <= 1000) { // (else too many: Veusz' ticks)
             m_range = range;
             m_major.clear();
-            for (double k = first; k <= last; ++k)
-                m_major.push_back(at(k));
+            // (counted, and each tick once: on an axis of very large
+            // values, adding 1 to k may not change it)
+            for (int i = 0, n = int(last - first); i <= n; ++i)
+                if (const double v = at(first + i); m_major.empty() || v > m_major.back())
+                    m_major.push_back(v);
             m_minor.clear();
         }
     }
@@ -751,11 +758,15 @@ void Axis::fixedTicks(const SettingsGroup& major, const SettingsGroup& minor,
         const double sub = interval / divisions;
         m_minor.clear();
         const double lo = std::min(m_range[0], m_range[1]), hi = std::max(m_range[0], m_range[1]);
-        // (from the interval before the first major tick to after the last)
-        for (double base = m_major.front() - interval; base <= m_major.back() + interval / 2;
-             base += interval)
+        // (from the interval before the first major tick to after the last;
+        // counted, as the major ticks)
+        const double start = m_major.front() - interval;
+        const double intervals = std::min(std::floor((m_major.back() - start) / interval + 0.5),
+                                          double(m_major.size()) + 2000);
+        for (int i = 0; interval > 0 && i <= intervals; ++i)
             for (int j = 1; j < divisions; ++j)
-                if (const double v = base + j * sub; v >= lo - sub * 1e-9 && v <= hi + sub * 1e-9)
+                if (const double v = start + i * interval + j * sub;
+                    v >= lo - sub * 1e-9 && v <= hi + sub * 1e-9)
                     m_minor.push_back(v);
     }
 }

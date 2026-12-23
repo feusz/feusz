@@ -270,6 +270,10 @@ std::vector<Token> makePartList(const QString& text) {
         QStringLiteral(R"((\\[A-Za-z]+[ ]*|\\[\[\]{}_^]|\\\\|\{|\}|\^|_))"));
     std::vector<Token> parts;
     std::vector<std::vector<Token>*> parents{&parts};
+    // Groups deeper than this are not opened (their text joins the group
+    // around them): the parts are built and drawn by recursion
+    constexpr size_t maxDepth = 200;
+    qsizetype unopened = 0;
     auto add = [&](Token t) -> Token& {
         parents.back()->push_back(std::move(t));
         return parents.back()->back();
@@ -289,10 +293,16 @@ std::vector<Token> makePartList(const QString& text) {
                 add(Token{false, ps, {}});
             }
         } else if (p == QLatin1String("{")) {
+            if (parents.size() > maxDepth) {
+                ++unopened;
+                return;
+            }
             Token& t = add(Token{true, {}, {}});
             parents.push_back(&t.list);
         } else if (p == QLatin1String("}")) {
-            if (parents.size() > 1)
+            if (unopened > 0)
+                --unopened;
+            else if (parents.size() > 1)
                 parents.pop_back();
         } else if (!p.isEmpty()) {
             add(Token{false, p, {}});

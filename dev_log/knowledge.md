@@ -129,6 +129,14 @@ The plan is `project_plan.md`; what was built when is in
   breaks `test_golden` round trips, `SETTING()` references (#597) and
   plugins that set the setting again. Hide the setting instead.
 
+- **Nesting is limited**, because scripts, labels and the widget tree
+  are handled by recursion (worker threads have small stacks):
+  - 200 brackets in a script, Python's own limit;
+  - 200 groups in a label. Deeper braces are ignored and their text is
+    kept;
+  - 100 widgets, counting the axes a graph adds, so that a document that
+    can be made can also be loaded again.
+
 ## 2. Facts about Veusz 4.2.1
 
 - Undo is limited to 10 steps (`doc.py:217`). `.vsz` is run with `exec`

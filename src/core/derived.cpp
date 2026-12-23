@@ -88,6 +88,11 @@ struct Histogram {
         if (!isNumber(bp[0]) || bp[0].toLongLong() < 1)
             throw Error(QStringLiteral("The number of bins must be a positive integer"));
         const qlonglong numbins = bp[0].toLongLong();
+        // (a file may ask for any number; the dialog allows 999999)
+        constexpr qlonglong maxBins = 10000000;
+        if (numbins > maxBins || (bp[0].typeId() == QMetaType::Double &&
+                                  !(bp[0].toDouble() <= double(maxBins))))
+            throw Error(QStringLiteral("The number of bins must be at most %1").arg(maxBins));
         auto limit = [&](const QVariant& v, bool isMax) {
             if (isNumber(v))
                 return v.toDouble();

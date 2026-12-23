@@ -2,6 +2,8 @@
 // Parsing and running command scripts (.vsz / .fsz).
 #include "core/commandinterface.h"
 #include "core/document.h"
+#include "core/error.h"
+#include "core/operations.h"
 #include "core/pyrepr.h"
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
@@ -70,6 +72,62 @@ private slots:
             QVERIFY(doc.datasets().empty());
             QVERIFY(doc.root()->children().empty());
         }
+    }
+
+    // Brackets as deep as Python takes, and no deeper (these overflowed
+    // the stack)
+    void limitsNesting() {
+        const auto nested = [](int n) {
+            return QStringLiteral("f(%1%2)").arg(QString(n - 1, QLatin1Char('[')),
+                                                 QString(n - 1, QLatin1Char(']')));
+        };
+        QVERIFY(parseCommandScript(nested(200)).front().isLiteralCall);
+        for (int n : {201, 200000}) {
+            Document doc;
+            const LoadResult r = loadCommandScript(doc, nested(n));
+            QVERIFY(!r.ok);
+            QVERIFY(!r.needsTrustedPython);
+            QVERIFY2(r.error.contains(QStringLiteral("nested")), qPrintable(r.error));
+        }
+        // signs
+        const auto signs = [](int n) {
+            return parseCommandScript(
+                       QStringLiteral("f(") + QString(n, QLatin1Char('-')) + QStringLiteral("3)"))
+                .front()
+                .args.at(0)
+                .value;
+        };
+        QCOMPARE(signs(1), QVariant(qlonglong(-3)));
+        QCOMPARE(signs(200000), QVariant(qlonglong(3)));
+        QCOMPARE(parseCommandScript(QStringLiteral("f(-+-+-2.5, --True)")).front().args.at(0).value,
+                 QVariant(-2.5));
+
+        // widgets
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        for (int i = 1; i < 100; ++i) {
+            ci.Add(QStringLiteral("grid"));
+            ci.To(QStringLiteral("grid1"));
+        }
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Add(QStringLiteral("grid")));
+        // (a graph's axes count)
+        ci.To(QStringLiteral(".."));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("graph"), {{QStringLiteral("autoadd"), false}});
+        // (nor by moving a widget with others in it)
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("grid"));
+        ci.To(QStringLiteral("grid2"));
+        ci.Add(QStringLiteral("grid"));
+        QString deep = QStringLiteral("/page1");
+        for (int i = 0; i < 98; ++i)
+            deep += QStringLiteral("/grid1");
+        QVERIFY_THROWS_EXCEPTION(
+            Error, doc.applyOperation(std::make_unique<OperationWidgetMove>(
+                       QStringLiteral("/page1/grid2"), deep, -1)));
+        QVERIFY(doc.resolveWidget(nullptr, QStringLiteral("/page1/grid2/grid1")));
     }
 
     void rejectsPrograms() {

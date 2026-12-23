@@ -515,3 +515,19 @@ source code was changed.
   FITS, NPY, NPZ and QDP files caused no crash or hang. That fuzzing was
   a one-off script, not yet part of the weekly job. HDF5 was not fuzzed,
   and no sanitizer build was run.
+
+### Nesting, histogram bins and far tick offsets
+
+- Limits on nesting: 200 brackets in a script (an error, as in Python),
+  200 groups in a label (deeper braces are ignored), 100 widgets when
+  adding and moving. A run of signs (`---3`) is read in a loop.
+- `CreateHistogram` refuses more than 10 million bins. As for its other
+  invalid parameters, the datasets are then empty (`future_plan.md` §1.1
+  covers reporting the reason).
+- `Axis::fixedTicks()` replaces a large offset by the equal one near 0
+  and counts the ticks with an integer. With step 0.5 and offset 1e16 the
+  ticks are now the right ones: 0, 0.5, 1.
+- Tests: `limitsNesting` (`test_vszio`), and cases added to `histograms`,
+  `tickSteps` and `richText`. All 22 CTest targets pass (Release,
+  Windows). The Debug build, where stack frames are larger, macOS and
+  Linux were not run.

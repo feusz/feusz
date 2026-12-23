@@ -4021,6 +4021,20 @@ private slots:
                                  "Set('MajorTicks/step', 0.25)\n"))
                 .labels,
             QStringList({QStringLiteral("0.25"), QStringLiteral("0.5"), QStringLiteral("0.75")}));
+        // far offsets and values, where adding 1 to a tick's number may not
+        // change it (these did not end)
+        QCOMPARE(ticks(QStringLiteral("Set('min', 0.0)\nSet('max', 1.0)\n"
+                                      "Set('MajorTicks/step', 0.5)\n"
+                                      "Set('MajorTicks/offset', 1e16)\n"))
+                     .labels,
+                 QStringList({QStringLiteral("0"), QStringLiteral("0.5"), QStringLiteral("1")}));
+        for (const char* offset : {"0.0", "-1e300"})
+            QVERIFY(ticks(QStringLiteral("Set('min', 1e16)\nSet('max', 10000000000000100.0)\n"
+                                         "Set('MajorTicks/step', 0.5)\n"
+                                         "Set('MajorTicks/offset', %1)\n"
+                                         "Set('MinorTicks/divisions', 100)\n")
+                              .arg(QLatin1String(offset)))
+                        .labels.size() < 1000);
         // an automatic range extends to the step
         QCOMPARE(ticks(QStringLiteral("Set('MajorTicks/step', 0.25)\nTo('..')\n"
                                       "Add('axis', name='y', autoadd=False)\nTo('y')\n"
@@ -4745,6 +4759,17 @@ private slots:
         QCOMPARE(t[2].origin, QPointF(5, 0.6)); // same x: a multiscript
         QCOMPARE(t[3].text, QString(QChar(0x3b1)));
         QCOMPARE(t[3].origin.x(), 8.0);
+
+        // groups too deep to draw are not opened, and their text is kept
+        DisplayList deep(QSizeF(100, 100));
+        TextRenderer(ctx, font, Qt::black, 0, 0,
+                     QString(100000, QLatin1Char('{')) + QStringLiteral("x") +
+                         QString(100000, QLatin1Char('}')) + QStringLiteral("^{y}"))
+            .render(deep);
+        const auto d = texts(deep);
+        QCOMPARE(d.size(), size_t(2));
+        QCOMPARE(d[0].text, QStringLiteral("x"));
+        QCOMPARE(d[1].size, 6.0);
 
         // alignment: right and centred vertically on a digit's height
         TextRenderer right(ctx, font, Qt::black, 100, 50, QStringLiteral("ab"), 1, 0);

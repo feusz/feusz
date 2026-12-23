@@ -18,19 +18,10 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
 
 ### 1.1 Reproduced defects, in order
 
-1. **Files that crash or hang Feusz.** Each needs only a crafted or
-   damaged file, and ends the process.
-   - (Done 2026-12-23: the FITS, NPY and QDP readers. See
-     `development_log.md`.)
-   - Nesting: 3000 nested lists in a script, 100000 nested braces in a
-     label and 3000 nested grids overflow the stack. Limit the depth in
-     the script parser, the text parser and the widget tree.
-   - `CreateHistogram` with `numbins=10**10` does not return. Limit the
-     number of bins.
-   - `Axis::fixedTicks()` does not return for a huge offset (step 0.5,
-     offset 1e16): `for (double k = first; k <= last; ++k)` cannot
-     advance above 2^53. Count with an integer and limit the number of
-     ticks. (A small step on a large axis range is already handled.)
+1. **Files that crash or hang Feusz.** Done 2026-12-23: the FITS, NPY and
+   QDP readers, deep nesting, `CreateHistogram` with a huge number of
+   bins, and `Axis::fixedTicks()` with a huge offset. See
+   `development_log.md`. Similar cases not yet reproduced are in §1.3.
 2. **`import feusz` crashes when the first drawing is made on a worker
    thread.** `ensureGui()` creates the `QGuiApplication` on whichever
    thread draws first. One `svg()` on a `threading.Thread` ends the
@@ -121,7 +112,7 @@ binary inputs, deep nesting, and runs with a limit on memory.
      untrusted documents (`AddImportPath`, `ImportFile*`,
      `ImportFITSFile`, QDP `@` includes) **stay allowed for local files,
      network paths and devices (D21)**, so add no path checks; the
-     readers themselves must be safe on any content (§1.1 item 1); restrict
+     readers themselves must be safe on any content; restrict
      `pasteWidgets()`, `pasteDatasets()`, and `runCommandsOnDocument()`
      to context-specific command allow-lists instead of
      `ScriptRunner::Live`; restore a `#feusz:` line only outside string
@@ -275,7 +266,8 @@ binary inputs, deep nesting, and runs with a limit on memory.
     before `constScanLine(0)` in `volume3D` / `surface3D`; validate `gridVals()`
     output size (`plotters3d.cpp`); cap `breakLongLines`,
     add cancellation + degenerate-triangle guard in `BSPBuilder`, and
-    cap the histogram's auto bin count (`histo.cpp`). NaN and infinite
+    cap the bins that the histo widget's automatic binning
+    chooses (`histo.cpp`; its fixed number is limited to 100000). NaN and infinite
     points with a line in point3d (4000 points) and NaN colours in
     volume3d drew without a crash, so check these two under UBSan.
   - *Scientific & plotting accuracy:* (broken axes, 3D log functions,

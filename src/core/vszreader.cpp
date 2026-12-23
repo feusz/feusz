@@ -331,9 +331,12 @@ private:
             }
         }
         const QChar c = m_s[m_i++];
-        if (c == QLatin1Char('(') || c == QLatin1Char('[') || c == QLatin1Char('{'))
-            ++m_depth;
-        else if (c == QLatin1Char(')') || c == QLatin1Char(']') || c == QLatin1Char('}')) {
+        if (c == QLatin1Char('(') || c == QLatin1Char('[') || c == QLatin1Char('{')) {
+            // Python's own limit (tokenizer MAXLEVEL): the values are
+            // parsed, and used later, by recursion
+            if (++m_depth > 200)
+                fail(QStringLiteral("Too many nested brackets"));
+        } else if (c == QLatin1Char(')') || c == QLatin1Char(']') || c == QLatin1Char('}')) {
             if (--m_depth < 0)
                 fail(QStringLiteral("Unbalanced '%1'").arg(c));
         }
@@ -409,7 +412,10 @@ private:
 
     QVariant parseExpr() {
         if (isOp("-") || isOp("+")) {
-            const bool neg = next().text == QLatin1String("-");
+            // (all the signs at once: a call for each could overflow the stack)
+            bool neg = false;
+            while (isOp("-") || isOp("+"))
+                neg = (next().text == QLatin1String("-")) != neg;
             const QVariant v = parseExpr();
             switch (v.metaType().id()) {
             case QMetaType::LongLong:

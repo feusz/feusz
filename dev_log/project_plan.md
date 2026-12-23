@@ -189,8 +189,7 @@ user together.
      paths and devices.
    - *Implementation gaps (review of `a8a5a30`):* any text after
      `#feusz:` is restored before a script goes to Python (and inside
-     multiline strings), not only document commands; deep nesting crashes the process, so opening an
-     untrusted document is not safe yet;
+     multiline strings), not only document commands;
      and clipboard/stylesheet pastes use unrestricted
      `ScriptRunner::Live` instead of context-specific command
      allow-lists.
@@ -324,7 +323,7 @@ C++ plugins and plugins that add widgets or formats come later.
 | A: baseline | Reference version, extracted spec, golden corpus, issue triage, CI skeleton | Every problem has evidence and a priority | Done |
 | B: early GUI and risky prototypes | GUI on three systems, embedded CPython, HDF5, the full xy workflow, a minimal wheel, image embedding and OLE prototypes | Representative documents run on the new model, from the GUI and from Python | Done |
 | C: core alpha | Document, data, text, undo, basic GUI, 2D export, automated packages | GUI, Python and CLI give the same results; save and reload keep the meaning | Done (0.0.1–0.0.4) |
-| D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | In progress: GUI checks on macOS/Linux, `\marker{...}` / MathML text, crashes and silent data loss (`future_plan.md` §1.1), correcting wrong numbers inherited from Veusz (D23), POSIX FIFO capture, and `feusz.embed` parity remain |
+| D: compatibility | All 2D and 3D widgets, data, fitting, compatibility level, `veusz.embed`, translations | All required features; no serious differences on old documents | In progress: GUI checks on macOS/Linux, `\marker{...}` / MathML text, silent data loss and the other defects of `future_plan.md` §1.1, correcting wrong numbers inherited from Veusz (D23), POSIX FIFO capture, and `feusz.embed` parity remain |
 | E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, drawing from worker threads, thread-safety & crash fixes, WebP/AVIF export, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |

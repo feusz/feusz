@@ -1575,6 +1575,12 @@ private slots:
         // the bins dataset is saved by the values dataset only
         QCOMPARE(dataSaveText(doc).count(QLatin1String("CreateHistogram")), 1);
 
+        // more bins than can be held: refused when evaluated
+        for (const QVariant& n : {QVariant(qlonglong(10000000000)), QVariant(1e300)}) {
+            ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("many"),
+                               QVariant::fromValue(PyTuple{{n, qlonglong(0), qlonglong(3), false}}));
+            QVERIFY(oneD(doc, QStringLiteral("many"))->data().empty());
+        }
         ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("e"), bins3, {},
                            QStringLiteral("counts"), QStringLiteral("none"), true);
         QVERIFY(!doc.dataset(QString()));

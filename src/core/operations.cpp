@@ -8,6 +8,7 @@
 #include "core/pyrepr.h"
 #include "core/widget.h"
 
+#include <algorithm>
 #include <functional>
 
 namespace feusz {
@@ -30,6 +31,36 @@ OperationWidgetAdd::OperationWidgetAdd(QString parentPath, QString type, QString
 
 QString OperationWidgetAdd::description() const { return QStringLiteral("add"); }
 
+namespace {
+
+// Widgets inside widgets: the document is drawn, copied and saved by
+// recursion, so a file may not nest them without limit.
+constexpr int maxWidgetDepth = 100;
+
+int widgetDepth(const Widget* w) {
+    int depth = 0;
+    for (; w->parent(); w = w->parent())
+        ++depth;
+    return depth;
+}
+
+// the levels of widgets below `w`
+int widgetHeight(const Widget* w) {
+    int height = 0;
+    for (const auto& c : w->children())
+        height = std::max(height, 1 + widgetHeight(c.get()));
+    return height;
+}
+
+// `below`: the levels below the widget put into `parent`
+void checkWidgetDepth(const Widget* parent, int below) {
+    if (widgetDepth(parent) + 1 + below > maxWidgetDepth)
+        throw Error(QStringLiteral("Widgets cannot be nested more than %1 deep")
+                        .arg(maxWidgetDepth));
+}
+
+} // namespace
+
 QVariant OperationWidgetAdd::apply(Document& doc) {
     Widget* parent = doc.resolveWidget(nullptr, m_parentPath);
     const Spec& spec = doc.spec();
@@ -39,6 +70,9 @@ QVariant OperationWidgetAdd::apply(Document& doc) {
     if (!type->allowedParents.contains(parent->typeName()))
         throw Error(QStringLiteral("Cannot add widget of type '%1' to widget of type '%2'")
                         .arg(m_type, parent->typeName()));
+    // (with the axes added below it, or the document saved could not be
+    // loaded again)
+    checkWidgetDepth(parent, m_autoadd && !type->defaultChildren.empty() ? 1 : 0);
 
     QString name = m_name;
     if (name.isEmpty())
@@ -257,6 +291,7 @@ QVariant OperationWidgetMove::apply(Document& doc) {
     for (Widget* p = newParent; p; p = p->parent())
         if (p == w)
             throw Error(QStringLiteral("Cannot move a widget into itself"));
+    checkWidgetDepth(newParent, widgetHeight(w));
     Widget* oldParent = w->parent();
     const QString name = m_newName.isEmpty() ? w->name() : m_newName;
     const Widget* clash = newParent->child(name);
