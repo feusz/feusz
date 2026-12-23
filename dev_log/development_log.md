@@ -843,3 +843,30 @@ source code was changed.
 - Tests: cases added to `scene3D` (`test_render`), seen to fail before the
   change. All 22 CTest targets pass (Release, Windows). macOS and Linux
   were not run.
+
+### Steps for the derivatives of fits
+
+- Veusz' own fitter (`fitLM`, used without iminuit or with `fitter='lm'`)
+  changed each parameter by 1e-5 for the derivatives, as in Veusz. With
+  parameters far from 1 the fit was wrong, and still reported as converged:
+  a decay with a rate of 5.0e-11 came out as 3.5e-11, with an error of
+  nearly 0. The errors of the parameters, and the bands, used a step of at
+  least 1e-9, wrong for parameters below about 1e-6 (D23, `future_plan.md`
+  §1.4).
+- Both now use `derivative()` in `fit.cpp`. The step starts relative to the
+  parameter and then follows the change of the function, since a parameter
+  of 0, or of 1e-17 by rounding, tells nothing of the scale.
+- Differences are central, or to one side where the function is not
+  defined on the other. The gradient of chi2 comes from the derivatives, not
+  from the change of chi2, in which small changes are lost.
+- The transforms of bounded parameters keep the digits of small distances
+  from a bound.
+- Results may differ from Veusz in the last digits. Fits in documents are
+  not run again when opened. Fits with iminuit choose their own steps and
+  are not changed, but for the bands and statistics.
+- Not changed: near a bound, the derivatives for the errors still step over
+  it (§1.2).
+- Tests: `fitLMUnits` and `fitErrorsUnits` (`test_render`) fit the same data
+  in 25 combinations of units from 1e-30 to 1e30, from three starting
+  points. The old code passed only with units of 1. All 22 CTest targets
+  pass (Release, Windows). macOS and Linux were not run.

@@ -4265,6 +4265,147 @@ private slots:
         QVERIFY(log.last().startsWith(QStringLiteral("chi^2 = ")));
     }
 
+    // (D23) the same data in other units give the same fit in these units;
+    // Veusz' fixed step for the derivatives suits parameters around 1 only
+    void fitLMUnits() {
+        using Vec = std::vector<double>;
+        // a decay, y = a exp(-k x) + c
+        const FitFunction decay = [](const Vec& p, const Vec& xs) {
+            Vec out;
+            for (double v : xs)
+                out.push_back(p[0] * std::exp(-p[1] * v) + p[2]);
+            return out;
+        };
+        const Vec x{0, 1, 2, 3, 4, 5, 6, 7}, y{5.1, 3.4, 2.5, 1.7, 1.5, 1.1, 1.15, 0.95};
+        const auto fit = [&](double xunit, double yunit, Vec start) {
+            Vec xs, ys, err;
+            for (size_t i = 0; i < x.size(); ++i) {
+                xs.push_back(x[i] * xunit);
+                ys.push_back(y[i] * yunit);
+                err.push_back(0.1 * yunit);
+            }
+            start[0] *= yunit;
+            start[1] /= xunit;
+            start[2] *= yunit;
+            QStringList log;
+            FitLMResult r = fitLM(decay, start, xs, ys, err, log);
+            r.params[0] /= yunit;
+            r.params[1] *= xunit;
+            r.params[2] /= yunit;
+            return r;
+        };
+        const auto good = [](const FitLMResult& r) {
+            // (found with a grid of k, and a and c by linear least squares)
+            const double want[] = {4.251081, 0.498384, 0.846233};
+            bool ok = r.converged && std::abs(r.chi2 - 4.188803) < 1e-4;
+            for (size_t i = 0; i < 3; ++i)
+                ok = ok && std::abs(r.params[i] / want[i] - 1) < 1e-3;
+            if (!ok)
+                qWarning() << r.converged << r.chi2 << r.params;
+            return ok;
+        };
+        int bad = 0;
+        for (double xunit : {1., 1e-10, 1e10, 1e-30, 1e30})
+            for (double yunit : {1., 1e-10, 1e10, 1e-30, 1e30})
+                // (also from 0, which tells nothing of the scale)
+                for (const Vec& start : {Vec{4, 0.5, 0.5}, Vec{4, 0.5, 0}, Vec{4, 0, 0}})
+                    if (!good(fit(xunit, yunit, start))) {
+                        qWarning() << "units" << xunit << yunit << "start" << start;
+                        ++bad;
+                    }
+        QCOMPARE(bad, 0);
+
+        // a small signal on a large background
+        {
+            Vec high;
+            for (double v : y)
+                high.push_back(v + 1e9);
+            QStringList log;
+            FitLMResult r = fitLM(decay, {4, 0.5, 1e9 + 0.5}, x, high, Vec(8, 0.1), log);
+            r.params[2] -= 1e9;
+            QVERIFY(good(r));
+        }
+
+        // a parameter that comes out as nearly 0 by rounding is no scale
+        // either: such a fit can be repeated
+        const FitFunction line = [](const Vec& p, const Vec& xs) {
+            Vec out;
+            for (double v : xs)
+                out.push_back(p[0] + p[1] * v);
+            return out;
+        };
+        for (double a : {0., 1e-17, -1e-300}) {
+            QStringList log;
+            const FitLMResult r = fitLM(line, {a, 2.5}, {0, 1, 2, 3}, {1, 3, 5, 7}, Vec(4, 0.1), log);
+            QVERIFY(r.converged);
+            QVERIFY(std::abs(r.params[0] - 1) < 1e-6 && std::abs(r.params[1] - 2) < 1e-6);
+        }
+        // functions defined on one side of the starting value only
+        const FitFunction root = [](const Vec& p, const Vec& xs) {
+            Vec out;
+            for (double v : xs)
+                out.push_back(std::sqrt(p[0]) + p[1] * v);
+            return out;
+        };
+        QStringList log;
+        const FitLMResult r = fitLM(root, {0, 1}, {0, 1, 2, 3}, {2, 4, 6, 8}, Vec(4, 0.1), log);
+        QVERIFY(r.converged);
+        QVERIFY2(std::abs(r.params[0] - 4) < 1e-3, qPrintable(log.join(u'\n')));
+        // a parameter without effect
+        const FitFunction constant = [](const Vec& p, const Vec& xs) { return Vec(xs.size(), p[0]); };
+        QVERIFY(!fitLM(constant, {1, 1}, {0, 1, 2}, {1, 2, 3}, Vec(3, 0.1), log).converged);
+    }
+
+    // the errors of the parameters, too
+    void fitErrorsUnits() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        const auto fit = [](double unit, const QString& more = {}) {
+            QStringList xs;
+            for (int i = 0; i < 8; ++i)
+                xs << QString::number(i * unit, 'g', 17);
+            Document doc;
+            if (!loadCommandScript(
+                     doc, QStringLiteral(
+                              "SetData('xd', [%1])\n"
+                              "SetData('yd', [5.1, 3.4, 2.5, 1.7, 1.5, 1.1, 1.15, 0.95])\n"
+                              "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                              "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                              "Add('fit', name='fit1', autoadd=False)\nTo('fit1')\n"
+                              "Set('xData', 'xd')\nSet('yData', 'yd')\nSet('defErr', 0.1)\n"
+                              "Set('function', 'a*exp(-k*x)+c')\nSet('fitter', 'lm')\n"
+                              "Set('values', {'a': 4.0, 'c': 0.5, 'k': %2})\n")
+                                  .arg(xs.join(u','), QString::number(0.5 / unit, 'g', 17)) +
+                              more)
+                     .ok)
+                return std::vector<double>();
+            QStringList log;
+            FitReport r = fitWidget(doc, QStringLiteral("/page1/graph1/fit1"), log);
+            r.errors[2] *= unit; // (a, c, k)
+            r.values[2] *= unit;
+            r.errors.insert(r.errors.end(), r.values.begin(), r.values.end());
+            return r.errors;
+        };
+        const std::vector<double> want = fit(1);
+        QCOMPARE(want.size(), size_t(6));
+        const auto same = [&](const std::vector<double>& got) {
+            if (got.size() != want.size())
+                return false;
+            for (size_t i = 0; i < got.size(); ++i)
+                if (!(std::abs(got[i] / want[i] - 1) < 1e-3)) {
+                    qWarning() << got << want;
+                    return false;
+                }
+            return true;
+        };
+        QVERIFY(same(fit(1e10)));
+        QVERIFY(same(fit(1e-10)));
+        // a bound far below the usual size of the numbers
+        QVERIFY(same(fit(1e10, QStringLiteral("Set('lowerBounds', {'k': 0.0})\n"))));
+#endif
+    }
+
     // the fit action with the L-M fitter reports the covariance of weighted
     // least squares, the inverse of (X^T X) / sigma^2
     void fitLMCovariance() {

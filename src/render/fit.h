@@ -32,11 +32,11 @@ struct FitLMResult {
 
 // Veusz utils.fitLM(): minimise chi2 = sum(((func - y) / errors)^2) by the
 // Marquardt method of Bevington & Robinson, from `params`. Each accepted
-// step is logged as Veusz prints it.
+// step is logged as Veusz prints it. (Feusz: the steps for the derivatives
+// follow the scale of the parameters.)
 FitLMResult fitLM(const FitFunction& func, std::vector<double> params, const std::vector<double>& x,
                   const std::vector<double>& y, const std::vector<double>& errors, QStringList& log,
-                  double stopdeltalambda = 1e-5, double deltaderiv = 1e-5, int maxiters = 20,
-                  double lambda = 1e-4);
+                  double stopdeltalambda = 1e-5, int maxiters = 20, double lambda = 1e-4);
 
 // What a fit found, beyond the settings Veusz writes (plan §8.4: not
 // saved in the document)

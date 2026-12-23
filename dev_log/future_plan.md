@@ -180,7 +180,7 @@ The defects found in the second pass are corrected (2026-12-23; see
     mode); check cropping in `image.cpp` for the claimed fatal error
     (images off the range, on reversed and on log axes drew normally);
     fix `fit.cpp` bounded `jacobian()`
-    one-sided differences, scaled `deltaderiv`, `fitLM` cancellation,
+    one-sided differences,
     exact-fit `correl`/`aic`/`bic`, `fitBand()` large-`sigma` tail,
     `outExpr` `_` identifier regex, `fitRange` on function/broken axes,
     and `yserr` `NaN` masking; align `ContourTracer::band()` saddle
@@ -282,7 +282,6 @@ the migration guide.
 | Cumulative density histograms add the densities without the bins' widths, so they end at 1/width, not 1 (2 bins of 0.5: 1 and 2). With bins of different widths the sum, and its errors, mean nothing | `derived.cpp` / `histo.py` `getBinVals` | Decide with the owner: multiply by the widths, so that it ends at 1 |
 | Date ticks: sign of `deltamin` | `axisticks.cpp:299` / `axisticks.py:483` | Find a case that shows it first |
 | Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp:834,870` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
-| Fitting: fixed step `1e-5` for the derivatives, without regard to scale | `fit.cpp` / `fitlm.py` | Scale the step; check with parameters of 1e-10 and 1e10 |
 
 Corrected so far (for the migration guide):
 
@@ -294,6 +293,7 @@ Corrected so far (for the migration guide):
 | Boxes of `volume3d` on logarithmic axes with a Scale other than 1 | Misplaced | At their points |
 | Reverse of the dataset plugin `Sort Text` | Ignored | Reverses the order |
 | Hide of 3D axes | Ignored: the axis is drawn | The axis is not drawn; plots keep their places |
+| Fits with Veusz' own fitter (`fitter='lm'`, or without iminuit) whose parameters are far from 1. A decay with a rate of 5e-11 | Wrong values, reported as a good fit | The same fit as in other units |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

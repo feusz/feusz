@@ -70,24 +70,97 @@ bool solve(std::vector<double> a, Vec& b) {
     return true;
 }
 
-// Veusz fitLM's derivatives: the function's (n * points) and chi2's
-// (beta), by forward differences
-void derivatives(const FitFunction& func, Vec& params, const Vec& x, const Vec& y, const Vec& inve2,
-                 const Vec& oldfunc, double chi2, double deltaderiv, Vec& beta,
-                 std::vector<Vec>& derivs) {
-    const size_t n = params.size();
-    for (size_t i = 0; i < n; ++i) {
-        const double saved = params[i];
-        params[i] += deltaderiv;
-        const Vec newFunc = func(params, x);
-        const double chi2New = chi2Of(newFunc, y, inve2);
-        params[i] = saved;
-        beta[i] = (chi2New - chi2) * (-0.5 / deltaderiv);
-        derivs[i].assign(x.size(), std::numeric_limits<double>::quiet_NaN());
-        if (newFunc.size() == x.size())
-            for (size_t k = 0; k < x.size(); ++k)
-                derivs[i][k] = (newFunc[k] - oldfunc[k]) * (1. / deltaderiv);
+// The function's derivatives by parameter `i` at each `x`, where its values
+// are `f0`; `weights` (1 / errors, or empty for 1) say what of them counts.
+//
+// (D23: Veusz' fitLM changes each parameter by 1e-5, which only suits
+// parameters around 1.) The first step is relative to the parameter. This
+// says nothing of the scale if it is 0, or nearly so by rounding, so the
+// step then grows or shrinks until the change of the function is well above
+// the rounding, and small.
+//
+// Differences are central, or to one side if the function is not defined on
+// the other. With `leaveExtremum`, also where the function is the same on
+// both sides, such as at a parameter's bound: a fit starting there would
+// not move otherwise.
+Vec derivative(const FitFunction& func, const Vec& params, size_t i, const Vec& x, const Vec& f0,
+               const Vec& weights, bool leaveExtremum) {
+    constexpr double smallChange = 1e-12, largeChange = 1e-3;
+    constexpr double rounding = 10 * std::numeric_limits<double>::epsilon();
+    const size_t n = x.size();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (f0.size() != n)
+        return Vec(n, nan);
+
+    // the largest weighted size of a vector's finite values
+    const auto size = [&](const auto& value) {
+        double out = 0;
+        for (size_t k = 0; k < n; ++k)
+            if (std::isfinite(f0[k]))
+                out = std::max(out, std::abs(value(k)) * (weights.empty() ? 1. : weights[k]));
+        return out;
+    };
+    const double whole = size([&](size_t k) { return f0[k]; });
+
+    struct Side {
+        double param;
+        Vec f;
+        bool usable; // (defined wherever the function is at the parameters)
+    };
+    const auto side = [&](double param) {
+        Vec p = params;
+        p[i] = param;
+        Side s{param, func(p, x), true};
+        s.usable = std::isfinite(param) && s.f.size() == n;
+        for (size_t k = 0; s.usable && k < n; ++k)
+            s.usable = std::isfinite(s.f[k]) || !std::isfinite(f0[k]);
+        return s;
+    };
+
+    const double p0 = params[i];
+    double h = p0 != 0 ? 1e-6 * std::abs(p0) : 1e-6;
+    Vec best(n, nan);
+    int direction = 0; // of the changes of the step
+    double lastChange = 0;
+    for (int tries = 0; tries < 60; ++tries) {
+        const Side up = side(p0 + h), down = side(p0 - h);
+        const double changeUp = up.usable ? size([&](size_t k) { return up.f[k] - f0[k]; }) : 0;
+        const double changeDown =
+            down.usable ? size([&](size_t k) { return down.f[k] - f0[k]; }) : 0;
+        const double change = std::max(changeUp, changeDown);
+
+        // (a function that is 0 has no size to compare with)
+        const bool shrink =
+            (!up.usable && !down.usable) || (whole > 0 && change > largeChange * whole);
+        const bool grow = !shrink && change <= smallChange * whole;
+        // grown too far: the function is no longer in proportion
+        if (direction > 0 &&
+            (shrink || (lastChange > rounding * whole && change < 10 * lastChange)))
+            break;
+        lastChange = change;
+
+        if (up.usable || down.usable) {
+            const Vec *a = up.usable ? &up.f : &f0, *c = down.usable ? &down.f : &f0;
+            double from = down.usable ? down.param : p0;
+            const double to = up.usable ? up.param : p0;
+            if (leaveExtremum && up.usable && down.usable &&
+                size([&](size_t k) { return up.f[k] - down.f[k]; }) < 1e-3 * change) {
+                c = &f0;
+                from = p0;
+            }
+            if (to > from)
+                for (size_t k = 0; k < n; ++k)
+                    best[k] = ((*a)[k] - (*c)[k]) / (to - from);
+        }
+
+        if ((!shrink && !grow) || (grow && direction < 0))
+            break;
+        direction = shrink ? -1 : 1;
+        h *= shrink ? 0.1 : 100;
+        if (!std::isfinite(p0 + h) || p0 + h == p0)
+            break;
     }
+    return best;
 }
 
 std::vector<double> alphaMatrix(const std::vector<Vec>& derivs, const Vec& inve2) {
@@ -112,11 +185,14 @@ QString g(double v) {
 
 FitLMResult fitLM(const FitFunction& func, std::vector<double> params, const std::vector<double>& x,
                   const std::vector<double>& y, const std::vector<double>& errors, QStringList& log,
-                  double stopdeltalambda, double deltaderiv, int maxiters, double lambda) {
+                  double stopdeltalambda, int maxiters, double lambda) {
     const size_t n = params.size();
     Vec inve2(errors.size());
-    for (size_t i = 0; i < errors.size(); ++i)
+    Vec weights(errors.size());
+    for (size_t i = 0; i < errors.size(); ++i) {
         inve2[i] = 1. / (errors[i] * errors[i]);
+        weights[i] = 1. / errors[i];
+    }
 
     Vec oldfunc = func(params, x);
     double chi2 = chi2Of(oldfunc, y, inve2);
@@ -128,7 +204,14 @@ FitLMResult fitLM(const FitFunction& func, std::vector<double> params, const std
     // (Feusz: rejected steps are bounded too, where Veusz relies on lambda
     // growing until a step is no worse)
     for (int rejected = 0; iters < maxiters && !done && rejected < 1000;) {
-        derivatives(func, params, x, y, inve2, oldfunc, chi2, deltaderiv, beta, derivs);
+        for (size_t i = 0; i < n; ++i) {
+            derivs[i] = derivative(func, params, i, x, oldfunc, weights, true);
+            // -0.5 dchi2 / dparam (Veusz: from the change of chi2, in which
+            // small changes are lost)
+            beta[i] = 0;
+            for (size_t k = 0; k < y.size(); ++k)
+                beta[i] += derivs[i][k] * (y[k] - oldfunc[k]) * inve2[k];
+        }
         std::vector<double> alpha = alphaMatrix(derivs, inve2);
         // twiddle alpha using lambda (its diagonal)
         for (size_t j = 0; j < n; ++j)
@@ -389,31 +472,24 @@ FitData fitData(const Document& doc, const Widget& w,
 namespace {
 
 // the model's derivatives by the varying parameters at `x` (a vector
-// each), by central differences
+// each); `weights` as for derivative()
 std::vector<Vec> jacobian(const FitFunction& func, const Vec& params, const std::vector<bool>& vary,
-                          const Vec& x) {
+                          const Vec& x, const Vec& weights = {}) {
+    const Vec f0 = func(params, x);
     std::vector<Vec> out;
-    for (size_t i = 0; i < params.size(); ++i) {
-        if (!vary[i])
-            continue;
-        const double h = 1e-6 * std::max(std::abs(params[i]), 1e-3);
-        Vec up = params, down = params;
-        up[i] += h;
-        down[i] -= h;
-        const Vec fu = func(up, x), fd = func(down, x);
-        Vec d(x.size(), std::numeric_limits<double>::quiet_NaN());
-        if (fu.size() == x.size() && fd.size() == x.size())
-            for (size_t k = 0; k < x.size(); ++k)
-                d[k] = (fu[k] - fd[k]) / (2 * h);
-        out.push_back(std::move(d));
-    }
+    for (size_t i = 0; i < params.size(); ++i)
+        if (vary[i])
+            out.push_back(derivative(func, params, i, x, f0, weights, false));
     return out;
 }
 
 // (J^T W J)^-1 of the varying parameters at `params` (row order), times
 // `scale`; empty if singular
 Vec covariance(const FitData& d, const Vec& params, double scale) {
-    const std::vector<Vec> jac = jacobian(d.func, params, d.vary, d.x);
+    Vec weights;
+    for (double e : d.err)
+        weights.push_back(1. / e);
+    const std::vector<Vec> jac = jacobian(d.func, params, d.vary, d.x, weights);
     const size_t np = jac.size();
     Vec alpha(np * np);
     for (size_t j = 0; j < np; ++j)
@@ -437,14 +513,16 @@ Vec covariance(const FitData& d, const Vec& params, double scale) {
 
 // MINUIT's (and lmfit's) transforms between a bounded parameter and an
 // unbounded one varied by the fitter
+// (written so that small distances from a bound keep their digits)
 double toExternal(double u, double lo, double hi) {
     const bool l = std::isfinite(lo), h = std::isfinite(hi);
     if (l && h)
         return lo + (std::sin(u) + 1) * (hi - lo) / 2;
+    const double distance = u * u / (std::sqrt(u * u + 1) + 1); // sqrt(u^2 + 1) - 1
     if (l)
-        return lo - 1 + std::sqrt(u * u + 1);
+        return lo + distance;
     if (h)
-        return hi + 1 - std::sqrt(u * u + 1);
+        return hi - distance;
     return u;
 }
 
@@ -454,9 +532,9 @@ double toInternal(double p, double lo, double hi) {
     if (l && h)
         return std::asin(std::clamp(2 * (p - lo) / (hi - lo) - 1, -1., 1.));
     if (l)
-        return std::sqrt((p - lo + 1) * (p - lo + 1) - 1);
+        return std::sqrt((p - lo) * (p - lo + 2));
     if (h)
-        return std::sqrt((hi - p + 1) * (hi - p + 1) - 1);
+        return std::sqrt((hi - p) * (hi - p + 2));
     return p;
 }
 
