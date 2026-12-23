@@ -159,6 +159,8 @@ signals:
     void summaryChanged(const QString& summary);
     // (§4) a usage clicked: widget `path` to show in the Plot mode
     void widgetRequested(const QString& path);
+    // (Feusz) the editor to be shown (the Data mode): a dataset made new
+    void editorRequested();
 
 private:
     // the Data pane's selection shown (on its sheet)

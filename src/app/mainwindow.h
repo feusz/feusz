@@ -245,6 +245,10 @@ private:
     QStringList pagePaths() const;
     int shownPage() const;
     void onSelectionChanged();
+    // (Feusz) Properties and Formatting as tabs of one place: Properties
+    // shown for a widget with no formatting (a binding), Formatting again
+    // for the next one with some, unless the user chose a tab meanwhile
+    void followFormatting();
     void updateActions();
     // Veusz slotFileReload(): the document read again from its file
     void reloadFile();
@@ -270,6 +274,8 @@ private:
     QPointer<QStackedWidget> m_modes;   // the page or the dataset editor
     QPointer<DataEditor> m_dataEditor;
     bool m_dataMode = false;
+    bool m_formattingLeft = false; // (followFormatting()) Properties shown for it
+    bool m_raisingTab = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
     QHash<QString, QSize> m_plotDockSizes; // (their sizes then)
     NameColumnFit* m_treeNameFit = nullptr; // (Veusz #430)

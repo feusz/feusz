@@ -1847,7 +1847,13 @@ void DataEditor::newDataset(int kind) {
     else
         ds = std::make_shared<DatasetDateTime>(Column{});
     apply(OperationDatasetsSet::one(name, ds));
+    if (!m_doc->datasets().count(name))
+        return;
+    // (Feusz) shown in the editor, its name to type in the sheet's header
+    emit editorRequested();
     selectDatasets({name});
+    QMetaObject::invokeMethod(
+        this, [this, name] { editDatasetName(name); }, Qt::QueuedConnection);
 }
 
 TableCells DataEditor::selectedCells(bool names) const {

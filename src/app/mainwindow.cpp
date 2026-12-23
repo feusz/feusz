@@ -549,7 +549,15 @@ void MainWindow::createDocks() {
     dockFor("PropertiesDock", tr("Properties"), Qt::LeftDockWidgetArea, m_properties);
 
     m_formatting = new FormattingTabs(document());
-    dockFor("FormattingDock", tr("Formatting"), Qt::LeftDockWidgetArea, m_formatting);
+    made = false;
+    QDockWidget* formatDock =
+        dockFor("FormattingDock", tr("Formatting"), Qt::LeftDockWidgetArea, m_formatting);
+    if (made)
+        // (followFormatting(): a tab the user chose stays)
+        connect(formatDock, &QDockWidget::visibilityChanged, this, [this] {
+            if (!m_raisingTab)
+                m_formattingLeft = false;
+        });
 
     // Feusz (dataset_editor.md §4): a dataset setting's "→"
     const auto showData = [this](const QStringList& names) {
@@ -594,6 +602,7 @@ void MainWindow::createDocks() {
     m_dataEditor = new DataEditor(document(), m_data);
     connect(m_dataEditor, &DataEditor::importRequested, this, &MainWindow::showImportDialog);
     connect(m_dataEditor, &DataEditor::createRequested, this, [this] { showDataCreateDialog(); });
+    connect(m_dataEditor, &DataEditor::editorRequested, this, [this] { setDataMode(true); });
     connect(m_dataEditor, &DataEditor::message, this,
             [this](const QString& msg) { statusBar()->showMessage(msg, 8000); });
     // (Feusz: the editor's "+" offers the Data menu's ways of making
@@ -2596,6 +2605,37 @@ void MainWindow::selectPath(const QString& path) {
     onSelectionChanged();
 }
 
+void MainWindow::followFormatting() {
+    auto* props = findChild<QDockWidget*>(QStringLiteral("PropertiesDock"), Qt::FindDirectChildrenOnly);
+    auto* format = findChild<QDockWidget*>(QStringLiteral("FormattingDock"), Qt::FindDirectChildrenOnly);
+    // (not tabs, or not both open: nothing to choose)
+    if (!props || !format || !tabifiedDockWidgets(format).contains(props)) {
+        m_formattingLeft = false;
+        return;
+    }
+    if (m_dataMode || !props->toggleViewAction()->isChecked() ||
+        !format->toggleViewAction()->isChecked())
+        return;
+    const auto raise = [this](QDockWidget* d) {
+        m_raisingTab = true;
+        d->raise();
+        QTimer::singleShot(0, this, [this] { m_raisingTab = false; });
+    };
+    // (the tab in front: the one seen; those behind it are not hidden)
+    const auto inFront = [](const QDockWidget* d) {
+        return d->isVisible() && !d->visibleRegion().isEmpty();
+    };
+    const bool empty = m_formatting->groups().isEmpty();
+    if (empty && inFront(format)) {
+        raise(props);
+        m_formattingLeft = true;
+    } else if (!empty && m_formattingLeft) {
+        if (inFront(props))
+            raise(format);
+        m_formattingLeft = false;
+    }
+}
+
 void MainWindow::onSelectionChanged() {
     const Widget* w = selectedWidget();
     const QString path = w ? w->path() : QString();
@@ -2607,6 +2647,7 @@ void MainWindow::onSelectionChanged() {
     m_selectedPaths = paths;
     m_properties->setWidgetPaths(paths);
     m_formatting->setWidgetPaths(paths);
+    followFormatting();
 
     // show the page containing the selection
     const Widget* page = w;

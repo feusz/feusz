@@ -1314,6 +1314,62 @@ private slots:
         menu->findChild<QAction*>(QStringLiteral("SortTargets"))->trigger();
         QCOMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
         QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
+        // (Feusz) dragged to another place: a drop between the rows
+        const QString targets = QStringLiteral("/page1/graph1/binding1/targets");
+        const auto dropRow = [&](int row, bool atEnd) {
+            QWidget* cell = nullptr;
+            QTRY_VERIFY((cell = editorOf(w, targets)) &&
+                        cell->findChildren<QLabel*>(QStringLiteral("ListDrag")).size() == 2);
+            QVERIFY(cell->objectName() == QLatin1String("ListCell") ||
+                    (cell = cell->findChild<QWidget*>(QStringLiteral("ListCell"))));
+            QVERIFY(cell->findChildren<QLabel*>(QStringLiteral("ListDrag"))[0]->isVisible());
+            QMimeData mime;
+            mime.setData(QStringLiteral("application/x-feusz-list-row"),
+                         (targets + QLatin1Char('\n') + QString::number(row)).toUtf8());
+            QDropEvent drop(QPointF(5, atEnd ? cell->height() - 1 : 0), Qt::MoveAction, &mime,
+                            Qt::LeftButton, Qt::NoModifier);
+            // (the drop itself: QApplication sends drops only during a drag)
+            static_cast<QObject*>(cell)->event(&drop);
+            QVERIFY(drop.isAccepted());
+        };
+        dropRow(0, true);
+        QTRY_COMPARE(feusz::binding::targetPaths(*b),
+                     (QStringList{QStringLiteral("../xy2/yData"), QStringLiteral("../xy1/yData")}));
+        QCOMPARE(get("/page1/graph1/xy2/yData").toString(), QStringLiteral("a"));
+        dropRow(1, false);
+        QTRY_COMPARE(feusz::binding::targetPaths(*b).front(), QStringLiteral("../xy1/yData"));
+        QCOMPARE(get("/page1/graph1/xy1/yData").toString(), QStringLiteral("a"));
+
+        // (Feusz) Properties and Formatting as tabs: a binding, with no
+        // formatting, shows Properties; the next widget Formatting again
+        auto dock = [&](const char* n) {
+            return w.findChild<QDockWidget*>(QLatin1String(n), Qt::FindDirectChildrenOnly);
+        };
+        w.tabifyDockWidget(dock("PropertiesDock"), dock("FormattingDock"));
+        // (the tab in front: the one seen)
+        const auto front = [&](const char* n) {
+            return dock(n)->isVisible() && !dock(n)->visibleRegion().isEmpty();
+        };
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        dock("FormattingDock")->raise();
+        QTRY_VERIFY(front("FormattingDock") && !front("PropertiesDock"));
+        w.selectWidget(QStringLiteral("/page1/graph1/binding1"), QStringLiteral("new"));
+        QTRY_VERIFY(front("PropertiesDock") && !front("FormattingDock"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy2"), QStringLiteral("new"));
+        QTRY_VERIFY(front("FormattingDock") && !front("PropertiesDock"));
+        // (Properties chosen by the user meanwhile: it stays)
+        w.selectWidget(QStringLiteral("/page1/graph1/binding1"), QStringLiteral("new"));
+        QTRY_VERIFY(front("PropertiesDock") && !front("FormattingDock"));
+        QTest::qWait(50);
+        dock("FormattingDock")->raise();
+        QTRY_VERIFY(front("FormattingDock") && !front("PropertiesDock"));
+        dock("PropertiesDock")->raise();
+        QTRY_VERIFY(front("PropertiesDock") && !front("FormattingDock"));
+        w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
+        QTest::qWait(50);
+        QVERIFY(front("PropertiesDock") && !front("FormattingDock"));
+        w.selectWidget(QStringLiteral("/page1/graph1/binding1"), QStringLiteral("new"));
+        QTRY_VERIFY(editorOf(w, targets));
 
         // a bound setting: greyed; Go to binding; Unbind keeps its value
         w.selectWidget(QStringLiteral("/page1/graph1/xy1"), QStringLiteral("new"));
@@ -5378,6 +5434,10 @@ private slots:
                 ->trigger();
             const QString name = browser->selectedNames().value(0);
             QVERIFY2(name.startsWith(QStringLiteral("new dataset")), g);
+            // (its name to type first: left as it is)
+            QTRY_VERIFY(QApplication::focusWidget() &&
+                        QApplication::focusWidget()->objectName() ==
+                            QLatin1String("HeaderNameEditor"));
             QTableView* t = w.dataEditor()->table();
             t->setFocus();
             t->setCurrentIndex(t->model()->index(0, 0));
@@ -5396,6 +5456,24 @@ private slots:
             QVERIFY2(t->model() && t->model()->rowCount() == 2, g);
         }
         browser->setGrouping(grouping);
+    }
+
+    // (Feusz) New in the Dataset pane: the editor shown, the new dataset's
+    // name to type in its header
+    void newDatasetShown() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(!w.dataMode());
+        w.findChild<QPushButton*>(QStringLiteral("NewButton"))->menu()->actions().first()->trigger();
+        QVERIFY(w.dataMode());
+        QTRY_VERIFY(QApplication::focusWidget() &&
+                    QApplication::focusWidget()->objectName() == QLatin1String("HeaderNameEditor"));
+        auto* name = qobject_cast<QLineEdit*>(QApplication::focusWidget());
+        QCOMPARE(name->text(), QStringLiteral("new dataset"));
+        name->setText(QStringLiteral("temps"));
+        QTest::keyClick(name, Qt::Key_Return);
+        QTRY_VERIFY(w.document()->datasets().count(QStringLiteral("temps")));
     }
 
     void dataMode() {

@@ -34,6 +34,11 @@
 #include <QFileInfo>
 #include <QCompleter>
 #include <QCursor>
+#include <QDrag>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QFileDialog>
 #include <QFileSystemModel>
 #include <QFontDatabase>
@@ -47,6 +52,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QAction>
+#include <QApplication>
 #include <QLineEdit>
 #include <QStyle>
 #include <QMenu>
@@ -1236,11 +1242,151 @@ QWidget* PropertyEditor::withDataButton(QComboBox* combo) {
     return cell;
 }
 
+namespace {
+
+// (Feusz) A list's items reordered by dragging: the drag carries the
+// setting's path and the item's row
+const QString kListRowMime = QStringLiteral("application/x-feusz-list-row");
+
+// The rows of a list editor, taking its items dropped between them
+class ListCell : public QWidget {
+public:
+    using Move = std::function<void(int from, int to)>;
+    explicit ListCell(const QString& path) : m_path(path) {
+        setObjectName(QStringLiteral("ListCell"));
+        setAcceptDrops(true);
+    }
+    QString path() const { return m_path; }
+    void setMove(Move move) { m_move = std::move(move); }
+    std::vector<QWidget*> rows; // a widget of each row, for its place
+
+    // (a drag of this list's: the move once it is over, the widgets
+    // dragged from then rebuilt)
+    void takePending() {
+        if (m_pending.first < 0 || !m_move)
+            return;
+        const auto [from, to] = m_pending;
+        m_pending = {-1, -1};
+        m_move(from, to);
+    }
+
+protected:
+    // the row a drop at `y` goes before (rows.size(): after the last)
+    int insertionAt(int y) const {
+        int i = 0;
+        for (QWidget* r : rows) {
+            if (y < r->geometry().center().y())
+                break;
+            ++i;
+        }
+        return i;
+    }
+    std::optional<int> draggedRow(const QMimeData* mime) const {
+        if (!mime || !mime->hasFormat(kListRowMime))
+            return std::nullopt;
+        const QStringList d = QString::fromUtf8(mime->data(kListRowMime)).split(QLatin1Char('\n'));
+        bool ok = false;
+        const int row = d.size() == 2 && d[0] == m_path ? d[1].toInt(&ok) : -1;
+        return ok && row >= 0 && row < int(rows.size()) ? std::optional<int>(row) : std::nullopt;
+    }
+    void dragEnterEvent(QDragEnterEvent* e) override {
+        if (draggedRow(e->mimeData()))
+            e->acceptProposedAction();
+    }
+    void dragMoveEvent(QDragMoveEvent* e) override {
+        if (!draggedRow(e->mimeData()))
+            return;
+        m_dropAt = insertionAt(e->position().toPoint().y());
+        update();
+        e->acceptProposedAction();
+    }
+    void dragLeaveEvent(QDragLeaveEvent*) override {
+        m_dropAt = -1;
+        update();
+    }
+    void dropEvent(QDropEvent* e) override {
+        const auto from = draggedRow(e->mimeData());
+        const int at = insertionAt(e->position().toPoint().y());
+        m_dropAt = -1;
+        update();
+        if (!from)
+            return;
+        e->acceptProposedAction();
+        const int to = at > *from ? at - 1 : at;
+        if (to == *from)
+            return;
+        m_pending = {*from, to};
+        // (dragged from a handle here: moved once the drag is over)
+        if (!e->source() || !isAncestorOf(qobject_cast<QWidget*>(e->source())))
+            takePending();
+    }
+    void paintEvent(QPaintEvent* e) override {
+        QWidget::paintEvent(e);
+        if (m_dropAt < 0 || rows.empty())
+            return;
+        // (where it goes: a line between the rows)
+        const int y = m_dropAt < int(rows.size()) ? rows[size_t(m_dropAt)]->geometry().top() - 1
+                                                  : rows.back()->geometry().bottom() + 1;
+        QPainter p(this);
+        p.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        p.drawLine(0, y, width(), y);
+    }
+
+private:
+    QString m_path;
+    Move m_move;
+    int m_dropAt = -1;
+    std::pair<int, int> m_pending{-1, -1};
+};
+
+// The handle a list's item is dragged by
+class DragHandle : public QLabel {
+public:
+    DragHandle(ListCell* cell, int row) : QLabel(QStringLiteral("⠿")), m_cell(cell), m_row(row) {
+        setObjectName(QStringLiteral("ListDrag"));
+        setCursor(Qt::OpenHandCursor);
+        setToolTip(QObject::tr("Drag to move this item"));
+        setContentsMargins(2, 0, 4, 0);
+        setForegroundRole(QPalette::PlaceholderText);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton)
+            m_start = e->position().toPoint();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (!(e->buttons() & Qt::LeftButton) ||
+            (e->position().toPoint() - m_start).manhattanLength() < QApplication::startDragDistance())
+            return;
+        auto* mime = new QMimeData;
+        mime->setData(kListRowMime, (m_cell->path() + QLatin1Char('\n') + QString::number(m_row)).toUtf8());
+        // (owned by the window: the list's widgets are rebuilt after it)
+        auto* drag = new QDrag(window());
+        drag->setMimeData(mime);
+        if (QWidget* row = m_row < int(m_cell->rows.size()) ? m_cell->rows[size_t(m_row)] : nullptr)
+            drag->setPixmap(row->grab());
+        const QPointer<ListCell> cell = m_cell;
+        drag->exec(Qt::MoveAction);
+        drag->deleteLater();
+        if (cell)
+            cell->takePending();
+    }
+
+private:
+    QPointer<ListCell> m_cell;
+    int m_row;
+    QPoint m_start;
+};
+
+} // namespace
+
 QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
                                     const QStringList& values) {
     // Veusz controls MultiSettingWidget (Datasets and Strings): a row for
     // each item, a dataset list or text, with + (a new item after it) and -
-    auto* cell = new QWidget;
+    // ((Feusz) and a handle to drag it to another place by)
+    auto* cell = new ListCell(path);
     auto* grid = new QGridLayout(cell);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(0);
@@ -1254,6 +1400,11 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
             items << v;
         commitValue(path, QVariant::fromValue(PyTuple{items}));
     };
+    cell->setMove([set, shown](int from, int to) {
+        QStringList list = shown;
+        list.move(from, to);
+        set(list);
+    });
     for (int row = 0; row < shown.size(); ++row) {
         QWidget* control;
         if (datasets) {
@@ -1311,9 +1462,13 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
             list.removeAt(row);
             set(list);
         });
-        grid->addWidget(control, row, 0);
-        grid->addWidget(add, row, 1);
-        grid->addWidget(sub, row, 2);
+        auto* handle = new DragHandle(cell, row);
+        handle->setVisible(shown.size() > 1);
+        grid->addWidget(handle, row, 0);
+        grid->addWidget(control, row, 1);
+        grid->addWidget(add, row, 2);
+        grid->addWidget(sub, row, 3);
+        cell->rows.push_back(control);
         if (sp.cls == QLatin1String("BindingTargets")) {
             // (Feusz) the value each target has now, read only
             QString now;
@@ -1328,10 +1483,10 @@ QWidget* PropertyEditor::listEditor(const QString& path, const SettingSpec& sp,
             value->setObjectName(QStringLiteral("TargetValue"));
             value->setEnabled(false); // (greyed)
             value->setToolTip(tr("Its value now"));
-            grid->addWidget(value, row, 3);
+            grid->addWidget(value, row, 4);
         }
     }
-    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
     return cell;
 }
 
