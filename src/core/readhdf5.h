@@ -45,6 +45,8 @@ struct Vszh5Document {
     QString veuszVersion;
     std::map<QString, std::shared_ptr<const Dataset>> datasets;
     std::map<QString, QStringList> tags; // tag -> dataset names
+    // on reading: what was not UTF-8 (and is now U+FFFD), for the user
+    QStringList invalidText;
 };
 
 // Veusz loadHDF5Doc() without running the script. Throws feusz::Error if

@@ -145,6 +145,27 @@ ClipboardText::ClipboardText(QString text) : m_outer(g_clipboard), m_text(std::m
 
 ClipboardText::~ClipboardText() { g_clipboard = m_outer; }
 
+// (A line feed is never within a character, so that lines can be looked
+// at one by one.)
+QString invalidUtf8(const QByteArray& bytes) {
+    if (bytes.isValidUtf8())
+        return {};
+    int first = 0, count = 0, line = 0;
+    for (qsizetype at = 0; at < bytes.size();) {
+        qsizetype end = bytes.indexOf('\n', at);
+        if (end < 0)
+            end = bytes.size();
+        ++line;
+        if (!QUtf8StringView(bytes.constData() + at, end - at).isValidUtf8() && ++count == 1)
+            first = line;
+        at = end + 1;
+    }
+    return count == 1 ? QStringLiteral("Line %1 is not valid UTF-8 text").arg(first)
+                      : QStringLiteral("%1 lines are not valid UTF-8 text, the first is line %2")
+                            .arg(count)
+                            .arg(first);
+}
+
 QString readTextFile(const QString& filename, const QString& encoding, qint64 maxBytes) {
     if (filename == clipboardFileName()) {
         if (!g_clipboard)

@@ -663,3 +663,21 @@ source code was changed.
 - A document linked to such a file changes when it is loaded again.
 - Tests: `fitsUndefined` (`test_datasets`). All 22 CTest targets pass
   (Release, Windows). macOS and Linux were not run.
+
+### Text that is not UTF-8 in HDF5 documents, stylesheets and definitions
+
+- HDF5 documents: the warning (or the error, if the file does not load)
+  names the lines of the script, the texts of text datasets, and the
+  names of datasets and tags that are not UTF-8.
+- A dataset whose name was not UTF-8 was left out without a word, because
+  it was looked for by its changed name. It is now read, with U+FFFD in
+  its name, and `_` added if that name is taken.
+- Stylesheets and custom definitions, also the default ones of the
+  preferences: `runCommandFile()` loads them as before, without the
+  characters that cannot be read (as Veusz does), and gives a warning,
+  which the dialogs show.
+- Imported data files are not checked: their encoding is chosen in the
+  import, and Veusz too leaves out what does not fit it.
+- Tests: `invalidUtf8Document` (`test_hdf5`), `invalidUtf8CommandFile`
+  (`test_vszio`) and the stylesheet dialog in `test_gui_smoke`. All 22
+  CTest targets pass (Release, Windows). macOS and Linux were not run.

@@ -37,7 +37,8 @@ public:
 
     // Veusz slotSave() / loadFile(): empty on success, else the problem
     QString saveTo(const QString& filename) const;
-    QString loadFrom(const QString& filename);
+    // (`warning`: what a file that was loaded lost)
+    QString loadFrom(const QString& filename, QString* warning = nullptr);
 
 private:
     // the table of the tab shown

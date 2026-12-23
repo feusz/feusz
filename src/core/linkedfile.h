@@ -69,6 +69,9 @@ QString relativeFilePath(const QString& filename, const QString& dir);
 QString readTextFile(const QString& filename, const QString& encoding = QStringLiteral("utf_8"),
                      qint64 maxBytes = -1);
 
+// Where `bytes` are not UTF-8, for the user, or empty
+QString invalidUtf8(const QByteArray& bytes);
+
 // Veusz utils.openEncoding(): the file name that reads the clipboard
 inline const QString& clipboardFileName() {
     static const QString name = QStringLiteral("{clipboard}");

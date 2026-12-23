@@ -153,6 +153,9 @@ private:
 // Feusz cannot carry out are errors. Throws feusz::Error (the document
 // is then unchanged).
 void runCommandsOnDocument(Document& doc, const QString& text, const QString& descr);
+// ... of a file (a stylesheet or custom definitions). Returns a warning
+// about text that is not UTF-8, or nothing.
+QString runCommandFile(Document& doc, const QString& filename, const QString& descr);
 
 // Replace the contents of `doc` with the commands of a script. On
 // failure the document is left empty. The undo history is cleared and

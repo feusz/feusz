@@ -290,25 +290,27 @@ CustomDialog::CustomDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
         else
             recent->addFile(f);
     });
-    connect(load, &QPushButton::clicked, this, [this, recent] {
+    const auto loadFile = [this, recent](const QString& f) {
+        QString warning;
+        if (const QString e = loadFrom(f, &warning); !e.isEmpty()) {
+            QMessageBox::critical(this, tr("Error - Feusz"),
+                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
+            return;
+        }
+        recent->addFile(f);
+        if (!warning.isEmpty())
+            QMessageBox::information(this, tr("Load custom definitions"),
+                                     tr("%1 was loaded with the following limitations:\n\n%2")
+                                         .arg(QFileInfo(f).fileName(), warning));
+    };
+    connect(load, &QPushButton::clicked, this, [this, loadFile] {
         const QString f = QFileDialog::getOpenFileName(this, tr("Load custom definitions"), {},
                                                        tr("Veusz document (*.vsz)"));
-        if (f.isEmpty())
-            return;
-        if (const QString e = loadFrom(f); !e.isEmpty())
-            QMessageBox::critical(this, tr("Error - Feusz"),
-                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
-        else
-            recent->addFile(f);
+        if (!f.isEmpty())
+            loadFile(f);
     });
     // Veusz recentButton: the files last saved or loaded here
-    connect(recent, &RecentFilesButton::fileChosen, this, [this, recent](const QString& f) {
-        if (const QString e = loadFrom(f); !e.isEmpty())
-            QMessageBox::critical(this, tr("Error - Feusz"),
-                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
-        else
-            recent->addFile(f);
-    });
+    connect(recent, &RecentFilesButton::fileChosen, this, loadFile);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
     auto* bottom = new QHBoxLayout;
@@ -358,11 +360,13 @@ QString CustomDialog::saveTo(const QString& filename) const {
     return {};
 }
 
-QString CustomDialog::loadFrom(const QString& filename) {
+QString CustomDialog::loadFrom(const QString& filename, QString* warning) {
     // Veusz OperationLoadCustom: the file's commands run on the document
     // (only literal calls: a file is never run as Python here)
     try {
-        runCommandsOnDocument(*m_doc, readTextFile(filename), tr("load custom definitions"));
+        const QString w = runCommandFile(*m_doc, filename, tr("load custom definitions"));
+        if (warning)
+            *warning = w;
     } catch (const Error& e) {
         return e.message();
     }

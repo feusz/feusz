@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/vszreader.h"
 
+#include "core/linkedfile.h"
 #include "core/pngembed.h"
 
 #include "core/commandinterface.h"
@@ -1440,6 +1441,22 @@ void runCommandsOnDocument(Document& doc, const QString& text, const QString& de
     doc.endBatch();
 }
 
+QString runCommandFile(Document& doc, const QString& filename, const QString& descr) {
+    const QString text = readTextFile(filename); // (without what is not UTF-8)
+    QFile f(filename);
+    const QString invalid = f.open(QIODevice::ReadOnly) ? invalidUtf8(f.readAll()) : QString();
+    try {
+        runCommandsOnDocument(doc, text, descr);
+    } catch (const Error& e) {
+        if (invalid.isEmpty())
+            throw;
+        throw Error(QStringLiteral("%1 (%2)").arg(e.message(), invalid));
+    }
+    return invalid.isEmpty() ? QString()
+                             : invalid + QStringLiteral(": the characters that could not be read "
+                                                        "were left out");
+}
+
 const QHash<QString, int>& ScriptRunner::invalidConversions() const {
     return d->ci.lastInvalidConversions();
 }
@@ -1636,6 +1653,19 @@ LoadResult loadCommandScript(Document& doc, const QString& text, const QString& 
 
 namespace {
 
+// Say what was not UTF-8 in the file loaded (nothing, if `invalid` is
+// empty), in a warning or in the error
+void reportInvalidUtf8(LoadResult& r, const QString& invalid) {
+    if (invalid.isEmpty())
+        return;
+    if (r.ok)
+        r.warnings.prepend(invalid + QStringLiteral(": the characters that could not be read "
+                                                    "were replaced, and saving over this file "
+                                                    "would lose them"));
+    else
+        r.error += QStringLiteral(" (%1)").arg(invalid);
+}
+
 // Veusz loadHDF5Doc(): the script, then the datasets' data and the tags
 LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptions& options) {
     LoadResult r;
@@ -1653,8 +1683,11 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
     r = loadCommandScript(doc, h5.script, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         r = options.runPython(doc, h5.script, path, dir);
-    if (!r.ok)
+    const QString invalid = h5.invalidText.join(QStringLiteral("; "));
+    if (!r.ok) {
+        reportInvalidUtf8(r, invalid);
         return r;
+    }
     try {
         if (!h5.datasets.empty())
             doc.applyOperation(std::make_unique<OperationDatasetsSet>(
@@ -1669,28 +1702,8 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
     }
     doc.clearHistory();
     doc.setModified(false);
+    reportInvalidUtf8(r, invalid);
     return r;
-}
-
-// Where `bytes` are not UTF-8, for the user, or empty. (A line feed is
-// never within a character, so that lines can be looked at one by one.)
-QString invalidUtf8(const QByteArray& bytes) {
-    if (bytes.isValidUtf8())
-        return {};
-    int first = 0, count = 0, line = 0;
-    for (qsizetype at = 0; at < bytes.size();) {
-        qsizetype end = bytes.indexOf('\n', at);
-        if (end < 0)
-            end = bytes.size();
-        ++line;
-        if (!QUtf8StringView(bytes.constData() + at, end - at).isValidUtf8() && ++count == 1)
-            first = line;
-        at = end + 1;
-    }
-    return count == 1 ? QStringLiteral("Line %1 is not valid UTF-8 text").arg(first)
-                      : QStringLiteral("%1 lines are not valid UTF-8 text, the first is line %2")
-                            .arg(count)
-                            .arg(first);
 }
 
 } // namespace
@@ -1727,14 +1740,7 @@ LoadResult loadDocumentFile(Document& doc, const QString& filename,
     LoadResult r = loadCommandScript(doc, text, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         r = options.runPython(doc, text, QFileInfo(filename).absoluteFilePath(), dir);
-    if (!invalid.isEmpty()) {
-        if (r.ok)
-            r.warnings.prepend(invalid + QStringLiteral(": the characters that could not be read "
-                                                        "were replaced, and saving over this file "
-                                                        "would lose them"));
-        else
-            r.error += QStringLiteral(" (%1)").arg(invalid);
-    }
+    reportInvalidUtf8(r, invalid);
     return r;
 }
 

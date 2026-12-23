@@ -203,6 +203,34 @@ private slots:
         QVERIFY2(r.error.contains(QLatin1String("not valid UTF-8")), qPrintable(r.error));
     }
 
+    // ... in a stylesheet or custom definitions
+    void invalidUtf8CommandFile() {
+        QTemporaryDir tmp;
+        const QString path = tmp.filePath(QStringLiteral("a.vst"));
+        const auto write = [&](const QByteArray& bytes) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        Document doc;
+        const QString descr = QStringLiteral("load");
+        QVERIFY(write("AddCustom('constant', 'a', '1')\r\n# caf\xe9\r\n"));
+        const QString warning = runCommandFile(doc, path, descr);
+        QVERIFY2(warning.startsWith(QLatin1String("Line 2 is not valid UTF-8")),
+                 qPrintable(warning));
+        QVERIFY(doc.canUndo());
+        QVERIFY(write("AddCustom('constant', 'b', '\xc3\xa9')\n"));
+        QCOMPARE(runCommandFile(doc, path, descr), QString());
+        // not loaded: the error says it too
+        QVERIFY(write("Set('nothing\xe9', 1)\n"));
+        QString error;
+        try {
+            runCommandFile(doc, path, descr);
+        } catch (const Error& e) {
+            error = e.message();
+        }
+        QVERIFY2(error.contains(QLatin1String("Line 1 is not valid UTF-8")), qPrintable(error));
+    }
+
     void loadsAndSaves() {
         Document doc;
         const LoadResult r = loadCommandScript(doc, QStringLiteral(

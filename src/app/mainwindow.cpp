@@ -2226,7 +2226,12 @@ void MainWindow::newDocument(const QString& mode) {
         if (filename.isEmpty())
             continue;
         try {
-            runCommandsOnDocument(*document(), readTextFile(filename), f.descr);
+            const QString warning = runCommandFile(*document(), filename, f.descr);
+            if (!warning.isEmpty())
+                QMessageBox::warning(
+                    this, tr("Open document"),
+                    tr("%1 was opened with the following limitations:\n\n%2")
+                        .arg(QFileInfo(filename).fileName(), warning));
         } catch (const Error& e) {
             QMessageBox::warning(this, tr("Error - Feusz"), f.problem.arg(filename, e.message()));
         }

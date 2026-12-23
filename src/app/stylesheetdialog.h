@@ -26,7 +26,8 @@ public:
     // Veusz slotSaveStyleSheet() / loadStyleSheet(): empty on success,
     // else the problem
     QString saveTo(const QString& filename) const;
-    QString loadFrom(const QString& filename);
+    // (`warning`: what a file that was loaded lost)
+    QString loadFrom(const QString& filename, QString* warning = nullptr);
 
 private:
     void showStyle();

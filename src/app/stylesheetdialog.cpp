@@ -87,25 +87,27 @@ StylesheetDialog::StylesheetDialog(Document* doc, QWidget* parent) : QDialog(par
         else
             recent->addFile(f);
     });
-    connect(load, &QPushButton::clicked, this, [this, recent] {
+    const auto loadFile = [this, recent](const QString& f) {
+        QString warning;
+        if (const QString e = loadFrom(f, &warning); !e.isEmpty()) {
+            QMessageBox::critical(this, tr("Error - Feusz"),
+                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
+            return;
+        }
+        recent->addFile(f);
+        if (!warning.isEmpty())
+            QMessageBox::information(this, tr("Load stylesheet"),
+                                     tr("%1 was loaded with the following limitations:\n\n%2")
+                                         .arg(QFileInfo(f).fileName(), warning));
+    };
+    connect(load, &QPushButton::clicked, this, [this, loadFile] {
         const QString f = QFileDialog::getOpenFileName(this, tr("Load stylesheet"), {},
                                                        tr("Veusz stylesheet (*.vst)"));
-        if (f.isEmpty())
-            return;
-        if (const QString e = loadFrom(f); !e.isEmpty())
-            QMessageBox::critical(this, tr("Error - Feusz"),
-                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
-        else
-            recent->addFile(f);
+        if (!f.isEmpty())
+            loadFile(f);
     });
     // Veusz recentButton: the files last saved or loaded here
-    connect(recent, &RecentFilesButton::fileChosen, this, [this, recent](const QString& f) {
-        if (const QString e = loadFrom(f); !e.isEmpty())
-            QMessageBox::critical(this, tr("Error - Feusz"),
-                                  tr("Unable to load '%1'\n\n%2").arg(f, e));
-        else
-            recent->addFile(f);
-    });
+    connect(recent, &RecentFilesButton::fileChosen, this, loadFile);
     // (Veusz: the close button is not a default, it would take the
     // enter key from the editors)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -146,11 +148,13 @@ QString StylesheetDialog::saveTo(const QString& filename) const {
     return {};
 }
 
-QString StylesheetDialog::loadFrom(const QString& filename) {
+QString StylesheetDialog::loadFrom(const QString& filename, QString* warning) {
     // Veusz OperationLoadStyleSheet: the file's commands run on the
     // document (only literal calls: a file is never run as Python here)
     try {
-        runCommandsOnDocument(*m_doc, readTextFile(filename), tr("load stylesheet"));
+        const QString w = runCommandFile(*m_doc, filename, tr("load stylesheet"));
+        if (warning)
+            *warning = w;
     } catch (const Error& e) {
         return e.message();
     }

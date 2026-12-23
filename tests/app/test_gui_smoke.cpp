@@ -7592,6 +7592,15 @@ private slots:
         QCOMPARE(other.undoDescription(), QStringLiteral("load stylesheet"));
         QCOMPARE(other.findSetting(QStringLiteral("/StyleSheet/xy/marker"))->value(),
                  QVariant(QStringLiteral("square")));
+        // loaded, but not all of it is UTF-8
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Append));
+            f.write("# caf\xe9\n");
+        }
+        QString warning;
+        QCOMPARE(d2.loadFrom(file, &warning), QString());
+        QVERIFY2(warning.contains(QLatin1String("not valid UTF-8")), qPrintable(warning));
     }
 
     // Veusz CustomDialog: entries added on the empty last row and checked,

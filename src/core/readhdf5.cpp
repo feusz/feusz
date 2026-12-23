@@ -25,6 +25,7 @@ bool isHdf5File(const QString& filename) {
 #ifdef FEUSZ_HAVE_HDF5
 
 #include "core/hdf5util.h"
+#include "core/linkedfile.h"
 
 #include <QFile>
 
@@ -151,10 +152,29 @@ double rawInteger(const char* p, size_t size, bool isSigned) {
     }
 }
 
+// The texts read that are not UTF-8
+struct InvalidTexts {
+    qsizetype count = 0;
+    qsizetype first = 0; // (from 0)
+    QString problem;     // of the first (invalidUtf8())
+
+    QString read(const char* p, size_t n, qsizetype index) {
+        const auto bytes = QByteArray::fromRawData(p, qsizetype(n));
+        if (!bytes.isValidUtf8() && ++count == 1) {
+            first = index;
+            problem = invalidUtf8(bytes);
+        }
+        return QString::fromUtf8(bytes);
+    }
+};
+
 // The values of a dataset or attribute, or of one member of a compound
 // dataset, as h5py reads them; nullopt where Veusz' convertDatasetToObject()
 // raises ConvertError (types that are not numbers or text).
-std::optional<ImportArray> readValues(const Source& src, const char* member = nullptr) {
+std::optional<ImportArray> readValues(const Source& src, const char* member = nullptr,
+                                      InvalidTexts* invalid = nullptr) {
+    InvalidTexts unused;
+    InvalidTexts& texts = invalid ? *invalid : unused;
     const Id fileType = src.type();
     if (!fileType)
         return std::nullopt;
@@ -232,7 +252,7 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
             size_t n = elemSize;
             while (n > 0 && p[n - 1] == '\0')
                 --n;
-            *out.texts << QString::fromUtf8(p, qsizetype(n));
+            *out.texts << texts.read(p, n, qsizetype(i));
         }
         break;
     case Kind::VarText: {
@@ -240,7 +260,7 @@ std::optional<ImportArray> readValues(const Source& src, const char* member = nu
         for (size_t i = 0; i < count; ++i) {
             char* p = nullptr;
             std::memcpy(&p, buf.data() + i * elemSize, sizeof p);
-            *out.texts << (p ? QString::fromUtf8(p) : QString());
+            *out.texts << (p ? texts.read(p, std::strlen(p), qsizetype(i)) : QString());
         }
 #if H5_VERSION_GE(1, 12, 0)
         H5Treclaim(mem.get(), space.get(), H5P_DEFAULT, buf.data());
@@ -344,15 +364,22 @@ Id openFile(const QString& filename) {
 }
 
 // The names of the links in a group, in name order
-QStringList linkNames(hid_t group) {
-    QStringList names;
+QByteArrayList rawLinkNames(hid_t group) {
+    QByteArrayList names;
     H5Literate(
         group, H5_INDEX_NAME, H5_ITER_INC, nullptr,
         [](hid_t, const char* n, const H5L_info_t*, void* data) -> herr_t {
-            static_cast<QStringList*>(data)->append(QString::fromUtf8(n));
+            static_cast<QByteArrayList*>(data)->append(n);
             return 0;
         },
         &names);
+    return names;
+}
+
+QStringList linkNames(hid_t group) {
+    QStringList names;
+    for (const QByteArray& n : rawLinkNames(group))
+        names << QString::fromUtf8(n);
     return names;
 }
 
@@ -632,41 +659,71 @@ Vszh5Document readVszh5Document(const QString& filename) {
                         .arg(out.veuszVersion));
 
     // the children of a group that are there (h5py group[name])
-    auto open = [](hid_t group, const QString& name) {
-        if (H5Lexists(group, name.toUtf8().constData(), H5P_DEFAULT) <= 0)
+    auto open = [](hid_t group, const QByteArray& name) {
+        if (H5Lexists(group, name.constData(), H5P_DEFAULT) <= 0)
             return Id();
-        return Id(H5Oopen(group, name.toUtf8().constData(), H5P_DEFAULT), H5Oclose);
+        return Id(H5Oopen(group, name.constData(), H5P_DEFAULT), H5Oclose);
     };
-    auto values = [&](hid_t group, const QString& name) -> std::optional<ImportArray> {
+    auto values = [&](hid_t group, const QByteArray& name,
+                      InvalidTexts* invalid = nullptr) -> std::optional<ImportArray> {
         const Id ds = open(group, name);
         if (!ds || H5Iget_type(ds.get()) != H5I_DATASET)
             return std::nullopt;
-        return readValues(Source{ds.get(), false});
+        return readValues(Source{ds.get(), false}, nullptr, invalid);
+    };
+    // the name of a dataset or tag that is not in `used`; what is not UTF-8
+    // is replaced, which may give a name that is there
+    auto readName = [&](const QByteArray& raw, const QString& kind, const auto& used) {
+        QString name = QString::fromUtf8(raw);
+        if (!raw.isValidUtf8()) {
+            while (used.contains(name))
+                name += QLatin1Char('_');
+            out.invalidText << QStringLiteral("The name of %1 '%2' is not valid UTF-8")
+                                   .arg(kind, name);
+        }
+        return name;
+    };
+    auto report = [&](const InvalidTexts& bad, const QString& kind, const QString& name) {
+        if (bad.count == 1)
+            out.invalidText << QStringLiteral("Text %1 of %2 '%3' is not valid UTF-8")
+                                   .arg(bad.first + 1)
+                                   .arg(kind, name);
+        else if (bad.count > 1)
+            out.invalidText << QStringLiteral("%1 texts of %2 '%3' are not valid UTF-8, the "
+                                              "first is text %4")
+                                   .arg(bad.count)
+                                   .arg(kind, name)
+                                   .arg(bad.first + 1);
     };
     auto column = [&](hid_t group, const char* name) -> std::optional<Column> {
-        auto v = values(group, QString::fromLatin1(name));
+        auto v = values(group, name);
         if (!v || v->texts)
             return std::nullopt;
         return std::move(v->values);
     };
 
     // the script, as text (Veusz: document[0])
-    const Id docgrp = open(veusz.get(), QStringLiteral("Document"));
-    const auto script = docgrp ? values(docgrp.get(), QStringLiteral("document")) : std::nullopt;
+    const Id docgrp = open(veusz.get(), "Document");
+    InvalidTexts badScript;
+    const auto script =
+        docgrp ? values(docgrp.get(), "document", &badScript) : std::nullopt;
     if (!script || !script->texts || script->texts->isEmpty())
         throw Error(notVeusz);
     out.script = script->texts->front();
+    if (badScript.count && badScript.first == 0)
+        out.invalidText << badScript.problem;
 
     // Veusz loadHDF5Datasets(): the data of each dataset by its type
-    if (const Id data = open(veusz.get(), QStringLiteral("Data"))) {
-        for (const QString& escaped : linkNames(data.get())) {
+    if (const Id data = open(veusz.get(), "Data")) {
+        for (const QByteArray& escaped : rawLinkNames(data.get())) {
             const Id grp = open(data.get(), escaped);
             if (!grp)
                 continue;
             // Veusz unescapeHDFDataName()
-            QString name = escaped;
-            name.replace(QLatin1String("`SL"), QLatin1String("/"));
-            name.replace(QLatin1String("`BT"), QLatin1String("`"));
+            QByteArray unescaped = escaped;
+            unescaped.replace("`SL", "/");
+            unescaped.replace("`BT", "`");
+            const QString name = readName(unescaped, QStringLiteral("dataset"), out.datasets);
             const QString type =
                 attributeValue(grp.get(), QStringLiteral("vsz_datatype")).toString();
             std::shared_ptr<const Dataset> ds;
@@ -677,7 +734,7 @@ Vszh5Document readVszh5Document(const QString& filename) {
                                                      column(grp.get(), "nerr"),
                                                      column(grp.get(), "perr"));
             } else if (type == QLatin1String("2d")) {
-                const auto d = values(grp.get(), QStringLiteral("data"));
+                const auto d = values(grp.get(), "data");
                 if (d && !d->texts && d->ndim() == 2) {
                     std::vector<Column> rows;
                     for (qsizetype r = 0; r < d->shape[0]; ++r)
@@ -698,9 +755,11 @@ Vszh5Document readVszh5Document(const QString& filename) {
                 if (auto d = column(grp.get(), "data"))
                     ds = std::make_shared<DatasetDateTime>(std::move(*d));
             } else if (type == QLatin1String("text")) {
-                const auto d = values(grp.get(), QStringLiteral("data"));
+                InvalidTexts bad;
+                const auto d = values(grp.get(), "data", &bad);
                 if (d && d->texts)
                     ds = std::make_shared<DatasetText>(*d->texts);
+                report(bad, QStringLiteral("dataset"), name);
             } else if (type == QLatin1String("nd")) {
                 // a dataset, not a group (Veusz writes these but cannot
                 // read them back)
@@ -720,10 +779,16 @@ Vszh5Document readVszh5Document(const QString& filename) {
     }
 
     // Veusz tagHDF5Datasets()
-    if (const Id tags = docgrp ? open(docgrp.get(), QStringLiteral("Tags")) : Id()) {
-        for (const QString& tag : linkNames(tags.get()))
-            if (const auto names = values(tags.get(), tag); names && names->texts)
-                out.tags[tag] = *names->texts;
+    if (const Id tags = docgrp ? open(docgrp.get(), "Tags") : Id()) {
+        for (const QByteArray& raw : rawLinkNames(tags.get())) {
+            InvalidTexts bad;
+            const auto names = values(tags.get(), raw, &bad);
+            if (!names || !names->texts)
+                continue;
+            const QString tag = readName(raw, QStringLiteral("tag"), out.tags);
+            out.tags[tag] = *names->texts;
+            report(bad, QStringLiteral("tag"), tag);
+        }
     }
     return out;
 }

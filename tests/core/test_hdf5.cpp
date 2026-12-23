@@ -525,6 +525,83 @@ private slots:
         QVERIFY(!doc.canUndo());
     }
 
+    // What is not UTF-8 in a document is replaced, with a warning; its
+    // datasets are all read
+    void invalidUtf8Document() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath(QStringLiteral("d.vszh5"));
+        const auto write = [&](const char* script, const std::vector<const char*>& texts,
+                               const QList<QByteArray>& names, const char* tag) {
+            const hid_t f = H5Fcreate(file.toUtf8().constData(), H5F_ACC_TRUNC, H5P_DEFAULT,
+                                      H5P_DEFAULT);
+            const auto group = [](hid_t loc, const char* name) {
+                return H5Gcreate2(loc, name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            };
+            const hid_t text = H5Tcopy(H5T_C_S1);
+            H5Tset_size(text, H5T_VARIABLE);
+            const hid_t type = H5Tcopy(H5T_C_S1);
+            H5Tset_size(type, 5);
+            const hid_t veusz = group(f, "Veusz");
+            const qint64 format = 1;
+            writeAttr(veusz, "vsz_format", H5T_NATIVE_INT64, &format);
+            writeAttr(veusz, "vsz_version", type, "4.2.1");
+            const hid_t docgrp = group(veusz, "Document");
+            write1d(docgrp, "document", text, &script, 1);
+            const hid_t tags = group(docgrp, "Tags");
+            const char* const tagged = "t";
+            write1d(tags, tag, text, &tagged, 1);
+            const hid_t data = group(veusz, "Data");
+            const hid_t t = group(data, "t");
+            writeAttr(t, "vsz_datatype", type, "text\0");
+            write1d(t, "data", text, texts.data(), texts.size());
+            H5Gclose(t);
+            double value = 1;
+            for (const QByteArray& name : names) {
+                const hid_t g = group(data, name.constData());
+                writeAttr(g, "vsz_datatype", type, "1d\0\0\0");
+                write1d(g, "data", H5T_NATIVE_DOUBLE, &value, 1);
+                H5Gclose(g);
+                ++value;
+            }
+            for (hid_t g : {data, tags, docgrp, veusz})
+                H5Gclose(g);
+            H5Tclose(type);
+            H5Tclose(text);
+            H5Fclose(f);
+        };
+
+        write("Add('page')\nSet('page1/notes', 'caf\xe9')\n", {"ok", "\xe9", "\xe9"},
+              {"x\xe8", "x\xe9"}, "g\xe9");
+        Document doc;
+        LoadResult r = loadDocumentFile(doc, file);
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(r.warnings.size(), 1);
+        for (const char* part :
+             {"Line 2 is not valid UTF-8 text; ", "2 texts of dataset 't' are not valid UTF-8, "
+              "the first is text 2; ", "The name of dataset 'x\xef\xbf\xbd' is not",
+              "The name of dataset 'x\xef\xbf\xbd_' is not", "The name of tag 'g\xef\xbf\xbd'",
+              ": the characters that could not be read were replaced"})
+            QVERIFY2(r.warnings[0].contains(QString::fromUtf8(part)), qPrintable(r.warnings[0]));
+        QCOMPARE(oneD(doc, QStringLiteral("x\uFFFD"))->data(), (Column{1}));
+        QCOMPARE(oneD(doc, QStringLiteral("x\uFFFD_"))->data(), (Column{2}));
+        QCOMPARE(data<DatasetText>(doc, QStringLiteral("t"))->data()[0], QStringLiteral("ok"));
+        QCOMPARE(doc.datasets().at(QStringLiteral("t")).tags,
+                 QStringList{QStringLiteral("g\uFFFD")});
+
+        // a script that does not load: the error says it too
+        write("Add('page\xe9')\n", {"ok"}, {}, "g");
+        r = loadDocumentFile(doc, file);
+        QVERIFY(!r.ok);
+        QVERIFY2(r.error.contains(QLatin1String("Line 1 is not valid UTF-8")),
+                 qPrintable(r.error));
+        // valid text in other alphabets
+        write("Add('page')\n# \xc3\xa9\n", {"\xe8\xaa\x9e"}, {"\xc3\xa9"}, "\xc3\xa9");
+        r = loadDocumentFile(doc, file);
+        QVERIFY2(r.ok && r.warnings.isEmpty(), qPrintable(r.error + r.warnings.join(u' ')));
+        QVERIFY(oneD(doc, QStringLiteral("\u00e9")));
+    }
+
     // A document written here: escaped names, errors, nD data (which
     // Veusz writes but cannot read), tags, and data replacing what the
     // script defines

@@ -40,9 +40,8 @@ Veusz 4.2.1 source (method and results in `development_log.md`). So:
      `LoadResult::warnings`.
    - Done 2026-12-23: bytes that are not UTF-8 in a document are reported
      with their line. See `development_log.md`.
-   - Left: the same in the script and texts of an HDF5 document
-     (`readhdf5.cpp`), and in stylesheets and custom definitions
-     (`readTextFile()`).
+   - Done 2026-12-23: the same in HDF5 documents, stylesheets and custom
+     definitions.
 6. **Files saved for Veusz held content Veusz cannot read, silently.**
    Done 2026-12-23: Feusz' own choices and import arguments are written
    as `#feusz:` comments, with something Veusz can read, and reported.
