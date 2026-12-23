@@ -782,3 +782,20 @@ source code was changed.
   `fuzz_data.py`. All 22 CTest targets pass (Release, Windows), and 400
   fuzzed documents gave no failure. macOS, Linux and the sanitized build
   were not run.
+
+### Error bars of density histograms
+
+- With `method='density'` and `errors=True`, `CreateHistogram` divided
+  the errors by the number of bins instead of the number of values, as
+  Veusz does. They are now scaled as the density is: 100 values in 2 bins
+  of 0.5 give 1.0 -0.14/+0.16, where it was -7.05/+8.12 (D23,
+  `future_plan.md` §1.4). Values outside the bins do not count, and
+  without any value in the bins the errors are NaN, as the density is.
+- Existing documents show the new error bars when opened: histograms are
+  computed again. No example of Veusz has such errors. The histogram
+  widget was right already.
+- Not changed: cumulative densities add the bins without their widths, so
+  they do not end at 1. This is now listed in §1.4.
+- Tests: cases added to `histograms` (`test_datasets`), with bins of
+  different widths, an empty bin and cumulative values. All 22 CTest
+  targets pass (Release, Windows). macOS and Linux were not run.

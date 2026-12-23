@@ -279,7 +279,7 @@ the migration guide.
 
 | Behaviour | Where (Feusz / Veusz) | Suggestion |
 |---|---|---|
-| Error bars of a density histogram divide by the number of bins, not of values. 100 values in 2 bins: density 1.0 with errors -7.05/+8.12 | `derived.cpp` / `histo.py:129` | Fix: the numbers are wrong |
+| Cumulative density histograms add the densities without the bins' widths, so they end at 1/width, not 1 (2 bins of 0.5: 1 and 2). With bins of different widths the sum, and its errors, mean nothing | `derived.cpp` / `histo.py` `getBinVals` | Decide with the owner: multiply by the widths, so that it ends at 1 |
 | `function3d` on log axes: the steps stay logarithms | `plotters3d.cpp` / `function3d.py` `getGridVals` | Fix: wrong positions |
 | `Axis3D::transformFromAxis` gives `exp(v / datascale)` | `axis3d.cpp` / `axis3d.py` | Fix with the row above |
 | Text sort plugin ignores Reverse (run: returns a, b, c) | `datasetplugin.py` in both (`dout[::1]`) | Fix in `adapt_veusz_plugins.py`, not by hand |
@@ -291,6 +291,7 @@ Corrected so far (for the migration guide):
 
 | Behaviour | Veusz 4.2.1 | Feusz |
 |---|---|---|
+| Error bars of density histograms (`CreateHistogram`, `errors=True`). 100 values in 2 bins of 0.5: density 1.0 | Divided by the number of bins: -7.05/+8.12 | Divided by the number of values, as the density is: -0.14/+0.16 |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 
 ### 1.5 Claims checked and dropped

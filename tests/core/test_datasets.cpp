@@ -1748,6 +1748,41 @@ private slots:
         ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("d"), bins3, {},
                            QStringLiteral("density"));
         QVERIFY(near(oneD(doc, QStringLiteral("d"))->data(), {0.2, 0.4, 0.4}));
+
+        // (D23) the errors of a density are those of the counts, divided by
+        // the number of values and the bin's width as the counts are; Veusz
+        // divides by the number of bins. 100 values, 50 in each bin of 0.5:
+        QVariantList hundred;
+        for (int i = 0; i < 100; ++i)
+            hundred << (i + 0.5) / 100;
+        ci.SetData(QStringLiteral("u"), hundred);
+        const auto density = [&](const QVariant& params, const QVariant& manual = {},
+                                 const QString& cumulative = QStringLiteral("none")) {
+            ci.CreateHistogram(QStringLiteral("u"), QString(), QStringLiteral("ud"), params, manual,
+                               QStringLiteral("density"), cumulative, true);
+            return oneD(doc, QStringLiteral("ud"));
+        };
+        const auto up = [](double count) { return 1 + std::sqrt(count + 0.75); };
+        const auto down = [](double count) { return -std::sqrt(count - 0.25); };
+        const QVariant halves =
+            QVariant::fromValue(PyTuple{{qlonglong(2), qlonglong(0), qlonglong(1), false}});
+        auto u = density(halves);
+        QVERIFY(near(u->data(), {1, 1}));
+        QVERIFY(near(*u->perr(), {up(50) / 50, up(50) / 50}));     // 0.16
+        QVERIFY(near(*u->nerr(), {down(50) / 50, down(50) / 50})); // -0.14
+        // bins of other widths, one empty, and values outside the bins
+        u = density({}, QVariantList{0, 0.1, 0.5, 0.501});
+        QVERIFY(near(u->data(), {2, 2, 0}));
+        QVERIFY(near(*u->perr(), {up(10) / 5, up(40) / 20, up(0) / 0.05}));
+        QVERIFY(near(*u->nerr(), {down(10) / 5, down(40) / 20, 0}));
+        u = density(halves, {}, QStringLiteral("smalltolarge"));
+        QVERIFY(near(u->data(), {1, 2}));
+        QVERIFY(near(*u->perr(), {up(50) / 50, up(100) / 50}));
+        // no value in any bin: no density, no errors
+        u = density({}, QVariantList{5, 6});
+        QVERIFY(near(u->data(), {qQNaN()}));
+        QVERIFY(near(*u->perr(), {qQNaN()}));
+        QVERIFY(near(*u->nerr(), {qQNaN()}));
         ci.CreateHistogram(QStringLiteral("x"), QString(), QStringLiteral("c"), bins3, {},
                            QStringLiteral("fractions"), QStringLiteral("largetosmall"));
         QVERIFY(near(oneD(doc, QStringLiteral("c"))->data(), {1.0, 0.8, 0.4}));

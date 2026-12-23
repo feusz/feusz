@@ -223,11 +223,11 @@ std::shared_ptr<const Dataset> DatasetHistoValues::compute(const Document& doc,
         const size_t n = counts.size();
 
         Column hist = counts;
+        double total = 0; // (the values in the bins)
+        for (double c : counts)
+            total += c;
         if (p.method == QLatin1String("density")) {
             // numpy: counts / bin width / total
-            double total = 0;
-            for (double c : counts)
-                total += c;
             for (size_t i = 0; i < n; ++i)
                 hist[i] = counts[i] / (edges[i + 1] - edges[i]) / total;
         } else if (p.method == QLatin1String("fractions")) {
@@ -238,14 +238,16 @@ std::shared_ptr<const Dataset> DatasetHistoValues::compute(const Document& doc,
         if (!p.errors)
             return Dataset1D::raw(std::move(hist), std::nullopt, std::nullopt, std::nullopt);
 
-        // Gehrels' approximations to Poisson errors on the counts
+        // Gehrels' approximations to Poisson errors on the counts, scaled
+        // as the counts are. (D23: for densities Veusz divides by the number
+        // of bins instead of values.) Without values both are NaN.
         Column c = counts;
         h.accumulate(c);
         Column nerr(n), perr(n);
         for (size_t i = 0; i < n; ++i) {
             double ratio = 1.0;
             if (p.method == QLatin1String("density"))
-                ratio = 1.0 / (double(n) * (edges[i + 1] - edges[i]));
+                ratio = total > 0 ? 1.0 / (total * (edges[i + 1] - edges[i])) : qQNaN();
             else if (p.method == QLatin1String("fractions"))
                 ratio = 1.0 / double(data->size());
             perr[i] = (1.0 + std::sqrt(c[i] + 0.75)) * ratio;
