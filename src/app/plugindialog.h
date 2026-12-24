@@ -8,6 +8,7 @@
 #include "core/expression.h"
 
 #include <QDialog>
+#include <QVariantMap>
 
 #include <functional>
 #include <vector>
@@ -54,7 +55,13 @@ public:
     static QString run(QWidget* window, Document& doc, const QString& plugin,
                        const QVariantMap& fields, Kind kind = Kind::Dataset);
 
+signals:
+    // (Feusz, plan §7.6) an operation of the Analysis mode with what is
+    // chosen here, in place of datasets of their own
+    void operationRequested(const QString& kind, const QVariantMap& settings);
+
 private:
+    void makeOperation();
     void addFields();
     void apply();
 

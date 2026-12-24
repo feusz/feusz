@@ -2,6 +2,9 @@
 // The render module: distances, colours, line styles, the display list,
 // QPainter replay, the SVG writer and export.
 #include "core/commandinterface.h"
+#include "core/parts.h"
+#include "core/datasetrename.h"
+#include "core/analysis.h"
 #include "core/document.h"
 #include "core/error.h"
 #include "core/expression.h"
@@ -4915,6 +4918,251 @@ private slots:
         for (const Item& item : result.list.items())
             if (const auto* p = std::get_if<PathItem>(&item))
                 QVERIFY(!(p->fill && p->fill->color.alpha() < 255));
+#endif
+    }
+
+    // (plan §7.6, step 5) a fit as an operation
+    void fitOperationResults() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        const auto run = [&](const char* script) {
+            const auto r = loadCommandScript(doc, QString::fromUtf8(script));
+            return r.ok ? QString() : r.error;
+        };
+        const auto map = [](std::initializer_list<std::pair<const char*, QVariant>> items) {
+            QVariantMap out;
+            for (const auto& [key, v] : items)
+                out[QLatin1String(key)] = v.typeId() == QMetaType::QString ? v.toString() : v;
+            return out;
+        };
+        // (an automatic one)
+        const auto add = [&](const char* name, const QVariantMap& settings) {
+            try {
+                ci.AddOperation(QLatin1String(name), QStringLiteral("Fit"), settings,
+                                QStringLiteral("auto"));
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        const auto value = [&](const char* name) {
+            const auto v = doc.variableValue(QLatin1String(name));
+            return v && v->ok ? v->number : std::numeric_limits<double>::quiet_NaN();
+        };
+        const auto near = [](double a, double b) { return std::abs(a - b) < 1e-5; };
+        QCOMPARE(run("SetData('xd', [0, 1, 2, 3, 4, 5])\n"
+                     "SetData('yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0], symerr=[0.5, 0.5, 0.5, 0.5, 0.5, 0.5])\n"
+                     "AddOperation('fit1', 'Fit', {'x': 'xd', 'y': 'yd', 'model': 'a + b*x'})\n"),
+                 QString());
+        // it waits to be run
+        QVERIFY(doc.analysis(QStringLiteral("fit1"))->manual);
+        QVERIFY(doc.outOfDate(QStringLiteral("fit1")));
+        QVERIFY(!doc.variableValue(QStringLiteral("fit1/a"))->ok);
+        ci.RunOperation(QStringLiteral("fit1"));
+        QVERIFY(!doc.outOfDate(QStringLiteral("fit1")));
+        QVERIFY(near(value("fit1/a"), 1.0380952380952));
+        QVERIFY(near(value("fit1/b"), 1.9914285714286));
+        QVERIFY(near(value("fit1/chi2"), 0.42819047619));
+        QCOMPARE(value("fit1/dof"), 4.);
+        QVERIFY(near(value("fit1/r2"), 0.9984599311));
+        QVERIFY(near(value("fit1/r"), std::sqrt(0.9984599311)));
+        // the errors of the data are known: the parameters' follow them
+        QVERIFY(near(doc.variableValue(QStringLiteral("fit1/a"))->error, std::sqrt(0.25 * 55 / 105.)));
+        ExpressionEvaluator* ev = expressionEvaluator();
+        QStringList log;
+        const auto at = evaluateExpression1D(doc, QStringLiteral("fit1.model(xd)"), log);
+        QVERIFY(at && near((*at)[2], 1.0380952380952 + 2 * 1.9914285714286));
+        const auto left = evaluateExpression1D(doc, QStringLiteral("fit1.residuals"), log);
+        QVERIFY(left && near((*left)[0], 1.1 - 1.0380952380952));
+        QCOMPARE(ev->evaluateText(doc, QStringLiteral("EQ(fit1.model, 'symbols')")),
+                 QStringLiteral("y = a + bx"));
+        const QStringList lines = ev->evaluateText(doc, QStringLiteral("SUMMARY(fit1)"))
+                                      .split(QStringLiteral("\\\\"));
+        QCOMPARE(lines.size(), 5);
+        QCOMPARE(lines[0], QStringLiteral("y = a + bx"));
+        QVERIFY2(lines[2].startsWith(QStringLiteral("b = 1.99 ± ")), qPrintable(lines[2]));
+        QVERIFY2(lines[3].startsWith(QStringLiteral("R^{2} = 0.998")), qPrintable(lines[3]));
+
+        // saved with its results, as they are used for its band too
+        const auto band = [](const Document& d) {
+            return modelBand(d, QStringLiteral("fit1.model"), {2.0}, 1, false);
+        };
+        const auto before = band(doc);
+        // (known errors: sqrt(g C g) with C of the errors 0.5)
+        QCOMPARE(before.size(), size_t(1));
+        QVERIFY(near(before[0], std::sqrt(0.25 * (55 - 4 * 15 + 4 * 6) / 105.)));
+        QVERIFY(modelBand(doc, QStringLiteral("fit1.model(x, a=2)"), {2.0}, 1, false).empty());
+        Document again;
+        const auto loaded = loadCommandScript(again, documentSaveText(doc));
+        QVERIFY2(loaded.ok, qPrintable(loaded.error));
+        QVERIFY(!again.outOfDate(QStringLiteral("fit1")));
+        QCOMPARE(again.variableValue(QStringLiteral("fit1/b"))->number, value("fit1/b"));
+        QVERIFY(near(band(again)[0], before[0]));
+
+        // out of date when the data change, or the function
+        ci.SetData(QStringLiteral("yd"), QVariantList{2, 4, 6, 8, 10, 12.5});
+        QVERIFY(doc.outOfDate(QStringLiteral("fit1")));
+        QVERIFY(near(value("fit1/b"), 1.9914285714286));
+        ci.RunOperation(QStringLiteral("fit1"));
+        QVERIFY(!ev->evaluateText(doc, QStringLiteral("SUMMARY(fit1)")).contains(QStringLiteral("chi")));
+        // no errors: theirs come from the scatter, whatever is assumed
+        const double error = doc.variableValue(QStringLiteral("fit1/b"))->error;
+        QCOMPARE(add("fit2", map({{"x", "xd"}, {"y", "yd"}, {"defErr", 7.0}, {"fitter", "lm"}})),
+                 QString());
+        QVERIFY2(doc.variableValue(QStringLiteral("fit2/b"))->ok,
+                 qPrintable(doc.variableValue(QStringLiteral("fit2/b"))->problem()));
+        QVERIFY2(near(doc.variableValue(QStringLiteral("fit2/b"))->error, error),
+                 qPrintable(QStringLiteral("%1 %2")
+                                .arg(doc.variableValue(QStringLiteral("fit2/b"))->error, 0, 'g', 12)
+                                .arg(error, 0, 'g', 12)));
+        QVERIFY(near(value("fit2/b"), value("fit1/b")));
+
+        // a function of the document, from its own values; parameters
+        // fixed, or named as a statistic
+        Function grow;
+        grow.over = {QStringLiteral("t")};
+        grow.exprs = {QStringLiteral("r*t**2 + c")};
+        grow.params = {{QStringLiteral("r"), QStringLiteral("2")},
+                       {QStringLiteral("c"), QStringLiteral("1+1")}};
+        doc.applyOperation(OperationPartsSet::one(QStringLiteral("grow"), grow));
+        ci.SetData(QStringLiteral("sq"), QVariantList{1, 2, 5, 10, 17, 26});
+        QCOMPARE(add("fit3", map({{"x", "xd"},
+                                  {"y", "sq"},
+                                  {"model", "grow"},
+                                  {"fixed", QVariantList{QStringLiteral("c")}},
+                                  {"start", map({{"c", 1.0}})}})),
+                 QString());
+        QCOMPARE(doc.analysis(QStringLiteral("fit3"))
+                     ->settings.value(QStringLiteral("start")).toMap().value(QStringLiteral("r")),
+                 QVariant(2.));
+        QVERIFY(near(value("fit3/r"), 1.));
+        QCOMPARE(value("fit3/c"), 1.);
+        QVERIFY(std::isnan(doc.variableValue(QStringLiteral("fit3/c"))->error));
+        QCOMPARE(doc.function(QStringLiteral("fit3/model"))->over, QStringList{QStringLiteral("t")});
+        QVERIFY(!add("no", map({{"y", "yd"}, {"start", map({{"nothing", 1.0}})}})).isEmpty());
+        // no line: no correlation
+        QCOMPARE(add("fit4", map({{"y", "sq"}, {"model", "a*x**2"}})), QString());
+        QVERIFY(!doc.variable(QStringLiteral("fit4/r")));
+        QVERIFY(doc.variable(QStringLiteral("fit4/r2")));
+        // in part of the data; the others have no residual
+        QCOMPARE(add("fit5", map({{"x", "xd"}, {"y", "sq"}, {"min", 1.0}, {"max", 3.0}})),
+                 QString());
+        QCOMPARE(value("fit5/dof"), 1.);
+        const auto part = evaluateExpression1D(doc, QStringLiteral("fit5.residuals"), log);
+        QVERIFY(part && std::isnan((*part)[0]) && std::isfinite((*part)[1]) && std::isnan((*part)[4]));
+        QCOMPARE(add("fit6", map({{"x", "xd"}, {"y", "sq"}, {"upper", map({{"b", 2.0}})}})),
+                 QString());
+        QVERIFY(doc.analysisResult(QStringLiteral("fit6"))->problem().contains(
+            QStringLiteral("b is at its bound")));
+        // a file for Veusz says what it loses
+        CommandInterface plot(doc);
+        plot.Add(QStringLiteral("page"), {{QStringLiteral("name"), QStringLiteral("q")}});
+        plot.To(QStringLiteral("/q"));
+        plot.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}});
+        plot.To(QStringLiteral("g"));
+        plot.Add(QStringLiteral("function"),
+                 {{QStringLiteral("name"), QStringLiteral("f")},
+                  {QStringLiteral("function"), QStringLiteral("fit1.model")},
+                  {QStringLiteral("Band/hide"), false}});
+        const QString lost = feuszOnlyFeatures(doc).join(QLatin1Char('\n'));
+        QVERIFY2(lost.contains(QStringLiteral("Band")), qPrintable(lost));
+        // renamed with what it gives
+        renamePart(doc, QStringLiteral("fit5"), QStringLiteral("steep"));
+        QCOMPARE(doc.function(QStringLiteral("steep/model"))->params.at(QStringLiteral("a")),
+                 QStringLiteral("steep.a"));
+#endif
+    }
+
+    // (plan §7.6, D27) a fit widget made an operation and a function plot:
+    // the page is the same
+    void fitConverted() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        const auto drawn = [](const Document& d) {
+            QStringList out;
+            const RenderResult page = renderTest(d, *pages(d)[0]);
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item)) {
+                    QString line = p->fill ? p->fill->color.name(QColor::HexArgb) : QString();
+                    if (p->stroke)
+                        line += QStringLiteral(" w%1").arg(p->stroke->width);
+                    for (int i = 0; i < p->path.elementCount(); ++i)
+                        line += QStringLiteral(" %1,%2")
+                                    .arg(p->path.elementAt(i).x, 0, 'f', 3)
+                                    .arg(p->path.elementAt(i).y, 0, 'f', 3);
+                    out << line;
+                }
+            return out;
+        };
+        for (const char* extra :
+             {"Set('fit1/fitRange', True)\nSet('x/min', 1.0)\nSet('x/max', 4.0)\n",
+              "Set('fit1/variable', 'y')\nSet('fit1/function', 'a+b*y')\n",
+              "Set('fit1/fixed', ['a'])\nSet('fit1/fitMin', 1.0)\nSet('fit1/key', 'the fit')\n"
+              "Set('/StyleSheet/fit/Line/width', '3pt')\n"}) {
+            Document doc;
+            doc.setTrusted(true);
+            const auto r = loadCommandScript(
+                doc, QStringLiteral("SetData('run/xd', [0, 1, 2, 3, 4, 5])\n"
+                                    "SetData('run/yd', [1.1, 2.9, 5.2, 6.8, 9.1, 11.0])\n"
+                                    "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                    "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                                    "Set('dataScope', '/run')\n"
+                                    "Add('axis', name='x', autoadd=False)\n"
+                                    "Add('axis', name='y', autoadd=False)\n"
+                                    "Set('y/direction', 'vertical')\n"
+                                    // (a fit adds its data to an automatic axis,
+                                    // a function its values)
+                                    "Set('x/min', 0.5)\nSet('x/max', 4.5)\n"
+                                    "Set('y/min', 0.0)\nSet('y/max', 12.0)\n"
+                                    "Add('label', name='out', autoadd=False)\n"
+                                    "Set('out/hide', True)\n"
+                                    "Add('xy', name='points', autoadd=False)\n"
+                                    "Set('points/xData', 'xd')\nSet('points/yData', 'yd')\n"
+                                    "Add('fit', name='fit1', autoadd=False)\n"
+                                    "Set('fit1/xData', 'xd')\nSet('fit1/yData', 'yd*1')\n"
+                                    "Set('fit1/Line/color', 'blue')\nSet('fit1/outLabel', 'out')\n"
+                                    "Set('fit1/Band/hide', False)\n") +
+                         QLatin1String(extra) +
+                         QStringLiteral("Action('fit', widget='/page1/graph1/fit1')\n"));
+            QVERIFY2(r.ok, qPrintable(r.error));
+            const QStringList before = drawn(doc);
+            const auto stats = fitStatistics(doc, QStringLiteral("/page1/graph1/fit1"));
+            // (without the time it was saved at)
+            const auto saved = [&] { return documentSaveText(doc).section(QLatin1Char('\n'), 3); };
+            const QString old = saved();
+            QString name;
+            try {
+                name = convertFit(doc, QStringLiteral("/page1/graph1/fit1"));
+            } catch (const Error& e) {
+                QFAIL(qPrintable(e.message()));
+            }
+            QCOMPARE(name, QStringLiteral("fit1"));
+            const Widget* w = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/fit1"));
+            QCOMPARE(w->typeName(), QStringLiteral("function"));
+            QCOMPARE(drawn(doc), before);
+            QVERIFY(!doc.outOfDate(name));
+            for (size_t i = 0; i < stats.values.size(); ++i) {
+                const auto v = doc.variableValue(QStringLiteral("fit1/") + stats.names[qsizetype(i)]);
+                QCOMPARE(v->number, stats.values[i]);
+                QVERIFY(stats.vary[i] ? std::abs(v->error - stats.stderrs[i]) < 1e-12
+                                      : std::isnan(v->error));
+            }
+            QVERIFY(std::abs(doc.variableValue(QStringLiteral("fit1/chi2"))->number - stats.chisqr) <
+                    1e-12);
+            QCOMPARE(int(doc.variableValue(QStringLiteral("fit1/dof"))->number), stats.nfree);
+            // another run changes nothing much
+            CommandInterface(doc).RunOperation(name);
+            QVERIFY(std::abs(doc.variableValue(QStringLiteral("fit1/b"))->number - stats.values[1]) <
+                    1e-4);
+            doc.undo();
+            doc.undo();
+            QCOMPARE(saved(), old);
+        }
 #endif
     }
 

@@ -875,7 +875,7 @@ void CommandInterface::AddOperation(const QString& name, const QString& kindName
     if (kind) {
         a.settings = completeSettings(*kind, settings);
         if (kind->complete && !results)
-            a.settings = kind->complete(m_doc, a.settings);
+            a.settings = kind->complete(m_doc, a.settings, true);
     } else if (!results && update.isEmpty()) {
         // (a saved one of a plugin that is not there is kept)
         throw Error(QStringLiteral("There is no kind of operation '%1'").arg(kindName));

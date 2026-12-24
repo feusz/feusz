@@ -1946,6 +1946,37 @@ def knows_name(name, imports, definitions, trusted):
     ctx = _context(bool(trusted), tuple(map(tuple, imports)), tuple(map(tuple, definitions)))[0]
     return name in _allowed_names(ctx) or hasattr(builtins, name)
 
+def is_straight_line(expr, variable):
+    """(Feusz, plan 7.6) whether `expr` is a + b*variable, by its text"""
+    def degree(node):
+        """0 or 1, or None for anything else"""
+        if isinstance(node, ast.Constant):
+            return 0
+        if isinstance(node, ast.Name):
+            return int(node.id == variable)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            return degree(node.operand)
+        if isinstance(node, ast.BinOp):
+            a, b = degree(node.left), degree(node.right)
+            if a is None or b is None:
+                return None
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                return max(a, b)
+            if isinstance(node.op, ast.Mult):
+                return a + b if a + b <= 1 else None
+            if isinstance(node.op, ast.Div):
+                return a if b == 0 else None
+            if isinstance(node.op, ast.Pow) and a == 0 and b == 0:
+                return 0
+            return None
+        # (anything without the variable is a number)
+        used = any(isinstance(n, ast.Name) and n.id == variable for n in ast.walk(node))
+        return None if used else 0
+    try:
+        return degree(ast.parse(re.sub(r'`[^`]*`', '1', expr.strip()), mode='eval').body) == 1
+    except (SyntaxError, RecursionError, ValueError):
+        return False
+
 def expanded_for_veusz(expr, own):
     """(Feusz, plan 7.6) (`expr` without the functions of the document, and
     the variables by the names a .vsz file gives them, error or None)"""

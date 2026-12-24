@@ -327,6 +327,8 @@ void OperationPartsSet::makeOutputs(Document& doc) {
                 if (o.what == AnalysisOutput::What::Function) {
                     Function f = o.function;
                     f.from = op;
+                    for (const QString& p : o.params)
+                        f.params[p] = partReference(datapath::joined(op, p));
                     wanted = f;
                 } else {
                     Variable v;

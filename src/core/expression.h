@@ -173,6 +173,15 @@ public:
         (void)log;
         throw Error(QStringLiteral("Expressions need Python"));
     }
+    // (Feusz, plan §7.6) Whether `expr` is a straight line of `variable`,
+    // as far as its text tells (nothing is evaluated), and how a label
+    // writes name `name`: "x_0" as "x_{0}", "tau" as the Greek letter
+    virtual bool isStraightLine(const QString& expr, const QString& variable) {
+        (void)expr;
+        (void)variable;
+        return false;
+    }
+    virtual QString nameMarkup(const QString& name) { return name; }
     // Whether an expression can use `name` without a dataset or part of
     // that name: numpy's, Python's, or one of the old definitions
     virtual bool knowsName(const Document& doc, const QString& name) {

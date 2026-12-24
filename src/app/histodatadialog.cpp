@@ -251,6 +251,11 @@ HistoDataDialog::HistoDataDialog(Document* doc, QWidget* parent)
             &HistoDataDialog::apply);
     connect(buttons->button(QDialogButtonBox::Reset), &QPushButton::clicked, this,
             &HistoDataDialog::reset);
+    QPushButton* operation = buttons->addButton(tr("As operation"), QDialogButtonBox::ActionRole);
+    operation->setObjectName(QStringLiteral("AsOperation"));
+    operation->setAutoDefault(false);
+    operation->setToolTip(tr("Make an operation of the Analysis mode instead"));
+    connect(operation, &QPushButton::clicked, this, &HistoDataDialog::makeOperation);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
 
     auto* layout = new QVBoxLayout(this);
@@ -419,6 +424,35 @@ bool HistoDataDialog::reEdit(const QString& name) {
     }
     m_errors->setChecked(hp->errors);
     return true;
+}
+
+void HistoDataDialog::makeOperation() {
+    Params p;
+    try {
+        p = params();
+    } catch (const Error& e) {
+        m_status->setText(tr("Invalid parameters: %1").arg(e.message()));
+        return;
+    }
+    QVariantMap settings{{QStringLiteral("expr"), p.expr},
+                         {QStringLiteral("method"), p.method},
+                         {QStringLiteral("cumulative"), p.cumulative},
+                         {QStringLiteral("errors"), p.errors}};
+    QVariantList bins, edges;
+    if (pySequence(p.binparams, &bins) && bins.size() == 4) {
+        settings[QStringLiteral("bins")] = bins[0];
+        settings[QStringLiteral("min")] = bins[1];
+        settings[QStringLiteral("max")] = bins[2];
+        settings[QStringLiteral("log")] = bins[3];
+    }
+    if (pySequence(p.binmanual, &edges) && !edges.isEmpty()) {
+        QVariantList texts;
+        for (const QVariant& e : std::as_const(edges))
+            texts << pyRepr(e);
+        settings[QStringLiteral("edges")] = texts;
+    }
+    emit operationRequested(QStringLiteral("Histogram"), settings);
+    close();
 }
 
 void HistoDataDialog::apply() {

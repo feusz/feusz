@@ -447,6 +447,9 @@ void PropertyEditor::addActions(const Widget& w) {
     };
     static const WidgetActionInfo actions[] = {
         {"fit", "fit", QT_TR_NOOP("Fit function"), QT_TR_NOOP("Fit function")},
+        {"fit", "convert", QT_TR_NOOP("Convert to analysis"),
+         QT_TR_NOOP("Make it an operation of the Analysis mode, and a plot of the function that "
+                    "gives. Its results stay as they are")},
         {"grid", "zeroMargins", QT_TR_NOOP("Zero margins"),
          QT_TR_NOOP("Zero margins of graphs in grid")},
     };

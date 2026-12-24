@@ -125,7 +125,7 @@ AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, pare
     m_picture->setObjectName(QStringLiteral("AnalysisPreview"));
     m_picture->setAlignment(Qt::AlignCenter);
     m_picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-    m_picture->setMinimumSize(120, 90);
+    m_picture->setMinimumSize(120, 150);
     previewLayout()->addWidget(m_picture, 1);
     m_outputs = new QTableWidget(0, 3, this);
     m_outputs->setObjectName(QStringLiteral("AnalysisOutputs"));
@@ -418,7 +418,7 @@ void AnalysisPane::commit() {
             Analysis a = *old;
             a.settings = settingsShown();
             if (const auto kind = analysisKind(a.kind); kind && kind->complete)
-                a.settings = kind->complete(*document(), a.settings);
+                a.settings = kind->complete(*document(), a.settings, false);
             a.manual = !m_auto->isChecked();
             if (!a.manual) {
                 a.results.reset();

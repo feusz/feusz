@@ -81,6 +81,11 @@ FilterDialog::FilterDialog(Document* doc, QWidget* parent) : QDialog(parent), m_
             &FilterDialog::apply);
     connect(buttons->button(QDialogButtonBox::Reset), &QPushButton::clicked, this,
             &FilterDialog::reset);
+    QPushButton* operation = buttons->addButton(tr("As operation"), QDialogButtonBox::ActionRole);
+    operation->setObjectName(QStringLiteral("AsOperation"));
+    operation->setAutoDefault(false);
+    operation->setToolTip(tr("Make an operation of the Analysis mode instead"));
+    connect(operation, &QPushButton::clicked, this, &FilterDialog::makeOperation);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
 
     auto* layout = new QVBoxLayout(this);
@@ -145,6 +150,18 @@ void FilterDialog::apply() {
         return;
     }
     status(tr("Filtered %1 datasets").arg(toFilter.size()));
+}
+
+void FilterDialog::makeOperation() {
+    QVariantList datasets;
+    for (const QString& n : m_datasets->checkedNames())
+        datasets << n;
+    emit operationRequested(QStringLiteral("Filter"),
+                            {{QStringLiteral("expr"), m_expr->currentText().trimmed()},
+                             {QStringLiteral("datasets"), datasets},
+                             {QStringLiteral("invert"), m_invert->isChecked()},
+                             {QStringLiteral("replaceblanks"), m_replaceBlanks->isChecked()}});
+    close();
 }
 
 void FilterDialog::reset() {

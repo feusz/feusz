@@ -146,7 +146,8 @@ const QList<InsertGroup>& insertGroups() {
         {QT_TRANSLATE_NOOP("MainWindow", "Plotting widgets"),
          {QStringLiteral("xy"), QStringLiteral("function"), QStringLiteral("implicit"),
           QStringLiteral("bar"), QStringLiteral("histo"), QStringLiteral("boxplot"),
-          QStringLiteral("fit"), QStringLiteral("image"), QStringLiteral("contour"),
+          // (fits are operations: InsertFit, plan §7.6, D27)
+          QStringLiteral("image"), QStringLiteral("contour"),
           QStringLiteral("vectorfield"), QStringLiteral("covariance"), QStringLiteral("colorbar"),
           QStringLiteral("key")}},
         {QT_TRANSLATE_NOOP("MainWindow", "Non-orthogonal"),
@@ -400,6 +401,8 @@ void MainWindow::createToolbars() {
             // (Veusz slotShowShapeMenu(): clicked, the menu)
             if (auto* b = qobject_cast<QToolButton*>(insertBar->widgetForAction(a)))
                 b->setPopupMode(QToolButton::InstantPopup);
+        } else if (t == QLatin1String("fit")) {
+            insertBar->addAction(named("InsertFit"));
         } else if (QAction* a = insertAction(t)) {
             insertBar->addAction(a);
         }
@@ -1174,6 +1177,13 @@ void MainWindow::createActions() {
             m_insertActions << a;
         }
     }
+    // Feusz (plan §7.6, D27): a fit is an operation of the Analysis mode,
+    // of the data of the plot chosen
+    QAction* fitAction = insert->addAction(icon(QStringLiteral("button_fit")), tr("&Fit…"), this,
+                                           &MainWindow::fitSelected);
+    fitAction->setObjectName(QStringLiteral("InsertFit"));
+    fitAction->setToolTip(tr("Fit a function to the data of the plot chosen"));
+    fitAction->setStatusTip(fitAction->toolTip());
 
     // Veusz MainWindow data menu
     QMenu* dataMenu = menuBar()->addMenu(tr("&Data"));
@@ -2205,6 +2215,39 @@ void MainWindow::showEquation(const QString& name) {
              tr("show equation"));
 }
 
+void MainWindow::fitSelected() {
+    QVariantMap settings;
+    for (const Widget* w : selectedWidgets()) {
+        if (w->typeName() != QLatin1String("xy"))
+            continue;
+        try {
+            const QString scope = effectiveDataScope(*w);
+            for (const auto& [from, to] : {std::pair{"xData", "x"}, std::pair{"yData", "y"}}) {
+                const Setting* s = w->settings().setting(QLatin1String(from));
+                if (s->value().typeId() == QMetaType::QString)
+                    settings[QLatin1String(to)] =
+                        expressionAtTopLevel(*document(), s->value().toString(), scope);
+            }
+        } catch (const Error&) {
+            settings.clear();
+        }
+        break;
+    }
+    if (settings.value(QStringLiteral("y")).toString().isEmpty()) {
+        // (the plots' names of data)
+        settings.clear();
+        for (const char* n : {"x", "y"})
+            if (document()->dataset(QLatin1String(n)))
+                settings[QLatin1String(n)] = QLatin1String(n);
+    }
+    addOperation(QStringLiteral("Fit"), settings);
+}
+
+void MainWindow::addOperation(const QString& kind, const QVariantMap& settings) {
+    if (!m_analysis->addOperation(kind, settings).isEmpty())
+        setMode(Mode::Analysis);
+}
+
 void MainWindow::showSummary(const QString& name) {
     addShown(QStringLiteral("label"),
              {{QStringLiteral("label"), QStringLiteral("%{{ SUMMARY(%1) }}%").arg(partReference(name))},
@@ -2413,6 +2456,7 @@ void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,
     }
     if (!d) {
         d = m_session->make<PluginDialog>(*info, this, kind, currentWidget);
+        connect(d, &PluginDialog::operationRequested, this, &MainWindow::addOperation);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -2426,6 +2470,7 @@ void MainWindow::showFilterDialog(const QString& dataset) {
     auto* d = findChild<FilterDialog*>();
     if (!d) {
         d = m_session->make<FilterDialog>(this);
+        connect(d, &FilterDialog::operationRequested, this, &MainWindow::addOperation);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())
@@ -2439,6 +2484,7 @@ void MainWindow::showHistogramDialog(const QString& dataset) {
     auto* d = findChild<HistoDataDialog*>();
     if (!d) {
         d = m_session->make<HistoDataDialog>(this);
+        connect(d, &HistoDataDialog::operationRequested, this, &MainWindow::addOperation);
         d->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!dataset.isEmpty())

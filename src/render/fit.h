@@ -33,10 +33,12 @@ struct FitLMResult {
 // Veusz utils.fitLM(): minimise chi2 = sum(((func - y) / errors)^2) by the
 // Marquardt method of Bevington & Robinson, from `params`. Each accepted
 // step is logged as Veusz prints it. (Feusz: the steps for the derivatives
-// follow the scale of the parameters.)
+// follow the scale of the parameters. With `relative` it stops at changes
+// of chi2 below stopdeltalambda times it.)
 FitLMResult fitLM(const FitFunction& func, std::vector<double> params, const std::vector<double>& x,
                   const std::vector<double>& y, const std::vector<double>& errors, QStringList& log,
-                  double stopdeltalambda = 1e-5, int maxiters = 20, double lambda = 1e-4);
+                  double stopdeltalambda = 1e-5, int maxiters = 20, double lambda = 1e-4,
+                  bool relative = false);
 
 // What a fit found, beyond the settings Veusz writes (plan §8.4: not
 // saved in the document)
@@ -91,11 +93,23 @@ FitStatistics fitStatistics(const Document& doc, const QString& path,
 std::vector<double> fitBand(const FitStatistics& stats, const std::vector<double>& x, double sigma,
                             bool prediction);
 
+// (plan §7.6) The same for a function plotted by name that fit operation
+// "Fit" makes ("fit1.model"); empty for any other
+std::vector<double> modelBand(const Document& doc, const QString& function,
+                              const std::vector<double>& x, double sigma, bool prediction);
+
+// (plan §7.6, D27) Fit widget `path` made a fit operation with its present
+// results and, in its place and by its name, a plot of the function that
+// gives; its output label shows the operation's results. The range of a
+// plotted axis is fixed as numbers. One undo step. Returns the operation's
+// name; throws feusz::Error.
+QString convertFit(Document& doc, const QString& path);
+
 // scipy.stats.t.ppf(p, dof): Student's t quantile
 double studentTQuantile(double p, double dof);
 
 // Registers the renderer's widget actions (the fit's "fit") with the
-// command interface
+// command interface, and the operation "Fit" (core/analysis.h)
 void registerWidgetActions();
 
 } // namespace feusz::render

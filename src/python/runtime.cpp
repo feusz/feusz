@@ -1044,6 +1044,29 @@ public:
         return out;
     }
 
+    bool isStraightLine(const QString& expr, const QString& variable) override {
+        if (!initialize())
+            return false;
+        nb::gil_scoped_acquire gil;
+        try {
+            return nb::cast<bool>(
+                driverFunction("is_straight_line")(toPyStr(expr), toPyStr(variable)));
+        } catch (const nb::python_error&) {
+            return false;
+        }
+    }
+
+    QString nameMarkup(const QString& name) override {
+        if (!initialize())
+            return name;
+        nb::gil_scoped_acquire gil;
+        try {
+            return toQString(driverFunction("_name_markup")(toPyStr(name)));
+        } catch (const nb::python_error&) {
+            return name;
+        }
+    }
+
     bool knowsName(const Document& doc, const QString& name) override {
         if (!initialize())
             return false;

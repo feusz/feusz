@@ -1537,3 +1537,36 @@ of one fit, for example. This is noted in `future_plan.md`.
 
 If one dataset plugin cannot be loaded, an operation of any plugin says that
 there is no such kind. The reason is shown in the menu only.
+
+## 2026-12-25: Fitting (step 5)
+
+- The operation "Fit" uses the widget's own code. `render/fit.cpp` is divided
+  into the data to fit (`FitInput`, `fitData()`), the fitting (`fitted()`) and
+  the statistics (`statisticsOf()`), which the widget and the operation share.
+  The widget's results are unchanged.
+- It gives the parameters with errors, `chi2`, `redchi2`, `dof`, `r2`, the
+  function `model` and the dataset `residuals`; for a straight line also `r`,
+  the correlation of the data. Whether it is a line is read from the text. A
+  parameter called `r` or `chi2` takes the place of that statistic.
+- The function is one of the document, or an expression. The names nothing
+  else has are its parameters. The table has start, fixed and bounds.
+- Errors of the parameters: from the errors of the data if they have any, else
+  from the scatter, because errors that are only assumed say nothing. A setting
+  chooses otherwise. In that case the fit is done a second time with the
+  scatter as the error: both fitters stop when they are close enough in units
+  of the error, so the assumed error changed the result.
+- `SUMMARY()`: equation, parameters, R², and χ² only if the data have errors.
+- The band is a setting of the function plot, which draws it for a function
+  that a fit makes. The covariance is kept with the results.
+- "Fit…" (Insert menu and toolbar) makes a fit of the data of the plot chosen,
+  in place of the fit widget. `Add('fit')` and the widget's Fit action stay.
+- "Convert to analysis" (a button of the widget, or `Action('convert')`): the
+  operation gets the widget's present results, not those of a new fit. The
+  function plot takes its place, name and formatting, and the output label
+  shows `SUMMARY()`. A test compares what is drawn, on axes with fixed ranges.
+- The dialogs of filters, histograms and dataset plugins have "As operation".
+
+A fit widget adds the range of its data to an automatic axis, a function plot
+the range of its values. After converting, such an axis can differ a little if
+nothing else shows the data. The label is written anew, so its digits follow
+the errors.

@@ -70,6 +70,13 @@ PluginDialog::PluginDialog(Document* doc, Info plugin, QWidget* parent, Kind kin
     connect(reset, &QPushButton::clicked, this, &PluginDialog::addFields);
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this,
             &PluginDialog::apply);
+    if (m_kind == Kind::Dataset) {
+        QPushButton* operation = buttons->addButton(tr("As operation"), QDialogButtonBox::ActionRole);
+        operation->setObjectName(QStringLiteral("AsOperation"));
+        operation->setAutoDefault(false);
+        operation->setToolTip(tr("Make an operation of the Analysis mode instead"));
+        connect(operation, &QPushButton::clicked, this, &PluginDialog::makeOperation);
+    }
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
 
     auto* layout = new QVBoxLayout(this);
@@ -190,6 +197,16 @@ QString PluginDialog::run(QWidget* window, Document& doc, const QString& plugin,
         QMessageBox::warning(window, title, e.message());
     }
     return {};
+}
+
+void PluginDialog::makeOperation() {
+    try {
+        emit operationRequested(m_plugin.name, m_fields->values());
+    } catch (const Error& e) {
+        QMessageBox::warning(this, tr("Error in %1").arg(m_plugin.name), e.message());
+        return;
+    }
+    close();
 }
 
 void PluginDialog::apply() {

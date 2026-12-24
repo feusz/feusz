@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QVariantMap>
 
 #include <array>
 
@@ -35,7 +36,13 @@ public:
     bool reEdit(const QString& name);
     static bool canReEdit(const Document& doc, const QString& name);
 
+signals:
+    // (Feusz, plan §7.6) an operation of the Analysis mode with what is
+    // chosen here, in place of datasets of their own
+    void operationRequested(const QString& kind, const QVariantMap& settings);
+
 private:
+    void makeOperation();
     struct Params;
     // Veusz HistoDataDialog.Params; throws feusz::Error with the problem
     Params params() const;

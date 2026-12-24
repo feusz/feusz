@@ -44,6 +44,8 @@ struct AnalysisOutput {
     Variable::Kind kind = Variable::Kind::Number;
     Function function = {};
     QString datasetKind = QStringLiteral("1d"); // 1d, 2d, nd, text or date
+    // parameters of `function` worth the outputs so named
+    QStringList params = {};
 };
 
 // Whether a dataset plugin's field names what it makes ("ds_out", "ds_yout"),
@@ -67,7 +69,9 @@ struct AnalysisKind {
     std::function<QString(const Document&, const QString& name)> summary;
     // `settings` with what follows from them in the document (the
     // parameters of a fit's model)
-    std::function<QVariantMap(const Document&, QVariantMap settings)> complete;
+    // Those named that it does not have are left out, or if
+    // `strict` an error is thrown.
+    std::function<QVariantMap(const Document&, QVariantMap settings, bool strict)> complete;
     // names in a "FieldFunction" that are its own (parameters)
     std::function<QStringList(const QVariantMap& settings)> ownNames;
     // what else changes in the settings `was` as dataset `from` in them is

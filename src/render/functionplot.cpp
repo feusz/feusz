@@ -422,17 +422,23 @@ QString drawFunction(const Context& ctx, DisplayList& out, const Widget& f, Axis
 
     // (Feusz, plan §8.4) a fit's confidence or prediction band (lmfit
     // eval_uncertainty()), from its statistics at its values
-    if (f.typeName() == QLatin1String("fit") && axispts.size() >= 2) {
+    // or, of a function a fit operation makes, from its results
+    if (axispts.size() >= 2) {
         const SettingsGroup& band = group(f, QStringLiteral("Band"));
         if (!settingBool(band, QStringLiteral("hide"), true)) {
             try {
-                const FitStatistics st =
-                    fitStatistics(ctx.document(), f.path(),
-                                  [&](const QString&) { return a1.dataRange(); });
-                const Vec dely =
-                    fitBand(st, axispts, settingNumber(band, QStringLiteral("sigma"), 1),
-                            settingString(band, QStringLiteral("kind")) ==
-                                QLatin1String("prediction"));
+                const double sigma = settingNumber(band, QStringLiteral("sigma"), 1);
+                const bool prediction =
+                    settingString(band, QStringLiteral("kind")) == QLatin1String("prediction");
+                Vec dely;
+                if (f.typeName() == QLatin1String("fit"))
+                    dely = fitBand(fitStatistics(ctx.document(), f.path(),
+                                                 [&](const QString&) { return a1.dataRange(); }),
+                                   axispts, sigma, prediction);
+                else
+                    dely = modelBand(ctx.document(), expr, axispts, sigma, prediction);
+                if (dely.size() != axispts.size())
+                    throw Error(QStringLiteral("no band"));
                 Vec upper, lower;
                 for (size_t i = 0; i < axispts.size(); ++i) {
                     upper.push_back((*results)[i] + dely[i]);

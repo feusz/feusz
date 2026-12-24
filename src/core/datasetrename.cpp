@@ -861,6 +861,28 @@ std::unique_ptr<Operation> registerFunctionOperation(const Document& doc, const 
     return op;
 }
 
+QString expressionAtTopLevel(const Document& doc, QString expr, const QString& scope,
+                             const QStringList& own) {
+    if (scope.isEmpty())
+        return expr;
+    // (variables and functions are found from every scope)
+    QStringList inputs;
+    for (const auto& [name, entry] : doc.datasetsByName())
+        if (!own.contains(name) && expressionNamesDataset(expr, name, scope, &doc))
+            inputs << name;
+    const QString between = uniquePartName(doc, QStringLiteral("feusz_moved"));
+    for (const QString& name : std::as_const(inputs)) {
+        bool ok = true;
+        const QString moved = renameDatasetInExpression(expr, name, between, &ok, scope, &doc);
+        if (ok && moved != expr)
+            expr = renameDatasetInExpression(moved, QLatin1Char('/') + between, name, &ok, {}, &doc);
+        if (!ok)
+            throw Error(QStringLiteral("'%1' cannot be written outside the widget's data scope")
+                            .arg(expr));
+    }
+    return expr;
+}
+
 std::unique_ptr<Operation> partRenameOperation(const Document& doc, const QString& fromName,
                                                const QString& toName, bool references) {
     const Part* part = doc.part(fromName);

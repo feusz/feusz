@@ -178,6 +178,10 @@ public:
     void showEquation(const QString& name);
     // ... or what operation `name` gives
     void showSummary(const QString& name);
+    // a new fit of the data of the plot chosen, in the Analysis mode
+    void fitSelected();
+    // a new operation (core/analysis.h), shown there
+    void addOperation(const QString& kind, const QVariantMap& settings);
     // dataset or part `name` shown in the mode that edits it
     void showPart(const QString& name);
     // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'

@@ -5998,6 +5998,106 @@ private slots:
 
     // (plan §7.6) The Functions mode: expressions with their parameters found,
     // the kinds, the preview, plotted, and made from what a plot has
+    // (plan §7.6, step 5) fitting in the Analysis mode
+    void fitMode() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("t"), QVariantList{0, 1, 2, 3, 4, 5});
+        ci.SetData(QStringLiteral("v"), QVariantList{1.1, 2.9, 5.2, 6.8, 9.1, 11.0});
+        const QString graph = QStringLiteral("/page1/graph1");
+        ci.To(graph);
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("p")},
+                                      {QStringLiteral("xData"), QStringLiteral("t")},
+                                      {QStringLiteral("yData"), QStringLiteral("v")}});
+        // the fit widget cannot be added any more; the action makes a fit
+        // of the plot chosen
+        for (const QAction* a : w.findChildren<QAction*>())
+            QVERIFY(a->data().toString() != QLatin1String("fit"));
+        w.selectWidget(graph + QStringLiteral("/p"), QStringLiteral("new"));
+        w.findChild<QAction*>(QStringLiteral("InsertFit"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        auto* pane = w.analysisPane();
+        const QString name = QStringLiteral("fit1");
+        QCOMPARE(pane->current(), name);
+        const auto setting = [&](const char* n) {
+            return doc.analysis(name)->settings.value(QLatin1String(n));
+        };
+        QCOMPARE(setting("x").toString(), QStringLiteral("t"));
+        QCOMPARE(setting("y").toString(), QStringLiteral("v"));
+        auto* params = pane->findChild<QTableWidget*>(QStringLiteral("AnalysisParams"));
+        QVERIFY(params->isVisibleTo(pane));
+        QCOMPARE(params->rowCount(), 2);
+        pane->calculate();
+        QVERIFY(!doc.outOfDate(name));
+        QVERIFY(std::abs(doc.variableValue(QStringLiteral("fit1/b"))->number - 1.99143) < 1e-4);
+        QVERIFY(params->item(1, 5)->text().startsWith(QStringLiteral("1.99")));
+        QVERIFY(!pane->preview().isNull());
+
+        // another function: its parameters, with the starts there were
+        params->item(0, 1)->setText(QStringLiteral("2.5"));
+        QCOMPARE(setting("start").toMap().value(QStringLiteral("a")).toDouble(), 2.5);
+        auto* model = pane->findChild<QWidget*>(QStringLiteral("AnalysisFields"))
+                          ->findChild<QComboBox*>(QStringLiteral("model"));
+        model->lineEdit()->setFocus();
+        model->lineEdit()->selectAll();
+        QTest::keyClicks(model->lineEdit(), QStringLiteral("a + b*x + c*x**2"));
+        QTest::keyClick(model->lineEdit(), Qt::Key_Return);
+        QTRY_COMPARE(params->rowCount(), 3);
+        QCOMPARE(params->item(0, 1)->text(), QStringLiteral("2.5"));
+        QVERIFY(doc.outOfDate(name));
+        params->item(2, 2)->setCheckState(Qt::Checked);
+        params->item(2, 1)->setText(QStringLiteral("0"));
+        params->item(1, 3)->setText(QStringLiteral("0"));
+        params->item(1, 4)->setText(QStringLiteral("1.5"));
+        QCOMPARE(setting("fixed").toList(), QVariantList{QStringLiteral("c")});
+        pane->calculate();
+        QVERIFY(std::abs(doc.variableValue(QStringLiteral("fit1/b"))->number - 1.5) < 1e-3);
+
+        // drawn, with a label of the results
+        pane->findChild<QPushButton*>(QStringLiteral("AnalysisPlot"))->click();
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        QCOMPARE(doc.resolveSetting(nullptr, graph + QStringLiteral("/function1/function"))
+                     ->value().toString(),
+                 QStringLiteral("fit1.model"));
+
+        // an old widget: converted by its button
+        ci.To(graph);
+        ci.Add(QStringLiteral("fit"), {{QStringLiteral("name"), QStringLiteral("old")},
+                                       {QStringLiteral("xData"), QStringLiteral("t")},
+                                       {QStringLiteral("yData"), QStringLiteral("v")}});
+        w.selectWidget(graph + QStringLiteral("/old"), QStringLiteral("new"));
+        QPushButton* convert = nullptr;
+        for (QPushButton* b : w.findChildren<QPushButton*>())
+            if (b->text() == QStringLiteral("Convert to analysis"))
+                convert = b;
+        QVERIFY(convert);
+        convert->click();
+        QTRY_VERIFY(doc.analysis(QStringLiteral("old")));
+        QCOMPARE(doc.resolveWidget(nullptr, graph + QStringLiteral("/old"))->typeName(),
+                 QStringLiteral("function"));
+        QCOMPARE(doc.undoDescription(), QStringLiteral("convert to analysis"));
+
+        // the dialogs of the Data menu lead to operations
+        w.findChild<QAction*>(QStringLiteral("DataFilter"))->trigger();
+        auto* filter = w.findChild<QDialog*>(QStringLiteral("FilterDialog"));
+        QVERIFY(filter);
+        filter->findChild<QComboBox*>(QStringLiteral("FilterExpr"))
+            ->setEditText(QStringLiteral("v > 5"));
+        filter->findChild<QPushButton*>(QStringLiteral("AsOperation"))->click();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        QCOMPARE(pane->current(), QStringLiteral("filter1"));
+        QCOMPARE(doc.analysis(QStringLiteral("filter1"))->settings.value(QStringLiteral("expr")),
+                 QVariant(QStringLiteral("v > 5")));
+#endif
+    }
+
     // (plan §7.6, step 4) the Analysis mode
     void analysisMode() {
 #ifndef FEUSZ_WITH_PYTHON

@@ -109,6 +109,11 @@ QStringList definitionUsers(const Document& doc, const QString& name);
 // The expressions of derived dataset `ds`
 QStringList datasetExpressions(const Dataset& ds);
 
+// `expr` of a widget whose data scope is `scope` as the top level names what
+// it uses. Throws feusz::Error if it cannot be written so.
+QString expressionAtTopLevel(const Document& doc, QString expr, const QString& scope,
+                             const QStringList& own = {});
+
 // A setting that is an expression using parts, but no datasets: that of a
 // function plotted. The names it has of its own (x, a fit's parameters).
 bool isFunctionSetting(const Setting& setting);
