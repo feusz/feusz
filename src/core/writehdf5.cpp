@@ -99,6 +99,14 @@ void axis(hid_t parent, const QByteArray& prefix, const Dataset2D::Axis& a) {
         numbers(parent, (prefix + "cent").constData(), *a.cent);
 }
 
+void checkTexts(const QString& name, const QStringList& texts) {
+    for (const QString& t : texts)
+        if (t.contains(QChar::Null))
+            throw Error(QStringLiteral("A text of dataset '%1' has a NUL character, which HDF5 "
+                                       "cannot keep")
+                            .arg(name));
+}
+
 void writeData(hid_t parent, QString name, const Dataset& dataset) {
     name.replace(QLatin1String("`"), QLatin1String("`BT"));
     name.replace(QLatin1String("/"), QLatin1String("`SL"));
@@ -144,6 +152,7 @@ void writeData(hid_t parent, QString name, const Dataset& dataset) {
         numbers(id, "data", date->data());
     } else if (const auto* text = dynamic_cast<const DatasetText*>(&dataset)) {
         attribute(id, "vsz_datatype", "text");
+        checkTexts(name, text->data());
         strings(id, "data", text->data());
     } else {
         throw Error(QStringLiteral("Cannot store dataset '%1' in HDF5").arg(name));
@@ -257,8 +266,16 @@ void writeDatasetsHdf5(const std::map<QString, std::shared_ptr<const Dataset>>& 
             return groups.emplace(folder, group(parent, key(datapath::leafOf(folder)).constData()))
                 .first->second.get();
         };
-        for (const auto& [name, dataset] : datasets)
+        for (const auto& [name, dataset] : datasets) {
+            for (QString f = datapath::folderOf(name); !f.isEmpty(); f = datapath::folderOf(f))
+                if (datasets.count(f))
+                    throw Error(QStringLiteral("'%1' is both a dataset and a folder: an HDF5 file "
+                                               "cannot have the two")
+                                    .arg(f));
+            if (const auto* text = dynamic_cast<const DatasetText*>(dataset.get()))
+                checkTexts(name, text->data());
             writePlain(groupOf(datapath::folderOf(name)), datapath::leafOf(name), *dataset);
+        }
     });
 }
 

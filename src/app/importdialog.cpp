@@ -886,7 +886,6 @@ public:
         CommandInterface::FileNDImport m;
         if (const QString problem = matrixOptions(a, m); !problem.isEmpty())
             return {problem};
-        m.useShape = true;
         const QString shape = m_shape->currentText().trimmed();
         if (shape != tr("Auto")) {
             const QStringList parts =

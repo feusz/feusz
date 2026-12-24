@@ -3,6 +3,8 @@
 //
 // The data_cases test replays edge cases recorded from Veusz itself
 // (tests/data/data_cases.txt, made by tools/spec_extract/make_data_cases.py).
+#include "core/expression.h"
+#include "core/arrayimport.h"
 #include "core/arrayshape.h"
 #include "core/capture.h"
 #include "core/commandinterface.h"
@@ -603,7 +605,7 @@ private slots:
     }
 
     // ImportFileND as Veusz' import dialog makes it: reshaped, read with
-    // the encoding, both saved in the link; the command ignores them
+    // the encoding, both saved in the link
     void importNDShape() {
         QTemporaryDir tmp;
         const QString dat = tmp.filePath(QStringLiteral("n.dat"));
@@ -616,10 +618,9 @@ private slots:
         CommandInterface ci(doc);
         CommandInterface::FileNDImport m;
         m.linked = true;
+        ci.ImportFileND(dat, QStringLiteral("plain"), m);
         m.shape = QVariant::fromValue(PyTuple{{3, 2}});
         m.encoding = QStringLiteral("latin_1");
-        ci.ImportFileND(dat, QStringLiteral("plain"), m);
-        m.useShape = true;
         ci.ImportFileND(dat, QStringLiteral("shaped"), m);
         const auto shapeOf = [&](const QString& name) {
             return dynamic_cast<const DatasetND&>(*doc.evaluated(name)).shape();
@@ -2081,6 +2082,175 @@ private slots:
         rename("p3", "p");
         QVERIFY(!dataSaveText(doc).contains(QLatin1String("renames")));
         QVERIFY(datasetRenameCaveat(doc, QStringLiteral("p")).isEmpty());
+    }
+
+    // Numbers out of the range of a slice, and texts that are not Python
+    void slicesAndLiterals() {
+        const ImportArray a{{4}, {0, 1, 2, 3}, std::nullopt};
+        constexpr qlonglong big = std::numeric_limits<qlonglong>::max();
+        const auto slice = [&](const QVariant& start, const QVariant& stop, qlonglong step) {
+            return applySlices(a, QVariant::fromValue(PyTuple{
+                                      {QVariant::fromValue(PyTuple{{start, stop, step}})}}))
+                .values;
+        };
+        QCOMPARE(slice(1, QVariant(), big), (Column{1}));
+        QCOMPARE(slice(QVariant(), QVariant(), -big), (Column{3}));
+        QCOMPARE(slice(-big, big, 2), (Column{0, 2}));
+        QCOMPARE(slice(QVariant(), QVariant(), -1), (Column{3, 2, 1, 0}));
+        for (const char* t : {"(1, 2", "'open", "a b", ")"})
+            QCOMPARE(literalOrText(QLatin1String(t)), QVariant(QLatin1String(t)));
+        QCOMPARE(literalOrText(QStringLiteral("3")).toLongLong(), 3);
+    }
+
+    // Numbers far outside the years of dates (one gave a day of 2008)
+    void datesFarAway() {
+        QCOMPARE(floatToDateParts(213503982.0 * 86400).value().year, 8000);
+        QCOMPARE(floatToDateParts(-213503983.0 * 86400).value().year, 8000);
+        // (no such day: not a name read from beyond the names)
+        DateParts none{};
+        none.year = 0;
+        QCOMPARE(strftime(none, QStringLiteral("%a%A")), QString());
+    }
+
+    // What cannot be made says so
+    void invalidDefinitions() {
+        Document doc;
+        CommandInterface ci(doc);
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetDataRange(QStringLiteral("r"), 3, QVariant()));
+        // coordinates of another size than the grid
+        const std::vector<Column> rows{{1, 2, 3}, {4, 5, 6}};
+        const auto grid = [&](std::optional<Column> xedge, std::optional<Column> ycent) {
+            return Dataset2D(rows, std::nullopt, std::nullopt, std::move(xedge), std::nullopt,
+                             std::nullopt, std::move(ycent));
+        };
+        QVERIFY_THROWS_EXCEPTION(Error, grid(Column{0, 1, 5}, std::nullopt));
+        QVERIFY_THROWS_EXCEPTION(Error, grid(std::nullopt, Column{0, 1, 5}));
+        QVERIFY(grid(Column{0, 1, 5, 7}, Column{1, 3}).xAxis().edge);
+        // bins that are not numbers
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2, 3});
+        ci.CreateHistogram(QStringLiteral("x"), QStringLiteral("bins"), QStringLiteral("vals"), {},
+                           QVariantList{0.0, std::nan(""), 4.0});
+        doc.evaluated(QStringLiteral("vals"));
+        QVERIFY2(doc.evaluationLog(QStringLiteral("vals"))
+                     .join(QLatin1Char(' '))
+                     .contains(QLatin1String("not a number")),
+                 qPrintable(doc.evaluationLog(QStringLiteral("vals")).join(QLatin1Char(' '))));
+        // a column there is not
+        for (int column : {-1, 4})
+            QVERIFY_THROWS_EXCEPTION(
+                Error, datasetedit::sortOrder(Dataset1D(Column{2, 1}), column, false));
+    }
+
+    // A dataset whose evaluation throws is evaluated again (it was said to
+    // depend on itself)
+    void evaluationThrows() {
+        struct Failing : DerivedDataset {
+            std::shared_ptr<const Dataset> compute(const Document&, QStringList&) const override {
+                throw Error(QStringLiteral("no"));
+            }
+            QString dataType() const override { return QStringLiteral("numeric"); }
+            QString veuszClass() const override { return QStringLiteral("Dataset"); }
+            int dimensions() const override { return 1; }
+            QString saveText(const QString&) const override { return {}; }
+        };
+        Document doc;
+        doc.applyOperation(
+            OperationDatasetsSet::one(QStringLiteral("f"), std::make_shared<Failing>()));
+        QVERIFY_THROWS_EXCEPTION(Error, doc.evaluated(QStringLiteral("f")));
+        QVERIFY_THROWS_EXCEPTION(Error, doc.evaluated(QStringLiteral("f")));
+    }
+
+    // Fields of import plugins that are false or 0 are saved if the
+    // plugin's own default is not
+    void falsePluginFields() {
+        QTemporaryDir tmp;
+        QFile f(tmp.filePath(QStringLiteral("g.dat")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("0 0 1\n0 1 2\n\n1 0 3\n1 1 4\n");
+        f.close();
+        Document doc;
+        CommandInterface ci(doc);
+        CommandInterface::FilePluginImport m;
+        m.linked = true;
+        m.fields = {{QStringLiteral("name"), QStringLiteral("g")},
+                    {QStringLiteral("mult"), 0.0},
+                    {QStringLiteral("subtract"), 0.0}};
+        ci.ImportFilePlugin(QStringLiteral("Gnuplot 2D data import plugin"), f.fileName(), m);
+        const QString saved = dataSaveText(doc, tmp.path());
+        QVERIFY2(saved.contains(QLatin1String("mult=0.0")), qPrintable(saved));
+        QVERIFY(!saved.contains(QLatin1String("subtract")));
+        Document again;
+        QVERIFY(loadCommandScript(again, saved, tmp.path()).ok);
+        QCOMPARE(dataSaveText(again, tmp.path()), saved);
+    }
+
+    // ImportFileND() uses its shape and encoding, and saves them
+    void importNDCommand() {
+        QTemporaryDir tmp;
+        QFile f(tmp.filePath(QStringLiteral("n.dat")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("1 2 3\n4 5 6\n");
+        f.close();
+        Document doc;
+        const QString command = QStringLiteral("ImportFileND('n.dat', 'n', encoding='latin_1', "
+                                               "linked=True, shape=(3, 2))\n");
+        const LoadResult r = loadCommandScript(doc, command, tmp.path());
+        QVERIFY2(r.ok && r.warnings.isEmpty(), qPrintable(r.error + r.warnings.join(u' ')));
+        QCOMPARE(dynamic_cast<const DatasetND&>(*doc.dataset(QStringLiteral("n"))).shape(),
+                 (std::vector<qsizetype>{3, 2}));
+        QVERIFY(dataSaveText(doc, tmp.path()).contains(command));
+        QVERIFY(ScriptRunner::knownCommands().contains(QStringLiteral("ImportFileFITS")));
+    }
+
+    // Positions that are not numbers, and a place before the file's start
+    void importPluginProblems() {
+        QTemporaryDir tmp;
+        QFile f(tmp.filePath(QStringLiteral("g.dat")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("0 0 1\n0 nan 2\n\n1 0 3\nnan 1 4\n");
+        f.close();
+        const auto problem = [&](const char* plugin, const QVariantMap& fields) {
+            try {
+                importWithPlugin(QLatin1String(plugin), f.fileName(), QStringLiteral("utf_8"),
+                                 fields);
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        QString p = problem("Gnuplot 2D data import plugin", {});
+        QVERIFY2(p.contains(QLatin1String("position")), qPrintable(p));
+        p = problem("Binary import", {{QStringLiteral("name"), QStringLiteral("b")},
+                                      {QStringLiteral("offset"), -8}});
+        QVERIFY2(p.contains(QLatin1String("offset")), qPrintable(p));
+    }
+
+    // Header names that cannot be datasets are made names that can
+    void pastedNames() {
+        Document doc;
+        doc.applyOperation(OperationDatasetsSet::one(QStringLiteral("a/b"),
+                                                     std::make_shared<Dataset1D>(Column{1})));
+        const QList<QStringList> rows{
+            {QStringLiteral("a//b"), QStringLiteral("m/s/"), QStringLiteral(".."),
+             QStringLiteral("/"), QStringLiteral("/m/s")},
+            {QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"), QStringLiteral("4"),
+             QStringLiteral("5")}};
+        const PastePlan plan = guessPaste(rows, doc);
+        QStringList names;
+        for (const PastedColumn& c : plan.columns)
+            names << c.name;
+        QCOMPARE(names, (QStringList{QStringLiteral("a/b_2"), QStringLiteral("m/s"),
+                                     QStringLiteral("_"), QStringLiteral("pasted"),
+                                     QStringLiteral("m/s_2")}));
+        QCOMPARE(pastedDatasets(rows, plan, doc).size(), size_t(5));
+    }
+
+    // The HDU of a FITS file by its number, of either type
+    void fitsHduByNumber() {
+        const QString file = QStringLiteral(FEUSZ_SELFTEST_DIR) + QStringLiteral("/fits_test.fits");
+        QCOMPARE(fitsHduIndex(file, qlonglong(1)), 1);
+        QCOMPARE(fitsHduIndex(file, 1), 1);
+        QCOMPARE(fitsHduIndex(file, -1), fitsHduNames(file).size() - 1);
     }
 };
 

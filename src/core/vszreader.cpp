@@ -1010,8 +1010,9 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
             m.renames = a.optionalDict(QStringLiteral("renames"));
             ci.ImportFile2D(filename, a.required(QStringLiteral("datasetnames")), m);
         } else {
-            CommandInterface::FileNDImport nd; // (shape and encoding unused)
+            CommandInterface::FileNDImport nd;
             static_cast<CommandInterface::FileMatrixImport&>(nd) = m;
+            nd.shape = a.optional(QStringLiteral("shape"));
             ci.ImportFileND(filename, a.requiredString(QStringLiteral("dataset")), nd);
         }
     } else if (f == QLatin1String("ImportFilePlugin")) {
@@ -1255,6 +1256,7 @@ void clearDocument(Document& doc) {
                       Document::CustomKind::Palette})
         doc.replaceCustoms(kind, {});
     doc.setPreservedStatements({});
+    doc.resetSettings();
 }
 
 } // namespace
@@ -1476,8 +1478,8 @@ QStringList ScriptRunner::knownCommands() {
           "SetDataExpression", "SetDataND", "SetDataRange", "SetDataText", "SetToReference",
           "SetVerbose", "SettingType", "TagDatasets", "To", "WidgetType",
           // import_commands (registered by the import plugins)
-          "ImportFile", "ImportFile2D", "ImportFileCSV", "ImportFileHDF5", "ImportFileND",
-          "ImportFilePlugin", "ImportString", "ImportString2D", "ImportStringND",
+          "ImportFile", "ImportFile2D", "ImportFileCSV", "ImportFileFITS", "ImportFileHDF5",
+          "ImportFileND", "ImportFilePlugin", "ImportString", "ImportString2D", "ImportStringND",
           // unsafe_commands
           "Export", "Print", "Save",
           // (later Veusz; Veusz #432)
@@ -1598,6 +1600,7 @@ void ScriptRunner::abort() {
         clearDocument(d->doc);
     } catch (const Error&) {
     }
+    d->doc.setFileName({}); // (nothing of the file is in it)
     d->doc.clearHistory();
     d->doc.setModified(false);
 }
@@ -1666,6 +1669,25 @@ void reportInvalidUtf8(LoadResult& r, const QString& invalid) {
         r.error += QStringLiteral(" (%1)").arg(invalid);
 }
 
+// The name of the file being loaded, given to the document first (scripts
+// may ask for it); taken back if the file is not loaded and the document
+// still has it
+class LoadedFileName {
+public:
+    LoadedFileName(Document& doc, const QString& path)
+        : m_doc(doc), m_path(path), m_before(doc.fileName()) {
+        doc.setFileName(path);
+    }
+    void finish(const LoadResult& r) {
+        if (!r.ok && m_doc.fileName() == m_path)
+            m_doc.setFileName(m_before);
+    }
+
+private:
+    Document& m_doc;
+    QString m_path, m_before;
+};
+
 // Veusz loadHDF5Doc(): the script, then the datasets' data and the tags
 LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptions& options) {
     LoadResult r;
@@ -1678,11 +1700,12 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
     }
     const QString path = QFileInfo(filename).absoluteFilePath();
     const QString dir = QFileInfo(filename).absolutePath();
-    doc.setFileName(path);
+    LoadedFileName name(doc, path);
     h5.script = restoreFeuszStatements(h5.script);
     r = loadCommandScript(doc, h5.script, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         r = options.runPython(doc, h5.script, path, dir);
+    name.finish(r);
     const QString invalid = h5.invalidText.join(QStringLiteral("; "));
     if (!r.ok) {
         reportInvalidUtf8(r, invalid);
@@ -1698,6 +1721,7 @@ LoadResult loadVszh5File(Document& doc, const QString& filename, const LoadOptio
         r.ok = false;
         r.error = e.message();
         clearDocument(doc);
+        doc.setFileName({});
         doc.setTrusted(false);
     }
     doc.clearHistory();
@@ -1736,10 +1760,11 @@ LoadResult loadDocumentFile(Document& doc, const QString& filename,
     }
     text = restoreFeuszStatements(text);
     const QString dir = QFileInfo(filename).absolutePath();
-    doc.setFileName(QFileInfo(filename).absoluteFilePath());
+    LoadedFileName name(doc, QFileInfo(filename).absoluteFilePath());
     LoadResult r = loadCommandScript(doc, text, dir, options.trusted);
     if (!r.ok && r.needsTrustedPython && options.runPython)
         r = options.runPython(doc, text, QFileInfo(filename).absoluteFilePath(), dir);
+    name.finish(r);
     reportInvalidUtf8(r, invalid);
     return r;
 }

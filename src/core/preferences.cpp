@@ -12,6 +12,8 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include <limits>
+#include <cmath>
 #include <map>
 #include <optional>
 #include <vector>
@@ -144,21 +146,16 @@ const Key* historyKey(const QString& name) {
     const QRegularExpressionMatch m = re.match(name);
     if (!m.hasMatch() || name.size() > 200)
         return nullptr;
-    static std::map<QString, std::pair<QByteArray, Key>> made;
-    auto it = made.find(name);
-    if (it == made.end()) {
-        const QString kind = m.captured(1);
-        Key k{nullptr, QMetaType::QString, QString()};
-        if (kind == QLatin1String("Combo"))
-            k = {nullptr, QMetaType::QStringList, QStringList(), 50};
-        else if (kind == QLatin1String("Check"))
-            k = {nullptr, QMetaType::Bool, false};
-        else if (kind == QLatin1String("SpinBox"))
-            k = {nullptr, QMetaType::Int, 0};
-        it = made.emplace(name, std::make_pair(name.toUtf8(), k)).first;
-        it->second.second.name = it->second.first.constData();
-    }
-    return &it->second.second;
+    // (one key for all of a kind: only its type, default and limits are used)
+    static const Key combo{nullptr, QMetaType::QStringList, QStringList(), 50};
+    static const Key check{nullptr, QMetaType::Bool, false};
+    static const Key spinBox{nullptr, QMetaType::Int, 0};
+    static const Key valueCombo{nullptr, QMetaType::QString, QString()};
+    const QString kind = m.captured(1);
+    return kind == QLatin1String("Combo")     ? &combo
+           : kind == QLatin1String("Check")   ? &check
+           : kind == QLatin1String("SpinBox") ? &spinBox
+                                              : &valueCombo;
 }
 
 const Key* findKey(const QString& name) {
@@ -176,10 +173,14 @@ std::optional<QVariant> checked(const Key& k, const QVariant& v) {
             return v;
         break;
     case QMetaType::Int:
-        // (JSON numbers are doubles)
+        // (JSON numbers are doubles, which have every int exactly)
         if (v.metaType().id() == QMetaType::Int || v.metaType().id() == QMetaType::LongLong ||
-            (v.metaType().id() == QMetaType::Double && v.toDouble() == double(v.toInt()))) {
-            const int i = v.toInt();
+            v.metaType().id() == QMetaType::Double) {
+            const double d = v.toDouble();
+            if (!(d >= std::numeric_limits<int>::min() && d <= std::numeric_limits<int>::max()) ||
+                d != std::trunc(d))
+                break;
+            const int i = int(d);
             if ((k.minimum == 0 && k.maximum == 0) || (i >= k.minimum && i <= k.maximum))
                 return QVariant(i);
         }

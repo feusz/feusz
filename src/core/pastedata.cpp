@@ -114,6 +114,7 @@ PastePlan guessPaste(const QList<QStringList>& rows, const Document& doc, QChar 
         // a unique name: NAME, NAME_2, ...
         QString base = given;
         base.remove(QLatin1Char('`'));
+        base = datapath::canonical(base); // (a name datasets can have)
         if (base.isEmpty())
             base = QStringLiteral("pasted");
         QString name = base;

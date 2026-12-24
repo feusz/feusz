@@ -776,6 +776,31 @@ private slots:
         QVERIFY2(r.error.contains(QLatin1String("not a Veusz saved document")),
                  qPrintable(r.error));
     }
+
+    // A dataset and a folder of the same name cannot both be in the file,
+    // and a text HDF5 cannot keep: said of which
+    void namesNotExported() {
+        const auto problem = [](const std::map<QString, std::shared_ptr<const Dataset>>& data) {
+            QTemporaryDir tmp;
+            QFile f(tmp.filePath(QStringLiteral("out.h5")));
+            if (!f.open(QIODevice::WriteOnly))
+                return QStringLiteral("cannot write");
+            try {
+                writeDatasetsHdf5(data, f);
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        const auto one = std::make_shared<Dataset1D>(Column{1});
+        QString p = problem({{QStringLiteral("a"), one}, {QStringLiteral("a/b"), one}});
+        QVERIFY2(p.contains(QLatin1String("'a'")) && p.contains(QLatin1String("folder")),
+                 qPrintable(p));
+        p = problem({{QStringLiteral("t"), std::make_shared<DatasetText>(
+                                               QStringList{QStringLiteral("x") + QChar(0)})}});
+        QVERIFY2(p.contains(QLatin1String("'t'")) && p.contains(QLatin1String("NUL")), qPrintable(p));
+        QCOMPARE(problem({{QStringLiteral("ab"), one}, {QStringLiteral("a/b"), one}}), QString());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestHdf5)

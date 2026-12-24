@@ -34,16 +34,22 @@ struct Card {
 
 struct Hdu {
     std::vector<Card> cards;
+    QHash<QString, qsizetype> index; // of each keyword's first card
     bool primary = false;
     QString xtension; // for extensions: IMAGE, BINTABLE, TABLE, ...
     std::vector<qsizetype> naxis;
     qsizetype dataStart = 0, dataSize = 0;
 
     std::optional<QVariant> get(const QString& key) const {
-        for (const Card& c : cards)
-            if (c.keyword == key)
-                return c.value;
-        return std::nullopt;
+        const auto it = index.constFind(key);
+        if (it == index.constEnd())
+            return std::nullopt;
+        return cards[size_t(*it)].value;
+    }
+    void add(const QString& key, const QVariant& value) {
+        if (!index.contains(key))
+            index.insert(key, qsizetype(cards.size()));
+        cards.push_back({key, value});
     }
     double number(const QString& key, double def) const {
         const auto v = get(key);
@@ -130,10 +136,10 @@ std::vector<Hdu> readHdus(const QByteArray& file) {
                 if (key == QLatin1String("END")) {
                     end = true;
                 } else if (!key.isEmpty() && card.mid(8, 2) == QLatin1String("= ")) {
-                    h.cards.push_back({key, cardValue(card.mid(10))});
+                    h.add(key, cardValue(card.mid(10)));
                 } else if (!key.isEmpty()) {
                     // commentary keywords (COMMENT, HISTORY, ...)
-                    h.cards.push_back({key, card.mid(8).trimmed()});
+                    h.add(key, card.mid(8).trimmed());
                 }
             }
             pos += kBlock;
@@ -458,7 +464,8 @@ public:
             if (parts.size() == 1)
                 walkHdu(hdu, QLatin1Char('/') + parts[0]);
             else if (parts.size() == 2)
-                readTableColumn(hdu, QStringLiteral("/%1/%2").arg(parts[0], parts[1]));
+                readTableColumn(hduVeuszAttrs(hdu), tableColumns(m_file, hdu),
+                                QStringLiteral("/%1/%2").arg(parts[0], parts[1]));
             else
                 throw Error(QStringLiteral("Too many parts in FITS dataset name"));
         }
@@ -510,15 +517,18 @@ private:
             attr[QStringLiteral("yrange")] = QVariantList{ry->first, ry->second};
     }
 
-    void readTableColumn(const Hdu& hdu, const QString& dsname) {
+    // the table's column that dataset "/hdu/column" names; the table as
+    // read once for all of them (hduVeuszAttrs() and tableColumns())
+    void readTableColumn(const std::pair<Options, std::map<QString, Options>>& attrs,
+                         const std::vector<TableColumn>& columns, const QString& dsname) {
         const QString colname = dsname.section(QLatin1Char('/'), -1).trimmed().toLower();
-        auto [attr, colattr] = hduVeuszAttrs(hdu);
-        if (auto it = colattr.find(colname); it != colattr.end())
+        Options attr = attrs.first;
+        if (auto it = attrs.second.find(colname); it != attrs.second.end())
             attr.insert(it->second);
-        for (TableColumn& c : tableColumns(m_file, hdu))
+        for (const TableColumn& c : columns)
             if (c.name.toLower() == colname) {
                 if (c.valid)
-                    m_import.add(std::move(c.data), attr, dsname);
+                    m_import.add(c.data, attr, dsname);
                 return;
             }
         throw Error(QStringLiteral("Key '%1' does not exist in FITS table").arg(colname));
@@ -533,8 +543,11 @@ private:
             imageWCS(hdu, dsname, attr);
             m_import.add(std::move(*data), attr, dsname);
         } else if (hdu.isTable()) {
-            for (const TableColumn& c : tableColumns(m_file, hdu))
-                readTableColumn(hdu, QStringLiteral("%1/%2").arg(dsname, c.name.toLower()));
+            const auto attrs = hduVeuszAttrs(hdu);
+            const std::vector<TableColumn> columns = tableColumns(m_file, hdu);
+            for (const TableColumn& c : columns)
+                readTableColumn(attrs, columns,
+                                QStringLiteral("%1/%2").arg(dsname, c.name.toLower()));
         }
     }
 
@@ -640,7 +653,7 @@ QStringList fitsHduNames(const QString& filename) {
 qsizetype fitsHduIndex(const QString& filename, const QVariant& hdu) {
     const std::vector<Hdu> hdus = readHdus(readFile(filename));
     const qsizetype n = qsizetype(hdus.size());
-    if (hdu.metaType().id() == QMetaType::LongLong) {
+    if (hdu.metaType().id() == QMetaType::LongLong || hdu.metaType().id() == QMetaType::Int) {
         qsizetype i = qsizetype(hdu.toLongLong());
         if (i < 0)
             i += n;

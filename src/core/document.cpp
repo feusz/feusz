@@ -7,6 +7,7 @@
 #include "core/expression.h"
 #include "core/operations.h"
 
+#include <QScopeGuard>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -141,6 +142,13 @@ void copyTree(const Widget& from, Widget& to, Document* doc) {
 }
 
 } // namespace
+
+void Document::resetSettings() {
+    // (some have a value from the start, not their default)
+    const Widget fresh(&m_root->type(), m_root->name(), nullptr, this, &m_spec->rootSettings());
+    copySettings(fresh.settings(), m_root->settings());
+    clearEvaluations();
+}
 
 std::unique_ptr<Document> Document::snapshot() const {
     auto out = std::make_unique<Document>(m_spec);
@@ -323,7 +331,13 @@ QString Document::redoDescription() const {
     return m_redo.empty() ? QString() : m_redo.back()->description();
 }
 
+void Document::checkNotBatching() const {
+    if (m_batch)
+        throw Error(QStringLiteral("The history cannot be changed while operations are batched"));
+}
+
 void Document::undo() {
+    checkNotBatching();
     if (m_undo.empty())
         return;
     emit aboutToChange();
@@ -338,6 +352,7 @@ void Document::undo() {
 }
 
 void Document::redo() {
+    checkNotBatching();
     if (m_redo.empty())
         return;
     emit aboutToChange();
@@ -358,6 +373,7 @@ void Document::redo() {
 }
 
 void Document::clearHistory() {
+    checkNotBatching();
     if (isModified())
         m_savedOffset.reset();
     m_undo.clear();
@@ -538,11 +554,14 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
         return Dataset1D::raw({}, {}, {}, {});
     }
     m_evaluations[name] = {};
+    // (not left as being computed, if computing throws)
+    auto forget = qScopeGuard([&] { m_evaluations.erase(name); });
     QStringList log;
     // ((Feusz, dataset hierarchy H3) its names at the top level, as in
     // Veusz, whichever widget needs it)
     const DataScopeGuard top{QString()};
     std::shared_ptr<const Dataset> values = derived->compute(*this, log);
+    forget.dismiss();
     Evaluation& e = m_evaluations[name];
     if (e.log.contains(QLatin1String("circular"))) {
         log.prepend(QStringLiteral("Dataset '%1' depends on itself").arg(name));
@@ -612,6 +631,22 @@ void Document::setTrusted(bool trusted) {
         emit trustChanged(trusted);
 }
 
+// The compatibility level a script run as one step sets: undone with it
+class Document::CompatLevelChange final : public Operation {
+public:
+    explicit CompatLevelChange(int level) : m_level(level) {}
+    QString description() const override { return QStringLiteral("compatibility level"); }
+    QVariant apply(Document& doc) override {
+        std::swap(doc.m_compatLevel, m_level);
+        doc.clearEvaluations();
+        return {};
+    }
+    void revert(Document& doc) override { apply(doc); }
+
+private:
+    int m_level; // the other one
+};
+
 void Document::setCompatLevel(int level) {
     if (level < 0)
         level = m_spec->maxCompatLevel();
@@ -621,6 +656,10 @@ void Document::setCompatLevel(int level) {
                         .arg(m_spec->maxCompatLevel()));
     if (level == m_compatLevel)
         return;
+    if (m_batch) {
+        applyOperation(std::make_unique<CompatLevelChange>(level));
+        return;
+    }
     emit aboutToChange();
     m_compatLevel = level;
     clearEvaluations();

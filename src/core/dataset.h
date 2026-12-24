@@ -96,6 +96,9 @@ public:
     static std::optional<Column> evaluate(int numsteps, const QVariant& range);
 
 private:
+    // ... of the data, which has to be given
+    static Column dataRange(int numsteps, const QVariant& range);
+
     int m_numsteps;
     Ranges m_ranges;
 };

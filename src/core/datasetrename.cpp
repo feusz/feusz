@@ -302,7 +302,22 @@ bool variantNames(const QVariant& v, const QString& name) {
             if (variantNames(i, name))
                 return true;
     }
+    if (v.typeId() == QMetaType::QVariantMap)
+        for (const QVariant& i : v.toMap())
+            if (variantNames(i, name))
+                return true;
     return false;
+}
+
+// Whether plugin output `p` stands for a plugin that has `name` in its
+// fields, but as one of its outputs
+bool pluginNames(const DatasetPluginOutput* p, const QString& name) {
+    if (!p || p->index() != 0 || !variantNames(p->call().fields, name))
+        return false;
+    for (const QString& output : p->call().names)
+        if (sameName(output, name))
+            return false;
+    return true;
 }
 
 struct Match {
@@ -425,7 +440,7 @@ std::vector<DatasetReference> datasetReferences(const Document& doc, const QStri
             out.push_back({datasetWhere(other), QStringLiteral("filter input"), false,
                            QStringLiteral("the filter names its outputs after its inputs")});
         if (const auto* p = dynamic_cast<const DatasetPluginOutput*>(&ds);
-            p && p->index() == 0 && variantNames(QVariant(p->call().fields), name))
+            pluginNames(p, name))
             out.push_back({datasetWhere(other), QStringLiteral("plugin ") + p->call().plugin, false,
                            QStringLiteral("plugin fields are not changed")});
     }
@@ -466,8 +481,8 @@ std::set<QString> referencedDatasets(const Document& doc, const QString& under) 
             check([&](const QString& n) { return namesDataset(doc, t.texts[i].second, n, t.whole[i]); });
         if (const auto* f = dynamic_cast<const DatasetFiltered*>(&ds))
             used.insert(f->input());
-        if (const auto* p = dynamic_cast<const DatasetPluginOutput*>(&ds); p && p->index() == 0)
-            check([&](const QString& n) { return variantNames(QVariant(p->call().fields), n); });
+        if (const auto* p = dynamic_cast<const DatasetPluginOutput*>(&ds))
+            check([&](const QString& n) { return pluginNames(p, n); });
     }
     for (const QString& st : doc.preservedStatements())
         check([&](const QString& n) { return st.contains(n); });
@@ -668,6 +683,58 @@ std::map<QString, QString> dataScopeRenames(const Document& doc, const DatasetRe
     return out;
 }
 
+namespace {
+
+// The data scopes `scopes` (by setting) set. Names in the widgets that
+// would then read otherwise, "../x" above a folder moved to another
+// depth, are written so that they name the same datasets.
+void applyScopeRenames(Document& doc, const std::map<QString, QString>& scopes,
+                       const DatasetRenames& renames) {
+    if (scopes.empty())
+        return;
+    std::map<QString, QString> before;
+    forEachDatasetSetting(doc, [&](const Setting& s, const Setting& owner) {
+        if (&s == &owner)
+            before[s.path()] = settingScope(s);
+    });
+    for (const auto& [path, v] : scopes)
+        doc.applyOperation(OperationSettingSet::value(path, v));
+
+    const std::map<QString, QString> moved(renames.begin(), renames.end());
+    std::map<QString, QVariant> values;
+    forEachDatasetSetting(doc, [&](const Setting& s, const Setting& owner) {
+        const auto was = before.find(s.path());
+        const QString now = settingScope(s);
+        if (&s != &owner || was == before.end() || was->second == now || now == kNoDataScope ||
+            was->second == kNoDataScope)
+            return;
+        const QString& cls = s.spec().cls;
+        QVariant v = owner.value();
+        for (const auto& [name, entry] : doc.datasets()) {
+            if (!settingNames(doc, cls, v, name, was->second))
+                continue;
+            // whether each place that names it names it still
+            const auto to = moved.find(name);
+            const QString& target = to == moved.end() ? name : to->second;
+            const QString other = QStringLiteral("/feusz_other");
+            bool ok = true;
+            if (settingNames(doc, cls, v, target, now) &&
+                pyEqual(settingRenamed(doc, cls, v, name, other, &ok, was->second),
+                        settingRenamed(doc, cls, v, target, other, &ok, now)))
+                continue;
+            // (one out of the scope gets its name from the top level)
+            ok = true;
+            const QVariant n = settingRenamed(doc, cls, v, name, name, &ok, was->second);
+            if (ok && !pyEqual(n, v))
+                values[s.path()] = v = n;
+        }
+    });
+    for (const auto& [path, v] : values)
+        doc.applyOperation(OperationSettingSet::value(path, v));
+}
+
+} // namespace
+
 void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
                   const QString& descr, const DatasetRenames& folders) {
     if (renames.empty())
@@ -695,8 +762,7 @@ void applyRenames(Document& doc, const DatasetRenames& renames, bool references,
         // ((the scopes first: their widgets' names then read in the new
         // folders, and are left as they are))
         if (references)
-            for (const auto& [path, v] : dataScopeRenames(doc, folders))
-                doc.applyOperation(OperationSettingSet::value(path, v));
+            applyScopeRenames(doc, dataScopeRenames(doc, folders), renames);
         for (const auto& [from, to] : ordered)
             doc.applyOperation(datasetRenameOperation(doc, from, to, references));
     });

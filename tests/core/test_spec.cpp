@@ -5,6 +5,8 @@
 
 #include <QTest>
 
+#include <functional>
+
 using namespace feusz;
 
 class TestSpec : public QObject {
@@ -167,6 +169,34 @@ private slots:
     void rejectsGarbage() {
         QVERIFY_THROWS_EXCEPTION(Error, Spec::fromJson("not json"));
         QVERIFY_THROWS_EXCEPTION(Error, Spec::fromJson("{\"format\": \"other\"}"));
+    }
+
+    // Feusz' settings in the groups of a class: first ("after": ""), and
+    // groups with settings in them
+    void extensionGroupsOfClass() {
+        Spec spec = *Spec::veusz();
+        spec.addExtensions(R"({"format": "feusz-spec-extensions", "groups": {"ShapeFill": [
+            {"after": "", "items": [{"kind": "settings", "class": "Settings", "name": "Extra",
+              "items": [{"kind": "setting", "class": "Bool", "typename": "bool",
+                         "name": "deep", "default": false}]}]}]}})");
+        int found = 0;
+        std::function<void(const std::vector<SpecNode>&)> walk =
+            [&](const std::vector<SpecNode>& nodes) {
+                for (const SpecNode& n : nodes) {
+                    if (n.isGroup && n.groupClass == QLatin1String("ShapeFill")) {
+                        const SpecNode& first = n.children.front();
+                        QCOMPARE(first.name(), QStringLiteral("Extra"));
+                        QCOMPARE(first.children.size(), size_t(1));
+                        QVERIFY(first.children[0].setting.feuszOnly);
+                        ++found;
+                    }
+                    if (n.isGroup)
+                        walk(n.children);
+                }
+            };
+        walk(spec.widgetType(QStringLiteral("bar"))->settings.children);
+        walk(spec.widgetType(QStringLiteral("rect"))->settings.children);
+        QVERIFY(found > 0);
     }
 };
 

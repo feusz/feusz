@@ -166,6 +166,10 @@ std::shared_ptr<const Dataset> DatasetExpression::compute(const Document& doc,
     constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
     for (int i = 0; i < 4; ++i) {
+        if (i > 0 && !parts[0]) {
+            log << QStringLiteral("There is no expression for the data");
+            break;
+        }
         if (exprs[i]->trimmed().isEmpty())
             continue;
         if (!evaluator) {

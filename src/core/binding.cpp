@@ -112,9 +112,14 @@ QStringList topLevelItems(const QString& text, bool* split) {
     int depth = 0;
     QChar quote;
     *split = false;
-    for (const QChar c : text) {
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
         if (!quote.isNull()) {
             cur += c;
+            if (c == QLatin1Char('\\') && i + 1 < text.size()) {
+                cur += text[++i]; // (a quote after it is one of the text)
+                continue;
+            }
             if (c == quote)
                 quote = QChar();
             continue;
@@ -138,11 +143,21 @@ QStringList topLevelItems(const QString& text, bool* split) {
     return out;
 }
 
-// A text in quotes, 'red' or "red": the text inside
+// A text in quotes, 'red' or "red": the text inside, where a quote or a
+// backslash may have a backslash before it (any other backslash is one)
 std::optional<QString> quoted(const QString& t) {
-    if (t.size() >= 2 && (t.front() == QLatin1Char('\'') || t.front() == QLatin1Char('"')) &&
-        t.back() == t.front())
-        return t.mid(1, t.size() - 2);
+    if (t.size() < 2 || (t.front() != QLatin1Char('\'') && t.front() != QLatin1Char('"')))
+        return std::nullopt;
+    QString out;
+    for (qsizetype i = 1; i < t.size(); ++i) {
+        if (t[i] == t.front())
+            return i + 1 == t.size() ? std::optional<QString>(out) : std::nullopt;
+        if (t[i] == QLatin1Char('\\') && i + 1 < t.size() &&
+            (t[i + 1] == QLatin1Char('\\') || t[i + 1] == QLatin1Char('\'') ||
+             t[i + 1] == QLatin1Char('"')))
+            ++i;
+        out += t[i];
+    }
     return std::nullopt;
 }
 
@@ -270,10 +285,12 @@ QStringList values(const Document& doc, const Widget& b, QString* problem) {
 }
 
 const Widget* bindingOf(const Document& doc, const Setting& setting) {
+    // (as sync(): not one of its own settings, nor by one in a loop)
     for (const Widget* b : bindings(doc))
-        for (const Setting* s : targets(doc, *b))
-            if (s == &setting)
-                return b;
+        if (b != setting.widget())
+            for (const Setting* s : targets(doc, *b))
+                if (s == &setting && !inLoops(doc).count(b))
+                    return b;
     return nullptr;
 }
 
@@ -313,7 +330,8 @@ Widget* placeFor(const Document& doc, const std::vector<const Setting*>& setting
 }
 
 QVariant convertedValue(const Setting& target, const QString& text) {
-    if (target.spec().cls == QLatin1String("Bool")) {
+    if (target.spec().cls == QLatin1String("Bool") ||
+        target.spec().cls == QLatin1String("BoolSwitch")) {
         bool ok = false;
         const double v = text.trimmed().toDouble(&ok);
         if (ok)

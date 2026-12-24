@@ -146,8 +146,15 @@ std::optional<Column> DatasetRange::evaluate(int numsteps, const QVariant& range
     return vals;
 }
 
+Column DatasetRange::dataRange(int numsteps, const QVariant& range) {
+    std::optional<Column> values = evaluate(numsteps, range);
+    if (!values) // (None: for the error bars only)
+        throw Error(QStringLiteral("Range must be a (start, stop) pair"));
+    return std::move(*values);
+}
+
 DatasetRange::DatasetRange(int numsteps, Ranges ranges)
-    : Dataset1D(Raw{}, *evaluate(numsteps, ranges.data), evaluate(numsteps, ranges.serr),
+    : Dataset1D(Raw{}, dataRange(numsteps, ranges.data), evaluate(numsteps, ranges.serr),
                 evaluate(numsteps, ranges.nerr), evaluate(numsteps, ranges.perr)),
       m_numsteps(numsteps), m_ranges(std::move(ranges)) {}
 
@@ -192,12 +199,23 @@ Dataset2D::Axis makeAxis(std::optional<Dataset2D::Range> range, std::optional<Co
         cent.reset();
     }
     Dataset2D::Axis a;
-    if (range)
+    // (drawing takes a coordinate for each column or row)
+    if (range) {
         a.range = range;
-    else if (edge)
+    } else if (edge) {
+        if (qsizetype(edge->size()) != npix + 1)
+            throw Error(QStringLiteral("A grid of %1 pixels needs %2 edges, not %3")
+                            .arg(npix)
+                            .arg(npix + 1)
+                            .arg(qsizetype(edge->size())));
         a.edge = std::move(edge);
-    else if (cent)
+    } else if (cent) {
+        if (qsizetype(cent->size()) != npix)
+            throw Error(QStringLiteral("A grid of %1 pixels needs as many centres, not %2")
+                            .arg(npix)
+                            .arg(qsizetype(cent->size())));
         a.cent = std::move(cent);
+    }
     else
         a.range = Dataset2D::Range(0, double(npix));
     return a;

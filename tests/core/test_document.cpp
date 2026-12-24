@@ -19,6 +19,15 @@
 
 using namespace feusz;
 
+namespace {
+
+// the document as saved, without the time in its second line
+QString savedText(const Document& doc) {
+    return documentSaveText(doc).section(QLatin1Char('\n'), 2);
+}
+
+} // namespace
+
 class TestDocument : public QObject {
     Q_OBJECT
 
@@ -957,6 +966,176 @@ private slots:
         QVERIFY(isWidgetMimeDropable(doc, doc.resolveWidget(nullptr, QStringLiteral("/page1/graph2")), xyMime));
         QVERIFY(!isWidgetMimeDropable(doc, doc.resolveWidget(nullptr, QStringLiteral("/page1")), xyMime));
         QVERIFY(!isWidgetMimeDropable(doc, doc.root(), QStringLiteral("nonsense")));
+    }
+
+    // a widget moved under a new name another of its old siblings has
+    void moveUnderNewName() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.Add(QStringLiteral("graph"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("xy"));
+        const QString before = savedText(doc);
+        QCOMPARE(doc.applyOperation(std::make_unique<OperationWidgetMove>(
+                                        QStringLiteral("/page1/graph1/xy1"),
+                                        QStringLiteral("/page1/graph2"), -1, QStringLiteral("xy2")))
+                     .toString(),
+                 QStringLiteral("/page1/graph2/xy2"));
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph1/xy2")));
+        QVERIFY(!doc.findWidget(QStringLiteral("/page1/graph1/xy1")));
+        doc.undo();
+        QCOMPARE(savedText(doc), before);
+        // (a name that is not valid: nothing changed)
+        QVERIFY_THROWS_EXCEPTION(Error, doc.applyOperation(std::make_unique<OperationWidgetMove>(
+                                            QStringLiteral("/page1/graph1/xy1"),
+                                            QStringLiteral("/page1/graph2"), -1,
+                                            QStringLiteral("a/b"))));
+        QCOMPARE(savedText(doc), before);
+    }
+
+    // links from deep in the document to a setting near its root
+    void linkToRootSetting() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("grid")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("xy"));
+        const Setting* from =
+            doc.resolveSetting(nullptr, QStringLiteral("/page1/grid1/graph1/xy1/PlotLine/width"));
+        const Setting* to = doc.resolveSetting(nullptr, QStringLiteral("/width"));
+        const QString ref = OperationFollowLinks::referenceBetween(*from, *to, false);
+        QVERIFY(!ref.isEmpty());
+        QCOMPARE(from->followReference(ref), to);
+    }
+
+    // The history cannot be changed while a step is being made
+    void historyInBatch() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Add(QStringLiteral("page"));
+        ci.Add(QStringLiteral("page"));
+        doc.undo();
+        doc.beginBatch(QStringLiteral("batch"));
+        ci.Add(QStringLiteral("page"));
+        QVERIFY_THROWS_EXCEPTION(Error, doc.undo());
+        QVERIFY_THROWS_EXCEPTION(Error, doc.redo());
+        QVERIFY_THROWS_EXCEPTION(Error, doc.clearHistory());
+        doc.abortBatch();
+        QCOMPARE(doc.root()->children().size(), size_t(1));
+        QVERIFY(doc.canUndo() && doc.canRedo());
+    }
+
+    // The compatibility level a file of commands sets is undone with them
+    void compatLevelInBatch() {
+        Document doc;
+        doc.setCompatLevel(1);
+        runCommandsOnDocument(doc, QStringLiteral("SetCompatLevel(0)\nAdd('page')\n"),
+                              QStringLiteral("commands"));
+        QCOMPARE(doc.compatLevel(), 0);
+        doc.undo();
+        QCOMPARE(doc.compatLevel(), 1);
+        doc.redo();
+        QCOMPARE(doc.compatLevel(), 0);
+        doc.undo();
+        QVERIFY_THROWS_EXCEPTION(
+            Error, runCommandsOnDocument(doc, QStringLiteral("SetCompatLevel(0)\nTo('none')\n"),
+                                         QStringLiteral("commands")));
+        QCOMPARE(doc.compatLevel(), 1);
+    }
+
+    // A setting of older files, set and converted, is one undo step
+    void oldSettingOneStep() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("xy"));
+        ci.Add(QStringLiteral("binding"));
+        for (const auto& [path, value] :
+             {std::pair{"xy1/Color/palette", QVariant(QStringLiteral("viridis"))},
+              std::pair{"binding1/dataset", QVariant(QStringLiteral("names"))}}) {
+            const QString before = savedText(doc);
+            const qsizetype steps = doc.undoDescriptions().size();
+            ci.Set(QLatin1String(path), value);
+            QVERIFY(savedText(doc) != before);
+            QCOMPARE(doc.undoDescriptions().size(), steps + 1);
+            doc.undo();
+            QCOMPARE(savedText(doc), before);
+        }
+    }
+
+    // Numbers of settings that are a choice or a number, and whole
+    // numbers or Auto, as typed
+    void choiceNumbersFromText() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("vectorfield"));
+        const Setting* rotate =
+            doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/vectorfield1/rotate"));
+        QCOMPARE(rotate->spec().cls, QStringLiteral("FloatChoice"));
+        QCOMPARE(rotate->fromUIText(QStringLiteral("90")).toDouble(), 90.0);
+        QCOMPARE(rotate->fromUIText(QStringLiteral("12.5")).toDouble(), 12.5);
+        QVERIFY_THROWS_EXCEPTION(Error, rotate->fromUIText(QStringLiteral("no")));
+        // (no setting of a widget is of this class now)
+        SettingSpec spec;
+        spec.name = QStringLiteral("n");
+        spec.cls = QStringLiteral("IntOrAuto");
+        spec.defaultValue = QStringLiteral("Auto");
+        spec.minval = 1;
+        spec.maxval = 10;
+        const Setting n(&spec, nullptr, nullptr);
+        QCOMPARE(n.fromUIText(QStringLiteral(" auto")), QVariant(QStringLiteral("Auto")));
+        QCOMPARE(n.fromUIText(QStringLiteral("7")).toLongLong(), 7);
+        QVERIFY_THROWS_EXCEPTION(Error, n.fromUIText(QStringLiteral("7.5")));
+        QVERIFY_THROWS_EXCEPTION(Error, n.fromUIText(QStringLiteral("11")));
+        QVERIFY_THROWS_EXCEPTION(Error, n.normalize(0));
+    }
+
+    // bindings: switches, quoted texts with quotes in them, and those
+    // that set nothing
+    void bindingDetails() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.To(ci.Add(QStringLiteral("page")));
+        ci.To(ci.Add(QStringLiteral("graph")));
+        ci.Add(QStringLiteral("boxplot"));
+        ci.Add(QStringLiteral("binding"));
+        ci.Add(QStringLiteral("binding"));
+        const auto targets = [](const char* path) {
+            return QVariant::fromValue(PyTuple{{QString::fromLatin1(path)}});
+        };
+        ci.Set(QStringLiteral("boxplot1/calculate"), false);
+        ci.Set(QStringLiteral("binding1/targets"), targets("../boxplot1/calculate"));
+        ci.Set(QStringLiteral("binding1/values"), QStringLiteral("2"));
+        QCOMPARE(ci.Get(QStringLiteral("boxplot1/calculate")), QVariant(true));
+
+        const Widget* b = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1/binding1"));
+        const auto read = [&](const char* text) {
+            ci.Set(QStringLiteral("binding1/values"), QString::fromUtf8(text));
+            return binding::values(doc, *b);
+        };
+        QCOMPARE(read(R"('it\'s', "a, b", 'c')"),
+                 (QStringList{QStringLiteral("it's"), QStringLiteral("a, b"), QStringLiteral("c")}));
+        QCOMPARE(read(R"('it\'s, or "not"')"), QStringList{QStringLiteral("it's, or \"not\"")});
+        QCOMPARE(read(R"('\alpha', 'b\\')"),
+                 (QStringList{QStringLiteral("\\alpha"), QStringLiteral("b\\")}));
+
+        // two that set each other's values: no binding of any setting
+        ci.Set(QStringLiteral("binding1/targets"), targets("../binding2/values"));
+        const Setting* v2 = doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/binding2/values"));
+        QCOMPARE(binding::bindingOf(doc, *v2), b);
+        ci.Set(QStringLiteral("binding2/targets"), targets("../binding1/values"));
+        QVERIFY(!binding::bindingOf(doc, *v2));
+        // (nor of its own)
+        ci.Set(QStringLiteral("binding2/targets"), targets("values"));
+        ci.Set(QStringLiteral("binding1/targets"), targets("../boxplot1/calculate"));
+        QVERIFY(!binding::bindingOf(doc, *v2));
     }
 };
 

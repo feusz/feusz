@@ -361,7 +361,7 @@ std::vector<qsizetype> sortOrder(const Dataset& key, int column, bool descending
         v = &t->data();
     else if (const auto* d = dynamic_cast<const Dataset1D*>(&key)) {
         const std::optional<Column>* cols[] = {nullptr, &d->serr(), &d->nerr(), &d->perr()};
-        v = column == 0 ? &d->data() : column < 4 && *cols[column] ? &**cols[column] : nullptr;
+        v = column == 0 ? &d->data() : column > 0 && column < 4 && *cols[column] ? &**cols[column] : nullptr;
     }
     if (!v)
         throw Error(QStringLiteral("The dataset cannot be sorted by this column"));

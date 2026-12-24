@@ -4,6 +4,7 @@
 // compared with Veusz in test_golden.)
 #include "core/binding.h"
 #include "core/commandinterface.h"
+#include "core/datasetrename.h"
 #include "core/dataset.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -980,6 +981,31 @@ private slots:
         const LoadResult r = run(doc, QStringLiteral("Add('page')\nExport('x.pdf')\n"));
         QVERIFY2(r.ok, qPrintable(r.error));
         QVERIFY(r.warnings.join(QLatin1Char('\n')).contains(QLatin1String("Export")));
+    }
+
+    // The datasets a dataset plugin reads, in its fields, are in use
+    void pluginReferences() {
+        Document doc;
+        CommandInterface ci(doc);
+        for (const char* n : {"x", "y", "unused"})
+            ci.SetData(QLatin1String(n), QVariantList{1, 2});
+        ci.DatasetPlugin(QStringLiteral("Add"), {{QStringLiteral("ds_in"), QStringLiteral("x")},
+                                                 {QStringLiteral("ds_out"), QStringLiteral("o")},
+                                                 {QStringLiteral("value"), 1.0}});
+        const std::vector<DatasetReference> refs = datasetReferences(doc, QStringLiteral("x"));
+        QCOMPARE(refs.size(), size_t(1));
+        QVERIFY(!refs[0].changeable);
+        QCOMPARE(referencedDatasets(doc), std::set<QString>{QStringLiteral("x")});
+    }
+
+    // error bars without data: no values, and said so
+    void expressionWithoutData() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral(" "), QStringLiteral("[1, 2]"), {},
+                             {}, true);
+        QVERIFY(valuesOf(doc, QStringLiteral("e")).empty());
+        QVERIFY(!doc.evaluationLog(QStringLiteral("e")).isEmpty());
     }
 };
 

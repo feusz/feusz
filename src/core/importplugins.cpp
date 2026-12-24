@@ -886,6 +886,8 @@ ImportedDatasets importBinary(const QString& filename, const QVariantMap& fields
                      QLatin1String("big");
     const qsizetype offset = qsizetype(fieldDouble(fields, QStringLiteral("offset"), 0));
     const qsizetype length = qsizetype(fieldDouble(fields, QStringLiteral("length"), -1));
+    if (offset < 0)
+        throw Error(QStringLiteral("The offset must not be negative"));
     const int size = m.captured(2).toInt() / 8;
     const QChar kind = m.captured(1) == QLatin1String("float")  ? QLatin1Char('f')
                        : m.captured(1) == QLatin1String("int") ? QLatin1Char('i')
@@ -906,7 +908,7 @@ ImportedDatasets importBinary(const QString& filename, const QVariantMap& fields
     qToLittleEndian<quint16>(quint16(header.size()), len);
     npy.append(len, 2);
     npy.append(header);
-    npy.append(bytes.mid(std::max<qsizetype>(offset, 0), count * size));
+    npy.append(bytes.mid(offset, count * size));
     return {{name, numpyDataset(parseNpy(npy), false)}};
 }
 
@@ -939,6 +941,9 @@ ImportedDatasets importGnuplot2D(const QString& filename, const QString& encodin
                 throw Error(QStringLiteral("Non-numeric data in file"));
             v[size_t(i)] = *x;
         }
+        // (it has no place in the grid)
+        if (std::isnan(v[0]) || std::isnan(v[1]))
+            throw Error(QStringLiteral("The position of a point in the file is not a number"));
         v[2] = (v[2] - sub) * mult;
         block.push_back(v);
     }

@@ -127,41 +127,6 @@ The defects found in the second pass are corrected (2026-12-23; see
 
 ### 1.3 Specific implementation corrections
 
-- **Core (`src/core/`):**
-  - *Memory safety & parser limits:* eliminate O(F²×R) reparsing and accept
-    `QMetaType::Int` in `fitsHduIndex()`; fix `NaN` sort UB in `importGnuplot2D()`
-    (`importplugins.cpp`); give a negative `offset` in `importBinary()`
-    its own message (it is refused now, as "shorter than its array"); RAII `H5Treclaim` and 2D
-    axis validation (`readhdf5.cpp`); fix `sliceIndices()`
-    overflow and catch `ScriptSyntaxError` in `arrayimport.cpp`; fix
-    `floatToDateParts()` `int64_t` overflow and `year == 0` ->
-    `days[-1]` OOB read in `dates.cpp`.
-  - *Scientific & document correctness:* report `NaN` in `binmanual`
-    (it is dropped without a message, run); fix `Document::evaluated()`
-    leaving an empty entry when an evaluation throws (it lasts until the
-    next change of the document, not for ever);
-    reset root widget settings (`/StyleSheet`, `width`, `height`,
-    `colorTheme`) in `clearDocument()` and don't leave `fileName` set
-    on failed load; fix `OperationWidgetMove::apply()` rename-before-detach
-    and `OperationFollowLinks::referenceBetween()` climb bound using
-    source depth; join deprecated setting conversions into one undo
-    step (`commandinterface.cpp`); reject `undo`/`redo`/`clearHistory`/
-    `setCompatLevel` during an open batch; handle `FloatChoice` /
-    `IntOrAuto` in `Setting::fromUIText()` and `minval`/`maxval` on
-    `IntOrAuto`; fix `LinkedFile::saveText()` dropping falsy plugin
-    fields with non-falsy defaults (e.g. `errorsin2d=False`, `mult=0.0`)
-    and make `g_clipboard` `thread_local`; add `"ImportFileFITS"` to
-    `knownCommands()` and forward `shape`/`encoding` in `ImportFileND`;
-    fix `DatasetExpression` / `DatasetRange` empty `std::optional`
-    dereferences; handle `QVariantMap` in `datasetrename.cpp`
-    `variantNames()` and rewrite `../` refs when folder depth changes;
-    handle dataset `a` + folder `a/b` collisions in `writeDatasetsHdf5()`
-    and NUL chars in HDF5 script/text; fix `readcsv.cpp` leading blanks
-    on error-resolved columns, `pastedata.cpp` invalid names,
-    `datasetedit.cpp` negative `column` OOB, `binding.cpp` `BoolSwitch`
-    / escaped quotes / loop-disabled `bindingOf()`, `preferences.cpp`
-    `LongLong` truncation / unbounded `*_History*` map, and `spec.cpp`
-    `"groups"` `markFeuszOnly` / `"after": ""`.
 - **Render and scientific plotting (`src/render/`):** let `BSPBuilder` be
   cancelled, and choose better planes when all triangles are seen edge-on.
   NaN and infinite points with a line in point3d (4000 points) and NaN
@@ -211,6 +176,8 @@ Corrected so far (for the migration guide):
 | Automatic range of `stacked` and `stacked-area` bars whose datasets have different lengths | Up to the end of the shortest dataset, so later bars may be cut off | All the bars |
 | Colour bar of points whose markers' fill has no colour map or is hidden | The fill's map | The map drawn: of the border, the line or the error bars |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
+| `ImportFileND()` with `shape` or `encoding`, as the import dialog saves its links | Both are ignored when the document is opened, so the data have another shape | Used |
+| Links to files with an option that is false or 0 where its default is not, such as `mult=0.0` of the Gnuplot plugin | The option is not saved, so the default is used when the document is opened | Saved |
 
 ### 1.5 Claims checked and dropped
 
@@ -246,6 +213,10 @@ Do not work on these again without new evidence.
   item.
 - A dataset expression that stays empty after its input is defined: not
   a poisoned cache. The expression had failed, which is now reported.
+- Blank cells before a header `+-` that comes below the first rows of a CSV
+  file are left out of the data on its left. The error bars start at that
+  header too, so the two still match; keeping the blanks would move them apart.
+- NUL characters in the script of an HDF5 document: it has them escaped.
 
 ## 2. Near-term verification on real systems and CI
 

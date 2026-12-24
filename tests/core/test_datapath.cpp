@@ -576,6 +576,36 @@ private slots:
         QVERIFY(again.datasets().count(QStringLiteral("grp/x")));
         QVERIFY(again.datasets().count(QStringLiteral("a/_/b")));
     }
+
+    // A folder moved to another depth: references out of it ("../x") name
+    // the same datasets still
+    void referencesOutOfMovedFolder() {
+        Document doc;
+        const LoadResult r = loadCommandScript(
+            doc, QStringLiteral("SetData('a/x', [1])\nSetData('a/b/y', [2])\nSetData('x', [9])\n"
+                                "Add('page', name='p', autoadd=False)\nTo('p')\n"
+                                "Add('graph', name='g', autoadd=False)\nTo('g')\n"
+                                "Set('dataScope', 'a/b')\n"
+                                "Add('xy', name='s', autoadd=False)\nTo('s')\n"
+                                "Set('xData', '../x')\nSet('yData', '`../x`*y + `/a/x`')\n"
+                                "To('..')\n"
+                                "Add('xy', name='t', autoadd=False)\nTo('t')\n"
+                                "Set('xData', '../b/y')\nSet('yData', 'y')\n"));
+        QVERIFY2(r.ok, qPrintable(r.error));
+        auto value = [&](const char* path) {
+            return doc.resolveSetting(nullptr, QString::fromLatin1(path))->value().toString();
+        };
+        const QString before = documentSaveText(doc).section(u'\n', 2);
+        applyRenames(doc, folderRenames(doc, QStringLiteral("a/b"), QStringLiteral("c")), true,
+                     QStringLiteral("move folder"), {{QStringLiteral("a/b"), QStringLiteral("c")}});
+        QCOMPARE(value("/p/g/dataScope"), QStringLiteral("c"));
+        QCOMPARE(value("/p/g/s/xData"), QStringLiteral("/a/x"));
+        QCOMPARE(value("/p/g/s/yData"), QStringLiteral("`/a/x`*y + `/a/x`"));
+        QCOMPARE(value("/p/g/t/xData"), QStringLiteral("y"));
+        QCOMPARE(value("/p/g/t/yData"), QStringLiteral("y"));
+        doc.undo();
+        QCOMPARE(documentSaveText(doc).section(u'\n', 2), before);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestDatapath)

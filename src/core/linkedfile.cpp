@@ -45,7 +45,9 @@ QString LinkedFile::filename() const { return m_params.value(QStringLiteral("fil
 bool LinkedFile::writes(const QString& par) const {
     const QVariant def = m_defaults.value(par);
     const QVariant val = m_params.value(par, def);
-    return pyTruth(val) && !pyEqual(def, val) && !m_fixed.contains(par) &&
+    // (Veusz leaves out what is false or 0 even where the default is not)
+    return (pyTruth(val) || (val.isValid() && pyTruth(def))) && !pyEqual(def, val) &&
+           !m_fixed.contains(par) &&
            par != QLatin1String("tags");
 }
 
@@ -136,7 +138,8 @@ QString relativeFilePath(const QString& filename, const QString& dir) {
 }
 
 namespace {
-const QString* g_clipboard = nullptr; // the innermost ClipboardText's
+// the innermost ClipboardText's of this thread
+thread_local const QString* g_clipboard = nullptr;
 } // namespace
 
 ClipboardText::ClipboardText(QString text) : m_outer(g_clipboard), m_text(std::move(text)) {

@@ -112,6 +112,7 @@ public:
     // (the next first)
     QStringList undoDescriptions() const;
     QStringList redoDescriptions() const;
+    // (these throw feusz::Error in a batch)
     void undo();
     void redo();
     void clearHistory();
@@ -178,6 +179,10 @@ public:
     // those in it
     QStringList scopedNames() const;
 
+    // The document's own settings and its style sheet as those of a new
+    // document (for loading a file over this one)
+    void resetSettings();
+
     // Custom definitions (Veusz Evaluate.def_imports, def_definitions,
     // def_colors, def_colormaps), in order: (name, value).
     using CustomKind = feusz::CustomKind;
@@ -239,6 +244,9 @@ private:
     bool m_historyTrimmed = false;
     void trimHistory();
     quint64 m_changeset = 0;
+    class CompatLevelChange;
+    void checkNotBatching() const;
+
     int m_compatLevel = 0;
     QStringList m_preserved;
     std::map<QString, DatasetEntry> m_data;

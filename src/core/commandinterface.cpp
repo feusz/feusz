@@ -267,11 +267,13 @@ void CommandInterface::convertOldBindingSetting(Setting& s) {
         QVariantList values;
         pySequence(s.value(), &values);
         for (const QVariant& v : values) {
-            const QString t = v.toString();
+            QString t = v.toString();
             if (t.trimmed().isEmpty())
                 continue;
-            items << (t.contains(QLatin1Char('\'')) ? QStringLiteral("\"%1\"").arg(t)
-                                                    : QStringLiteral("'%1'").arg(t));
+            t.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+            const QChar quote = t.contains(QLatin1Char('\'')) ? QLatin1Char('"') : QLatin1Char('\'');
+            t.replace(QLatin1Char('"'), QLatin1String(quote == QLatin1Char('"') ? "\\\"" : "\""));
+            items << quote + t + quote;
         }
         text = items.join(QStringLiteral(", "));
     } else {
@@ -283,7 +285,7 @@ void CommandInterface::convertOldBindingSetting(Setting& s) {
     op->add(OperationSettingSet::reset(s.path()));
     if (mode && !mode->isDefault())
         op->add(OperationSettingSet::reset(mode->path()));
-    m_doc.applyOperation(std::move(op));
+    m_doc.applyOperationJoined(std::move(op));
 }
 
 void CommandInterface::convertOldColorSetting(Setting& s) {
@@ -324,7 +326,7 @@ void CommandInterface::convertOldColorSetting(Setting& s) {
             replaceColors(QStringLiteral("auto:") + pal, QStringLiteral("auto:-") + pal);
     }
     op->add(OperationSettingSet::reset(s.path()));
-    m_doc.applyOperation(std::move(op));
+    m_doc.applyOperationJoined(std::move(op));
 }
 
 void CommandInterface::SetToReference(const QString& settingPath, const QString& reference) {
@@ -1091,28 +1093,22 @@ QStringList CommandInterface::ImportFileND(const QString& filename, const QStrin
     o.transpose = a.transpose;
     o.prefix = a.prefix;
     o.suffix = a.suffix;
-    if (a.useShape) {
-        if (const std::optional<Column> s = toColumn(a.shape, "shape")) {
-            std::vector<qsizetype> sizes;
-            for (double d : *s)
-                sizes.push_back(qsizetype(d));
-            o.shape = sizes;
-        }
+    // (Veusz' command uses neither, though Veusz' dialog saves both)
+    if (const std::optional<Column> s = toColumn(a.shape, "shape")) {
+        std::vector<qsizetype> sizes;
+        for (double d : *s)
+            sizes.push_back(qsizetype(d));
+        o.shape = sizes;
     }
-    // Veusz' command does not pass the encoding on: files are read as UTF-8
-    const QString text = a.useShape ? readTextFile(realname, a.encoding) : readTextFile(realname);
-    auto read = readND(dataset, fileSource(text, a), o);
+    auto read = readND(dataset, fileSource(readTextFile(realname, a.encoding), a), o);
 
     std::shared_ptr<const LinkedFile> link;
     if (a.linked) {
         QVariantMap defaults{{QStringLiteral("dataset"), QVariant()},
                              {QStringLiteral("shape"), QVariant()}};
-        QVariantMap params{{QStringLiteral("dataset"), dataset}};
-        if (a.useShape) {
-            if (a.shape.isValid())
-                params.insert(QStringLiteral("shape"), a.shape);
-            params.insert(QStringLiteral("encoding"), a.encoding);
-        }
+        QVariantMap params{{QStringLiteral("dataset"), dataset},
+                           {QStringLiteral("shape"), a.shape},
+                           {QStringLiteral("encoding"), a.encoding}};
         matrixParams(a, realname, defaults, params);
         link = std::make_shared<LinkedFile>(
             QStringLiteral("ImportFileND"),
@@ -1152,8 +1148,17 @@ QStringList CommandInterface::ImportFilePlugin(const QString& plugin, const QStr
                            {QStringLiteral("prefix"), a.prefix},
                            {QStringLiteral("suffix"), a.suffix},
                            {QStringLiteral("renames"), noneIfEmpty(a.renames)}};
+        const auto& plugins = importPlugins();
+        const auto info = std::find_if(plugins.begin(), plugins.end(),
+                                       [&](const ImportPluginInfo& p) { return p.name == plugin; });
         for (auto it = a.fields.constBegin(); it != a.fields.constEnd(); ++it) {
-            defaults.insert(it.key(), QVariant());
+            QVariant def;
+            // (one that is false or 0 is saved if the plugin's default is not)
+            if (!pyTruth(it.value()) && info != plugins.end())
+                for (const ImportPluginField& field : info->fields)
+                    if (field.name == it.key())
+                        def = field.defaultValue;
+            defaults.insert(it.key(), def);
             params.insert(it.key(), it.value());
         }
         link = std::make_shared<LinkedFile>(

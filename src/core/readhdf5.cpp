@@ -4,6 +4,7 @@
 #include "core/arrayshape.h"
 #include "core/error.h"
 
+#include <QScopeGuard>
 #include <QFile>
 
 namespace feusz {
@@ -299,6 +300,16 @@ std::optional<ImportArray> readValuesUnguarded(const Source& src, const char* me
         return out;
     }
     std::vector<char> buf(std::max<size_t>(count * elemSize, 1));
+    // (texts of any length: HDF5 allocated each, whatever happens next)
+    const auto reclaim = qScopeGuard([&] {
+        if (e.kind != Kind::VarText)
+            return;
+#if H5_VERSION_GE(1, 12, 0)
+        H5Treclaim(mem.get(), space.get(), H5P_DEFAULT, buf.data());
+#else
+        H5Dvlen_reclaim(mem.get(), space.get(), H5P_DEFAULT, buf.data());
+#endif
+    });
     if (src.read(mem.get(), buf.data()) < 0)
         throw Error(QStringLiteral("Cannot read HDF5 data"));
 
@@ -327,11 +338,6 @@ std::optional<ImportArray> readValuesUnguarded(const Source& src, const char* me
             std::memcpy(&p, buf.data() + i * elemSize, sizeof p);
             *out.texts << (p ? texts.read(p, std::strlen(p), qsizetype(i)) : QString());
         }
-#if H5_VERSION_GE(1, 12, 0)
-        H5Treclaim(mem.get(), space.get(), H5P_DEFAULT, buf.data());
-#else
-        H5Dvlen_reclaim(mem.get(), space.get(), H5P_DEFAULT, buf.data());
-#endif
         break;
     }
     case Kind::Invalid:

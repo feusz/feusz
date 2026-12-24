@@ -275,8 +275,14 @@ QVariant Setting::normalize(const QVariant& v) const {
         invalid(sp, v);
     }
     if (cls == QLatin1String("IntOrAuto")) {
-        if (isPyInt(v) || isPyBool(v))
+        if (isPyInt(v) || isPyBool(v)) {
+            // (no limits in Veusz: only those given)
+            const qlonglong i = v.toLongLong();
+            if ((sp.minval.isValid() && i < sp.minval.toLongLong()) ||
+                (sp.maxval.isValid() && i > sp.maxval.toLongLong()))
+                invalid(sp, v, QStringLiteral("Out of range allowed"));
             return v;
+        }
         if (isPyStr(v) && v.toString().trimmed().toLower() == QLatin1String("auto"))
             return QStringLiteral("Auto");
         invalid(sp, v);
@@ -518,14 +524,18 @@ QVariant Setting::fromUIText(const QString& text) const {
             return false;
         throw Error(QStringLiteral("'%1' is not a boolean (setting '%2')").arg(text, sp.name));
     }
-    if (cls == QLatin1String("Int")) {
+    if (cls == QLatin1String("Int") || cls == QLatin1String("IntOrAuto")) {
+        if (cls == QLatin1String("IntOrAuto") &&
+            text.trimmed().toLower() == QLatin1String("auto"))
+            return QStringLiteral("Auto");
         bool ok = false;
         const qlonglong i = text.trimmed().toLongLong(&ok);
         if (!ok)
             throw Error(QStringLiteral("'%1' is not an integer (setting '%2')").arg(text, sp.name));
         return normalize(i);
     }
-    if (cls == QLatin1String("Float") || cls == QLatin1String("FloatSlider"))
+    if (cls == QLatin1String("Float") || cls == QLatin1String("FloatSlider") ||
+        cls == QLatin1String("FloatChoice"))
         return normalize(uiFloat(*this, sp, text));
     if (cls == QLatin1String("FloatOrAuto") || cls == QLatin1String("AxisBound")) {
         if (text.trimmed().toLower() == QLatin1String("auto"))

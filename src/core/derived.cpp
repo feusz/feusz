@@ -81,6 +81,8 @@ struct Histogram {
             for (const QVariant& v : items) {
                 if (!isNumber(v))
                     throw Error(QStringLiteral("Manual bins must be a list of numbers"));
+                if (std::isnan(v.toDouble()))
+                    throw Error(QStringLiteral("An edge of the manual bins is not a number"));
                 out.push_back(v.toDouble());
             }
             return out;

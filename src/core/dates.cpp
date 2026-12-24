@@ -268,7 +268,8 @@ std::optional<DateParts> floatToDateParts(double f) {
         return std::nullopt;
     // days = int(f/86400); frac, sec = modf(rest); timedelta(days, sec, frac*1e6)
     const double daysF = std::trunc(f / 24 / 60 / 60);
-    if (std::fabs(daysF) > 999999999)
+    // (far beyond the years 1 to 9999, before the microseconds overflow)
+    if (std::fabs(daysF) > 10000000)
         return kOverflow;
     const std::int64_t days = std::int64_t(daysF);
     double sec = 0;
@@ -348,11 +349,11 @@ QString strftime(const DateParts& p, const QString& format) {
             continue;
         }
         const char d = format.at(++i).toLatin1();
-        const int dow = date.dayOfWeek(); // 1 = Monday
+        const int dow = date.dayOfWeek(); // 1 = Monday, 0 = no such day
         const int hour12 = p.hour % 12 == 0 ? 12 : p.hour % 12;
         switch (d) {
-        case 'a': out += QLatin1String(days[dow - 1]).left(3); break;
-        case 'A': out += QLatin1String(days[dow - 1]); break;
+        case 'a': out += QLatin1String(dow ? days[dow - 1] : "").left(3); break;
+        case 'A': out += QLatin1String(dow ? days[dow - 1] : ""); break;
         case 'b':
         case 'h': out += QLatin1String(months[p.month - 1]).left(3); break;
         case 'B': out += QLatin1String(months[p.month - 1]); break;

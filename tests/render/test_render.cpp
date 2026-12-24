@@ -1053,6 +1053,7 @@ private slots:
         // colours "auto:<palette>")
         QVERIFY(loadCommandScript(
                     doc, QStringLiteral(
+                             "Set('colorTheme', 'default-latest')\n"
                              "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
                              "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
                              "Add('axis', name='x', autoadd=False)\n"

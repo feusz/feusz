@@ -186,6 +186,18 @@ private slots:
         QCOMPARE(p.value(QStringLiteral("toolbar_size")), QVariant(24));
         QCOMPARE(Preferences(file).value(QStringLiteral("plot_antialias")), QVariant(true));
     }
+
+    // numbers that are too large are not other numbers
+    void largeNumbers() {
+        QTemporaryDir tmp;
+        const QString key = QStringLiteral("ImportDialog_CsvTab.RowsIgnore_HistorySpinBox");
+        Preferences p(tmp.filePath(QStringLiteral("p.json")));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(key, qlonglong(4294967299)));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(key, 1e10));
+        QVERIFY_THROWS_EXCEPTION(feusz::Error, p.setValue(key, 1.5));
+        p.setValue(key, qlonglong(5));
+        QCOMPARE(p.value(key).toInt(), 5);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPreferences)

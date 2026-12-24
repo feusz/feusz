@@ -9,6 +9,7 @@
 #include "core/vszwriter.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -501,6 +502,40 @@ private slots:
         const QString feusz = documentSaveText(doc, tmp.path());
         QVERIFY(!feusz.contains(QLatin1String(kFeuszCommentPrefix)));
         QVERIFY(feusz.contains(QLatin1String("Set('mode', 'stacked-relative')")));
+    }
+
+    // A document loaded over another has nothing of it left, and a file
+    // that is not loaded does not give the document its name
+    void loadOverAnother() {
+        QTemporaryDir tmp;
+        Document doc;
+        CommandInterface ci(doc);
+        ci.Set(QStringLiteral("/width"), QStringLiteral("5cm"));
+        ci.Set(QStringLiteral("/colorTheme"), QStringLiteral("black"));
+        ci.Set(QStringLiteral("/StyleSheet/xy/markerSize"), QStringLiteral("9pt"));
+        doc.setFileName(QStringLiteral("before.vsz"));
+
+        const auto write = [&](const char* name, const QByteArray& bytes) {
+            QFile f(tmp.filePath(QLatin1String(name)));
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size())
+                qFatal("cannot write");
+            return tmp.filePath(QLatin1String(name));
+        };
+        // (not a document: nothing changed)
+        QVERIFY(!loadDocumentFile(doc, write("syntax.vsz", "Set('a'\n")).ok);
+        QCOMPARE(doc.fileName(), QStringLiteral("before.vsz"));
+        QCOMPARE(ci.Get(QStringLiteral("/width")), QVariant(QStringLiteral("5cm")));
+        // (a command that fails: the document is empty)
+        QVERIFY(!loadDocumentFile(doc, write("bad.vsz", "Set('no', 1)\n")).ok);
+        QCOMPARE(doc.fileName(), QString());
+
+        ci.Set(QStringLiteral("/width"), QStringLiteral("5cm"));
+        const QString good = write("good.vsz", "Add('page')\n");
+        QVERIFY(loadDocumentFile(doc, good).ok);
+        QCOMPARE(QFileInfo(doc.fileName()), QFileInfo(good));
+        Document fresh;
+        QVERIFY(loadDocumentFile(fresh, good).ok);
+        QCOMPARE(documentSaveText(doc).section(u'\n', 2), documentSaveText(fresh).section(u'\n', 2));
     }
 };
 

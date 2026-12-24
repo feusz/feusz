@@ -27,13 +27,16 @@ std::vector<qsizetype> sliceIndices(const QVariantList& s, qsizetype n) {
             return std::nullopt;
         return qsizetype(s[i].toLongLong());
     };
-    const qsizetype step = opt(2).value_or(1);
+    // (a step longer than the array takes one value: such a one, so that
+    // adding it does not overflow)
+    const qsizetype step = std::clamp(opt(2).value_or(1), -n - 1, n + 1);
     if (step == 0)
         throw SliceError{};
     const qsizetype lower = step > 0 ? 0 : -1, upper = step > 0 ? n : n - 1;
     auto bound = [&](std::optional<qsizetype> v, qsizetype def) {
         if (!v)
             return def;
+        // (n >= 0, so that v + n does not overflow)
         return *v < 0 ? std::max(*v + n, lower) : std::min(*v, upper);
     };
     const qsizetype start = bound(opt(0), step > 0 ? lower : upper);
@@ -169,6 +172,7 @@ QVariant literalOrText(const QString& text) {
         if (st.size() == 1 && st[0].isLiteralCall && st[0].args.size() == 1 &&
             st[0].args[0].keyword.isEmpty())
             return st[0].args[0].value;
+    } catch (const ScriptSyntaxError&) {
     } catch (const Error&) {
     }
     return text;

@@ -190,13 +190,15 @@ OperationFollowLinks::OperationFollowLinks(std::unique_ptr<Operation> inner)
 QString OperationFollowLinks::referenceBetween(const Setting& from, const Setting& target,
                                                bool absolute) {
     const QStringList parts = target.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    // (from its group to the root)
+    const auto depth = from.path().count(QLatin1Char('/'));
     if (absolute) {
         const QString ref = QLatin1Char('/') + parts.join(QLatin1Char('/'));
         return from.followReference(ref) == &target ? ref : QString();
     }
     // (up as little as can be, then down as little: Veusz' ".." climbs
     // the settings groups first, then the widgets)
-    for (int up = 0; up <= int(parts.size()) + 2; ++up) {
+    for (int up = 0; up <= depth; ++up) {
         const QString ups = QStringLiteral("../").repeated(up);
         for (qsizetype from_ = parts.size() - 1; from_ >= 0; --from_) {
             const QString ref = ups + parts.mid(from_).join(QLatin1Char('/'));
@@ -305,10 +307,16 @@ QVariant OperationWidgetMove::apply(Document& doc) {
     m_oldParentPath = oldParent->path();
     m_oldIndex = oldParent->childIndex(w);
     m_oldName = w->name();
-    if (name != m_oldName)
-        w->rename(name); // (the name must be free in the old parent too)
-    std::unique_ptr<Widget> taken = oldParent->takeChild(w);
-    Widget* moved = newParent->insertChild(std::move(taken), m_newIndex);
+    // (moved, then renamed: the name need only be free in the new parent)
+    Widget* moved = newParent->insertChild(oldParent->takeChild(w), m_newIndex);
+    if (name != m_oldName) {
+        try {
+            moved->rename(name);
+        } catch (...) {
+            oldParent->insertChild(newParent->takeChild(moved), m_oldIndex);
+            throw;
+        }
+    }
     m_movedPath = moved->path();
     return m_movedPath;
 }

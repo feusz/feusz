@@ -348,15 +348,20 @@ void Spec::addExtensions(const QByteArray& json) {
                 for (const QJsonValue& place : it.value().toArray()) {
                     const QJsonObject p = place.toObject();
                     const QString after = p.value(QStringLiteral("after")).toString();
-                    auto at = std::find_if(node.children.begin(), node.children.end(),
-                                           [&](const SpecNode& n) { return n.name() == after; });
+                    // ("" first)
+                    auto at = after.isEmpty()
+                                  ? node.children.begin()
+                                  : std::find_if(
+                                        node.children.begin(), node.children.end(),
+                                        [&](const SpecNode& n) { return n.name() == after; });
                     if (at == node.children.end())
                         throw Error(QStringLiteral("Spec extensions: no setting '%1' in class '%2'")
                                         .arg(after, it.key()));
-                    ++at;
+                    if (!after.isEmpty())
+                        ++at;
                     for (const QJsonValue& item : p.value(QStringLiteral("items")).toArray()) {
                         SpecNode n = parseNode(item.toObject());
-                        n.setting.feuszOnly = true;
+                        markFeuszOnly(n);
                         at = node.children.insert(at, std::move(n)) + 1;
                     }
                 }

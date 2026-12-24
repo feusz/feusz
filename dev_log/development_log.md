@@ -1181,3 +1181,55 @@ Decided by the owner; both differ from Veusz (`future_plan.md` §1.4).
 - Checked on Windows: a package installed from the Release build passes the
   smoke test but for TIFF and WebP (that Qt has no Image Formats module). Not
   run: the workflows, and the Linux package.
+
+### Faults in the core (2026-12-24)
+
+The core items of `future_plan.md` §1.3. Each test was seen to fail on the
+old code, at its first wrong value, unless said otherwise.
+
+- **Read outside an array:** a slice with a huge step (`1::9223372036854775807`)
+  overflowed and gave values from beyond the data. Steps are limited to the
+  length. Test: `slicesAndLiterals`, which also covers attributes of FITS and
+  HDF5 files that are not Python: they are texts, not a failed import.
+- **Wrong references:** a folder moved to another depth changed what `../x`
+  names in the widgets that use the folder. Such names are rewritten
+  (`applyScopeRenames()`). Test: `referencesOutOfMovedFolder`.
+- The datasets a dataset plugin reads count as used; none was found, so
+  they were listed as unused. Test: `pluginReferences`.
+- Loading over a document (as OLE plots do) kept its size, colour theme and
+  style sheet; now they are those of a new document. A file that fails to load
+  no longer gives the document its name. Test: `loadOverAnother`. The render
+  test `palettes` relied on the old behaviour and now sets its theme itself.
+- `ImportFileND()` uses `shape` and `encoding`, which its links save; the data
+  had another shape after opening. Test: `importNDCommand`.
+- Links save what is false or 0 where the default is not (`mult=0.0`). Test:
+  `falsePluginFields`.
+- Undo, redo and clearing the history are refused while a step is being made;
+  a compatibility level set by a file of commands is undone with it; a setting
+  of older files and its conversion are one step. Tests: `historyInBatch`,
+  `compatLevelInBatch`, `oldSettingOneStep`.
+- A widget can be moved under a name its old siblings use; links from deep in
+  the document to a setting near its root are kept. Tests: `moveUnderNewName`,
+  `linkToRootSetting`.
+- Bindings: switches take numbers; quoted texts may have quotes in them
+  (`'it\'s'`); a setting is not shown as bound by a binding that sets
+  nothing. Test: `bindingDetails`.
+- `rotate` of vector fields can be typed. Test: `choiceNumbersFromText`.
+- Dates 213503982 days away became a day in 2008. Test: `datesFarAway`.
+- Said instead of ignored, or instead of a crash: a dataset range of `None`,
+  bins with a NaN edge, a grid with coordinates of another length, sorting by a
+  column that is not there, error bars without data, NaN positions in Gnuplot
+  files, a negative offset in binary files, an evaluation that throws. Tests:
+  `invalidDefinitions`, `expressionWithoutData`, `importPluginProblems`,
+  `evaluationThrows`.
+- HDF5 export names the dataset that is also a folder, and the one with a NUL
+  character. Test: `namesNotExported`.
+- Names of pasted columns are made valid; numbers beyond an integer are refused
+  in the preferences; extensions of a class's groups may come first and hold
+  groups; an HDU may be given as either integer type. Tests: `pastedNames`,
+  `largeNumbers`, `extensionGroupsOfClass`, `fitsHduByNumber`.
+- FITS tables are read once, not once for each column: 300 columns of 5000 rows
+  take 0.2 s instead of 4.8 s (loaded and exported, Release build).
+- By reading, without a test: HDF5 frees its texts when reading fails;
+  the clipboard text for imports belongs to its thread; the preferences keep no
+  growing list of dialog names.
