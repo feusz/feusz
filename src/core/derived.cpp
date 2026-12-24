@@ -425,30 +425,31 @@ std::shared_ptr<const Dataset> emptyOfKind(const QString& kind) {
 // outputs after each change of the document
 std::shared_ptr<const Dataset> DatasetPluginOutput::compute(const Document& doc,
                                                             QStringList& log) const {
-    PluginCall& c = *m_call;
-    if (c.doc != &doc || c.changeset != doc.changeset()) {
-        c.values.assign(size_t(c.kinds.size()), nullptr);
-        c.log.clear();
+    const PluginCall& c = *m_call;
+    std::shared_ptr<const PluginValues> result = doc.pluginValues(m_call);
+    if (!result) {
+        auto made = std::make_shared<PluginValues>();
+        made->values.assign(size_t(c.kinds.size()), nullptr);
         ExpressionEvaluator* evaluator = expressionEvaluator();
         if (!evaluator) {
-            c.log << QStringLiteral("Dataset plugin '%1' not run: this build of Feusz has no Python")
-                         .arg(c.plugin);
+            made->log << QStringLiteral("Dataset plugin '%1' not run: this build of Feusz has no Python")
+                             .arg(c.plugin);
         } else {
             try {
                 ExpressionEvaluator::PluginResult r =
-                    evaluator->datasetPlugin(doc, c.plugin, c.fields, true, c.log);
-                for (size_t i = 0; i < r.outputs.size() && i < c.values.size(); ++i)
+                    evaluator->datasetPlugin(doc, c.plugin, c.fields, true, made->log);
+                for (size_t i = 0; i < r.outputs.size() && i < made->values.size(); ++i)
                     if (r.outputs[i].kind == c.kinds[qsizetype(i)])
-                        c.values[i] = std::move(r.outputs[i].values);
+                        made->values[i] = std::move(r.outputs[i].values);
             } catch (const Error& e) {
-                c.log << e.message();
+                made->log << e.message();
             }
         }
-        c.doc = &doc;
-        c.changeset = doc.changeset();
+        result = std::move(made);
+        doc.keepPluginValues(m_call, result);
     }
-    log << c.log;
-    const auto& v = c.values[size_t(m_index)];
+    log << result->log;
+    const auto& v = result->values[size_t(m_index)];
     return v ? v : emptyOfKind(kind());
 }
 
@@ -457,22 +458,25 @@ std::shared_ptr<const Dataset> DatasetPluginOutput::compute(const Document& doc,
 QString DatasetPluginOutput::saveTextIn(const Document& doc, const QString& name) const {
     const PluginCall& c = *m_call;
     auto currentName = [&](const Dataset* ds) -> std::optional<QString> {
+        if (!ds) // (it is gone)
+            return std::nullopt;
         for (const auto& [other, entry] : doc.datasets())
             if (entry.dataset.get() == ds)
                 return other;
         return std::nullopt;
     };
-    for (const Dataset* ds : c.outputs) {
-        if (!currentName(ds))
+    for (const auto& output : c.outputs) {
+        const auto ds = output.lock();
+        if (!currentName(ds.get()))
             continue;
-        if (ds != this)
+        if (ds.get() != this)
             return {};
         break;
     }
     Q_UNUSED(name);
     QVariantMap renamed;
     for (size_t i = 0; i < c.outputs.size(); ++i) {
-        const std::optional<QString> now = currentName(c.outputs[i]);
+        const std::optional<QString> now = currentName(c.outputs[i].lock().get());
         if (now != c.names[qsizetype(i)])
             renamed[c.names[qsizetype(i)]] = now ? QVariant(*now) : QVariant();
     }

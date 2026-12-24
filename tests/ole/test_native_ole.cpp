@@ -6,6 +6,7 @@
 #include "ole/nativeserver.h"
 #include "ole/oleplot.h"
 
+#include <QThread>
 #include <QApplication>
 #include <QDataStream>
 #include <QFile>
@@ -52,6 +53,7 @@ public:
     ULONG refs = 1;
     int saves = 0, shows = 0, hides = 0;
     bool failFirstSave = false;
+    std::function<void()> onSave; // (what a container may do meanwhile)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out)
             return E_POINTER;
@@ -66,6 +68,8 @@ public:
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
     HRESULT STDMETHODCALLTYPE SaveObject() override {
         ++saves;
+        if (onSave)
+            std::exchange(onSave, nullptr)();
         return failFirstSave && saves == 1 ? E_FAIL : S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetMoniker(DWORD, DWORD, IMoniker**) override { return E_NOTIMPL; }
@@ -602,6 +606,56 @@ private slots:
         QTest::qWait(3000);
         QCOMPARE(site.saves, saves);
         QCOMPARE(site.hides, 0);
+        setEditor({});
+    }
+
+    // A container that closes and lets go of the plot while it is asked to
+    // save it: on an edit, and when the editor ends
+    void closedDuringSave() {
+        for (const bool atTheEnd : {false, true}) {
+            QTemporaryDir dir;
+            const QString source = smallPlot(dir);
+            useStandInEditor(atTheEnd ? QStringLiteral("-") : source, 200);
+            ComPtr<IOleObject> object;
+            QCOMPARE(createPlotObject(IID_PPV_ARGS(&object)), S_OK);
+            Site site;
+            QCOMPARE(object->DoVerb(OLEIVERB_PRIMARY, nullptr, &site, 0, nullptr, nullptr), S_OK);
+            bool gone = false;
+            site.onSave = [&] {
+                object->Close(OLECLOSE_NOSAVE);
+                object->SetClientSite(nullptr);
+                object.Reset();
+                gone = true;
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(gone, 20000);
+            QCOMPARE(site.saves, 1);
+            QTRY_COMPARE_WITH_TIMEOUT(site.refs, 1UL, 5000);
+            // (until the editor has ended too)
+            QTest::qWait(2500);
+            QCOMPARE(site.saves, 1);
+            QCOMPARE(site.refs, 1UL);
+        }
+        setEditor({});
+    }
+
+    // Closed without saving: an edit that has arrived, not yet handled, is
+    // not saved either
+    void closedWithoutSaving() {
+        QTemporaryDir dir;
+        useStandInEditor(smallPlot(dir), 1000);
+        ComPtr<IOleObject> object;
+        QCOMPARE(createPlotObject(IID_PPV_ARGS(&object)), S_OK);
+        Site site;
+        QCOMPARE(object->DoVerb(OLEIVERB_PRIMARY, nullptr, &site, 0, nullptr, nullptr), S_OK);
+        QTest::qWait(600);      // (linked)
+        QThread::msleep(1500);  // (the save arrives)
+        QCOMPARE(site.saves, 0);
+        QCOMPARE(object->Close(OLECLOSE_NOSAVE), S_OK);
+        QCOMPARE(site.saves, 0);
+        QCOMPARE(site.refs, 1UL);
+        object.Reset();
+        QTest::qWait(300);
+        QCOMPARE(site.saves, 0);
         setEditor({});
     }
 

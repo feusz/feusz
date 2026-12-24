@@ -350,34 +350,21 @@ The owner reshaped this design several times. The final model:
   over 300 ms instead of about 40, and would need a display for programs
   that draw nothing. The module does not release the GIL while drawing,
   so threads do not draw in parallel.
-- **Invariants and pitfalls identified in the `a8a5a30` review** (from
-  reading the code; none of these races was reproduced):
-  - *Snapshot immutability:* `Document::snapshot()` shares
-    `std::shared_ptr<const Dataset>` with the live document. Datasets
-    (specifically `DatasetPluginOutput`/`PluginCall`) and renderer
-    caches (`Picture`'s `QSvgRenderer`, `threed/scene.cpp`'s
-    `init_fragments_size`) must never mutate shared state across threads
-    without synchronization; keep evaluation caches per-document.
-  - *Python initialization and stdout:* lazy `python::initialize()` can
-    be entered concurrently by worker threads and requires mutex or
-    `std::call_once` synchronization. Global `sys.stdout`/`sys.stderr`
-    redirection in `Console::run()` must be thread-scoped so background
-    workers never invoke GUI callbacks on `QTextEdit`.
-  - *Nested modal loops and `QProgressDialog`:* `QProgressDialog::cancel()`
-    hides the dialog immediately while emitting `canceled()`, lifting
-    window modality while a local `QEventLoop` is still waiting for the
-    worker; closing `parent` then destroys a stack-allocated
-    `QProgressDialog` (double-free / UAF). Keep modality active until
-    the worker finishes.
-  - *Raw pointers across modal loops and static Qt caches:* never keep
-    raw `Widget*` or `QTableWidgetItem*` across modal dialogs
-    (`QInputDialog`, `QMessageBox`, `QColorDialog`). Clear static
-    `QIcon`/`QPixmap`/`QSvgRenderer` caches via `qAddPostRoutine` so
-    they are not destroyed after `QApplication` exits.
-  - *Initial `MainWindow`:* stack-allocating the first `MainWindow`
-    without `Qt::WA_DeleteOnClose` keeps it hidden on close, causing
-    `MainWindow::showing()` and `openInWindow()` to resurrect discarded
-    edits or open files into a hidden window.
+- **Rules** (each was broken once; corrected 2026-12-24):
+  - Snapshots share datasets with the document, so a dataset is never
+    changed once made. What is computed from it is kept by each document
+    (`Document::pluginValues()`, evaluations).
+  - Python is started once (`std::call_once`), by whichever thread needs
+    it first. The console takes over `sys.stdout` only for its own thread
+    and command.
+  - `QProgressDialog::cancel()` hides the dialog at once.
+    `runInBackground()` shows it again and keeps input and closing away
+    from the window until the worker has stopped.
+  - Keep no `Widget*` or `QTableWidgetItem*` over a modal dialog; look the
+    path up again. Clear static icon and picture caches with
+    `qAddPostRoutine()`.
+  - Every `MainWindow` is on the heap with `Qt::WA_DeleteOnClose`, the first
+    one too.
 
 ### 3.6 Shared editing and rendering rules (2026-12-23)
 
@@ -420,20 +407,15 @@ The owner reshaped this design several times. The final model:
 - Registration is a separate, explicit command (`-regserverperuser`).
   Builds never register. Registration must run in the real user's
   session to be visible to Office.
-- **COM STA re-entrancy and wire-protocol pitfalls (review of
-  `a8a5a30`, from reading the code, not reproduced):**
-  - Outgoing STA COM RPC calls (`site->SaveObject()`,
-    `site->ShowObject()`) pump Windows messages and can re-enter
-    `PlotObject` (`SetClientSite(nullptr)`, `Close()`, `DoVerb()`) or
-    destroy `EditChannel` during `emit received(message)`. Detach
-    `editor` and guard `site` (local AddRef'd copy) and `EditChannel`
-    (`QPointer`) before any outgoing call.
-  - `PlotObject::Close(OLECLOSE_NOSAVE)` must not drain
-    `readPendingEdits()`, which triggers `site->SaveObject()`.
-  - `QDataStream` encodes `QString` as UTF-16 (2 bytes per ASCII char),
-    so a 64 MiB UTF-8 document plus 64 MiB EMF exceeds the 128 MiB +
-    64 KiB `maxEditMessageBytes` cap unless sent as UTF-8 or the cap is
-    raised.
+- **Calls to the container can call back.** While `SaveObject()`,
+  `ShowObject()` or an advise sink runs, the container may set another
+  site, close the plot or let go of it. Hold the object and what is called
+  (`ComPtr`), look at the members again afterwards, and take the editor's
+  process out of its member first (`closedDuringSave`).
+  - `Close(OLECLOSE_NOSAVE)` must not read waiting edits: reading one
+    saves it.
+  - Messages hold the document as UTF-16, so `maxEditMessageBytes` counts
+    its 64 MiB twice.
   - `CoReleaseServerProcess()` returning 0 atomically suspends class
     objects, so a delayed 250 ms retry timer cannot receive new
     activations; both `~PlotObject()` and `LockServer(FALSE)` should

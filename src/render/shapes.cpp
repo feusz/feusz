@@ -150,10 +150,9 @@ void drawPicture(const Context& ctx, DisplayList& out, const Widget& w, const Pi
             // be drawn on several threads: its view box is set while held)
             static QMutex svgMutex;
             const QMutexLocker lock(&svgMutex);
-            const QRectF box = pic.svg->viewBoxF();
             pic.svg->setViewBox(irect);
             pic.svg->render(&painter, rect);
-            pic.svg->setViewBox(box);
+            pic.svg->setViewBox(pic.viewBox);
         }
         out.endClip();
         return;

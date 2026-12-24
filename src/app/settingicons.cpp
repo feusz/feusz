@@ -8,6 +8,7 @@
 #include "render/painter.h"
 #include "render/style.h"
 
+#include <QCoreApplication>
 #include <QHash>
 #include <QImage>
 #include <QPainter>
@@ -162,6 +163,9 @@ QIcon settingIcon(const Document& doc, const QString& cls, const QString& value)
     }
     // (drawn once each; FillStyleExtended's do not depend on the document)
     static QHash<QString, QIcon> cache;
+    // (pictures must not outlive the application)
+    static const bool cleared = (qAddPostRoutine([] { cache.clear(); }), true);
+    Q_UNUSED(cleared);
     const QString key = cls + QLatin1Char('\n') + value;
     if (const auto it = cache.constFind(key); it != cache.constEnd())
         return *it;

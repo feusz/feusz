@@ -1359,6 +1359,8 @@ def _add_definition(ctx, name, val, trusted, log):
         ctx[target] = eval(code, ctx)
     except UnsafeExpression as e:
         log.append("Unsafe definition '%s': %s" % (target, e))
+    except EvaluationCancelled:
+        raise # (not kept as if the definition were wrong: see _context())
     except Exception as e:
         log.append("Error evaluating '%s': '%s'" % (target, e))
 
@@ -2198,13 +2200,30 @@ def _pythonise(text):
     return out
 
 class _Writer:
-    """Veusz consolewindow._Writer: an output stream for the console."""
-    def __init__(self, write, error):
+    """Veusz consolewindow._Writer: an output stream for the console, while
+    it runs a command and for its thread. What other threads write goes to
+    the stream before it; what is written later (by something that kept the
+    stream, such as a logging handler) to the one there is then."""
+    def __init__(self, write, error, before):
+        import threading
         self._write = write
         self._error = error
+        self._before = before
+        self._thread = threading.get_ident()
     def write(self, text):
-        self._write(text, self._error)
+        import threading
+        if self._write is None:
+            other = sys.stderr if self._error else sys.stdout
+        elif threading.get_ident() != self._thread:
+            other = self._before
+        else:
+            self._write(text, self._error)
+            return len(text)
+        if other is not None and other is not self:
+            other.write(text)
         return len(text)
+    def end(self):
+        self._write = None
     def flush(self):
         pass
 
@@ -2227,7 +2246,9 @@ def console_run(env, text, commands, write):
     if not out.strip():
         return
     saved = sys.stdout, sys.stderr, sys.stdin
-    sys.stdout, sys.stderr, sys.stdin = _Writer(write, False), _Writer(write, True), _Reader()
+    writers = _Writer(write, False, sys.stdout), _Writer(write, True, sys.stderr)
+    sys.stdout, sys.stderr = writers
+    sys.stdin = _Reader()
     try:
         stattype = 'single' if out.count('\n') == 2 else 'exec'
         try:
@@ -2242,6 +2263,8 @@ def console_run(env, text, commands, write):
                 for line in traceback.format_exception(*sys.exc_info()):
                     sys.stderr.write(line)
     finally:
+        for w in writers:
+            w.end()
         sys.stdout, sys.stderr, sys.stdin = saved
 
 

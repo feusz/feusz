@@ -12,6 +12,7 @@
 #include <QTest>
 #include <QThread>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -205,6 +206,27 @@ private slots:
         Feusz rude(arguments[1]); // (a save first)
         QVERIFY(rude.link->send({EditMessage::Save, plot.document(), {}, 0, {}}));
         QTRY_VERIFY(rude.closed);
+        // a program that has not said who it is: no large message is waited
+        // for, and only a few programs at a time
+        Feusz large(arguments[1]);
+        QByteArray half = feusz::ole::encodeEditMessage(
+            {EditMessage::Hello, QString(100000, u'x'), {}, editLinkVersion, {}});
+        half.chop(1);
+        QCOMPARE(large.socket->write(half), half.size());
+        QTRY_VERIFY(large.closed);
+        {
+            std::vector<std::unique_ptr<Feusz>> silent;
+            for (int i = 0; i < 12; ++i) {
+                silent.push_back(std::make_unique<Feusz>(arguments[1]));
+                QTest::qWait(10);
+            }
+            const auto closed = [&] {
+                return std::count_if(silent.begin(), silent.end(),
+                                     [](const auto& f) { return f->closed; });
+            };
+            QTRY_COMPARE(closed(), 4);
+        }
+        QTest::qWait(100); // (those gone are noticed)
         QVERIFY(!plot.isLinked());
         QCOMPARE(stranger.messages.size(), size_t(0));
         Feusz feusz(arguments[1]);

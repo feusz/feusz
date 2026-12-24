@@ -2657,10 +2657,11 @@ void MainWindow::renameSelected() {
     if (!w || w->isRoot())
         return;
     bool ok = false;
-    const QString path = w->path();
+    // (the document may change while the dialog is open)
+    const QString path = w->path(), old = w->name();
     const QString name = QInputDialog::getText(this, tr("Rename"), tr("New name:"),
-                                               QLineEdit::Normal, w->name(), &ok);
-    if (!ok || name == w->name())
+                                               QLineEdit::Normal, old, &ok);
+    if (!ok || name == old)
         return;
     try {
         // ((Feusz) the links to its settings following)

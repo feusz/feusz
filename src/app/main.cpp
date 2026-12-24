@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QMessageBox>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -151,12 +152,15 @@ int main(int argc, char** argv) {
     }
 
     feusz::app::applyColorScheme();
-    feusz::app::MainWindow w;
-    w.show();
+    // (closed, a window is gone, with its document: opening the file again
+    // must not bring back changes that were discarded)
+    auto* w = new feusz::app::MainWindow;
+    w->setAttribute(Qt::WA_DeleteOnClose);
+    w->show();
     if (parser.isSet(oleEdit)) {
         // (once the event loop runs, as a document below)
         const QString name = parser.value(oleEdit), key = parser.value(oleKey);
-        QTimer::singleShot(0, &w, [&w, name, key] { w.editOlePlot(name, key); });
+        QTimer::singleShot(0, w, [w, name, key] { w->editOlePlot(name, key); });
     } else {
         // (once the event loop runs: the window's saved layout, restored
         // above, is kept pending until it is first laid out, with pointers
@@ -166,7 +170,7 @@ int main(int argc, char** argv) {
         // Veusz openMainWindow(): the first document here, the others
         // each in a window of its own
         for (qsizetype i = 0; i < docs.size(); ++i) {
-            feusz::app::MainWindow* into = &w;
+            feusz::app::MainWindow* into = w;
             if (i > 0) {
                 into = new feusz::app::MainWindow;
                 into->setAttribute(Qt::WA_DeleteOnClose);
@@ -181,17 +185,25 @@ int main(int argc, char** argv) {
     feusz::app::FileOpenHandler fileOpen;
     app.installEventFilter(&fileOpen);
     if (!problems.isEmpty())
-        QTimer::singleShot(0, &w, [&w, problems] {
+        QTimer::singleShot(0, w, [w, problems] {
             for (const QString& p : problems)
-                QMessageBox::critical(&w, QStringLiteral("Error starting - Feusz"), p);
+                QMessageBox::critical(w, QStringLiteral("Error starting - Feusz"), p);
         });
     // Veusz CreateWindow(): the tutorial offered on the first start (but not
     // over a plot opened from another program, nor looking for updates then)
     const bool greet = !testMode && !parser.isSet(oleEdit);
     if (greet)
-        QTimer::singleShot(0, &w, [&w] { w.offerTutorial(); });
+        QTimer::singleShot(0, w, [w] { w->offerTutorial(); });
     // (in the background: the window does not wait for it)
     if (greet)
-        w.startUpdateCheck();
-    return QApplication::exec();
+        w->startUpdateCheck();
+    const int result = QApplication::exec();
+    // (those still there: Feusz was told to quit)
+    QList<QPointer<feusz::app::MainWindow>> left;
+    for (QWidget* top : QApplication::topLevelWidgets())
+        if (auto* m = qobject_cast<feusz::app::MainWindow*>(top))
+            left << m;
+    for (const auto& m : left)
+        delete m.data();
+    return result;
 }

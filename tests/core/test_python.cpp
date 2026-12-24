@@ -879,6 +879,25 @@ private slots:
             QVERIFY(grids.evaluationLog(QStringLiteral("small")).isEmpty());
         }
 
+        // a plugin joining a dataset with itself again and again
+        {
+            Document joins;
+            CommandInterface c(joins);
+            c.SetDataRange(QStringLiteral("j0"), 1000, QVariantList{0, 1});
+            for (int i = 1; i <= 14; ++i) {
+                const QString from = QStringLiteral("j%1").arg(i - 1);
+                c.DatasetPlugin(i % 2 ? QStringLiteral("Concatenate") : QStringLiteral("Interleave"),
+                                {{QStringLiteral("ds_in"), QStringList{from, from}},
+                                 {QStringLiteral("ds_out"), QStringLiteral("j%1").arg(i)}});
+            }
+            QCOMPARE(valuesOf(joins, QStringLiteral("j12")).size(), size_t(4096000));
+            QCOMPARE(valuesOf(joins, QStringLiteral("j14")).size(), size_t(0));
+            QVERIFY(joins.evaluationLog(QStringLiteral("j13")).join(QLatin1Char(' ')).contains(
+                QLatin1String("too large")));
+            joins.setTrusted(true);
+            QCOMPARE(valuesOf(joins, QStringLiteral("j13")).size(), size_t(8192000));
+        }
+
         // definitions cannot replace the guards
         {
             Document guards;
@@ -941,6 +960,62 @@ private slots:
         // (without a scope, nothing is cancelled)
         QVERIFY(!cancellable());
         QVERIFY(!cancelRequested());
+
+        // a constant being computed then is not lost afterwards
+        Document constants;
+        constants.setTrusted(true);
+        CommandInterface c(constants);
+        c.AddCustom(QStringLiteral("definition"), QStringLiteral("g0(n)"), QStringLiteral("n"));
+        for (int i = 1; i <= 20; ++i)
+            c.AddCustom(QStringLiteral("definition"), QStringLiteral("g%1(n)").arg(i),
+                        QStringLiteral("g%1(n) + g%1(n)").arg(i - 1));
+        c.AddCustom(QStringLiteral("constant"), QStringLiteral("big"), QStringLiteral("g20(1)"));
+        c.SetDataExpression(QStringLiteral("e"), QStringLiteral("big + arange(2)"), {}, {}, {}, true);
+        const auto first = constants.snapshot();
+        {
+            std::atomic<bool> stop{false};
+            std::thread stopping([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                stop = true;
+            });
+            const CancelScope scope(&stop);
+            first->evaluated(QStringLiteral("e"));
+            stopping.join();
+        }
+        QCOMPARE(valuesOf(constants, QStringLiteral("e")), (Column{1048576, 1048577}));
+    }
+
+    void pluginValuesOfDocuments() {
+        // the results of a plugin belong to each document, and are made
+        // again when what they depend on changes
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
+        ci.DatasetPlugin(QStringLiteral("Multiply"),
+                         {{QStringLiteral("ds_in"), QStringLiteral("x")},
+                          {QStringLiteral("factor"), 2.0},
+                          {QStringLiteral("ds_out"), QStringLiteral("y")}});
+        const auto old = doc.snapshot();
+        ci.SetData(QStringLiteral("x"), QVariantList{5});
+        std::vector<std::thread> threads;
+        std::atomic<int> wrong{0};
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&, t] {
+                for (int i = 0; i < 50; ++i) {
+                    const auto copy = t % 2 ? old->snapshot() : nullptr;
+                    if (copy && valuesOf(*copy, QStringLiteral("y")) != Column{2, 4})
+                        ++wrong;
+                }
+            });
+        for (int i = 0; i < 50; ++i) {
+            doc.setTrusted(i % 2); // (made again)
+            if (valuesOf(doc, QStringLiteral("y")) != Column{10})
+                ++wrong;
+        }
+        for (std::thread& t : threads)
+            t.join();
+        QCOMPARE(int(wrong), 0);
+        QCOMPARE(valuesOf(*old, QStringLiteral("y")), (Column{2, 4}));
     }
 
     // "#feusz: " lines in a Python program: only document commands run

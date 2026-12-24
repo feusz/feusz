@@ -18,6 +18,9 @@
 namespace feusz {
 
 // Result of resolving a document path: exactly one member is non-null.
+struct PluginCall;
+struct PluginValues;
+
 struct ResolvedNode {
     Widget* widget = nullptr;
     SettingsGroup* group = nullptr;
@@ -133,6 +136,13 @@ public:
 
     // Incremented on every change (Veusz changeset).
     quint64 changeset() const { return m_changeset; }
+    // What a dataset plugin made for all its outputs, so that it runs once
+    // for them: kept, as the values of derived datasets are, until what
+    // they depend on changes; null if there is nothing
+    std::shared_ptr<const PluginValues> pluginValues(
+        const std::shared_ptr<const PluginCall>& call) const;
+    void keepPluginValues(const std::shared_ptr<const PluginCall>& call,
+                          std::shared_ptr<const PluginValues> values) const;
 
     bool isModified() const { return m_savedOffset != 0; }
 
@@ -262,11 +272,14 @@ private:
         QStringList log;
     };
     mutable std::map<QString, Evaluation> m_evaluations;
+    mutable std::map<std::shared_ptr<const PluginCall>, std::shared_ptr<const PluginValues>>
+        m_pluginValues;
     // (incremented as the evaluations are cleared: see adoptEvaluations())
     mutable quint64 m_evaluationEpoch = 0;
     const Document* m_snapshotOf = nullptr;
     void clearEvaluations() const {
         m_evaluations.clear();
+        m_pluginValues.clear();
         ++m_evaluationEpoch;
     }
     // Signed steps from the saved state, independent of cache invalidation

@@ -606,7 +606,7 @@ void CommandInterface::DatasetPlugin(const QString& pluginname, const QVariantMa
         auto ds = std::make_shared<DatasetPluginOutput>(call, int(call->names.size()));
         call->names << o.name;
         call->kinds << o.kind;
-        call->outputs.push_back(ds.get());
+        call->outputs.push_back(ds);
         QVariant name = o.name;
         if (datasetnames.contains(o.name))
             name = datasetnames.value(o.name);

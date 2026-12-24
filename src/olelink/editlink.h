@@ -26,7 +26,8 @@ namespace feusz::ole {
 
 inline constexpr quint32 editLinkVersion = 1;
 // the largest message: a document and a picture of 64 MiB each, and more
-inline constexpr qint64 maxEditMessageBytes = 2 * 64 * 1024 * 1024 + 64 * 1024;
+// (the document as UTF-16, so of up to twice its size in the plot's storage)
+inline constexpr qint64 maxEditMessageBytes = 3 * 64 * 1024 * 1024 + 64 * 1024;
 
 struct EditMessage {
     enum Type : quint32 { Hello = 1, Plot = 2, Save = 3, Saved = 4 };
@@ -54,6 +55,9 @@ public:
     std::optional<EditMessage> waitForMessage(int msecs);
     // Reads what has arrived (when the event loop has not run since)
     void readPending();
+    // The largest message taken (maxEditMessageBytes): the link is lost at a
+    // larger one
+    void setMessageLimit(qint64 bytes) { m_limit = bytes; }
     // Closes the link (the other end is told; closed() is not emitted)
     void close();
 
@@ -69,6 +73,7 @@ private:
     QLocalSocket* m_socket;
     QByteArray m_buffer;
     std::deque<EditMessage> m_held; // (received while waiting)
+    qint64 m_limit = maxEditMessageBytes;
     bool m_waiting = false;
     bool m_closed = false;
 };

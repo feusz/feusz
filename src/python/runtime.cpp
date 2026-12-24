@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 
 namespace nb = nanobind;
@@ -390,7 +391,9 @@ NB_MODULE(_feusz, m) {
 }
 
 struct State {
-    bool tried = false;
+    // (background work may be the first to need Python, while the window
+    // needs it as well: the others wait until it has started)
+    std::once_flag once;
     bool ok = false;
     QString error;
     PyObject* driver = nullptr; // the driver's globals (never released)
@@ -970,8 +973,7 @@ void installExpressionEvaluator() {
 
 bool initializeInProcess(QString* error) {
     State& s = state();
-    if (!s.tried) {
-        s.tried = true;
+    std::call_once(s.once, [&s] {
         try {
             // the internal module, which an embedded interpreter has built
             // in: made here and put in sys.modules (single- or multi-phase
@@ -995,7 +997,7 @@ bool initializeInProcess(QString* error) {
         } catch (const nb::python_error& e) {
             s.error = QString::fromUtf8(e.what());
         }
-    }
+    });
     if (!s.ok && error)
         *error = s.error;
     return s.ok;
@@ -1074,10 +1076,7 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
 
 bool initialize(QString* error) {
     State& s = state();
-    if (!s.tried) {
-        s.tried = true;
-        start(s);
-    }
+    std::call_once(s.once, [&s] { start(s); });
     if (!s.ok && error)
         *error = s.error;
     return s.ok;

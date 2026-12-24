@@ -5,6 +5,7 @@
 #include <QDeadlineTimer>
 #include <QIODevice>
 #include <QLocalSocket>
+#include <QPointer>
 #include <QtEndian>
 
 namespace feusz::ole {
@@ -51,9 +52,10 @@ bool EditChannel::send(const EditMessage& message) {
 
 void EditChannel::readPending() {
     // (what is in the pipe, too: its readyRead is handled by read())
-    while (!m_closed && m_socket->waitForReadyRead(0)) {
+    const QPointer<EditChannel> self(this);
+    while (self && !m_closed && m_socket->waitForReadyRead(0)) {
     }
-    if (!m_closed)
+    if (self && !m_closed)
         read();
 }
 
@@ -80,7 +82,7 @@ void EditChannel::read() {
     std::deque<EditMessage> messages;
     while (m_buffer.size() >= 4) {
         const quint32 size = qFromBigEndian<quint32>(m_buffer.constData());
-        if (size > maxEditMessageBytes) {
+        if (size > m_limit) {
             lost();
             return;
         }
@@ -100,13 +102,14 @@ void EditChannel::read() {
         messages.push_back(std::move(message));
         m_buffer.remove(0, 4 + size);
     }
+    const QPointer<EditChannel> self(this);
     for (EditMessage& message : messages) {
         if (m_waiting)
             m_held.push_back(std::move(message));
         else
             emit received(message);
-        // (a receiver may have closed the link)
-        if (m_closed)
+        // (a receiver may have closed the link, or deleted it)
+        if (!self || m_closed)
             return;
     }
 }

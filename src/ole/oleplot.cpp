@@ -16,6 +16,7 @@
 #include <QLocalSocket>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QProcess>
 #include <QRandomGenerator>
 
@@ -148,8 +149,16 @@ bool OlePlot::edit() {
 void OlePlot::accept() {
     while (QLocalSocket* socket = m_server ? m_server->nextPendingConnection() : nullptr) {
         // (one Feusz edits the plot: others are refused until it says who
-        // it is, and then all)
+        // it is, and then all. Until then it may not send much, nor may
+        // many wait.)
+        if (findChildren<EditChannel*>(Qt::FindDirectChildrenOnly).size() >= 8) {
+            trace(QStringLiteral("edit link refused: too many"));
+            socket->abort();
+            socket->deleteLater();
+            continue;
+        }
         auto* link = new EditChannel(socket, this);
+        link->setMessageLimit(4096);
         connect(link, &EditChannel::closed, this, [this, link] {
             trace(QStringLiteral("edit link closed"));
             if (link == m_link)
@@ -172,6 +181,7 @@ void OlePlot::receive(EditChannel* link, const EditMessage& message) {
         }
         trace(QStringLiteral("edit link opened"));
         m_link = link;
+        link->setMessageLimit(maxEditMessageBytes);
         m_server.reset();
         link->send({EditMessage::Plot, m_text, {}, 0, m_hostName});
         return;
@@ -199,13 +209,16 @@ void OlePlot::receive(EditChannel* link, const EditMessage& message) {
     const QString text = m_text;
     const QByteArray presentation = m_presentation;
     setDocument(message.text, message.presentation);
+    // A host callback may close the edit link, or let go of the plot.
+    const QPointer<OlePlot> self(this);
     if (m_text != text || m_presentation != presentation) {
         documentChanged();
         emit documentEdited();
+        if (!self || link != m_link)
+            return;
     }
     const bool saved = !m_hostSave || m_hostSave();
-    // A host callback may have closed the edit link.
-    if (link == m_link)
+    if (self && link == m_link)
         link->send({EditMessage::Saved, {}, {}, saved ? 1u : 0u,
                     saved ? QString() : tr("The host did not confirm the save. Retry or save to a file.")});
 }

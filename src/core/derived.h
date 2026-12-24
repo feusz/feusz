@@ -101,18 +101,19 @@ private:
 
 // Veusz DatasetPluginManager: one DatasetPlugin() call, shared by its
 // output datasets.
+struct PluginValues {
+    std::vector<std::shared_ptr<const Dataset>> values;
+    QStringList log;
+};
 struct PluginCall {
     QString plugin;
     QVariantMap fields;   // complete, as saved
     QStringList names;    // the outputs' names as the plugin gave them
     QStringList kinds;    // 1d, 2d, nd, text or date
-    std::vector<const Dataset*> outputs; // the output datasets, in order
-
-    // the values for one state of one document
-    mutable const Document* doc = nullptr;
-    mutable quint64 changeset = ~quint64(0);
-    mutable std::vector<std::shared_ptr<const Dataset>> values;
-    mutable QStringList log;
+    // the output datasets, in order (those still kept somewhere)
+    std::vector<std::weak_ptr<const Dataset>> outputs;
+    // (the values are the document's: Document::pluginValues(). The call is
+    // shared with the document's snapshots, which other threads use)
 };
 
 // An output of a dataset plugin (Veusz Dataset1DPlugin, Dataset2DPlugin,

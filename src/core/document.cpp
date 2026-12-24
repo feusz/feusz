@@ -163,6 +163,7 @@ std::unique_ptr<Document> Document::snapshot() const {
     for (const auto& [name, e] : m_evaluations)
         if (e.values) // (not those being computed)
             out->m_evaluations.emplace(name, e);
+    out->m_pluginValues = m_pluginValues;
     copyTree(*m_root, *out->m_root, out.get());
     out->m_savedOffset = m_savedOffset;
     out->m_evaluationEpoch = m_evaluationEpoch;
@@ -176,6 +177,18 @@ void Document::adoptEvaluations(const Document& copy) {
     for (const auto& [name, e] : copy.m_evaluations)
         if (e.values)
             m_evaluations.emplace(name, e); // (not replacing any)
+    m_pluginValues.insert(copy.m_pluginValues.begin(), copy.m_pluginValues.end());
+}
+
+std::shared_ptr<const PluginValues> Document::pluginValues(
+    const std::shared_ptr<const PluginCall>& call) const {
+    const auto it = m_pluginValues.find(call);
+    return it == m_pluginValues.end() ? nullptr : it->second;
+}
+
+void Document::keepPluginValues(const std::shared_ptr<const PluginCall>& call,
+                                std::shared_ptr<const PluginValues> values) const {
+    m_pluginValues[call] = std::move(values);
 }
 
 std::unique_ptr<Widget> Document::makeWidget(const QString& type, const QString& name) {

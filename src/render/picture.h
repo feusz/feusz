@@ -20,6 +20,7 @@ namespace feusz::render {
 struct Picture {
     QImage image;
     std::shared_ptr<QSvgRenderer> svg;
+    QRectF viewBox; // the SVG's own (the renderer's is changed as it draws)
     bool isNull() const;
     // the image's pixels, or the SVG's view box
     QRectF bounds() const;

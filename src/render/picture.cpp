@@ -6,6 +6,7 @@
 #include "core/widget.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -19,12 +20,12 @@ namespace feusz::render {
 
 bool Picture::isNull() const {
     if (svg)
-        return !svg->isValid() || svg->viewBoxF().isEmpty();
+        return !svg->isValid() || viewBox.isEmpty();
     return image.isNull() || image.width() == 0 || image.height() == 0;
 }
 
 QRectF Picture::bounds() const {
-    return svg ? svg->viewBoxF() : QRectF(image.rect());
+    return svg ? viewBox : QRectF(image.rect());
 }
 
 namespace {
@@ -67,6 +68,9 @@ Picture loadPicture(const Document& doc, const Widget& w) {
 
     static QMutex mutex;
     static std::map<QString, Picture> cache;
+    // (SVG renderers must not outlive the application)
+    static const bool cleared = (qAddPostRoutine([] { cache.clear(); }), true);
+    Q_UNUSED(cleared);
     QMutexLocker lock(&mutex);
     if (const auto it = cache.find(key); it != cache.end())
         return it->second;
@@ -77,6 +81,7 @@ Picture loadPicture(const Document& doc, const Widget& w) {
             p.svg->load(data);
         else
             p.svg->load(path);
+        p.viewBox = p.svg->viewBoxF();
     } else if (path.isEmpty()) {
         p.image.loadFromData(data);
     } else {

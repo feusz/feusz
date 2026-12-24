@@ -1310,3 +1310,31 @@ workflows have not run on GitHub.
   on Windows and macOS. The preferences ask before an unsuitable folder
   (such as Downloads) is added. "Add to trusted locations" is off for
   documents in PNG files. Test: `trustDocument`.
+
+## 2026-12-24: Threads, windows and OLE calls
+
+`future_plan.md` §1.2, group 2.
+
+- Results of dataset plugins belong to a document, not to the plugin shared
+  with its snapshots. This also corrects a fault: after a document was
+  trusted, the old results stayed. Test: `pluginValuesOfDocuments`.
+- Two threads that needed Python at once: the second was told there is none.
+- Cancelling while constants were computed left them undefined afterwards.
+  Test: `cancellation`.
+- The console takes over `sys.stdout` for its own command only. A program that
+  kept it wrote to a console that was gone. Test: `consoleWindow`.
+- Closing a window while work ran in the background ended Feusz with a crash.
+  The window now waits, and the dialog stays after Cancel until the work has
+  stopped. Test: `backgroundWorkKeepsWindow`.
+- The first window is deleted when it is closed, as the others are. Cached icons
+  and pictures go before the application does.
+- **OLE:** a container that closed the plot while it was asked to save it
+  crashed the server. "Close without saving" still saved an edit that had
+  arrived. The largest message now fits a document of 64 MiB as it is sent.
+  Programs that have not shown the key may send 4 KiB, and eight may wait.
+  Tests: `closedDuringSave`, `closedWithoutSaving`, `strangersRefused`.
+- Left as it is: the key on the command line, and no check of the program's
+  process number. The pipe is open to this user only, and a program of the
+  same user could read the key anywhere else as well.
+- Looked at without finding a fault: pointers kept over dialogs in
+  `palettedialog.cpp` and `exportdialog.cpp`.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Offscreen smoke test of the main window. Set FEUSZ_SMOKE_SCREENSHOT to
 // a file path to save a rendering of the window for visual review.
+#include "backgroundwork.h"
 #include "core/commandinterface.h"
 #include "core/dataset.h"
 #include "core/derived.h"
@@ -126,6 +127,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTextBrowser>
 #include <QTextBlock>
 #include <QTextEdit>
@@ -138,6 +140,7 @@
 #include <QUrl>
 #include <QWheelEvent>
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <future>
@@ -3985,6 +3988,17 @@ private slots:
         QCOMPARE(newOutput(),
                  QStringLiteral(">>> for i in range(2):\n...     print(i)\n... \n0\n1\n"));
 
+        // a stream kept from an earlier command, and output of other threads
+        // (which goes where it would without the console)
+        c->enter(QStringLiteral("import sys, threading; out = sys.stdout"));
+        newOutput();
+        c->enter(QStringLiteral("n = out.write('kept\\n')"));
+        QCOMPARE(newOutput(), QStringLiteral(">>> n = out.write('kept\\n')\nkept\n"));
+        const QString other =
+            QStringLiteral("t = threading.Thread(target=print, args=('elsewhere',)); t.start(); t.join()");
+        c->enter(other);
+        QCOMPARE(newOutput(), QStringLiteral(">>> %1\n").arg(other));
+
         // errors
         c->enter(QStringLiteral("1/0"));
         QVERIFY(newOutput().contains(QLatin1String("ZeroDivisionError: division by zero")));
@@ -6183,6 +6197,67 @@ private slots:
         QCOMPARE(prefs.value(QStringLiteral("secure_dirs")).toStringList(),
                  QStringList{QStringLiteral("/b")});
         prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+    }
+
+    // while background work runs, its window stays and takes no input, also
+    // before the progress dialog is shown and after Cancel
+    void backgroundWorkKeepsWindow() {
+        QPointer<QWidget> window = new QWidget;
+        window->setAttribute(Qt::WA_DeleteOnClose);
+        auto* button = new QPushButton(QStringLiteral("change"), window);
+        int clicks = 0;
+        connect(button, &QPushButton::clicked, this, [&] { ++clicks; });
+        window->show();
+        QWidget other; // (another window is free)
+        auto* free = new QPushButton(QStringLiteral("free"), &other);
+        int freeClicks = 0;
+        connect(free, &QPushButton::clicked, this, [&] { ++freeClicks; });
+        other.show();
+        std::atomic<bool> finish{false};
+        std::atomic<bool> sawCancel{false};
+        QStringList wrong;
+        const auto poke = [&](const char* when) {
+            QTest::mouseClick(button, Qt::LeftButton);
+            QTest::keyClick(button, Qt::Key_Space);
+            window->close();
+            if (clicks || !window || !window->isVisible())
+                wrong << QLatin1String(when);
+        };
+        QTimer::singleShot(50, this, [&] {
+            poke("before the dialog");
+            QTest::mouseClick(free, Qt::LeftButton);
+        });
+        QTimer::singleShot(900, this, [&] {
+            poke("with the dialog");
+            auto* progress = window->findChild<QProgressDialog*>();
+            if (!progress || !progress->isVisible()) {
+                wrong << QStringLiteral("no dialog");
+                finish = true;
+                return;
+            }
+            QTest::keyClick(progress, Qt::Key_Escape);
+            progress->close();
+            if (!progress->isVisible())
+                wrong << QStringLiteral("the dialog closed before the work ended");
+            poke("after Cancel");
+            finish = true;
+        });
+        const bool done = feusz::app::runInBackground(
+            window, QStringLiteral("Working"), 1,
+            [&](const std::atomic<bool>& cancel, std::atomic<int>&) {
+                while (!finish)
+                    QThread::msleep(5);
+                sawCancel = bool(cancel);
+            });
+        QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("; "))));
+        QVERIFY(!done);
+        QVERIFY(sawCancel);
+        QCOMPARE(freeClicks, 1);
+        // and then it works again
+        QTest::mouseClick(button, Qt::LeftButton);
+        QCOMPARE(clicks, 1);
+        window->close();
+        QTRY_VERIFY(!window);
     }
 
     // (plan 5.3) what the user saved or allowed is trusted afterwards, by

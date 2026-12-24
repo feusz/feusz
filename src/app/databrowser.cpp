@@ -20,6 +20,7 @@
 #include "icons.h"
 #include "namecolumnfit.h"
 
+#include <QCoreApplication>
 #include <QAction>
 #include <QActionGroup>
 #include <QClipboard>
@@ -202,6 +203,9 @@ void paintDatasetIcon(QPainter& p, const DatasetAppearance& a, const QColor& ink
 
 QIcon datasetIcon(const DatasetAppearance& a, const QColor& ink) {
     static QHash<QString, QIcon> cache;
+    // (pictures must not outlive the application)
+    static const bool cleared = (qAddPostRoutine([] { cache.clear(); }), true);
+    Q_UNUSED(cleared);
     const QString key = QStringLiteral("%1 %2%3%4%5 %6")
                             .arg(int(a.kind))
                             .arg(a.broken)

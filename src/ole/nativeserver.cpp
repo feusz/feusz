@@ -14,7 +14,9 @@
 #include <cstring>
 #include <limits>
 #include <shlobj.h>
+#include <utility>
 #include <vector>
+#include <wrl/client.h>
 
 namespace feusz::ole {
 namespace {
@@ -74,6 +76,11 @@ template <typename T> void replace(T*& target, T* value) {
     target = value;
 }
 
+using Microsoft::WRL::ComPtr;
+
+// (While a call to the container lasts, the container may call back: set
+// another site, close the object or let go of it. So the object and what
+// is called are held meanwhile, and the members looked at again after.)
 class PlotObject final : public IOleObject,
                          public IDataObject,
                          public IPersistStorage,
@@ -83,6 +90,7 @@ public:
     PlotObject() {
         CoAddRefServerProcess();
         QObject::connect(&plot, &OlePlot::documentEdited, &plot, [this] {
+            const ComPtr<IOleObject> keep(this);
             trace(QStringLiteral("edited%1").arg(closed ? QStringLiteral(" (closed)") : QString()));
             ++revision;
             dirty = true;
@@ -92,8 +100,10 @@ public:
         plot.setHostSave([this] {
             if (closed || !site)
                 return false;
+            const ComPtr<IOleObject> keep(this);
+            const ComPtr<IOleClientSite> host(site);
             const auto requested = revision;
-            const HRESULT result = site->SaveObject();
+            const HRESULT result = host->SaveObject();
             return SUCCEEDED(result) && !closed && revision == requested;
         });
     }
@@ -155,17 +165,18 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Close(DWORD option) override {
         trace(QStringLiteral("Close %1%2").arg(option).arg(editor ? " (editing)" : ""));
+        const ComPtr<IOleObject> keep(this);
         // (an edit saved just now, not yet handled)
-        if (editor)
+        if (editor && option != OLECLOSE_NOSAVE)
             plot.readPendingEdits();
         if (option != OLECLOSE_NOSAVE && dirty && site) {
-            const HRESULT hr = site->SaveObject();
+            const HRESULT hr = ComPtr<IOleClientSite>(site)->SaveObject();
             if (FAILED(hr))
                 return hr;
         }
         if (oleAdvice)
-            oleAdvice->SendOnClose();
-        if (editor)
+            ComPtr<IOleAdviseHolder>(oleAdvice)->SendOnClose();
+        if (editor && !closed)
             detach();
         return S_OK;
     }
@@ -204,16 +215,20 @@ public:
         AddRef();
         QObject::connect(editor, &QProcess::finished, &plot, [this](int, QProcess::ExitStatus) {
             trace(QStringLiteral("editor finished"));
+            // (the reference taken when it was started; the process, which
+            // is telling this, must not go with the object)
+            ComPtr<IOleObject> started;
+            started.Attach(this);
             plot.readPendingEdits();
+            QProcess* ended = std::exchange(editor, nullptr);
+            ended->setParent(nullptr);
+            ended->deleteLater();
             plot.endEdit();
             unwatchContainer();
-            if (site) {
-                site->SaveObject();
-                site->OnShowWindow(FALSE);
+            if (const ComPtr<IOleClientSite> host(site); host) {
+                host->SaveObject();
+                host->OnShowWindow(FALSE);
             }
-            editor->deleteLater();
-            editor = nullptr;
-            Release();
         });
         if (editorProgram.isEmpty())
             editor->start(QDir(QCoreApplication::applicationDirPath()).filePath("feusz.exe"),
@@ -228,9 +243,10 @@ public:
             Release();
             return E_FAIL;
         }
-        if (site) {
-            site->ShowObject();
-            site->OnShowWindow(TRUE);
+        const ComPtr<IOleObject> keep(this);
+        if (const ComPtr<IOleClientSite> host(site); host) {
+            host->ShowObject();
+            host->OnShowWindow(TRUE);
         }
         return S_OK;
     }
@@ -442,7 +458,7 @@ public:
             replace(storage, value);
         dirty = revision != savedRevision;
         if (oleAdvice)
-            oleAdvice->SendOnSave();
+            ComPtr<IOleAdviseHolder>(oleAdvice)->SendOnSave();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE HandsOffStorage() override {
@@ -590,7 +606,7 @@ private:
     void notify() {
         notifyView();
         if (dataAdvice)
-            dataAdvice->SendOnDataChange(this, 0, 0);
+            ComPtr<IDataAdviseHolder>(dataAdvice)->SendOnDataChange(this, 0, 0);
     }
     HRESULT draw(HDC dc, const RECTL& bounds) {
         HENHMETAFILE emf = presentation();

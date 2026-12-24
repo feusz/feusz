@@ -17,6 +17,7 @@
 #include <QtGui/QPolygonF>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -77,7 +78,8 @@ int colorByte(double v) {
     return std::isnan(v) ? 0 : clip(int(v * 255), 0, 255);
 }
 
-unsigned init_fragments_size = 512;
+// (Feusz: atomic, as scenes may be drawn on several threads)
+std::atomic<unsigned> init_fragments_size = 512;
 
 // This is a bit of a hack to avoid problems with the painter's
 // algorithm. This idea is to just break up lines with a length over
@@ -532,9 +534,8 @@ void Scene::render_internal(Object* root, QPainter* painter, const Camera& cam, 
         doDrawing(painter, screenM, linescale, cam, callback);
 
     // don't decrease size of fragments unnecessarily, unless it is large
-    init_fragments_size = usize(fragments);
-    if (init_fragments_size > 65536)
-        init_fragments_size /= 2;
+    const unsigned size = usize(fragments);
+    init_fragments_size = size > 65536 ? size / 2 : size;
 }
 
 } // namespace feusz::threed
