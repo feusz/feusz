@@ -21,6 +21,7 @@
 #include "plugindialog.h"
 #include "render/data2d.h"
 #include "tabletext.h"
+#include "uicolors.h"
 
 #include <QAbstractTableModel>
 #include <QAction>
@@ -1438,7 +1439,6 @@ DataEditor::DataEditor(Document* doc, DataBrowser* browser, QWidget* parent)
     m_draftColumns->setObjectName(QStringLiteral("PasteColumns"));
     m_draftError = new QLabel(m_draft);
     m_draftError->setObjectName(QStringLiteral("PasteError"));
-    m_draftError->setStyleSheet(QStringLiteral("color: #c00000"));
     m_draftError->setWordWrap(true);
     connect(m_draftHeader, &QCheckBox::toggled, this, &DataEditor::fillDraft);
     connect(create, &QPushButton::clicked, this, &DataEditor::createFromDraft);
@@ -2259,6 +2259,7 @@ void DataEditor::createFromDraft() {
         closeDraft();
         m_browser->select(names);
     } catch (const Error& e) {
+        m_draftError->setStyleSheet(QStringLiteral("color: ") + errorTextColor().name());
         m_draftError->setText(e.message());
     }
 }

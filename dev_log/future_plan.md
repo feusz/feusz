@@ -9,7 +9,7 @@ The first review read the code only. A second pass on 2026-12-23 ran the
 riskiest claims against the Release build and compared them with the
 Veusz 4.2.1 source (method and results in `development_log.md`). So:
 - §1.1 holds defects that were **reproduced**. Do these first;
-- §1.2 and §1.3 hold the other findings. Unless an item says otherwise,
+- §1.2 holds the other findings (those of §1.3 are done). Unless an item says otherwise,
   it comes from reading the code and has **not been run**: reproduce it
   with a failing test before changing anything;
 - §1.4 holds behaviour that is the same in Veusz 4.2.1. It is not a
@@ -127,12 +127,7 @@ The defects found in the second pass are corrected (2026-12-23; see
 
 ### 1.3 Specific implementation corrections
 
-- **Render and scientific plotting (`src/render/`):** let `BSPBuilder` be
-  cancelled, and choose better planes when all triangles are seen edge-on.
-  NaN and infinite points with a line in point3d (4000 points) and NaN
-  colours in volume3d drew without a crash: check these two under UBSan.
-- **GUI and application (`src/app/`):** improve the contrast of the dark
-  schemes (`uicolors.cpp`).
+All are corrected (2026-12-24; see `development_log.md`). None is left.
 
 ### 1.4 Behaviour inherited from Veusz 4.2.1
 
@@ -217,6 +212,9 @@ Do not work on these again without new evidence.
   file are left out of the data on its left. The error bars start at that
   header too, so the two still match; keeping the blanks would move them apart.
 - NUL characters in the script of an HDF5 document: it has them escaped.
+- NaN and infinite points or colours in 3D plots: no undefined behaviour
+  (ASan and UBSan). The colours of lit surfaces cannot overflow: the settings
+  limit the lights.
 
 ## 2. Near-term verification on real systems and CI
 

@@ -35,7 +35,8 @@ struct BSPRecord {
 class BSPBuilder {
 public:
     // construct the BSP tree from the fragments given and a particular
-    // viewing direction
+    // viewing direction. (Feusz) If the rendering is cancelled (see
+    // CancelScope) the tree has only the fragments ordered by then.
     BSPBuilder(FragmentVector& fragvec, Vec3 viewdirn);
 
     // return a vector of fragment indexes in drawing order

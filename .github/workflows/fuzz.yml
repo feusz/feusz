@@ -51,7 +51,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
           -DFEUSZ_BUILD_TESTS=OFF -DFEUSZ_BUILD_PYMODULE=OFF -DFEUSZ_BUILD_OLE=OFF
           -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
-          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer"
+          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer"
           "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
           "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"
       - name: Build

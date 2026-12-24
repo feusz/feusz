@@ -32,12 +32,18 @@ QColor defaultUiColor(const QString& name) {
         const QColor base = QGuiApplication::palette().color(QPalette::Base);
         return base.value() < 127 ? QColor(Qt::white) : base;
     }
+    // (Feusz: lighter on a dark scheme, where Veusz' red and blue are
+    // hard to read)
     if (name == QLatin1String("error"))
-        return QColor(Qt::red);
+        return darkScheme() ? QColor(0xff, 0x80, 0x80) : QColor(Qt::red);
     if (name == QLatin1String("command"))
-        return QColor(Qt::blue);
+        return darkScheme() ? QColor(0x7a, 0xb8, 0xff) : QColor(Qt::blue);
     const QColor highlight = QGuiApplication::palette().color(QPalette::Highlight);
     return name == QLatin1String("cntrlcorner") ? highlight.lighter(150) : highlight;
+}
+
+QColor errorTextColor() {
+    return darkScheme() ? QColor(0xff, 0x80, 0x80) : QColor(0xc0, 0, 0);
 }
 
 bool darkScheme() {
@@ -84,17 +90,19 @@ const std::vector<RoleColors>* palette(const QString& name) {
         {12, "#a8a8a8", "#3daee9", "#3daee9"}, {13, "#ffffff", "#ffffff", "#ffffff"},
         {14, "#2980b9", "#2980b9", "#2980b9"}, {15, "#9b59b6", "#9b59b6", "#9b59b6"},
     };
+    // (Feusz: the disabled, bright and selected texts and the links have
+    // other colours than in Veusz, to be read more easily)
     static const std::vector<RoleColors> dark = {
-        {10, "#31363b", "#2a2e32", "#2a2e32"}, {0, "#626c76", "#fcfcfc", "#fcfcfc"},
+        {10, "#31363b", "#2a2e32", "#2a2e32"}, {0, "#8b98a5", "#fcfcfc", "#fcfcfc"},
         {9, "#31363b", "#1b1e20", "#1b1e20"},  {16, "#232629", "#232629", "#232629"},
         {18, "#31363b", "#31363b", "#31363b"}, {19, "#fcfcfc", "#fcfcfc", "#fcfcfc"},
-        {20, "#f0f0f0", "#f0f0f0", "#f0f0f0"}, {6, "#626c76", "#fcfcfc", "#fcfcfc"},
-        {1, "#31363b", "#31363b", "#31363b"},  {8, "#626c76", "#fcfcfc", "#fcfcfc"},
-        {7, "#ffffff", "#4b4b4b", "#4b4b4b"},  {2, "#181b1d", "#181b1d", "#181b1d"},
+        {20, "#f0f0f0", "#f0f0f0", "#f0f0f0"}, {6, "#8b98a5", "#fcfcfc", "#fcfcfc"},
+        {1, "#31363b", "#31363b", "#31363b"},  {8, "#8b98a5", "#fcfcfc", "#fcfcfc"},
+        {7, "#ffffff", "#ffffff", "#ffffff"},  {2, "#181b1d", "#181b1d", "#181b1d"},
         {3, "#25292c", "#25292c", "#25292c"},  {4, "#626c76", "#626c76", "#626c76"},
         {5, "#41484e", "#41484e", "#41484e"},  {11, "#252525", "#191919", "#191919"},
-        {12, "#41484e", "#3daee9", "#3daee9"}, {13, "#25292c", "#fcfcfc", "#fcfcfc"},
-        {14, "#1d99f3", "#1d99f3", "#1d99f3"}, {15, "#9b59b6", "#9b59b6", "#9b59b6"},
+        {12, "#41484e", "#3daee9", "#3daee9"}, {13, "#b0bac4", "#1b1e20", "#1b1e20"},
+        {14, "#4dacf5", "#4dacf5", "#4dacf5"}, {15, "#c08bd4", "#c08bd4", "#c08bd4"},
     };
     if (name == QLatin1String("breeze-light"))
         return &light;

@@ -1233,3 +1233,37 @@ old code, at its first wrong value, unless said otherwise.
 - By reading, without a test: HDF5 frees its texts when reading fails;
   the clipboard text for imports belongs to its thread; the preferences keep no
   growing list of dialog names.
+
+## 2026-12-24: 3D ordering, dark schemes and a Linux build with sanitizers
+
+The last items of `future_plan.md` §1.3. Each test named here was seen to
+fail on the old code, except `extreme3D`, which found no fault.
+
+- **Cancelling:** `BSPBuilder` stops when the rendering is cancelled, and the
+  scene is then not drawn. Test: `bspCancelled`.
+- **Planes of triangles seen edge-on:** the largest of them is used, not the
+  first. 41 walls became 121 pieces and now stay 41. In ten volume plots the
+  number of shapes changed by less than 1%, so typical documents gain
+  little; their pictures differ only in lines one pixel wide along edges.
+  A triangle with no area, or with infinite points, is no longer taken for the
+  plane: it put all others in one node, sorted by depth alone. Test:
+  `bspEdgeOn`.
+- **Dark schemes:** the console's errors and commands, its heading, and the
+  errors in the data editor, the property editor and the shortcuts are lighter
+  when the scheme is dark. In "Breeze dark" the bright and selected texts, the
+  links and the disabled texts have other colours than in Veusz. Text has a
+  contrast of at least 4.5 (WCAG 2), disabled text at least 3. Selected text
+  in "Breeze light" is as in Veusz (2.5). Test: `darkSchemeContrast`.
+- **NaN, infinite and huge values** in point3d (4000 points with a line) and
+  volume3d: nothing found by ASan and UBSan. Test: `extreme3D`.
+- **Linux build:** `propertyeditor.h` used `QToolButton` without declaring it,
+  which GCC refuses (since 2026-12-22).
+- GCC's `-fsanitize=undefined` does not look for numbers too large for an
+  int. The CI and fuzz jobs now ask for it too (`float-cast-overflow`).
+
+Sanitizer run: Ubuntu 24.04 (WSL), GCC 13, Qt 6.9.1, Python 3.12, without
+HDF5. No report. All tests passed but four that need HDF5
+(`veuszDialectValues`, `replaceDocumentWithToolsOpen`, `dockSizesKept`,
+`noWidgetOutlivesItsDocument`). When these fail in a full run of the GUI test
+they make 17 later ones fail too, which pass without them. The changed
+workflows have not run on GitHub.

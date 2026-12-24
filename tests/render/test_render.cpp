@@ -4,6 +4,7 @@
 #include "core/commandinterface.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/expression.h"
 #include "core/operations.h"
 #include "core/pngembed.h"
 #include "core/pyrepr.h"
@@ -34,6 +35,7 @@
 #include "render/style.h"
 #include "render/svgwriter.h"
 #include "render/text.h"
+#include "render/threed/bsp.h"
 #include "veuszcompare.h"
 
 #ifdef FEUSZ_WITH_PYTHON
@@ -6254,6 +6256,156 @@ private slots:
             }
         }
         QVERIFY(rendered > 40);
+    }
+
+    // the tree that orders a 3D scene: triangles all seen edge-on are
+    // split by the largest of them, not by whichever comes first
+    void bspEdgeOn() {
+        using namespace feusz::threed;
+        const auto triangle = [](Vec3 a, Vec3 b, Vec3 c) {
+            Fragment f;
+            f.type = Fragment::FR_TRIANGLE;
+            f.points[0] = a;
+            f.points[1] = b;
+            f.points[2] = c;
+            return f;
+        };
+        const auto indices = [](FragmentVector& v) {
+            return BSPBuilder(v, Vec3(0, 0, 1)).getFragmentIdxs(v);
+        };
+        // walls along the view (z), the first small and across the others
+        FragmentVector walls{
+            triangle(Vec3(0.41, 0.4, -5), Vec3(0.42, 0.41, -5), Vec3(0.42, 0.41, -5.01))};
+        for (int i = 0; i < 40; ++i)
+            walls.push_back(triangle(Vec3(i, -50, -5), Vec3(i, 50, -5), Vec3(i, 50, -9)));
+        QCOMPARE(indices(walls).size(), size_t(41));
+        QCOMPARE(walls.size(), size_t(41)); // (none split)
+
+        // a triangle without an area, or with infinite points, has no
+        // plane: the others are still ordered by theirs
+        const double inf = std::numeric_limits<double>::infinity();
+        for (const Fragment& bad :
+             {triangle(Vec3(1, 1, -5), Vec3(1, 1, -5), Vec3(1, 1, -5)),
+              triangle(Vec3(0, 0, -5), Vec3(inf, 0, -5), Vec3(0, inf, -5)),
+              triangle(Vec3(0, 0, -5), Vec3(1e200, 0, -5), Vec3(0, 1e200, -5))}) {
+            // (two walls beside each other, both edge-on; before, all three
+            // were put in one node)
+            FragmentVector two{bad,
+                               triangle(Vec3(-50, 0, -6), Vec3(50, 0.001, -6), Vec3(50, 0.001, -8)),
+                               triangle(Vec3(-1, 0.5, -4), Vec3(1, 0.5, -4), Vec3(1, 0.5, -20))};
+            const BSPBuilder bsp(two, Vec3(0, 0, 1));
+            QVERIFY(bsp.bsp_recs.size() > 1);
+            QCOMPARE(bsp.getFragmentIdxs(two).size(), two.size());
+        }
+
+        // only such triangles: all kept, in one node
+        FragmentVector none(3, triangle(Vec3(1, 1, -5), Vec3(1, 1, -5), Vec3(1, 1, -5)));
+        QCOMPARE(indices(none), (IdxVector{0, 1, 2}));
+    }
+
+    // a cancelled rendering does not go on ordering a 3D scene
+    void bspCancelled() {
+        using namespace feusz::threed;
+        FragmentVector v(200);
+        for (size_t i = 0; i < v.size(); ++i) {
+            v[i].type = Fragment::FR_TRIANGLE;
+            v[i].points[0] = Vec3(0, 0, -5 - double(i));
+            v[i].points[1] = Vec3(1, 0, -5 - double(i));
+            v[i].points[2] = Vec3(0, 1, -5 - double(i));
+        }
+        std::atomic<bool> cancel{false};
+        const feusz::CancelScope scope(&cancel);
+        {
+            const BSPBuilder all(v, Vec3(0, 0, 1));
+            QVERIFY(all.bsp_recs.size() >= 200);
+            QCOMPARE(all.getFragmentIdxs(v).size(), size_t(200));
+        }
+        cancel = true;
+        const BSPBuilder stopped(v, Vec3(0, 0, 1));
+        QCOMPARE(stopped.bsp_recs.size(), size_t(1));
+        QCOMPARE(stopped.getFragmentIdxs(v).size(), size_t(0));
+    }
+
+    // values that are not finite, or are far too large, in
+    // 3D plots (for the job with UBSan too)
+    void extreme3D() {
+        const auto scene = [](const QString& mode, const QString& light, const QString& plot) {
+            return QStringLiteral(
+                       "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                       "Add('scene3d', name='s', autoadd=False)\nTo('s')\n"
+                       "Set('rendermode', '%1')\n%2"
+                       "Add('graph3d', name='g', autoadd=False)\nTo('g')\n"
+                       "Add('axis3d', name='x', autoadd=False)\n"
+                       "Add('axis3d', name='y', autoadd=False)\nSet('y/direction', 'y')\n"
+                       "Add('axis3d', name='z', autoadd=False)\nSet('z/direction', 'z')\n")
+                       .arg(mode, light) +
+                   plot;
+        };
+        const auto brightest = [](const RenderResult& r) {
+            int most = -1;
+            for (const Item& item : r.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->fill)
+                    most = std::max(most, p->fill->color.red());
+            return most;
+        };
+        QString x = QStringLiteral("nan, inf, -inf, 1e300, -1e300, 1e30"), y = x, z = x, c = x;
+        for (int i = 0; i < 4000; ++i) {
+            const auto v = [i](int k, const char* bad) {
+                return QStringLiteral(", ") +
+                       (i % 97 == k ? QLatin1String(bad) : QString::number((i * (k + 3)) % 101));
+            };
+            x += v(0, "nan");
+            y += v(1, "inf");
+            z += v(2, "-inf");
+            c += v(3, "nan");
+        }
+        for (const char* mode : {"painters", "bsp"}) {
+            const QString m = QLatin1String(mode);
+            for (const char* limits : {"", "Set('min', 0)\nSet('max', 100)\n"}) {
+                QString axes;
+                for (const char* a : {"x", "y", "z"})
+                    axes += QStringLiteral("To('%1')\n%2To('..')\n")
+                                .arg(QLatin1String(a), QLatin1String(limits));
+                Document points;
+                QVERIFY(loadCommandScript(
+                            points,
+                            scene(m, {},
+                                  axes + QStringLiteral(
+                                             "Add('point3d', name='p', autoadd=False)\nTo('p')\n"
+                                             "Set('xData', [%1])\nSet('yData', [%2])\n"
+                                             "Set('zData', [%3])\nSet('Color/points', [%4])\n"
+                                             "Set('MarkerFill/colorMap', 'grey')\n"
+                                             "Set('PlotLine/hide', False)\n"
+                                             "Set('PlotLine/colorMap', 'grey')\n")
+                                             .arg(x, y, z, c)))
+                            .ok);
+                const RenderResult rp = renderPage(points, *pages(points)[0]);
+                QVERIFY2(rp.error.isEmpty(), qPrintable(rp.error));
+                QVERIFY(rp.list.items().size() > 3000);
+                QVERIFY(!writeSvg(rp.list).isEmpty());
+            }
+
+            // boxes, one without a colour, lit far beyond white
+            const QString volume = QStringLiteral(
+                "Add('volume3d', name='v', autoadd=False)\nTo('v')\n"
+                "Set('xData', [0, 1, 0, 1, 0])\nSet('yData', [0, 0, 1, 1, 0])\n"
+                "Set('zData', [0, 0, 1, 1, nan])\n"
+                "Set('DataColor/points', [nan, 1, 1e300, inf, 1])\nSet('transparency', 0)\n");
+            const auto lit = [&](const char* intensity) {
+                Document doc;
+                if (!loadCommandScript(doc, scene(m,
+                                                  QStringLiteral("Set('Lighting1/enable', True)\n"
+                                                                 "Set('Lighting1/intensity', %1)\n")
+                                                      .arg(QLatin1String(intensity)),
+                                                  volume))
+                         .ok)
+                    return -2;
+                const RenderResult r = renderPage(doc, *pages(doc)[0]);
+                return r.error.isEmpty() ? brightest(r) : -3;
+            };
+            QCOMPARE(lit("300"), 255);
+            QCOMPARE(lit("400"), 255);
+        }
     }
 };
 

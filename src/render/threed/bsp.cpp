@@ -3,6 +3,7 @@
 // GPL-2.0-or-later), changed only as Feusz needs.
 #include "render/threed/bsp.h"
 
+#include "core/expression.h"
 #include "render/threed/fragment.h"
 
 #include <algorithm>
@@ -22,11 +23,20 @@ inline double triAreaSqd2D(const Vec3* pts) {
     return a * a;
 }
 
+// (Feusz) the largest area on the plane of the image of a triangle seen
+// edge-on, and of one with no area at all, as (twice the area) squared:
+// rounding errors only
+constexpr double NO_AREA2 = 1e-24;
+
 // Find set of three points to define a plane (pts).
 // Needs to find points which are not the same return true if ok
 bool findPlane(const IdxVector& idxs, unsigned startidx, const FragmentVector& frags, Vec3* pts) {
     double maxtriarea2 = -1;
     unsigned besttri = EMPTY_BSP_IDX;
+    // (Feusz) of the triangles seen edge-on, the largest: used if there
+    // are no others, in place of the first of them, which split many more
+    double maxedgearea2 = NO_AREA2;
+    unsigned bestedge = EMPTY_BSP_IDX;
 
     Vec3 temppts[3];
     unsigned ptct = 0;
@@ -48,11 +58,21 @@ bool findPlane(const IdxVector& idxs, unsigned startidx, const FragmentVector& f
         const Fragment& f = frags[idxs[i]];
         if (f.type == Fragment::FR_TRIANGLE) {
             double areasqd = triAreaSqd2D(f.points);
-            if (areasqd > maxtriarea2) {
-                maxtriarea2 = areasqd;
-                besttri = i;
+            if (areasqd > maxtriarea2 && areasqd > NO_AREA2) {
+                // (Feusz: not one whose plane cannot be calculated)
+                if (cross(f.points[1] - f.points[0], f.points[2] - f.points[0]).isfinite()) {
+                    maxtriarea2 = areasqd;
+                    besttri = i;
+                }
+            } else if (besttri == EMPTY_BSP_IDX) {
+                const double area2 =
+                    cross(f.points[1] - f.points[0], f.points[2] - f.points[0]).rad2();
+                if (area2 > maxedgearea2 && std::isfinite(area2)) {
+                    maxedgearea2 = area2;
+                    bestedge = i;
+                }
             }
-        } else if (besttri == EMPTY_BSP_IDX)
+        } else if (besttri == EMPTY_BSP_IDX && bestedge == EMPTY_BSP_IDX)
         // only bother looking at other points if we haven't found a
         // triangle yet
         {
@@ -72,6 +92,9 @@ bool findPlane(const IdxVector& idxs, unsigned startidx, const FragmentVector& f
             }
         }
     }
+
+    if (besttri == EMPTY_BSP_IDX)
+        besttri = bestedge;
 
     // return triangle
     if (besttri != EMPTY_BSP_IDX) {
@@ -280,6 +303,11 @@ BSPBuilder::BSPBuilder(FragmentVector& fragvec, Vec3 viewdirn) {
     stack.push_back(BSPStackItem(0, usize(to_process)));
 
     while (!stack.empty()) {
+        // (Feusz) a cancelled rendering: what is left is not ordered, as
+        // the page is not used
+        if (cancelRequested())
+            return;
+
         BSPStackItem stackitem(stack.back());
         stack.pop_back();
 

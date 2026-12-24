@@ -127,6 +127,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBrowser>
+#include <QTextBlock>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
@@ -7747,6 +7748,76 @@ private slots:
         feusz::app::applyColorScheme();
         QCOMPARE(QApplication::palette().color(QPalette::Window), startWindow);
         QVERIFY(!feusz::app::darkScheme());
+    }
+
+    // the text of a dark scheme can be read on what it is drawn on (the
+    // contrast ratios of WCAG 2)
+    void darkSchemeContrast() {
+        const auto luminance = [](const QColor& c) {
+            const auto part = [](double v) {
+                return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * part(c.redF()) + 0.7152 * part(c.greenF()) + 0.0722 * part(c.blueF());
+        };
+        const auto contrast = [&](const QColor& a, const QColor& b) {
+            const double la = luminance(a), lb = luminance(b);
+            return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+        };
+        auto& prefs = feusz::Preferences::instance();
+        const auto restore = qScopeGuard([&] {
+            prefs.setValue(QStringLiteral("color_scheme"), QStringLiteral("default"));
+            feusz::app::applyColorScheme();
+        });
+        prefs.setValue(QStringLiteral("color_scheme"), QStringLiteral("breeze-dark"));
+        feusz::app::applyColorScheme();
+        const QPalette pal = QApplication::palette();
+        using P = QPalette;
+        const std::vector<std::pair<P::ColorRole, P::ColorRole>> pairs = {
+            {P::WindowText, P::Window},
+            {P::Text, P::Base},
+            {P::Text, P::AlternateBase},
+            {P::ButtonText, P::Button},
+            {P::BrightText, P::Window},
+            {P::BrightText, P::Button},
+            {P::HighlightedText, P::Highlight},
+            {P::Link, P::Base},
+            {P::Link, P::Window},
+            {P::LinkVisited, P::Base},
+            {P::LinkVisited, P::Window},
+            {P::ToolTipText, P::ToolTipBase},
+            {P::PlaceholderText, P::Base}};
+        QStringList low;
+        for (const auto group : {P::Active, P::Inactive, P::Disabled})
+            for (const auto& [text, on] : pairs) {
+                const double c = contrast(pal.color(group, text), pal.color(group, on));
+                // (4.5 for text; what is disabled only has to be seen)
+                if (c < (group == P::Disabled ? 3.0 : 4.5))
+                    low << QStringLiteral("%1/%2/%3: %4").arg(group).arg(text).arg(on).arg(c);
+            }
+        // the interface's own colours for text
+        const auto own = [&](const QString& what, const QColor& c) {
+            for (const auto on : {P::Base, P::Window})
+                if (contrast(c, pal.color(on)) < 4.5)
+                    low << QStringLiteral("%1 %2").arg(what, c.name());
+        };
+        own(QStringLiteral("error"), feusz::app::uiColor(QStringLiteral("error")));
+        own(QStringLiteral("errorText"), feusz::app::errorTextColor());
+        own(QStringLiteral("command"), feusz::app::uiColor(QStringLiteral("command")));
+        {
+            MainWindow w;
+            const auto* console = w.findChild<QTextEdit*>(QStringLiteral("ConsoleOutput"));
+            QVERIFY(console);
+            for (QTextBlock b = console->document()->begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    if (it.fragment().charFormat().hasProperty(QTextFormat::ForegroundBrush))
+                        own(it.fragment().text(), it.fragment().charFormat().foreground().color());
+        }
+        QVERIFY2(low.isEmpty(), qPrintable(low.join(QStringLiteral("; "))));
+        // (Veusz' colours in a light scheme)
+        prefs.setValue(QStringLiteral("color_scheme"), QStringLiteral("breeze-light"));
+        feusz::app::applyColorScheme();
+        QCOMPARE(feusz::app::uiColor(QStringLiteral("error")), QColor(Qt::red));
+        QCOMPARE(feusz::app::uiColor(QStringLiteral("command")), QColor(Qt::blue));
     }
 
     // the undo history's limits are preferences, applied to the document

@@ -25,6 +25,7 @@
 #include "settingicons.h"
 #include "textformat.h"
 #include "translation.h"
+#include "uicolors.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QCheckBox>
@@ -757,7 +758,7 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
             reading->setText(r.problem.isEmpty() ? binding::describe(r) : r.problem);
             reading->setToolTip(r.values.join(QStringLiteral(", ")));
             if (!r.problem.isEmpty())
-                reading->setStyleSheet(QStringLiteral("color: #c00000"));
+                reading->setStyleSheet(QStringLiteral("color: ") + errorTextColor().name());
         }
         layout->addWidget(reading);
         return box;

@@ -16,6 +16,9 @@ namespace feusz::app {
 QColor uiColor(const QString& name);
 QColor defaultUiColor(const QString& name);
 
+// (Feusz) the colour of an error's text in the windows, on a dark scheme
+// too
+QColor errorTextColor();
 // (Feusz) whether the application's colours are a dark scheme: its window
 // colour darker than its text
 bool darkScheme();

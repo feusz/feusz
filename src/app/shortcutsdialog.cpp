@@ -2,6 +2,7 @@
 #include "shortcutsdialog.h"
 
 #include "core/preferences.h"
+#include "uicolors.h"
 
 #include <QAction>
 #include <QDialogButtonBox>
@@ -200,7 +201,7 @@ void ShortcutsDialog::showConflicts() {
             continue;
         QStringList names;
         for (QTreeWidgetItem* i : items) {
-            i->setForeground(1, QColor(Qt::red));
+            i->setForeground(1, errorTextColor());
             names << i->text(0);
         }
         conflicts << tr("%1 is used by: %2")

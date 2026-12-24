@@ -3,6 +3,7 @@
 // GPL-2.0-or-later), changed only as Feusz needs.
 #include "render/threed/scene.h"
 
+#include "core/expression.h"
 #include "render/threed/bsp.h"
 #include "render/threed/fragment.h"
 
@@ -526,8 +527,9 @@ void Scene::render_internal(Object* root, QPainter* painter, const Camera& cam, 
 
     double linescale = std::max(std::abs(x2 - x1), std::abs(y2 - y1)) * (1. / 1000);
 
-    // finally draw items
-    doDrawing(painter, screenM, linescale, cam, callback);
+    // finally draw items (Feusz: unless cancelled)
+    if (!cancelRequested())
+        doDrawing(painter, screenM, linescale, cam, callback);
 
     // don't decrease size of fragments unnecessarily, unless it is large
     init_fragments_size = usize(fragments);

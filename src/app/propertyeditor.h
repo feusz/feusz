@@ -13,6 +13,7 @@
 class QComboBox;
 class QLineEdit;
 class QMenu;
+class QToolButton;
 
 namespace feusz {
 class Document;

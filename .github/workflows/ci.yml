@@ -161,6 +161,8 @@ jobs:
   # (parsers, HDF5, EMF, rendering), and a short fuzz of the document
   # reader, in a build with AddressSanitizer and UBSan. (Without the
   # Python module: a sanitized extension cannot load in a plain python.)
+  # (float-cast-overflow: numbers too large for an int; not part of
+  # "undefined" in GCC.)
   sanitizers:
     name: ASan + UBSan (Linux)
     runs-on: ubuntu-latest
@@ -199,7 +201,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
           -DFEUSZ_BUILD_PYMODULE=OFF
           -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
-          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -fno-sanitize-recover=undefined,float-cast-overflow"
           "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
           "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"
       - name: Build

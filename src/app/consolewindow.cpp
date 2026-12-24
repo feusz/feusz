@@ -83,14 +83,17 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
     m_output->setObjectName(QStringLiteral("ConsoleOutput"));
     m_output->setReadOnly(true);
     // Veusz introtext
-    m_output->insertHtml(
+    QString intro =
         tr("Welcome to <b><font color=\"#a000a0\">Feusz %1</font></b> --- a scientific "
            "plotting application, based on Veusz.<br>"
            "Feusz comes with ABSOLUTELY NO WARRANTY. Feusz is Free Software, and you are<br>"
            "welcome to redistribute it under the terms of the GNU General Public License,<br>"
            "version 3 or later.<br>"
            "This window is a Python command line console and acts as a calculator.<br>")
-            .arg(QApplication::applicationVersion().toHtmlEscaped()));
+            .arg(QApplication::applicationVersion().toHtmlEscaped());
+    if (darkScheme()) // (Feusz: a lighter colour, not part of the translations)
+        intro.replace(QLatin1String("#a000a0"), QLatin1String("#d58fe0"));
+    m_output->insertHtml(intro);
     layout->addWidget(m_output, 1);
 
     auto* row = new QHBoxLayout;
