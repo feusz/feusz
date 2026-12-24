@@ -26,6 +26,11 @@ class Context;
 bool functionRange(const Document& doc, const Widget& function, Axis& variableAxis, bool logAxis,
                    std::array<double, 2>& range);
 
+// (Feusz, plan §7.6) The same for a curve (x, y)(t), whose range on axis
+// "sx" or "sy" depends on no other
+bool curveRange(const Document& doc, const Widget& function, const QString& dep, bool logAxis,
+                std::array<double, 2>& range);
+
 struct PickSet;
 
 // Draws `function` against its axes in the bounds `posn`. Returns why

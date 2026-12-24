@@ -234,9 +234,25 @@ nb::object numpyArray(const Column& values, const std::vector<size_t>& shape) {
     throw nb::value_error(msg.toUtf8().constData());
 }
 
+// (Feusz, plan §7.6) function `key` as the driver makes one that can be
+// called: (name, expressions, variables, parameters {name: expression},
+// implicit, format)
+nb::object functionParts(const QString& key, const Function& f) {
+    nb::dict params;
+    for (const QString& p : parameterOrder(f))
+        params[toPyStr(p)] = toPyStr(f.params.at(p));
+    return nb::make_tuple(toPyStr(key), fromVariant(f.exprs), fromVariant(f.over), params,
+                          f.implicit, toPyStr(f.format));
+}
+
 // (Feusz, plan §7.6) `part` of the variable `key`: its value ("data"), or
-// its error ("serr")
+// its error ("serr"); a function has functionParts()
 nb::object partValue(const QString& key, const QString& part) {
+    if (const Function* f = g_evalDoc->function(key)) {
+        if (part != QLatin1String("data"))
+            raiseValueError(QStringLiteral("Function '%1' does not have part '%2'").arg(key, part));
+        return functionParts(key, *f);
+    }
     const auto v = g_evalDoc->variableValue(key);
     if (!v || !v->ok)
         raiseValueError(
@@ -266,13 +282,60 @@ nb::str partText(nb::str pyname, nb::str part) {
     const Variable* var = key.isEmpty() ? nullptr : g_evalDoc->variable(key);
     if (!var)
         raiseValueError(QStringLiteral("'%1' is not defined").arg(toQString(pyname)));
-    partValue(key, toQString(part)); // (raises if it has none)
+    // (raises if it has none)
+    partValue(key, toQString(part) == QLatin1String("value") ? QStringLiteral("data")
+                                                             : toQString(part));
     VariableValue v = *g_evalDoc->variableValue(key);
     if (toQString(part) == QLatin1String("serr"))
         v.number = v.error;
+    if (toQString(part) == QLatin1String("value")) // (without its error)
+        return toPyStr(variableNumberText(v, var->kind, var->format));
     if (toQString(part) != QLatin1String("data"))
         v.error = std::numeric_limits<double>::quiet_NaN();
     return toPyStr(variableText(v, var->kind, var->format));
+}
+
+// _feusz.part_kind(name): "variable", "function" or None
+nb::object partKindOf(nb::str pyname) {
+    const QString key = g_evalDoc ? g_evalDoc->partKey(toQString(pyname)) : QString();
+    if (key.isEmpty())
+        return nb::none();
+    return toPyStr(partKind(*g_evalDoc->part(key)));
+}
+
+// _feusz.key(name): the full name of the dataset or part `name` is in the
+// data scope
+nb::str fullName(nb::str pyname) {
+    const QString name = toQString(pyname);
+    if (g_evalDoc)
+        for (const QString& key : {g_evalDoc->scopedKey(name), g_evalDoc->partKey(name)})
+            if (!key.isEmpty())
+                return toPyStr(key);
+    return pyname;
+}
+
+nb::list customList(const Document& doc, Document::CustomKind kind);
+
+// _feusz.context(): (names of the datasets and parts at the top level,
+// imports, definitions, trusted), for the functions called
+nb::object functionContext() {
+    if (!g_evalDoc)
+        raiseValueError(QStringLiteral("no expression is being evaluated"));
+    nb::list names;
+    for (const auto& kv : g_evalDoc->datasetsByName())
+        names.append(toPyStr(kv.first));
+    for (const auto& kv : g_evalDoc->parts())
+        names.append(toPyStr(kv.first));
+    return nb::make_tuple(names, customList(*g_evalDoc, Document::CustomKind::Import),
+                          customList(*g_evalDoc, Document::CustomKind::Definition),
+                          g_evalDoc->isTrusted());
+}
+
+// _feusz.number_text(v): a number as a variable shows it
+nb::str numberText(double v) {
+    VariableValue value;
+    value.number = v;
+    return toPyStr(variableNumberText(value, Variable::Kind::Number, {}));
 }
 
 // _feusz.dataset(name, part): Veusz _evaluateDataset(), the values of a
@@ -434,6 +497,10 @@ NB_MODULE(_feusz, m) {
     m.def("datasets", &datasetList);
     m.def("part_names", &partNames);
     m.def("part_text", &partText);
+    m.def("part_kind", &partKindOf);
+    m.def("key", &fullName);
+    m.def("context", &functionContext);
+    m.def("number_text", &numberText);
     m.def("resource", &resourceText);
     m.def("setting", &settingValue);
     // (review 9eb892f #12: see CancelScope)
@@ -920,6 +987,74 @@ public:
         if (!out.empty())
             std::memcpy(out.data(), b.c_str(), out.size() * sizeof(double));
         return out;
+    }
+
+    std::vector<Column> evaluatePoints(const Document& doc, const QString& expr,
+                                       const std::vector<std::pair<QString, Column>>& variables,
+                                       int outputs, QStringList& log) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
+        nb::tuple r;
+        try {
+            nb::list vars;
+            for (const auto& [name, values] : variables)
+                vars.append(nb::make_tuple(
+                    toPyStr(name), nb::bytes(values.data(), values.size() * sizeof(double))));
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate_points")(
+                toPyStr(expr), vars, outputs, customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[2].is_none())
+            throw Error(toQString(r[2]));
+        std::vector<Column> out;
+        for (nb::handle h : nb::borrow<nb::list>(r[1])) {
+            const nb::bytes b = nb::borrow<nb::bytes>(h);
+            Column c(b.size() / sizeof(double));
+            if (!c.empty())
+                std::memcpy(c.data(), b.c_str(), c.size() * sizeof(double));
+            out.push_back(std::move(c));
+        }
+        return out;
+    }
+
+    bool knowsName(const Document& doc, const QString& name) override {
+        if (!initialize())
+            return false;
+        nb::gil_scoped_acquire gil;
+        try {
+            return nb::cast<bool>(driverFunction("knows_name")(
+                toPyStr(name), customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error&) {
+            return false;
+        }
+    }
+
+    QString expandedForVeusz(const Document& doc, const QString& expr,
+                             const QStringList& own) override {
+        QString error;
+        if (!initialize(&error))
+            throw Error(QStringLiteral("Python is not available: %1").arg(error));
+        nb::gil_scoped_acquire gil;
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
+        nb::tuple r;
+        try {
+            r = nb::borrow<nb::tuple>(
+                driverFunction("expanded_for_veusz")(toPyStr(expr), fromVariant(own)));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        if (!r[1].is_none())
+            throw Error(toQString(r[1]));
+        return toQString(r[0]);
     }
 
     QString evaluateText(const Document& doc, const QString& expr) override {

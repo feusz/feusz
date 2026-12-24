@@ -446,7 +446,9 @@ private:
             // ((Feusz) its expressions and data scope, as when drawn)
             const ExpressionWidgetScope scope(plotter);
             bool known = true;
-            if (plotter.typeName() == QLatin1String("function")) {
+            if (isParametric(plotter)) {
+                known = curveRange(m_ctx.document(), plotter, dep, axisFor(*axis)->log(), range);
+            } else if (plotter.typeName() == QLatin1String("function")) {
                 const auto req = requiredAxes(plotter);
                 const Widget* var = lookupAxis(plotter, req.front().second);
                 if (var && (!isAxisWidget(*var) || m_unknownRange.count(var) ||

@@ -231,6 +231,61 @@ void Mesh::getSurfaceFragments(const Mat4& /*perspM*/, const Mat4& outerM, Fragm
         }
 }
 
+// GridMesh
+///////////
+
+void GridMesh::getFragments(const Mat4& /*perspM*/, const Mat4& outerM, FragmentVector& v) {
+    if (n1 * n2 > std::min(usize(x), std::min(usize(y), usize(z))))
+        return;
+    Vec3Vector points;
+    points.reserve(n1 * n2);
+    for (unsigned i = 0; i < n1 * n2; ++i)
+        points.push_back(vec4to3(outerM * vec3to4(Vec3(x[i], y[i], z[i]))));
+    if (lineprop.ptr() != 0) {
+        Fragment f;
+        f.type = Fragment::FR_LINESEG;
+        f.surfaceprop = 0;
+        f.lineprop = lineprop.ptr();
+        f.object = this;
+        const auto segment = [&](unsigned a, unsigned b) {
+            f.points[0] = points[a];
+            f.points[1] = points[b];
+            if ((f.points[0] + f.points[1]).isfinite())
+                v.push_back(f);
+            ++f.index;
+        };
+        if (!hidehorzline)
+            for (unsigned j = 0; j < n2; ++j)
+                for (unsigned i = 0; i + 1 < n1; ++i)
+                    segment(i * n2 + j, (i + 1) * n2 + j);
+        if (!hidevertline)
+            for (unsigned i = 0; i < n1; ++i)
+                for (unsigned j = 0; j + 1 < n2; ++j)
+                    segment(i * n2 + j, i * n2 + j + 1);
+    }
+    if (surfaceprop.ptr() == 0)
+        return;
+    Fragment f;
+    f.type = Fragment::FR_TRIANGLE;
+    f.surfaceprop = surfaceprop.ptr();
+    f.lineprop = 0;
+    f.object = this;
+    // (the two halves of a cell as Mesh has them)
+    static const unsigned halves[2][2][3] = {{{0, 1, 2}, {3, 1, 2}}, {{1, 0, 3}, {2, 0, 3}}};
+    for (unsigned i = 0; i + 1 < n1; ++i)
+        for (unsigned j = 0; j + 1 < n2; ++j) {
+            const unsigned corner[4] = {i * n2 + j, (i + 1) * n2 + j, i * n2 + j + 1,
+                                        (i + 1) * n2 + j + 1};
+            for (const auto& half : halves[(i + j) % 2]) {
+                for (unsigned k = 0; k < 3; ++k)
+                    f.points[k] = points[corner[half[k]]];
+                if ((f.points[0] + f.points[1] + f.points[2]).isfinite())
+                    v.push_back(f);
+            }
+            ++f.index;
+        }
+}
+
 // DataMesh
 ///////////
 

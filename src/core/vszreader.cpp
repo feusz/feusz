@@ -577,6 +577,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("DeleteFolder"),
         // (Feusz, plan §7.6)
         QStringLiteral("SetVariable"),    QStringLiteral("RemovePart"),
+        QStringLiteral("SetFunction"),
         QStringLiteral("RenamePart"),
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
         QStringLiteral("SetDataRange"),   QStringLiteral("ImportString"),
@@ -1145,6 +1146,21 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
                        a.optional(QStringLiteral("error")),
                        a.optionalString(QStringLiteral("kind"), QStringLiteral("number")),
                        a.optionalString(QStringLiteral("format")));
+    } else if (f == QLatin1String("SetFunction")) {
+        Args a(st, {QStringLiteral("name"), QStringLiteral("expr"), QStringLiteral("over"),
+                    QStringLiteral("params"), QStringLiteral("domain"), QStringLiteral("implicit"),
+                    QStringLiteral("format")});
+        strict(a);
+        const auto map = [&](const char* arg) {
+            const QVariant v = a.optional(QLatin1String(arg));
+            if (!v.isNull() && v.typeId() != QMetaType::QVariantMap)
+                throw Error(QStringLiteral("%1 must be a dictionary").arg(QLatin1String(arg)));
+            return v.toMap();
+        };
+        ci.SetFunction(a.requiredString(QStringLiteral("name")), a.required(QStringLiteral("expr")),
+                       a.optional(QStringLiteral("over")), map("params"), map("domain"),
+                       a.optionalBool(QStringLiteral("implicit"), false),
+                       a.optionalString(QStringLiteral("format")));
     } else if (f == QLatin1String("RemovePart")) {
         Args a(st, {QStringLiteral("name")});
         strict(a);
@@ -1606,7 +1622,7 @@ QStringList ScriptRunner::knownCommands() {
           // (Feusz, dataset hierarchy H5)
           "GetFolders", "RenameFolder", "MoveDatasets", "DeleteFolder", "DatasetReference",
           // (Feusz, plan §7.6)
-          "SetVariable", "GetVariable", "GetParts", "RemovePart", "RenamePart"})
+          "SetVariable", "SetFunction", "GetVariable", "GetParts", "RemovePart", "RenamePart"})
         out << QString::fromLatin1(c);
     return out;
 }

@@ -3063,6 +3063,34 @@ private slots:
         QVERIFY(same(drawn(scaledLog, plain,
                            function("y,z=fns(x)", "y", "log10(x/10)", "log10(x/10)*0.5")),
                      line));
+        // (plan §7.6) functions of the document, over their own domain or not
+        const auto own = [&](const char* definition, const QString& f) {
+            return QString::fromUtf8(definition) + QLatin1Char('\n') + f;
+        };
+        const char* plane = "SetFunction('fn', 'x*c + y*0.3', over=['x', 'y'], params={'c': 0.7})";
+        QVERIFY(same(drawn(plain, plain, own(plane, surface("fn"))), expected));
+        QVERIFY(same(drawn(plain, plain, own("SetFunction('fn', ['x', 'x*0.5'])",
+                                             function("y,z=fns(x)", "y", "fn"))),
+                     line));
+        const auto part = drawn(plain, plain, own("SetFunction('fn', 'x*0.7 + y*0.3', "
+                                                  "over=['x', 'y'], domain={'x': [0, 1]})",
+                                                  surface("fn")));
+        QVERIFY(meanDiff(part, expected) > 1);
+        // a surface through points (u, v)
+        const auto points = [&](const char* x, const char* y, const char* z) {
+            return QStringLiteral("Add('function3d', name='f', autoadd=False)\nTo('f')\n"
+                                  "Set('mode', 'x,y,z=fns(u,v)')\nSet('fnx', '%1')\n"
+                                  "Set('fny', '%2')\nSet('fnz', '%3')\n"
+                                  "Set('Line/color', 'red')\nSet('GridLine/color', 'red')\n")
+                .arg(QLatin1String(x), QLatin1String(y), QLatin1String(z));
+        };
+        QVERIFY(same(drawn(plain, plain, points("u*2", "v*2", "u*1.4 + v*0.6")), expected));
+        QVERIFY(same(drawn(plain, plain, points("u", "v*2", "u*0.7 + v*0.6")), part));
+        QVERIFY(same(drawn(plain, plain,
+                           own("SetFunction('fn', ['p', 'q', 'p*0.7 + q*0.3'], over=['p', 'q'], "
+                               "domain={'p': [0, 2], 'q': [0, 2]})",
+                               points("fn", "", ""))),
+                     expected));
 #endif
         // volumes: 8 boxes
         const auto volume = [](const char* x1, const char* x2) {
@@ -4887,6 +4915,108 @@ private slots:
         for (const Item& item : result.list.items())
             if (const auto* p = std::get_if<PathItem>(&item))
                 QVERIFY(!(p->fill && p->fill->color.alpha() < 255));
+#endif
+    }
+
+    // (Feusz, plan §7.6) functions of the document plotted: over their own
+    // domain, with parameters, as curves (x, y)(t) and F(x, y) = 0
+    void documentFunctions() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        // the bounds of the lines drawn, in cm of a graph of 10 cm
+        const auto bounds = [](const QString& script, int* points = nullptr) {
+            Document doc;
+            const auto r = loadCommandScript(
+                doc, QStringLiteral(
+                         "SetVariable('top', 2)\n"
+                         "SetFunction('line', 'a*x + b', params={'a': 1, 'b': 0},"
+                         " domain={'x': [0.5, 'top/2']})\n"
+                         "SetFunction('circle', ['r*cos(s)', 'r*sin(s)'], over=['s'],"
+                         " params={'r': 'top/2'}, domain={'s': [0, '2*pi']})\n"
+                         "SetFunction('ring', 'x**2 + y**2 - 1', over=['x', 'y'], implicit=True)\n"
+                         "Set('width', '10cm')\nSet('height', '10cm')\n"
+                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                         "Add('graph', name='graph1', autoadd=False)\nTo('graph1')\n"
+                         "Set('leftMargin', '0cm')\nSet('rightMargin', '0cm')\n"
+                         "Set('topMargin', '0cm')\nSet('bottomMargin', '0cm')\n"
+                         "Set('Border/hide', True)\n"
+                         "Add('axis', name='x', autoadd=False)\n"
+                         "Add('axis', name='y', autoadd=False)\n"
+                         "Set('x/min', 0.0)\nSet('x/max', 2.0)\n"
+                         "Set('y/min', 0.0)\nSet('y/max', 2.0)\n"
+                         "Set('y/direction', 'vertical')\n"
+                         "Set('x/hide', True)\nSet('y/hide', True)\n") +
+                         script);
+            QRectF out;
+            if (!r.ok) {
+                qWarning() << r.error;
+                return out;
+            }
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
+            if (!page.skippedTypes.isEmpty()) {
+                qWarning() << page.skippedTypes;
+                return out;
+            }
+            for (const Item& item : page.list.items())
+                if (const auto* p = std::get_if<PathItem>(&item); p && p->stroke) {
+                    out = out.united(p->path.boundingRect());
+                    if (points)
+                        *points += p->path.elementCount();
+                }
+            const double cm = 720.0 / 25.4;
+            return QRectF(out.x() / cm, 10 - out.bottom() / cm, out.width() / cm, out.height() / cm);
+        };
+        const auto near = [](const QRectF& a, const QRectF& b) {
+            const bool ok = std::abs(a.x() - b.x()) < 0.02 && std::abs(a.y() - b.y()) < 0.02 &&
+                            std::abs(a.width() - b.width()) < 0.06 &&
+                            std::abs(a.height() - b.height()) < 0.06;
+            if (!ok)
+                qWarning() << a << b;
+            return ok;
+        };
+        const QString function = QStringLiteral("Add('function', name='f', autoadd=False)\nTo('f')\n"
+                                                "Set('steps', 401)\n");
+        // its own domain (0.5 to 1), unless the plot has one
+        QVERIFY(near(bounds(function + QStringLiteral("Set('function', 'line')\n")),
+                     QRectF(2.5, 2.5, 2.5, 2.5)));
+        QVERIFY(near(bounds(function + QStringLiteral("Set('function', 'line(x, a=2, b=0.5)')\n"
+                                                      "Set('max', 0.75)\n")),
+                     QRectF(2.5, 7.5, 1.25, 2.5)));
+        QVERIFY(near(bounds(function + QStringLiteral("Set('function', 'line(x) + 0')\n")),
+                     QRectF(0, 0, 10, 10)));
+        QVERIFY(near(bounds(function + QStringLiteral("Set('function', 'line')\nSet('variable', 'y')\n"
+                                                      "Set('min', 0)\n")),
+                     QRectF(0, 0, 5, 5)));
+        // a curve: a quarter of the circle is on the page
+        QVERIFY(near(bounds(function + QStringLiteral("Set('function', 'circle')\n"
+                                                      "Set('variable', 't')\n")),
+                     QRectF(0, 0, 5, 5)));
+        QVERIFY(near(bounds(function + QStringLiteral("Set('function', '1 + t, 0.5')\n"
+                                                      "Set('variable', 't')\nSet('max', 0.5)\n")),
+                     QRectF(5, 2.5, 2.5, 0)));
+        // ... and it sets the ranges of its axes
+        QVERIFY(near(bounds(QStringLiteral("Set('x/min', 'Auto')\nSet('x/max', 'Auto')\n"
+                                           "Set('y/min', 'Auto')\nSet('y/max', 'Auto')\n"
+                                           "Set('x/autoRange', 'exact')\nSet('y/autoRange', 'exact')\n") +
+                            function +
+                            QStringLiteral("Set('function', 'circle')\nSet('variable', 't')\n")),
+                     QRectF(0, 0, 10, 10)));
+        QVERIFY(near(bounds(QStringLiteral("Add('implicit', name='i', autoadd=False)\nTo('i')\n"
+                                           "Set('function', 'ring')\n")),
+                     QRectF(0, 0, 5, 5)));
+        // (one coordinate is no curve, and a curve no value: told)
+        Document doc;
+        for (const char* set : {"Set('f/function', 't')\nSet('f/variable', 't')\n"}) {
+            QVERIFY(loadCommandScript(doc, QStringLiteral("Add('page', name='page1')\nTo('page1')\n"
+                                                          "Add('graph', name='g')\nTo('g')\n"
+                                                          "Add('function', name='f')\n") +
+                                               QLatin1String(set))
+                        .ok);
+            QVERIFY(renderTest(doc, *pages(doc)[0])
+                        .skippedTypes.join(QString())
+                        .contains(QLatin1String("2 coordinates")));
+        }
 #endif
     }
 

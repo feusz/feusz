@@ -9,6 +9,8 @@ add_library(feusz_gui STATIC
     databrowser.h databrowser.cpp
     partspane.h partspane.cpp
     variablespane.h variablespane.cpp
+    functionspane.h functionspane.cpp
+    valuemenu.h valuemenu.cpp
     datasetpicker.h datasetpicker.cpp
     historyview.h historyview.cpp
     datacreatedialog.h datacreatedialog.cpp

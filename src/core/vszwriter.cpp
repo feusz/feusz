@@ -95,8 +95,16 @@ QString expressionForVeusz(const Document& doc, QString expr, const QStringList&
     return expr;
 }
 
+// Whether `expr` names a function of the document
+bool namesFunction(const Document& doc, const QString& expr, const QStringList& own = {}) {
+    const QStringList names = partsIn(doc, expr, own);
+    return std::any_of(names.begin(), names.end(),
+                       [&](const QString& n) { return doc.function(n) != nullptr; });
+}
+
 // The texts of a setting that name parts, as Veusz can read them: a label
-// with their values now, a function with the names they have there
+// with their values now, a function with the names they have there, and the
+// functions in it written out
 std::optional<QVariant> partsForVeusz(const Setting& s, const QVariant& value) {
     const Document* doc = s.widget() ? s.widget()->document() : nullptr;
     if (!doc || doc->parts().empty() || value.metaType().id() != QMetaType::QString)
@@ -104,7 +112,18 @@ std::optional<QVariant> partsForVeusz(const Setting& s, const QVariant& value) {
     const QString text = value.toString();
     QString out;
     if (isFunctionSetting(s)) {
-        out = expressionForVeusz(*doc, text, functionSettingNames(s));
+        const QStringList own = functionSettingNames(s);
+        out = text;
+        if (namesFunction(*doc, text, own) && expressionEvaluator()) {
+            try {
+                const ExpressionWidgetScope scope(*s.widget());
+                out = expressionEvaluator()->expandedForVeusz(*doc, text, own);
+            } catch (const Error&) {
+                // (Veusz draws nothing; the function is reported)
+            }
+        } else {
+            out = expressionForVeusz(*doc, text, own);
+        }
     } else if (s.spec().cls == QLatin1String("DatasetExtended")) {
         out = doc->scopedDataset(text) ? text : expressionForVeusz(*doc, text);
     } else {
@@ -147,11 +166,12 @@ std::optional<QVariant> valueForVeusz(const Setting& s) {
     return partsForVeusz(s, value);
 }
 
-// Whether a dataset's expressions name a part Veusz has by another name
+// Whether a dataset's expressions name a part Veusz has by another name, or
+// a function, which it can call in other ways than Veusz
 bool namesPartPath(const Document& doc, const Dataset& ds) {
     for (const QString& expr : datasetExpressions(ds))
         for (const QString& name : partsIn(doc, expr))
-            if (name.contains(datapath::kSeparator))
+            if (name.contains(datapath::kSeparator) || doc.function(name))
                 return true;
     return false;
 }
@@ -336,8 +356,26 @@ QString partsSaveText(const Document& doc, Dialect dialect, bool after) {
     if (after != (dialect == Dialect::Veusz))
         return text;
     for (const auto& [name, part] : doc.parts()) {
-        if (after) {
-            const QString there = nameForVeusz(name);
+        const auto* f = std::get_if<Function>(&part);
+        const QString there = nameForVeusz(name);
+        if (after && f && f->exprs.size() == 1 && expressionEvaluator()) {
+            // (its parameters with the values they have of their own)
+            try {
+                const QString body = expressionEvaluator()->expandedForVeusz(
+                    doc, QStringLiteral("`%1`(%2)").arg(name, f->over.join(QStringLiteral(", "))),
+                    f->over);
+                text += QStringLiteral("AddCustom('definition', %1, %2)\n")
+                            .arg(pyReprString(QStringLiteral("%1(%2)").arg(
+                                     there, f->over.join(QStringLiteral(", ")))),
+                                 pyReprString(body));
+                if (there != name)
+                    text += commentedForVeusz(
+                        QStringLiteral("RemoveCustom(%1)\n")
+                            .arg(pyReprString(QStringLiteral("%1(%2)").arg(
+                                there, f->over.join(QStringLiteral(", "))))));
+            } catch (const Error&) {
+            }
+        } else if (after && !f) {
             const auto v = doc.variableValue(name);
             if (v && v->ok)
                 text += QStringLiteral("AddCustom('constant', %1, %2)\n")

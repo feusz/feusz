@@ -812,6 +812,35 @@ QVariant CommandInterface::GetVariable(const QString& name, const QString& part)
     return value->number;
 }
 
+void CommandInterface::SetFunction(const QString& name, const QVariant& expr, const QVariant& over,
+                                   const QVariantMap& params, const QVariantMap& domain,
+                                   bool implicit, const QString& format) {
+    const auto texts = [](const QVariant& v, const char* what) {
+        QVariantList items;
+        if (!pySequence(v, &items))
+            items = {v};
+        QStringList out;
+        for (const QVariant& i : std::as_const(items))
+            out << expressionText(i, what);
+        return out;
+    };
+    Function f;
+    f.exprs = texts(expr, "The expression");
+    if (!over.isNull())
+        f.over = texts(over, "The variable");
+    for (auto it = params.begin(); it != params.end(); ++it)
+        f.params[it.key()] = expressionText(it.value(), "A parameter");
+    for (auto it = domain.begin(); it != domain.end(); ++it) {
+        const QStringList ends = texts(it.value(), "The end of a domain");
+        if (ends.size() != 2)
+            throw Error(QStringLiteral("The domain of '%1' must be [min, max]").arg(it.key()));
+        f.domain[it.key()] = {ends[0], ends[1]};
+    }
+    f.implicit = implicit;
+    f.format = format;
+    m_doc.applyOperation(OperationPartsSet::one(name, f));
+}
+
 QStringList CommandInterface::GetParts(const QString& kind) const {
     QStringList out;
     for (const auto& [name, part] : m_doc.parts())

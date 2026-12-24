@@ -136,6 +136,9 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     split->setStretchFactor(1, 3);
     split->setStretchFactor(2, 2);
     split->setChildrenCollapsible(false);
+    middle->setMinimumWidth(300);
+    scroll->setMinimumWidth(200);
+    split->setSizes({200, 340, 240});
 
     connect(m_new, &QPushButton::clicked, this, [this] {
         if (!m_new->menu())
@@ -421,7 +424,7 @@ void PartsPane::addInsertButton(QLineEdit* edit) {
         all.sort();
         for (const QString& name : std::as_const(all))
             menu.addAction(name, edit, [edit, name] {
-                QString written = QString(name).replace(datapath::kSeparator, QLatin1Char('.'));
+                QString written = partReference(name);
                 if (!partNameProblem(name).isEmpty())
                     written = QLatin1Char('`') + name + QLatin1Char('`');
                 edit->insert(written);

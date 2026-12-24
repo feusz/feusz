@@ -1397,6 +1397,344 @@ private slots:
         QCOMPARE(expressionEvaluator()->evaluateText(doc, QStringLiteral("a")), QStringLiteral("4"));
     }
 
+    // (plan §7.6, step 3) Functions
+    void functions() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ExpressionEvaluator* ev = expressionEvaluator();
+        QStringList log;
+        const auto line = [&](const char* expr, const Column& x) {
+            return ev->evaluateFunction(doc, QLatin1String(expr), QStringLiteral("x"), x, log);
+        };
+        const auto fails = [&](const char* expr) {
+            try {
+                line(expr, {1, 2});
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        ci.SetVariable(QStringLiteral("fit/a"), 2, 0.5);
+        ci.SetFunction(QStringLiteral("fit/line"), QStringLiteral("a*x + b"), {},
+                       {{QStringLiteral("a"), QStringLiteral("fit.a")}, {QStringLiteral("b"), 1}},
+                       {{QStringLiteral("x"), QVariantList{0, QStringLiteral("2*fit.a")}}});
+        // alone, called, with other parameters, within an expression
+        QCOMPARE(line("fit.line", {1, 2}), (Column{3, 5}));
+        QCOMPARE(line("fit.line(x)", {1, 2}), (Column{3, 5}));
+        QCOMPARE(line("fit.line(x, b=0) - fit.line(0)", {1, 2}), (Column{1, 3}));
+        QCOMPARE(line("`fit/line`(x + 1, a=1)", {1, 2}), (Column{3, 4}));
+        // ... which a fit gives
+        QCOMPARE(ev->evaluateFunction(doc, QStringLiteral("fit.line"), QStringLiteral("x"), {1, 2},
+                                      log, {{QStringLiteral("a"), 10.}}),
+                 (Column{11, 21}));
+        // (a function of x drawn as x(y))
+        QCOMPARE(ev->evaluateFunction(doc, QStringLiteral("fit.line"), QStringLiteral("y"), {1}, log),
+                 (Column{3}));
+        QVERIFY(fails("fit.line(x, 2)").contains(QLatin1String("by name")));
+        QVERIFY(fails("fit.line(x, c=2)").contains(QLatin1String("no parameter 'c'")));
+        QVERIFY(fails("fit.line()").contains(QLatin1String("needs x")));
+        // its parameters follow the variables; one that fails says so
+        ci.SetVariable(QStringLiteral("fit/a"), 3, 0.5);
+        QCOMPARE(line("fit.line", {1, 2}), (Column{4, 7}));
+        ci.SetVariable(QStringLiteral("fit/a"), QStringLiteral("nothing"));
+        QVERIFY2(fails("fit.line").contains(QLatin1String("fit/a")), qPrintable(fails("fit.line")));
+        doc.undo();
+        // of datasets, variables and other functions; in datasets
+        ci.SetData(QStringLiteral("xs"), QVariantList{0, 10});
+        ci.SetData(QStringLiteral("ys"), QVariantList{0, 100});
+        ci.SetFunction(QStringLiteral("between"), QStringLiteral("interp(x, xs, ys) + fit.line(0)"));
+        QCOMPARE(line("between", {5}), (Column{51}));
+        ci.SetDataExpression(QStringLiteral("d"), QStringLiteral("between(xs/2)"), {}, {}, {}, true);
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{1, 51}));
+        ci.SetFunction(QStringLiteral("fit/line"), QStringLiteral("x + 2"));
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{2, 52}));
+        doc.undo();
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{1, 51}));
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit.line(2)"));
+        QCOMPARE(ci.GetVariable(QStringLiteral("v")).toDouble(), 7.);
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit.line"));
+        QVERIFY(doc.variableValue(QStringLiteral("v"))->problem().contains(
+            QLatin1String("is a function")));
+        // errors go through a function: of what it is called with, and what
+        // it names, but not of its parameters (which belong together)
+        ci.SetVariable(QStringLiteral("t"), 4, 0.1);
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit.line(t)"));
+        QVERIFY(std::abs(ci.GetVariable(QStringLiteral("v"), QStringLiteral("error")).toDouble() -
+                         0.3) < 1e-9);
+        ci.SetFunction(QStringLiteral("off"), QStringLiteral("x + 10*t"));
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("off(1)"));
+        QVERIFY(std::abs(ci.GetVariable(QStringLiteral("v"), QStringLiteral("error")).toDouble() -
+                         1) < 1e-9);
+        // circles
+        ci.SetFunction(QStringLiteral("p"), QStringLiteral("q(x)"));
+        ci.SetFunction(QStringLiteral("q"), QStringLiteral("p(x)"));
+        QVERIFY(fails("p").contains(QLatin1String("depends on itself")));
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("p(1)"));
+        QVERIFY(!doc.variableValue(QStringLiteral("v"))->ok);
+
+        // two variables: by their names, else in the order of the alphabet
+        const auto grid = [&](const char* expr, const char* a, const char* b) {
+            return ev->evaluateGrid(doc, QLatin1String(expr),
+                                    {{QLatin1String(a), {1, 2}}, {QLatin1String(b), {10, 20}}}, 1, 2,
+                                    log);
+        };
+        ci.SetFunction(QStringLiteral("s"), QStringLiteral("y - x"),
+                       QVariantList{QStringLiteral("x"), QStringLiteral("y")});
+        QCOMPARE(grid("s", "x", "y"), (Column{9, 18}));
+        QCOMPARE(grid("s", "z", "x"), (Column{-9, -18}));
+        QVERIFY(fails("s").contains(QLatin1String("runs over x, y")));
+        ci.SetData2DXYFunc(QStringLiteral("z2"), QVariantList{0, 1, 1}, QVariantList{0, 1, 1},
+                           QStringLiteral("s(x, y)"), true);
+        QCOMPARE(dynamic_cast<const Dataset2D&>(*doc.evaluated(QStringLiteral("z2"))).rows().at(1),
+                 (Column{1, 0}));
+        // coordinates
+        ci.SetFunction(QStringLiteral("circle"), QVariantList{QStringLiteral("r*cos(t)"),
+                                                              QStringLiteral("r*sin(t)")},
+                       QVariantList{QStringLiteral("t")}, {{QStringLiteral("r"), 2}},
+                       {{QStringLiteral("t"), QVariantList{0, QStringLiteral("2*pi")}}});
+        const auto points = ev->evaluatePoints(doc, QStringLiteral("circle"),
+                                               {{QStringLiteral("t"), {0}}}, 2, log);
+        QCOMPARE(points.size(), size_t(2));
+        QCOMPARE(points[0], (Column{2}));
+        QCOMPARE(points[1], (Column{0}));
+        QCOMPARE(ev->evaluatePoints(doc, QStringLiteral("u, 2*u, 3"), {{QStringLiteral("u"), {1, 2}}},
+                                    3, log),
+                 (std::vector<Column>{{1, 2}, {2, 4}, {3, 3}}));
+        QVERIFY_THROWS_EXCEPTION(Error, ev->evaluatePoints(doc, QStringLiteral("circle"),
+                                                           {{QStringLiteral("t"), {0}}}, 3, log));
+        QVERIFY(functionNamed(doc, QStringLiteral(" circle ")) != nullptr);
+        QVERIFY(functionNamed(doc, QStringLiteral("fit.line(x, a=(1))")) != nullptr);
+        QVERIFY(!functionNamed(doc, QStringLiteral("fit.line(x) + (1)")));
+        QCOMPARE(*functionDomain(doc, *doc.function(QStringLiteral("circle")), QStringLiteral("t")).max,
+                 2 * std::acos(-1.));
+
+        // what cannot be one
+        for (const QVariantList& over :
+             {QVariantList{}, QVariantList{QStringLiteral("x"), QStringLiteral("x")},
+              QVariantList{QStringLiteral("a b")}, QVariantList{QStringLiteral("lambda")}})
+            QVERIFY_THROWS_EXCEPTION(
+                Error, ci.SetFunction(QStringLiteral("bad"), QStringLiteral("1"), over));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetFunction(QStringLiteral("bad"), QVariantList{1, 1, 1, 1}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetFunction(QStringLiteral("bad"), 1, {}, {},
+                                                       {{QStringLiteral("t"), QVariantList{0, 1}}}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetFunction(QStringLiteral("xs"), 1));
+        QCOMPARE(ci.GetParts(QStringLiteral("function")).size(), 7);
+        Function f;
+        f.exprs = {QStringLiteral("amp*exp(-(x/tau)**2) + fit.a + 1e5 + xs + k(where=c)")};
+        QCOMPARE(unknownNames(doc, f), (QStringList{QStringLiteral("amp"), QStringLiteral("tau"),
+                                                    QStringLiteral("k"), QStringLiteral("c")}));
+        // old definitions as parts
+        const auto old = definitionPart(QStringLiteral("f(x, a)"), QStringLiteral("a*x"));
+        QCOMPARE(std::get<Function>(*old).over, (QStringList{QStringLiteral("x"), QStringLiteral("a")}));
+        QVERIFY(!definitionPart(QStringLiteral("f(*x)"), QStringLiteral("x")));
+    }
+
+    // EQ(): functions as formulas
+    void equations() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        const auto eq = [&](const char* expr) {
+            return expressionEvaluator()->evaluateText(doc, QLatin1String(expr));
+        };
+        ci.SetVariable(QStringLiteral("fit/a"), 2.3142, 0.04);
+        ci.SetVariable(QStringLiteral("fit/b"), -0.4512, 0.02);
+        ci.SetFunction(QStringLiteral("fit/line"), QStringLiteral("a*x + b"), {},
+                       {{QStringLiteral("a"), QStringLiteral("fit.a")},
+                        {QStringLiteral("b"), QStringLiteral("fit.b")}});
+        QCOMPARE(eq("EQ(fit.line)"), QStringLiteral("y = 2.31x \u2212 0.451"));
+        QCOMPARE(eq("EQ(fit.line, 'symbols')"), QStringLiteral("y = ax + b"));
+        QCOMPARE(eq("fit.line"), eq("EQ(fit.line)"));
+        ci.SetFunction(QStringLiteral("t"), QStringLiteral("a*x + b"), {},
+                       {{QStringLiteral("a"), 2}, {QStringLiteral("b"), -3}}, {}, false,
+                       QStringLiteral("v = {a}t + {b} {unit}"));
+        QCOMPARE(eq("EQ(t)"), QStringLiteral("v = 2t \u2212 3 {unit}"));
+        QCOMPARE(eq("EQ(t, 'symbols')"), QStringLiteral("v = at + b {unit}"));
+        struct {
+            const char* expr;
+            const char16_t* shown;
+        } const cases[] = {
+            {"x**2 - 2*x*c", u"x^{2} \u2212 2xc"},
+            {"-x**2", u"\u2212x^{2}"},
+            {"(-x)**2", u"(\u2212x)^{2}"},
+            {"(x + 1)*(x - 1)", u"(x + 1)(x \u2212 1)"},
+            {"x - (c - 1)", u"x \u2212 (c \u2212 1)"},
+            {"x + -c", u"x \u2212 c"},
+            {"x - -c", u"x + c"},
+            {"2*3*x", u"2\u00d73x"},
+            {"x*2", u"x\u00d72"},
+            {"amp*exp(-(x - x_0)**2/(2*sigma**2))",
+             u"amp\u00b7e^{\u2212\\frac{(x \u2212 x_{0})^{2}}{2{\\sigma}^{2}}}"},
+            {"sqrt(x + 1)", u"\u221a\\overline{x + 1}"},
+            {"x**0.5", u"\u221a\\overline{x}"},
+            {"x**(1/3)", u"x^{\\frac{1}{3}}"},
+            {"(x**2)**3", u"(x^{2})^{3}"},
+            {"sin(x)**2 + cos(2*x)", u"sin^{2}(x) + cos(2x)"},
+            {"log(x)/log10(x)", u"\\frac{ln(x)}{log_{10}(x)}"},
+            {"1.5e-7*x", u"1.5\u00d710^{\u22127}x"},
+            {"1e5*x", u"10^{5}x"},
+            {"pi*x", u"{\\pi}x"},
+            {"1*x + 1", u"x + 1"},
+            {"abs(x)/T_max_k", u"\\frac{|x|}{T_{max, k}}"},
+            {"numpy.exp(x)", u"e^{x}"},
+            // (none is known: the expression as it is)
+            {"where(x > 0, x, 0)", u"where(x > 0, x, 0)"},
+            {"x if x_1 else 0", u"x if x\\_1 else 0"},
+        };
+        for (const auto& c : cases) {
+            ci.SetFunction(QStringLiteral("f"), QLatin1String(c.expr), {},
+                           {{QStringLiteral("c"), 1}, {QStringLiteral("x_0"), 1},
+                            {QStringLiteral("sigma"), 1}, {QStringLiteral("amp"), 1},
+                            {QStringLiteral("T_max_k"), 1}, {QStringLiteral("x_1"), 1}});
+            QCOMPARE(eq("EQ(f, 'symbols')"), QStringLiteral("y = ") + QString::fromUtf16(c.shown));
+        }
+        const QVariantList xy{QStringLiteral("x"), QStringLiteral("y")};
+        ci.SetFunction(QStringLiteral("f"), QStringLiteral("x*y"), xy);
+        QCOMPARE(eq("EQ(f)"), QStringLiteral("z = xy"));
+        ci.SetFunction(QStringLiteral("f"), QStringLiteral("x**2 + y**2 - 1"), xy, {}, {}, true);
+        QCOMPARE(eq("EQ(f)"), QStringLiteral("x^{2} + y^{2} \u2212 1 = 0"));
+        ci.SetFunction(QStringLiteral("f"), QVariantList{QStringLiteral("cos(t)"),
+                                                         QStringLiteral("t")},
+                       QVariantList{QStringLiteral("t")});
+        QCOMPARE(eq("EQ(f)"), QStringLiteral("x = cos(t), y = t"));
+        ci.SetFunction(QStringLiteral("f_1"), QStringLiteral("t/2"),
+                       QVariantList{QStringLiteral("t")});
+        QCOMPARE(eq("EQ(f_1)"), QStringLiteral("f_{1}(t) = \\frac{t}{2}"));
+        // an old definition too
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("g(x)"), QStringLiteral("3*x"),
+                     QStringLiteral("append"));
+        QCOMPARE(eq("EQ(g)"), QStringLiteral("y = 3x"));
+        QVERIFY(eq("EQ(3)").contains(QLatin1String("needs a function")));
+    }
+
+    // Functions in data scopes, renamed, saved and read, also by Veusz
+    void functionsNamed() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("run/x"), QVariantList{1, 2});
+        ci.SetData(QStringLiteral("run/k"), QVariantList{7, 7});
+        ci.SetVariable(QStringLiteral("k"), 2);
+        ci.SetVariable(QStringLiteral("fit/b"), 1);
+        ci.SetFunction(QStringLiteral("fit/line"), QStringLiteral("a*x*k + fit.b"), {},
+                       {{QStringLiteral("a"), QStringLiteral("k")}},
+                       {{QStringLiteral("x"), QVariantList{QStringLiteral("k"), QVariant()}}});
+        ci.SetFunction(QStringLiteral("twice"), QStringLiteral("2*fit.line(x, a=c)"), {},
+                       {{QStringLiteral("c"), 3}}, {}, false, QStringLiteral("y = {c}"));
+        ci.SetFunction(QStringLiteral("helix"),
+                       QVariantList{QStringLiteral("cos(t)"), QStringLiteral("sin(t)"),
+                                    QStringLiteral("t")},
+                       QVariantList{QStringLiteral("t")});
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Set(QStringLiteral("dataScope"), QStringLiteral("run"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("xy1/yData"), QStringLiteral("fit.line(x)"));
+        ci.Add(QStringLiteral("function"));
+        ci.Set(QStringLiteral("function1/function"), QStringLiteral("twice"));
+        ci.Add(QStringLiteral("label"));
+        ci.Set(QStringLiteral("label1/label"), QStringLiteral("%{{ EQ(twice) }}%"));
+        QStringList log;
+        const auto y = [&](const Document& d) {
+            // (the function's own names are those at the top level)
+            const DataScopeGuard scope(QStringLiteral("run"));
+            return evaluateDataset1D(d, QStringLiteral("fit.line(x)"), log)->data();
+        };
+        QCOMPARE(y(doc), (Column{5, 9}));
+        QCOMPARE(partInputs(doc, QStringLiteral("fit/line")),
+                 (QStringList{QStringLiteral("fit/b"), QStringLiteral("k")}));
+
+        // renamed: a parameter "a" is not the variable "a"
+        ci.SetVariable(QStringLiteral("a"), 100);
+        ci.RenamePart(QStringLiteral("a"), QStringLiteral("a2"));
+        QCOMPARE(doc.function(QStringLiteral("fit/line"))->exprs.first(),
+                 QStringLiteral("a*x*k + fit.b"));
+        ci.RenamePart(QStringLiteral("fit/line"), QStringLiteral("model"));
+        QCOMPARE(doc.function(QStringLiteral("twice"))->exprs.first(),
+                 QStringLiteral("2*model(x, a=c)"));
+        QCOMPARE(doc.resolveSetting(nullptr, QStringLiteral("/page1/graph1/xy1/yData"))
+                     ->value().toString(),
+                 QStringLiteral("model(x)"));
+        ci.RenamePart(QStringLiteral("k"), QStringLiteral("gain"));
+        const Function f = *doc.function(QStringLiteral("model"));
+        QCOMPARE(f.exprs.first(), QStringLiteral("a*x*gain + fit.b"));
+        QCOMPARE(f.params.at(QStringLiteral("a")), QStringLiteral("gain"));
+        QCOMPARE(f.domain.at(QStringLiteral("x")).min, QStringLiteral("gain"));
+        // (a name a function has for itself would hide it)
+        QVERIFY_THROWS_EXCEPTION(Error,
+                                 ci.RenamePart(QStringLiteral("gain"), QStringLiteral("a")));
+        ci.RenamePart(QStringLiteral("model"), QStringLiteral("fit/line"));
+
+        const QString saved = documentSaveText(doc);
+        Document back;
+        QVERIFY(loadCommandScript(back, saved, {}, true).ok);
+        QVERIFY(back.parts() == doc.parts());
+        back.setTrusted(true);
+        QCOMPARE(y(back), (Column{5, 9}));
+        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("function helix")));
+
+        // for Veusz: the functions written out
+        const QString veusz = documentSaveText(doc, {}, LinkedData::Linked, Dialect::Veusz);
+        Document plain;
+        plain.setTrusted(true);
+        QVERIFY(loadCommandScript(plain,
+                                  QString(veusz).remove(
+                                      QRegularExpression(QStringLiteral("(?m)^#feusz.*\n"))),
+                                  {}, true)
+                    .ok);
+        QVERIFY(plain.parts().empty());
+        const QString fn = plain.resolveSetting(nullptr, QStringLiteral("/page1/graph1/function1/"
+                                                                        "function"))
+                               ->value().toString();
+        QCOMPARE(expressionEvaluator()->evaluateFunction(plain, fn, QStringLiteral("x"), {1, 2}, log),
+                 (Column{14, 26}));
+        QCOMPARE(expressionEvaluator()->evaluateFunction(plain, QStringLiteral("fit_line(x)"),
+                                                         QStringLiteral("x"), {1, 2}, log),
+                 (Column{5, 9}));
+        QCOMPARE(plain.resolveSetting(nullptr, QStringLiteral("/page1/graph1/label1/label"))
+                     ->value().toString(),
+                 QStringLiteral("y = 3"));
+        Document restored;
+        restored.setTrusted(true);
+        QVERIFY(loadCommandScript(restored, veusz, {}, true).ok);
+        QVERIFY(restored.parts() == doc.parts());
+        QVERIFY(restored.customs(CustomKind::Definition).empty());
+    }
+
+    void functionsUntrusted() {
+        Document doc;
+        CommandInterface ci(doc);
+        QStringList log;
+        const auto call = [&](const char* expr) {
+            return expressionEvaluator()->evaluateFunction(doc, QLatin1String(expr),
+                                                           QStringLiteral("x"), {1, 2}, log);
+        };
+        ci.SetVariable(QStringLiteral("v"), 3);
+        ci.SetData(QStringLiteral("d"), QVariantList{1, 2});
+        ci.SetFunction(QStringLiteral("f"), QStringLiteral("a*x**2 + v"), {},
+                       {{QStringLiteral("a"), QStringLiteral("sum(d)")}});
+        QCOMPARE(call("f"), (Column{6, 15}));
+        QCOMPARE(call("f(x, a=1) + 1"), (Column{5, 8}));
+        for (const char* body : {"__import__('os').getcwd()", "x.__class__", "ones(10**9).sum()",
+                                 "9**9**9", "open('x')", "(lambda: x)()", "f(x)", "d(x)",
+                                 "[f][0](x)", "x._DS_('v', 'data')"}) {
+            ci.SetFunction(QStringLiteral("bad"), QLatin1String(body));
+            QVERIFY_THROWS_EXCEPTION(Error, (call("bad(f)"), call("bad"), call("bad*0 + f(d(1))")));
+        }
+        // each calls the one before it many times: stopped at the deadline
+        // or refused, not left to run
+        ci.SetFunction(QStringLiteral("g0"), QStringLiteral("x + 1"));
+        for (int i = 1; i <= 40; ++i)
+            ci.SetFunction(QStringLiteral("g%1").arg(i),
+                           QStringLiteral("g%1(x) + g%1(x + 1)").arg(i - 1));
+        QVERIFY_THROWS_EXCEPTION(Error, call("g40"));
+        QCOMPARE(expressionEvaluator()->evaluateText(doc, QStringLiteral("EQ(f, 'symbols')")),
+                 QStringLiteral("y = ax^{2} + v"));
+    }
+
     void pluginValuesOfDocuments() {
         // the results of a plugin belong to each document, and are made
         // again when what they depend on changes

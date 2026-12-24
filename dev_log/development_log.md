@@ -1462,3 +1462,45 @@ The first step of stage H (`project_plan.md` §7.6).
 
 Errors that are not independent are still added as if they were: two variables
 of one fit, for example. This is noted in `future_plan.md`.
+
+## 2026-12-25: Functions (step 3)
+
+- `Function` in `core/parts`: the variables that run, one expression or two or
+  three for coordinates, parameters with their own values, a domain, F = 0, and
+  how it is written. `SetFunction` makes one.
+- In expressions it is called: `line(x)`, `line(x, a=2)`. Parameters are given
+  by name only, so their order means nothing. Where a plot takes a function the
+  name alone will do; then a fit's parameters of the same names are given to
+  it. Its expressions name datasets and parts at the top level, whatever the
+  data scope of what calls it.
+- Errors go through a call from what it is called with and what it names. Those
+  of its own parameters are left out: they belong together (a fit's), and
+  adding them as independent would be wrong.
+- A function that calls itself is told, and calls nest 50 deep at most. In an
+  untrusted document its expression is checked and guarded as any other, and
+  nothing but a function of the document can be called through a name.
+- `f(x, a=1)` where a dataset is named `a`: the argument's name is no longer
+  replaced by the dataset (a syntax error before), nor changed by renaming.
+- Plots: the function widget's variable `t` draws the curve (x, y)(t);
+  `function3d` has the mode `x,y,z=fns(u,v)`, a surface through points of its
+  own. One function giving all the coordinates is enough in one of the
+  settings. A function's domain is used where the plot has no range. Both new
+  choices are Feusz' own and reported when saving `.vsz`.
+- `EQ(f)` and `EQ(f, 'symbols')` in labels: products without signs, powers,
+  fractions, roots, e^x, Greek names, subscripts from `x_0`. Veusz' markup has
+  no root over a term, so a root sign and a line are used. An expression with
+  anything else (`where()`, conditions) is shown as it is typed.
+- Saved as `.vsz`: a definition with the parameters' present values. In plots
+  the function is written out, so different parameter values are kept. A
+  dataset whose expression calls a function is written as values.
+- The Functions mode (Alt+4). A name in an expression that nothing else has
+  becomes a parameter, and leaves with it. The preview is drawn by the page's
+  own renderer from a copy of the document. "Show in plot" and "Show equation"
+  use the graph chosen, or a new one, in one undo step.
+- Old functions are listed there and stay definitions while they can be
+  written as one. Making a definition a variable or function now also converts
+  those that use it (this was refused in step 2).
+- In Properties: "Register as function" on a function setting, "Insert value"
+  on labels, keys and titles, also in the larger text box.
+- The renderer comparison with Veusz found one mistake on the way: a function
+  on a reversed axis lost its range.

@@ -49,12 +49,19 @@ QStringList plotterAxes(const Widget& plotter) {
     return out;
 }
 
+bool isParametric(const Widget& p) {
+    return p.typeName() == QLatin1String("function") &&
+           settingString(p.settings(), QStringLiteral("variable")) == QLatin1String("t");
+}
+
 std::vector<std::pair<QString, QString>> affectedAxes(const Widget& p) {
     const SettingsGroup& s = p.settings();
     const QString x = settingString(s, QStringLiteral("xAxis"), QStringLiteral("x"));
     const QString y = settingString(s, QStringLiteral("yAxis"), QStringLiteral("y"));
     const QString t = p.typeName();
     if (t == QLatin1String("function")) { // (a fit's are its data's, as others')
+        if (isParametric(p))
+            return {{x, QStringLiteral("sx")}, {y, QStringLiteral("sy")}};
         if (settingString(s, QStringLiteral("variable"), QStringLiteral("x")) == QLatin1String("x"))
             return {{y, QStringLiteral("both")}};
         return {{x, QStringLiteral("both")}};
@@ -75,6 +82,8 @@ std::vector<std::pair<QString, QString>> affectedAxes(const Widget& p) {
 std::vector<std::pair<QString, QString>> requiredAxes(const Widget& p) {
     // Veusz FunctionPlotter.requiresAxisRange(), also a fit's
     if (p.typeName() != QLatin1String("function") && p.typeName() != QLatin1String("fit"))
+        return {};
+    if (isParametric(p))
         return {};
     const SettingsGroup& s = p.settings();
     if (settingString(s, QStringLiteral("variable"), QStringLiteral("x")) == QLatin1String("x"))

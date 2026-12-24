@@ -208,12 +208,8 @@ void VariablesPane::commit() {
                     std::make_unique<OperationCustomsSet>(CustomKind::Definition, std::move(list)));
                 return;
             }
-            if (const QStringList users = definitionUsers(doc, name); !users.isEmpty())
-                throw Error(tr("“%1” in Custom definitions uses it, and can only use other "
-                               "definitions there")
-                                .arg(users.first()));
         }
-        doc.applyOperation(OperationPartsSet::one(name, v));
+        doc.applyOperation(std::make_unique<OperationPartsSet>(definitionsToParts(doc, name, v)));
     });
 }
 

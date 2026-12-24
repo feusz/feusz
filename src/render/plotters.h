@@ -29,6 +29,9 @@ const Widget* lookupAxis(const Widget& plotter, const QString& name);
 // names of the axes a plotter uses (xAxis, yAxis)
 QStringList plotterAxes(const Widget& plotter);
 
+// (Feusz, plan §7.6) Whether `p` is a function plotted as a curve (x, y)(t)
+bool isParametric(const Widget& p);
+
 // (axis name, dependency name) pairs whose range the plotter affects
 std::vector<std::pair<QString, QString>> affectedAxes(const Widget& plotter);
 

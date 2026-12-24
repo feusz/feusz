@@ -269,7 +269,11 @@ QString partTextRenamed(const Document& doc, const QString& text, bool label, co
     return label ? changedLabel(text, one) : one(text);
 }
 
-bool textNames(const Document& doc, const QString& text, TextKind kind, const QString& name) {
+// (`own`: the words with another meaning in it)
+bool textNames(const Document& doc, const QString& text, TextKind kind, const QStringList& own,
+               const QString& name) {
+    if (own.contains(name.section(datapath::kSeparator, 0, 0)))
+        return false;
     bool found = false;
     const auto one = [&](const QString& expr) {
         found = found || expressionNamesDataset(expr, name, {}, &doc);
@@ -431,6 +435,16 @@ struct Match {
     QString part;
 };
 
+// Whether word `i` is the name of an argument, "a" in "f(x, a=1)"
+bool argumentName(const QStringList& bits, qsizetype i) {
+    QStringList after;
+    for (++i; i < bits.size() && after.size() < 2; ++i)
+        if (!bits[i].trimmed().isEmpty())
+            after << bits[i];
+    return !after.isEmpty() && after.first() == QLatin1String("=") &&
+           (after.size() < 2 || after.last() != QLatin1String("="));
+}
+
 // As driver.py::_folder_dataset: the first dataset ends a chain. Any
 // subsequent attributes (e.g. .mean()) are not dataset names.
 std::vector<Match> expressionMatches(const QStringList& bits, const QString& name,
@@ -449,6 +463,8 @@ std::vector<Match> expressionMatches(const QStringList& bits, const QString& nam
             QString part;
             const QString candidate = datapath::joined(prefix, wordName(bits[j], &part));
             if (candidate == name) {
+                if (argumentName(bits, j))
+                    break;
                 found.push_back({i, j, part});
                 break;
             }
@@ -580,8 +596,8 @@ std::vector<DatasetReference> datasetReferences(const Document& doc, const QStri
     }
     for (const auto& [other, part] : doc.parts()) {
         Part copy = part;
-        forEachPartText(copy, [&](const char* what, QString& text, TextKind kind) {
-            if (textNames(doc, text, kind, name))
+        forEachPartText(copy, [&](const char* what, QString& text, TextKind kind, const QStringList& own) {
+            if (textNames(doc, text, kind, own, name))
                 out.push_back({partKind(part) + QLatin1Char(' ') + other, QLatin1String(what)});
         });
     }
@@ -637,8 +653,8 @@ std::set<QString> referencedDatasets(const Document& doc, const QString& under) 
     }
     for (const auto& [other, part] : doc.parts()) {
         Part copy = part;
-        forEachPartText(copy, [&](const char*, QString& text, TextKind kind) {
-            check([&](const QString& n) { return textNames(doc, text, kind, n); });
+        forEachPartText(copy, [&](const char*, QString& text, TextKind kind, const QStringList& own) {
+            check([&](const QString& n) { return textNames(doc, text, kind, own, n); });
         });
     }
     for (const QString& st : doc.preservedStatements())
@@ -746,11 +762,11 @@ QStringList partInputs(const Document& doc, const QString& name) {
     };
     if (const Part* part = doc.part(name)) {
         Part copy = *part;
-        forEachPartText(copy, [&](const char*, QString& text, TextKind kind) {
+        forEachPartText(copy, [&](const char*, QString& text, TextKind kind, const QStringList& own) {
             if (kind == TextKind::Label)
                 changedLabel(text, [&](const QString& expr) { return add(expr); });
             else
-                add(text);
+                add(text, own);
         });
     } else {
         for (const auto& d : doc.customs(CustomKind::Definition))
@@ -769,12 +785,64 @@ QStringList definitionUsers(const Document& doc, const QString& name) {
     return out;
 }
 
+std::unique_ptr<Operation> registerFunctionOperation(const Document& doc, const QString& path,
+                                                     QString* name) {
+    const Setting* s = doc.resolveSetting(nullptr, path);
+    if (!s || !isFunctionSetting(*s) || !s->widget())
+        throw Error(QStringLiteral("'%1' is not a function plotted").arg(path));
+    const QString expr = s->value().toString();
+    const SettingsGroup& w = s->widget()->settings();
+    const auto text = [&](const char* setting, const char* def) {
+        const Setting* v = w.setting(QLatin1String(setting));
+        return v ? v->value().toString() : QString::fromLatin1(def);
+    };
+    Function f;
+    f.exprs = {expr};
+    const QString type = s->widget()->typeName();
+    if (type == QLatin1String("implicit")) {
+        f.over = {QStringLiteral("x"), QStringLiteral("y")};
+        f.implicit = true;
+    } else if (type == QLatin1String("function3d")) {
+        const QString mode = text("mode", "x,y,z=fns(t)");
+        f.over = mode.section(QLatin1Char('('), 1).section(QLatin1Char(')'), 0, 0)
+                     .split(QLatin1Char(','));
+    } else {
+        f.over = {text("variable", type == QLatin1String("nonorthfunc") ? "a" : "x")};
+        if (f.over.first() == QLatin1String("t")) {
+            // "cos(t), sin(t)": the commas outside brackets
+            f.exprs.clear();
+            int depth = 0;
+            qsizetype from = 0;
+            for (qsizetype i = 0; i <= expr.size(); ++i) {
+                const QChar c = i < expr.size() ? expr[i] : QLatin1Char(',');
+                depth += QStringLiteral("([{").contains(c) ? 1 : QStringLiteral(")]}").contains(c) ? -1 : 0;
+                if (c == QLatin1Char(',') && (depth == 0 || i == expr.size())) {
+                    f.exprs << expr.mid(from, i - from).trimmed();
+                    from = i + 1;
+                }
+            }
+        }
+    }
+    if (type == QLatin1String("fit"))
+        if (const Setting* v = w.setting(QStringLiteral("values")))
+            for (const auto& [n, value] : v->value().toMap().asKeyValueRange())
+                f.params[n] = pyRepr(value);
+    for (const QString& n : unknownNames(doc, f))
+        f.params[n] = QStringLiteral("1");
+    checkFunction(f);
+    *name = uniquePartName(doc, QStringLiteral("f"));
+    auto op = std::make_unique<OperationMultiple>(QStringLiteral("register function"));
+    op->add(OperationPartsSet::one(*name, f));
+    op->add(OperationSettingSet::value(s->path(), *name));
+    return op;
+}
+
 std::unique_ptr<Operation> partRenameOperation(const Document& doc, const QString& fromName,
                                                const QString& toName, bool references) {
     const Part* part = doc.part(fromName);
     const bool old = !part && isDefinition(doc, fromName);
     if (!part && !old)
-        throw Error(QStringLiteral("There is no variable '%1'").arg(fromName));
+        throw Error(QStringLiteral("There is no variable or function '%1'").arg(fromName));
     if (const QString why = partNameProblem(toName); !why.isEmpty())
         throw Error(QStringLiteral("'%1' cannot be used as a name: %2").arg(toName, why));
     const QString from = datapath::canonical(fromName), to = datapath::canonical(toName);
@@ -849,9 +917,12 @@ void renameInParts(const Document& doc, const QString& from, const QString& to,
                    OperationPartsSet::New& parts) {
     for (const auto& [other, part] : doc.parts()) {
         Part now = part;
-        forEachPartText(now, [&](const char*, QString& text, TextKind kind) {
-            if (!textNames(doc, text, kind, from))
+        forEachPartText(now, [&](const char*, QString& text, TextKind kind, const QStringList& own) {
+            if (!textNames(doc, text, kind, own, from))
                 return;
+            if (own.contains(to.section(datapath::kSeparator, 0, 0)))
+                throw Error(QStringLiteral("Function '%1' uses it, and has a variable '%2' of its own")
+                                .arg(other, to.section(datapath::kSeparator, 0, 0)));
             bool ok = true;
             const QString n =
                 partTextRenamed(doc, text, kind == TextKind::Label, from, to, &ok);

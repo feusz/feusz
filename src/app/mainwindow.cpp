@@ -9,6 +9,7 @@
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/parts.h"
 #include "core/linkedfile.h"
 #include "core/pngembed.h"
 #include "core/preferences.h"
@@ -55,6 +56,7 @@
 #include "stylesheetdialog.h"
 #include "tutorial.h"
 #include "uicolors.h"
+#include "functionspane.h"
 #include "variablespane.h"
 #include "updatecheck.h"
 #include "widgettreemodel.h"
@@ -429,6 +431,9 @@ void MainWindow::createToolbars() {
     addMode(Mode::Variables, "ModeVariables", "feusz-mode-variables", tr("Variables"),
             tr("Single values: constants, results of expressions, texts and dates (%1)")
                 .arg(QKeySequence(tr("Alt+3")).toString(QKeySequence::NativeText)));
+    addMode(Mode::Functions, "ModeFunctions", "feusz-mode-functions", tr("Functions"),
+            tr("Functions, to plot, to use in expressions and to fit (%1)")
+                .arg(QKeySequence(tr("Alt+4")).toString(QKeySequence::NativeText)));
     m_modeActions[size_t(m_mode)]->setChecked(true);
 
     setToolbarIconSize(Preferences::instance().value(QStringLiteral("toolbar_size")).toInt());
@@ -439,6 +444,8 @@ void MainWindow::createToolbars() {
 DataEditor* MainWindow::dataEditor() const { return m_dataEditor; }
 
 VariablesPane* MainWindow::variablesPane() const { return m_variables; }
+
+FunctionsPane* MainWindow::functionsPane() const { return m_functions; }
 
 void MainWindow::closeSession() {
     // Capture sessions can outlive the dialog that started them.
@@ -586,6 +593,7 @@ void MainWindow::createDocks() {
     // (Feusz) Go to binding
     connect(m_properties, &PropertyEditor::widgetRequested, this,
             [this](const QString& path) { selectWidget(path, QStringLiteral("new")); });
+    connect(m_properties, &PropertyEditor::partRequested, this, &MainWindow::showPart);
     connect(m_formatting, &FormattingTabs::widgetRequested, this,
             [this](const QString& path) { selectWidget(path, QStringLiteral("new")); });
 
@@ -671,6 +679,13 @@ void MainWindow::createDocks() {
     connect(m_variables, &VariablesPane::customDefinitionsRequested, this,
             [this] { findChild<QAction*>(QStringLiteral("EditCustom"))->trigger(); });
     connectPane(m_variables);
+    m_functions = new FunctionsPane(document());
+    m_modes->addWidget(m_functions);
+    connect(m_functions, &FunctionsPane::customDefinitionsRequested, this,
+            [this] { findChild<QAction*>(QStringLiteral("EditCustom"))->trigger(); });
+    connect(m_functions, &FunctionsPane::plotRequested, this, &MainWindow::plotFunction);
+    connect(m_functions, &FunctionsPane::equationRequested, this, &MainWindow::showEquation);
+    connectPane(m_functions);
     // (dataset_editor.md §4) under the Data pane, in both modes: where
     // the selected datasets are used, and the buttons to add datasets
     auto* dataPane = new QWidget;
@@ -964,6 +979,7 @@ void MainWindow::createActions() {
         {Mode::Plot, "ViewModePlot", tr("&Plot"), QKeySequence(tr("Alt+1"))},
         {Mode::Data, "ViewModeData", tr("&Data"), QKeySequence(tr("Alt+2"))},
         {Mode::Variables, "ViewModeVariables", tr("&Variables"), QKeySequence(tr("Alt+3"))},
+        {Mode::Functions, "ViewModeFunctions", tr("&Functions"), QKeySequence(tr("Alt+4"))},
     };
     for (const auto& entry : modeEntries) {
         const Mode mode = std::get<0>(entry);
@@ -1340,6 +1356,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     m_session->bind(m_pageScroll.data());
     m_session->bind(m_dataEditor.data());
     m_session->bind(m_variables.data());
+    m_session->bind(m_functions.data());
     setMode(m_mode); // (the new panes as the mode wants them)
     m_tree->expandAll();
     m_treeNameFit->fit();
@@ -2089,6 +2106,8 @@ QWidget* MainWindow::modeWidget(Mode mode) const {
         return m_dataEditor;
     case Mode::Variables:
         return m_variables;
+    case Mode::Functions:
+        return m_functions;
     case Mode::Plot:
         break;
     }
@@ -2113,6 +2132,81 @@ void MainWindow::showPart(const QString& name) {
     }
     if (m_variables->select(name))
         setMode(Mode::Variables);
+    else if (m_functions->select(name))
+        setMode(Mode::Functions);
+}
+
+QString MainWindow::graphFor(const QString& type, CommandInterface& ci) {
+    if (const Widget* w = insertionParent(type))
+        return w->path();
+    const bool flat = type != QLatin1String("function3d");
+    const Widget* page = nullptr;
+    for (const Widget* w = selectedWidget(); w; w = w->parent())
+        if (w->typeName() == QLatin1String("page"))
+            page = w;
+    if (!page)
+        page = document()->findWidget(m_pageView->pagePath());
+    if (page && page->typeName() != QLatin1String("page"))
+        page = nullptr; // (no page: the document itself)
+    // a graph there is on it
+    const std::function<const Widget*(const Widget&)> find = [&](const Widget& w) -> const Widget* {
+        if (document()->spec().isAllowedParent(type, w.typeName()))
+            return &w;
+        for (const auto& c : w.children())
+            if (const Widget* found = find(*c))
+                return found;
+        return nullptr;
+    };
+    if (page)
+        if (const Widget* found = find(*page))
+            return found->path();
+    ci.To(QStringLiteral("/"));
+    QString path = page ? page->path() : QLatin1Char('/') + ci.Add(QStringLiteral("page"));
+    ci.To(path);
+    if (!flat) {
+        path = joinPath(path, ci.Add(QStringLiteral("scene3d")));
+        ci.To(path);
+    }
+    return joinPath(path, ci.Add(flat ? QStringLiteral("graph") : QStringLiteral("graph3d")));
+}
+
+void MainWindow::plotFunction(const QString& name) {
+    const Function* f = document()->function(name);
+    const auto plot = f ? functionPlot(name, *f) : std::nullopt;
+    if (!plot)
+        return;
+    addShown(plot->widget, plot->settings, tr("plot function"));
+}
+
+void MainWindow::showEquation(const QString& name) {
+    addShown(QStringLiteral("label"),
+             {{QStringLiteral("label"), QStringLiteral("%{{ EQ(%1) }}%").arg(partReference(name))},
+              {QStringLiteral("xPos"), QVariantList{0.05}},
+              {QStringLiteral("yPos"), QVariantList{0.9}}},
+             tr("show equation"));
+}
+
+void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QVariant>>& settings,
+                          const QString& descr) {
+    // (a label can be in a page too: here it belongs to a graph)
+    QString made;
+    try {
+        document()->applyBatch(descr, [&] {
+            CommandInterface ci(*document());
+            const QString graph =
+                graphFor(type == QLatin1String("label") ? QStringLiteral("function") : type, ci);
+            ci.To(graph);
+            KwArgs args;
+            for (const auto& [n, v] : settings)
+                args << qMakePair(n, v);
+            made = joinPath(graph, ci.Add(type, args));
+        });
+    } catch (const Error& e) {
+        showError(e.message());
+        return;
+    }
+    setMode(Mode::Plot);
+    selectWidget(made, QStringLiteral("new"));
 }
 
 void MainWindow::setMode(Mode mode) {

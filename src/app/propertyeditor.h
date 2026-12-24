@@ -95,6 +95,8 @@ signals:
     void showDataRequested(const QStringList& names);
     // (Feusz) a widget to select, such as the binding setting a setting
     void widgetRequested(const QString& path);
+    // (Feusz, plan §7.6) a part of the document to show in its mode
+    void partRequested(const QString& name);
 
 protected:
     // (PR #840) Ctrl+B, I and U in the text editors
@@ -226,6 +228,8 @@ signals:
     void errorMessage(const QString& msg);
     void showDataRequested(const QStringList& names);
     void widgetRequested(const QString& path);
+    // (Feusz, plan §7.6) a part of the document to show in its mode
+    void partRequested(const QString& name);
 
 private:
     void loadTab(int index);

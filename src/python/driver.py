@@ -107,7 +107,7 @@ def run(text, filename, commands):
 # Dataset expressions: Veusz datasets/expression.py and document/evaluate.py,
 # with an allow-list check for documents the user has not trusted (plan §6)
 
-import ast, collections, functools, importlib, re
+import ast, collections, copy, functools, importlib, re
 
 _split_re = re.compile(r'(`.*?`|[\.+\-*/\(\)\[\],<>=!|%^~& ])')
 _quote_re = re.compile(r'^`.*`$')
@@ -263,6 +263,7 @@ def _substitute_scoped(names, expression, thispart):
 
     return ast.unparse(ast.fix_missing_locations(Replace().visit(tree)))
 
+@functools.lru_cache(maxsize=512)
 def _substitute(names, expression, thispart):
     """Veusz substituteDatasets(): dataset names become _DS_(name, part)."""
     scoped = _substitute_scoped(names, expression, thispart)
@@ -275,6 +276,11 @@ def _substitute(names, expression, thispart):
             bits.append(piece)
         else:
             bits += _split_re.split(piece)
+    def keyword(i):
+        # (Feusz) "a" in "f(x, a=1)": an argument's name, not a dataset
+        after = [b for b in bits[i + 1:i + 12] if b.strip()][:2]
+        return after[:1] == ['='] and after[1:] != ['=']
+
     for i, bit in enumerate(bits):
         part = thispart
         if _quote_re.match(bit):
@@ -286,7 +292,7 @@ def _substitute(names, expression, thispart):
                 if bitbits[-1] in _PARTS:
                     part = bitbits.pop(-1)
                 bit = '_'.join(bitbits)
-            if bit in names:
+            if bit in names and not keyword(i):
                 bits[i] = '_DS_(%s, %s)' % (repr(bit), repr(part))
     return ''.join(bits)
 
@@ -367,6 +373,9 @@ def _validate(tree, names):
             if node.id not in names:
                 raise UnsafeExpression("name '%s' is not allowed" % node.id)
         elif isinstance(node, ast.Call):
+            if (isinstance(node.func, ast.Call) and isinstance(node.func.func, ast.Name) and
+                    node.func.func.id == '_DS_'):
+                continue # (a function of the document: nothing else can be called)
             if not isinstance(node.func, ast.Name):
                 raise UnsafeExpression('only functions given by name can be called')
             if node.func.id == '_DS_' and not (
@@ -1230,10 +1239,133 @@ def _dataset(name, part):
     import numpy as N
     v = _feusz.dataset(name, part)
     if isinstance(v, tuple):
+        if type(v[0]) is str:
+            return _Function(*v)
         return N.frombuffer(v[0], dtype=N.float64).reshape(v[1]).copy()
     if type(v) is float: # (a variable: numpy's division by zero, ...)
         return N.float64(v)
     return v
+
+_calls = threading.local()  # (names: the functions being called)
+
+class _Function:
+    """(Feusz, plan 7.6) A function of the document. Called with the values
+    of the variables it runs over, and those of parameters by name. Its
+    expressions name datasets and parts at the top level; `ds`: what gives
+    their values."""
+
+    __slots__ = ('name', 'exprs', 'over', 'params', 'implicit', 'format', 'ds', '_code')
+    __array_ufunc__ = None
+
+    def __init__(self, name, exprs, over, params, implicit, format, ds=None):
+        self.name, self.exprs, self.over, self.params = name, exprs, over, params
+        self.implicit, self.format, self.ds = implicit, format, ds or _dataset
+        self._code = None
+
+    def _own(self):
+        return frozenset(self.over) | frozenset(self.params)
+
+    def substituted(self):
+        """Its expressions, naming datasets and parts by _DS_()"""
+        names = _feusz.context()[0]
+        own = self._own()
+        names = frozenset(n for n in names if n.split('/')[0] not in own)
+        return [_substitute(names, e, 'data') for e in self.exprs]
+
+    def _compiled(self):
+        if self._code is None:
+            _, imports, definitions, trusted = _feusz.context()
+            ctx = _context(trusted, tuple(map(tuple, imports)), tuple(map(tuple, definitions)))[0]
+            own = self._own()
+            for e in self.exprs:
+                _check_length(e, trusted)
+            self._code = ([_compile(e, trusted, _allowed_names(ctx) | own | {'_DS_'},
+                                    'function %s' % self.name, substituted=True)
+                           for e in self.substituted()], ctx, trusted)
+        return self._code
+
+    def _top(self, name, part):
+        # (in every data scope)
+        return self.ds('/' + name.lstrip('/'), part)
+
+    def param(self, name):
+        """The value parameter `name` has of its own"""
+        import numpy as N
+        text = self.params[name]
+        try:
+            return N.float64(text)
+        except ValueError:
+            pass
+        names, imports, definitions, trusted = _feusz.context()
+        ctx = _context(trusted, tuple(map(tuple, imports)), tuple(map(tuple, definitions)))[0]
+        try:
+            out = N.asarray(_evaluate(ctx, names, trusted, text, 'data', None, self._top),
+                            dtype=N.float64)
+        except (UnsafeExpression, EvaluationTimeout, EvaluationCancelled):
+            raise
+        except Exception as e:
+            raise RuntimeError("parameter '%s' of '%s': %s" % (name, self.name, e))
+        if out.size != 1:
+            raise RuntimeError("parameter '%s' of '%s' has %i values, not one" % (
+                name, self.name, out.size))
+        return N.float64(out.item())
+
+    def bound(self, args, kwargs):
+        """The values given by a call, by name"""
+        if len(args) > len(self.over):
+            raise TypeError("%s() runs over %s; its parameters are given by name" % (
+                self.name, ', '.join(self.over)))
+        values = dict(zip(self.over, args))
+        for k, v in kwargs.items():
+            if k in values:
+                raise TypeError("%s(): '%s' is given twice" % (self.name, k))
+            if k not in self.over and k not in self.params:
+                raise TypeError("%s() has no parameter '%s'" % (self.name, k))
+            values[k] = v
+        missing = [n for n in self.over if n not in values]
+        if missing:
+            raise TypeError("%s() needs %s" % (self.name, ', '.join(missing)))
+        return values
+
+    def __call__(self, *args, **kwargs):
+        values = self.bound(args, kwargs)
+        names = _calls.__dict__.setdefault('names', [])
+        if self.name in names:
+            raise RuntimeError("Function '%s' depends on itself" % self.name)
+        if len(names) >= 50:
+            raise RuntimeError('functions call each other too deeply')
+        names.append(self.name)
+        try:
+            _check()
+            for p in self.params:
+                if p not in values:
+                    values[p] = self.param(p)
+            codes, ctx, trusted = self._compiled()
+            env = dict(ctx)
+            env['_DS_'] = self._top
+            env.update(values)
+            out = [_result(eval(c, env), trusted) for c in codes]
+        finally:
+            names.pop()
+        return out[0] if len(out) == 1 else tuple(out)
+
+    def __str__(self):
+        return _equation(self)
+
+    def at(self, points, given=()):
+        """It called with the (name, values) `points` of a plot, and those of
+        its parameters among the (name, value) `given`: by their names if
+        they are those it runs over, else in the order of the alphabet"""
+        points = dict(points)
+        if len(points) != len(self.over):
+            raise RuntimeError("Function '%s' runs over %s" % (self.name, ', '.join(self.over)))
+        if set(points) != set(self.over):
+            points = dict(zip(self.over, [points[n] for n in sorted(points)]))
+        return self(**points, **{n: v for n, v in given if n in self.params})
+
+def _called(out, points, given=()):
+    """The value of a plot's expression: a function alone is called"""
+    return out.at(points, given) if isinstance(out, _Function) else out
 
 def _with_parts(expr, own=()):
     """(Feusz, plan 7.6) An expression that uses no datasets, with the
@@ -1461,7 +1593,7 @@ def _error_carriers(expr):
         tree = ast.parse(expr, mode='eval')
     except SyntaxError:
         return None
-    found = []
+    found, inside = [], []
 
     def ok(node, index):
         if isinstance(node, ast.Expression):
@@ -1483,10 +1615,30 @@ def _error_carriers(expr):
             if fname == '_DS_' and isinstance(f, ast.Name):
                 if (len(node.args) == 2 and isinstance(node.args[0], ast.Constant)
                         and not node.keywords):
-                    if not index and node.args[0].value not in found:
-                        found.append(node.args[0].value)
+                    key = _feusz.key(('/' if inside else '') + node.args[0].value)
+                    if not index and key not in found:
+                        found.append(key)
                     return True
                 return False
+            if (isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and
+                    f.func.id == '_DS_'):
+                # (a function of the document: what it is called with, and
+                # what it names itself, but not the parameters it has)
+                try:
+                    fn = _dataset(f.args[0].value, 'data')
+                except Exception:
+                    return False
+                if not isinstance(fn, _Function) or fn.name in inside or len(fn.exprs) > 1:
+                    return False
+                if not all(ok(a, index) for a in node.args + [k.value for k in node.keywords]):
+                    return False
+                inside.append(fn.name)
+                try:
+                    return ok(ast.parse(fn.substituted()[0], mode='eval'), index)
+                except SyntaxError:
+                    return False
+                finally:
+                    inside.pop()
             if fname in _ELEMENTWISE and not node.keywords:
                 return all(ok(a, index) for a in node.args)
             return index and all(ok(a, index) for a in node.args)
@@ -1510,6 +1662,7 @@ def _carried_errors(ctx, names, trusted, expr, values):
     symmetric = True
     for name in carriers:
         parts = {}
+        name = '/' + name
         for part in ('serr', 'perr', 'nerr'):
             try:
                 parts[part] = N.nan_to_num(N.asarray(_dataset(name, part), N.float64))
@@ -1532,8 +1685,13 @@ def _carried_errors(ctx, names, trusted, expr, values):
     for name, data, up, down in moves:
         changed = []
         for step in (up, down):
-            def ds(n, p, name=name, moved=data + step):
-                return moved.copy() if n == name and p == 'data' else _dataset(n, p)
+            def ds(n, p, name=name[1:], moved=data + step):
+                if p == 'data' and _feusz.key(n) == name:
+                    return moved.copy()
+                v = _dataset(n, p)
+                if isinstance(v, _Function):
+                    v.ds = ds
+                return v
             out = N.asarray(_evaluate(ctx, names, trusted, expr, 'data', None, ds), N.float64)
             if out.size == values.size: # (one value, as a number or a list)
                 out = out.reshape(values.shape)
@@ -1589,7 +1747,10 @@ def evaluate_scalar(expr, error, names, imports, definitions, trusted):
     log = list(log)
 
     def one(e):
-        out = N.asarray(_evaluate(ctx, names, trusted, e, 'data'), dtype=N.float64)
+        out = _evaluate(ctx, names, trusted, e, 'data')
+        if isinstance(out, _Function):
+            raise RuntimeError("'%s' is a function: give it a value, as in %s(1)" % (e, e))
+        out = N.asarray(out, dtype=N.float64)
         if out.size != 1:
             raise RuntimeError("'%s' gives %i values, not one" % (e, out.size))
         return out
@@ -1638,7 +1799,11 @@ def evaluate_function(expr, variable, values, imports, definitions, trusted,
         env['_DS_'] = _dataset
         env.update(constants)
         env[variable] = points
-        out = N.asarray(_filled(eval(code, env), points.shape, trusted), dtype=N.float64)
+        out = eval(code, env)
+        if isinstance(out, _Function) and len(out.exprs) > 1:
+            raise RuntimeError('it gives the coordinates of points, not one value')
+        out = _called(out, [(variable, points)], constants)
+        out = N.asarray(_filled(out, points.shape, trusted), dtype=N.float64)
         if out.ndim != 1:
             raise RuntimeError('Number of dimensions is not 1')
         return (log, N.ascontiguousarray(out).tobytes(), None)
@@ -1730,7 +1895,8 @@ def evaluate_grid(expr, variables, rows, cols, imports, definitions, trusted):
         _check_length(expr, trusted)
         code = _compile(_with_parts(expr, names), trusted, _allowed_names(ctx) | names | {'_DS_'},
                         substituted=True)
-        out = N.asarray(_filled(eval(code, env), shape, trusted), dtype=N.float64)
+        out = _called(eval(code, env), [(n, env[n]) for n in names])
+        out = N.asarray(_filled(out, shape, trusted), dtype=N.float64)
         if out.shape != shape:
             raise RuntimeError('Result has the wrong shape')
         return (log, N.ascontiguousarray(out).tobytes(), None)
@@ -1739,11 +1905,363 @@ def evaluate_grid(expr, variables, rows, cols, imports, definitions, trusted):
     except Exception as e:
         return (log, b'', str(e))
 
+def evaluate_points(expr, variables, outputs, imports, definitions, trusted):
+    """(Feusz, plan 7.6) `outputs` coordinates at each point of the (name,
+    float64 bytes) variables. Returns (log, [float64 bytes], error or
+    None)."""
+    import numpy as N
+    ctx, log = _context(bool(trusted), tuple(map(tuple, imports)),
+                        tuple(map(tuple, definitions)))
+    log = list(log)
+    try:
+        points = [(str(n), N.frombuffer(v, dtype=N.float64).copy()) for n, v in variables]
+        shape = points[0][1].shape
+        if not trusted and shape[0] * outputs > _MAX_ELEMENTS:
+            raise _too_large('the points')
+        names = {n for n, v in points}
+        env = dict(ctx)
+        env['_DS_'] = _dataset
+        env.update(points)
+        _check_length(expr, trusted)
+        code = _compile(_with_parts(expr, names), trusted, _allowed_names(ctx) | names | {'_DS_'},
+                        substituted=True)
+        out = _called(eval(code, env), points)
+        if outputs == 1:
+            out = [out]
+        elif not isinstance(out, (tuple, list)) or len(out) != outputs:
+            raise RuntimeError('it must give %i coordinates' % outputs)
+        rows = []
+        for v in out:
+            v = N.asarray(_filled(v, shape, trusted), dtype=N.float64)
+            if v.shape != shape:
+                raise RuntimeError('Result has the wrong shape')
+            rows.append(N.ascontiguousarray(v).tobytes())
+        return (log, rows, None)
+    except UnsafeExpression as e:
+        return (log, [], 'unsafe expression: %s' % e)
+    except Exception as e:
+        return (log, [], str(e))
+
+def knows_name(name, imports, definitions, trusted):
+    ctx = _context(bool(trusted), tuple(map(tuple, imports)), tuple(map(tuple, definitions)))[0]
+    return name in _allowed_names(ctx) or hasattr(builtins, name)
+
+def expanded_for_veusz(expr, own):
+    """(Feusz, plan 7.6) (`expr` without the functions of the document, and
+    the variables by the names a .vsz file gives them, error or None)"""
+    def expanded(tree, inside, top):
+        class Expand(ast.NodeTransformer):
+            def visit_Call(self, node):
+                f = node.func
+                if isinstance(f, ast.Name) and f.id == '_DS_':
+                    return part(node, inside, top)
+                if (isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and
+                        f.func.id == '_DS_'):
+                    fn = _dataset(('/' if top else '') + f.args[0].value, 'data')
+                    if not isinstance(fn, _Function):
+                        raise RuntimeError("'%s' is not a function" % f.args[0].value)
+                    args = [self.visit(a) for a in node.args]
+                    kwargs = {k.arg: self.visit(k.value) for k in node.keywords}
+                    return body(fn, fn.bound(args, kwargs), inside)
+                return self.generic_visit(node)
+        return Expand().visit(tree)
+
+    def part(node, inside, top):
+        name = _feusz.key(('/' if top else '') + node.args[0].value)
+        if _feusz.part_kind('/' + name) != 'variable' or node.args[1].value != 'data':
+            raise RuntimeError("Veusz cannot use '%s' here" % name)
+        # (marked: a function's variable may have the same name)
+        return ast.Name(id='_FEUSZ_P_' + name.replace('/', '_'), ctx=ast.Load())
+
+    def body(fn, values, inside):
+        if fn.name in inside or len(inside) >= 50:
+            raise RuntimeError("Function '%s' depends on itself" % fn.name)
+        inside = inside + [fn.name]
+        for p, text in fn.params.items():
+            if p not in values:
+                names = frozenset(_feusz.context()[0])
+                values[p] = expanded(ast.parse(_substitute(names, text, 'data'), mode='eval').body,
+                                     inside, True)
+
+        class Fill(ast.NodeTransformer):
+            def visit_Name(self, node):
+                return copy.deepcopy(values[node.id]) if node.id in values else node
+        out = []
+        for e in fn.substituted():
+            tree = ast.parse(e, mode='eval').body
+            if any(isinstance(n, _BOUND_NODES) for n in ast.walk(tree)):
+                raise RuntimeError("'%s' has variables within it" % fn.name)
+            # (what it names first: the values have been done)
+            out.append(Fill().visit(expanded(tree, inside, True)))
+            if len(ast.unparse(out[-1])) > _MAX_LENGTH:
+                raise RuntimeError('it is too long')
+        return out[0] if len(out) == 1 else ast.Tuple(elts=out, ctx=ast.Load())
+
+    try:
+        tree = ast.parse(_with_parts(expr.strip(), frozenset(own)), mode='eval').body
+        if (isinstance(tree, ast.Call) and isinstance(tree.func, ast.Name) and
+                tree.func.id == '_DS_'):
+            fn = _dataset(tree.args[0].value, 'data')
+            if isinstance(fn, _Function): # (alone: called with the plot's variables)
+                over = sorted(own)[:len(fn.over)] if not set(fn.over) <= set(own) else fn.over
+                args = [ast.Name(id=n, ctx=ast.Load()) for n in over]
+                tree = ast.Call(func=tree, args=args, keywords=[])
+        out = expanded(tree, [], False)
+        return (ast.unparse(ast.fix_missing_locations(out)).replace('_FEUSZ_P_', ''), None)
+    except Exception as e:
+        return ('', str(e))
+
 def _latex_escape(text):
     """Veusz utils.latexEscape()"""
     text = text.replace('\\', '\ue000')
     text = re.sub(r'([_\^\[\]\{\}])', r'\\\1', text)
     return text.replace('\ue000', '{\\backslash}')
+
+# (Feusz, plan 7.6) An expression as the text of a formula, in Veusz'
+# markup: powers, fractions, roots, products without signs. How tightly
+# the pieces bind:
+_SUM, _PRODUCT, _SIGN, _POWER, _ATOM = range(5)
+
+_GREEK = frozenset('''alpha beta gamma delta epsilon zeta eta theta iota kappa
+    mu nu xi pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda
+    Xi Pi Sigma Upsilon Phi Psi Omega'''.split())
+_FUNCTION_NAMES = {'arcsin': 'sin^{\u22121}', 'arccos': 'cos^{\u22121}', 'arctan': 'tan^{\u22121}',
+                   'log': 'ln', 'log10': 'log_{10}', 'log2': 'log_{2}'}
+_MINUS = '\u2212'
+
+class _Plain(Exception):
+    """It has something no formula is known for"""
+
+def _name_markup(name):
+    """a, x_{0}, \\alpha, T_{max}"""
+    head, _, rest = name.partition('_')
+    head = '{\\%s}' % head if head in _GREEK else head
+    return head + ('_{%s}' % ', '.join(rest.split('_')) if rest else '')
+
+class _Formula:
+    """An expression with _DS_() in it (_Function.substituted()) as
+    pieces (text, how it binds). `values`: the texts of its parameters,
+    None to name them"""
+
+    def __init__(self, values):
+        self.values = values
+
+    def number(self, text):
+        """A number written out, or the text of a value"""
+        m = re.fullmatch(r'([+\-\u2212]?)([0-9.]+)[eE]([+-]?[0-9]+)', text)
+        if m:
+            mantissa = '' if m.group(2).rstrip('0').rstrip('.') == '1' else m.group(2) + '\u00d7'
+            text = '%s%s10^{%s}' % (m.group(1), mantissa, str(int(m.group(3))))
+        text = text.replace('-', _MINUS)
+        if text.startswith(_MINUS):
+            return text, _SIGN
+        return text, _PRODUCT if '\u00d7' in text else _ATOM
+
+    def name(self, name):
+        if self.values is not None and name in self.values:
+            return self.number(self.values[name])
+        return _name_markup(name), _ATOM
+
+    def inside(self, node, least):
+        """The piece of `node`, in brackets if it binds less than `least`"""
+        text, binds = self.piece(node)
+        return text if binds >= least else '(%s)' % text
+
+    def product(self, a, b):
+        """a and b (texts) beside each other, with a sign if they would
+        be read as one"""
+        # (bare: without markup, as far as it matters for what meets)
+        left = re.sub(r'[_^]\{[^{}]*\}$', '', a)
+        word = re.search(r'([A-Za-z]+|\{\\[A-Za-z]+\})$', left)
+        if re.match(r'[0-9.\u2212]', b):
+            return a + '\u00d7' + b
+        begins = re.match(r'([A-Za-z]+)', b)
+        if word and begins and max(len(word.group(1)) if word.group(1)[0] != '{' else 1,
+                                   len(begins.group(1))) > 1:
+            return a + '\u00b7' + b
+        if left != a and word and begins: # (x^{2}y is fine, x_{0}y too)
+            return a + b
+        return a + b
+
+    def called(self, node):
+        f = node.func
+        if (isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and f.func.id == '_DS_'):
+            name = f.args[0].value.rsplit('/', 1)[-1]
+            args = [self.piece(a)[0] for a in node.args]
+            args += ['%s = %s' % (_name_markup(k.arg), self.piece(k.value)[0])
+                     for k in node.keywords]
+            return '%s(%s)' % (_name_markup(name), ', '.join(args)), _ATOM
+        if isinstance(f, ast.Attribute): # (numpy.exp)
+            name = f.attr
+        elif isinstance(f, ast.Name):
+            name = f.id
+        else:
+            raise _Plain()
+        if name == '_DS_':
+            return self.reference(node)
+        if node.keywords:
+            raise _Plain()
+        args = node.args
+        if len(args) == 1:
+            if name == 'exp':
+                return 'e^{%s}' % self.piece(args[0])[0], _POWER
+            if name == 'exp2':
+                return '2^{%s}' % self.piece(args[0])[0], _POWER
+            if name == 'sqrt':
+                return '\u221a\\overline{%s}' % self.piece(args[0])[0], _POWER
+            if name in ('abs', 'absolute', 'fabs'):
+                return '|%s|' % self.piece(args[0])[0], _ATOM
+            if name == 'square':
+                return self.power(args[0], '2')
+            if name in ('float', 'asarray', 'array'):
+                return self.piece(args[0])
+        if len(args) == 2 and name == 'power':
+            return self.power(args[0], self.piece(args[1])[0])
+        shown = _FUNCTION_NAMES.get(name) or _name_markup(name)
+        return '%s(%s)' % (shown, ', '.join(self.piece(a)[0] for a in args)), _ATOM
+
+    def reference(self, node):
+        name, part = node.args[0].value, node.args[1].value
+        if part != 'data':
+            raise _Plain()
+        if self.values is not None and _feusz.part_kind('/' + name) == 'variable':
+            return self.number(_feusz.part_text('/' + name, 'value'))
+        return _name_markup(name.rsplit('/', 1)[-1]), _ATOM
+
+    def power(self, base, exponent):
+        # sin(x)**2 is sin^{2}(x)
+        if isinstance(base, ast.Call) and isinstance(base.func, ast.Name) and base.func.id in (
+                'sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh') and len(base.args) == 1:
+            return '%s^{%s}(%s)' % (base.func.id, exponent, self.piece(base.args[0])[0]), _ATOM
+        text, binds = self.piece(base)
+        # (x_{0}^{2} is drawn well; a second power needs brackets)
+        if binds < _ATOM:
+            text = '(%s)' % text
+        return '%s^{%s}' % (text, exponent), _POWER
+
+    def negated(self, text, binds):
+        if text.startswith(_MINUS):
+            return text[1:], max(binds, _PRODUCT)
+        return _MINUS + (text if binds >= _PRODUCT else '(%s)' % text), _SIGN
+
+    def piece(self, node):
+        if isinstance(node, ast.Constant):
+            v = node.value
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise _Plain()
+            text = repr(v)[:-2] if repr(v).endswith('.0') else repr(v)
+            if isinstance(v, float) and 1e5 <= v < 1e300:
+                mantissa, exponent = ('%.15e' % v).split('e')
+                mantissa = mantissa.rstrip('0').rstrip('.')
+                if len(mantissa) <= 4:
+                    text = mantissa + 'e' + exponent
+            return self.number(text)
+        if isinstance(node, ast.Name):
+            return self.name(node.id)
+        if isinstance(node, ast.Attribute): # (numpy.pi)
+            return _name_markup(node.attr), _ATOM
+        if isinstance(node, ast.Call):
+            return self.called(node)
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.UAdd):
+                return self.piece(node.operand)
+            if isinstance(node.op, ast.USub):
+                return self.negated(*self.piece(node.operand))
+            raise _Plain()
+        if not isinstance(node, ast.BinOp):
+            raise _Plain()
+        op = node.op
+        if isinstance(op, (ast.Add, ast.Sub)):
+            a, _ = self.piece(node.left)
+            b, binds = self.piece(node.right)
+            minus = isinstance(op, ast.Sub)
+            if binds == _SUM and minus:
+                b = '(%s)' % b
+            elif b.startswith(_MINUS):
+                b, minus = b[1:], not minus
+            return '%s %s %s' % (a, _MINUS if minus else '+', b), _SUM
+        if isinstance(op, ast.Mult):
+            a, abinds = self.piece(node.left)
+            b, bbinds = self.piece(node.right)
+            # (a coefficient of 1 is left out)
+            if a in ('1', _MINUS + '1') and bbinds >= _PRODUCT:
+                return (b, bbinds) if a == '1' else self.negated(b, bbinds)
+            a = a if abinds >= _PRODUCT else '(%s)' % a
+            b = b if bbinds >= _PRODUCT and bbinds != _SIGN else '(%s)' % b
+            return self.product(a, b), _SIGN if a.startswith(_MINUS) else _PRODUCT
+        if isinstance(op, ast.Div):
+            a, b = self.piece(node.left)[0], self.piece(node.right)[0]
+            # (a sign before the line)
+            if a.startswith(_MINUS) and not isinstance(node.left, ast.BinOp):
+                return '%s\\frac{%s}{%s}' % (_MINUS, a[1:], b), _SIGN
+            return '\\frac{%s}{%s}' % (a, b), _PRODUCT
+        if isinstance(op, ast.Pow):
+            r = node.right
+            if isinstance(r, ast.Constant) and r.value == 0.5:
+                return '\u221a\\overline{%s}' % self.piece(node.left)[0], _POWER
+            return self.power(node.left, self.piece(r)[0])
+        raise _Plain()
+
+# What a function's value is called, by the variables it runs over
+_VALUE_NAMES = {('x',): 'y', ('y',): 'x', ('x', 'y'): 'z', ('y', 'z'): 'x', ('x', 'z'): 'y'}
+
+def _equation(f, how='values', definitions=()):
+    """EQ(f): function f as a formula, "y = 2.31x - 0.45"; EQ(f,
+    'symbols') with the names of its parameters, "y = ax + b"."""
+    if how not in ('values', 'symbols'):
+        raise RuntimeError("EQ(f, how): how is 'values' or 'symbols'")
+    for name, args, body, value in definitions:
+        if value is f and callable(f): # (an old definition)
+            f = _Function(name, [body], args, {}, False, '')
+    if not isinstance(f, _Function):
+        raise RuntimeError('EQ() needs a function')
+    values = None
+    if how == 'values':
+        values = {}
+        names = frozenset(_feusz.context()[0])
+        for p, text in f.params.items():
+            # (a variable alone: to the digits its error allows)
+            m = _one_part_re.match(_substitute(names, text.strip(), 'data'))
+            if m and _feusz.part_kind('/' + ast.literal_eval(m.group(1))) == 'variable':
+                values[p] = _feusz.part_text('/' + ast.literal_eval(m.group(1)), 'value')
+            else:
+                values[p] = _feusz.number_text(float(f.param(p)))
+    if f.format:
+        shown = _Formula(values)
+        def fill(m):
+            if m.group(1) not in f.params:
+                return m.group(0)
+            return shown.name(m.group(1))[0]
+        text = re.sub(r'\{([A-Za-z_][A-Za-z0-9_]*)\}', fill, f.format)
+        return re.sub(r'([+\-\u2212]) *\u2212', lambda m: '\u2212 ' if m.group(1) == '+' else '+ ',
+                      text)
+
+    def one(source, plain):
+        try:
+            return _Formula(values).piece(ast.parse(source, mode='eval').body)[0]
+        except (_Plain, SyntaxError, RecursionError):
+            return _latex_escape(plain.strip())
+    texts = [one(s, e) for s, e in zip(f.substituted(), f.exprs)]
+    if f.implicit:
+        return texts[0] + ' = 0'
+    if len(texts) > 1:
+        return ', '.join('%s = %s' % (n, t) for n, t in zip('xyz', texts))
+    left = _VALUE_NAMES.get(tuple(f.over))
+    if left is None or left in f.params:
+        left = '%s(%s)' % (_name_markup(f.name.rsplit('/', 1)[-1]),
+                           ', '.join(_name_markup(n) for n in f.over))
+    return '%s = %s' % (left, texts[0])
+
+def _old_functions(ctx, definitions):
+    """The functions among AddCustom()'s definitions: (name, arguments,
+    expression, what it is in the context)"""
+    out = []
+    for name, val in definitions:
+        m = _function_re.match(name)
+        if m and '*' not in m.group(2) and m.group(1) in ctx:
+            out.append((m.group(1), _identifier_split_re.findall(m.group(2)), val,
+                        ctx[m.group(1)]))
+    return out
 
 def _text_functions(filename, lang):
     """The functions Veusz Evaluate.update() adds for text expressions."""
@@ -1797,6 +2315,8 @@ def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     ctx = dict(_context(bool(trusted), tuple(map(tuple, imports)),
                         tuple(map(tuple, definitions)))[0])
     ctx.update(_text_functions(filename, lang))
+    old = _old_functions(ctx, definitions)
+    ctx['EQ'] = lambda f, how='values': _equation(f, how, old)
     ctx['_DS_'] = _dataset
     try:
         _check_length(expr, trusted)
@@ -1807,7 +2327,7 @@ def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     try:
         # (a variable alone: as it is to be shown, with its error)
         m = _one_part_re.match(text)
-        if m:
+        if m and _feusz.part_kind(ast.literal_eval(m.group(1))) == 'variable':
             return _feusz.part_text(ast.literal_eval(m.group(1)), m.group(2))
         return str(_result(eval(code, ctx), trusted))
     except Exception as e:

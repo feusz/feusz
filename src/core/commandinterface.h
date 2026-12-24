@@ -315,7 +315,16 @@ public:
     // its value now: a number, or a text for a text or a date; `part`
     // "error" its error (None without one), "text" as a label shows it
     QVariant GetVariable(const QString& name, const QString& part = QStringLiteral("value")) const;
-    // the names of the variables ("variable"; all the parts but datasets)
+    // function `name`: `expr` is its expression, or a list of two or three
+    // for the coordinates of its points; `over` the variables that run;
+    // `params` the values of its parameters by name; `domain` where it is
+    // drawn, {'x': [min, max]} (None: as the plot); `implicit` for
+    // F(x, y) = 0; `format` how EQ() writes it ("y = {a}x + {b}")
+    void SetFunction(const QString& name, const QVariant& expr, const QVariant& over = {},
+                     const QVariantMap& params = {}, const QVariantMap& domain = {},
+                     bool implicit = false, const QString& format = {});
+    // the names of the variables or functions ("variable", "function"; all
+    // the parts but datasets)
     QStringList GetParts(const QString& kind = {}) const;
     // a part deleted, or renamed with what refers to it
     void RemovePart(const QString& name);

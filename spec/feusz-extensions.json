@@ -2567,6 +2567,13 @@
   ],
   "function": [
    {
+    "setting": "variable",
+    "addChoices": [
+     "t"
+    ],
+    "comment": "(plan \u00a77.6) the curve (x, y)(t): the function gives two coordinates, \"cos(t), sin(t)\", for t from min to max (Auto: the function's own domain, or 0 to 1)"
+   },
+   {
     "setting": "color",
     "hide": true,
     "comment": "(colour design \u00a71, 3B) each part's own color is shown; Veusz' master color, which the parts follow until given their own, is kept in files but not shown"
@@ -2711,6 +2718,13 @@
    }
   ],
   "function3d": [
+   {
+    "setting": "mode",
+    "addChoices": [
+     "x,y,z=fns(u,v)"
+    ],
+    "comment": "(plan \u00a77.6) a surface through the points of two variables, each from 0 to 1 or in the function's own domain"
+   },
    {
     "setting": "color",
     "hide": true,

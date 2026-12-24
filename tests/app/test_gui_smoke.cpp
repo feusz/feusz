@@ -58,6 +58,7 @@
 #include "translation.h"
 #include "tutorial.h"
 #include "uicolors.h"
+#include "functionspane.h"
 #include "variablespane.h"
 #include "updatecheck.h"
 #include "widgettreemodel.h"
@@ -5967,14 +5968,15 @@ private slots:
         type(line("VariableValue"), QStringLiteral("7"));
         QCOMPARE(doc.customs(feusz::CustomKind::Definition).at(0).second.toString(),
                  QStringLiteral("7"));
-        // (f uses it, and can only use definitions)
-        type(line("VariableError"), QStringLiteral("1"));
-        QVERIFY(!doc.variable(QStringLiteral("k")));
-        QVERIFY2(pane->problem().contains(QLatin1String("f")), qPrintable(pane->problem()));
-        ci.RemoveCustom(QStringLiteral("f(x)"));
+        // (f uses it, and can only use definitions as one: made a function)
         type(line("VariableError"), QStringLiteral("1"));
         QVERIFY(doc.variable(QStringLiteral("k")));
+        QVERIFY(doc.function(QStringLiteral("f")));
         QCOMPARE(doc.customs(feusz::CustomKind::Definition).size(), size_t(1));
+        doc.undo();
+        QVERIFY(!doc.function(QStringLiteral("f")));
+        QCOMPARE(doc.customs(feusz::CustomKind::Definition).size(), size_t(3));
+        doc.redo();
         // one that is no single value is only shown
         QVERIFY(pane->select(QStringLiteral("arr")));
         QVERIFY(!line("VariableValue")->isVisible());
@@ -5990,6 +5992,158 @@ private slots:
         w.findChild<QAction*>(QStringLiteral("FileNew.graph"))->trigger();
         QVERIFY(w.variablesPane()->names().isEmpty());
         QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+#endif
+    }
+
+    // (plan §7.6) The Functions mode: expressions with their parameters found,
+    // the kinds, the preview, plotted, and made from what a plot has
+    void functionsMode() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("old(x)"),
+                     QStringLiteral("x**2"), QStringLiteral("append"));
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("any(*x)"), QStringLiteral("1"),
+                     QStringLiteral("append"));
+        w.findChild<QAction*>(QStringLiteral("ViewModeFunctions"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Functions);
+        auto* pane = w.functionsPane();
+        QCOMPARE(pane->names(), (QStringList{QStringLiteral("old"), QStringLiteral("any")}));
+        const auto line = [&](const char* n) { return pane->findChild<QLineEdit*>(QLatin1String(n)); };
+        const auto type = [&](QLineEdit* e, const QString& text) {
+            e->setFocus();
+            e->selectAll();
+            QTest::keyClicks(e, text);
+            QTest::keyClick(e, Qt::Key_Return);
+        };
+        auto* params = pane->findChild<QTableWidget*>(QStringLiteral("FunctionParams"));
+        auto* domain = pane->findChild<QTableWidget*>(QStringLiteral("FunctionDomain"));
+        auto* kind = pane->findChild<QComboBox*>(QStringLiteral("FunctionKind"));
+        const auto choose = [&](const QString& text) {
+            kind->setCurrentIndex(kind->findText(text));
+            emit kind->activated(kind->currentIndex());
+        };
+        // the names in the expression are its parameters
+        pane->addNew();
+        QCOMPARE(pane->current(), QStringLiteral("f"));
+        type(line("FunctionExpr1"), QStringLiteral("a*exp(-x/tau)"));
+        QCOMPARE(params->rowCount(), 2);
+        QCOMPARE(params->item(1, 0)->text(), QStringLiteral("tau"));
+        params->item(1, 1)->setText(QStringLiteral("2.5"));
+        QCOMPARE(doc.function(QStringLiteral("f"))->params.at(QStringLiteral("tau")),
+                 QStringLiteral("2.5"));
+        type(line("FunctionExpr1"), QStringLiteral("b + x/tau"));
+        QCOMPARE(params->item(0, 0)->text(), QStringLiteral("b"));
+        QCOMPARE(params->item(1, 1)->text(), QStringLiteral("2.5"));
+        QCOMPARE(params->rowCount(), 2);
+        domain->item(0, 1)->setText(QStringLiteral("-3"));
+        QCOMPARE(doc.function(QStringLiteral("f"))->domain.at(QStringLiteral("x")).min,
+                 QStringLiteral("-3"));
+        type(line("FunctionFormat"), QStringLiteral("y = {b}"));
+        // drawn; and told if it cannot be
+        QVERIFY(!pane->preview().isNull());
+        QVERIFY2(pane->problem().isEmpty(), qPrintable(pane->problem()));
+        type(line("FunctionExpr1"), QStringLiteral("b + x/tau*("));
+        pane->preview();
+        QVERIFY(!pane->problem().isEmpty());
+        doc.undo();
+        pane->preview();
+        QVERIFY(pane->problem().isEmpty());
+        // plotted in a new graph, in one step, and its equation written there
+        while (!doc.root()->children().empty())
+            ci.Remove(doc.root()->children().front()->path());
+        QTest::mouseClick(pane->findChild<QPushButton*>(QStringLiteral("FunctionPlot")),
+                          Qt::LeftButton);
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        const feusz::Widget* plotted = doc.findWidget(QStringLiteral("/page1/graph1/function1"));
+        QVERIFY(plotted);
+        QCOMPARE(plotted->settings().setting(QStringLiteral("function"))->value().toString(),
+                 QStringLiteral("f"));
+        w.showEquation(QStringLiteral("f"));
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph1/label1")));
+        doc.undo();
+        doc.undo();
+        QVERIFY(doc.root()->children().empty());
+        doc.redo();
+        // the other kinds
+        w.showPart(QStringLiteral("f"));
+        QCOMPARE(w.mode(), MainWindow::Mode::Functions);
+        choose(QStringLiteral("x(y)"));
+        QCOMPARE(line("FunctionExpr1")->text(), QStringLiteral("b + y/tau"));
+        QCOMPARE(domain->item(0, 1)->text(), QStringLiteral("-3"));
+        choose(QStringLiteral("(x, y, z)(u, v)"));
+        QCOMPARE(doc.function(QStringLiteral("f"))->exprs.size(), 3);
+        QVERIFY(line("FunctionExpr3")->isVisible());
+        QVERIFY(!pane->preview().isNull());
+        QVERIFY2(pane->problem().isEmpty(), qPrintable(pane->problem()));
+        w.plotFunction(QStringLiteral("f"));
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/scene3d1/graph3d1/function3d1")));
+        w.showPart(QStringLiteral("f"));
+        for (const char* k : {"z(x, y)", "F(x, y) = 0", "(x, y)(t)", "(x, y, z)(t)", "y(x)"}) {
+            choose(QLatin1String(k));
+            QCOMPARE(kind->currentText(), QLatin1String(k));
+            QVERIFY2(!pane->preview().isNull() && pane->problem().isEmpty(),
+                     qPrintable(QLatin1String(k) + pane->problem()));
+        }
+        // refused, and the fields as they were
+        type(line("FunctionOver"), QStringLiteral("x, x"));
+        QVERIFY(pane->problem().contains(QLatin1String("twice")));
+        QCOMPARE(line("FunctionOver")->text(), QStringLiteral("x"));
+        // an old one stays one while it can
+        QVERIFY(pane->select(QStringLiteral("old")));
+        QVERIFY(!pane->preview().isNull());
+        type(line("FunctionExpr1"), QStringLiteral("x**3"));
+        QVERIFY(!doc.function(QStringLiteral("old")));
+        QCOMPARE(doc.customs(feusz::CustomKind::Definition).at(0).second.toString(),
+                 QStringLiteral("x**3"));
+        type(line("FunctionExpr1"), QStringLiteral("c*x**3"));
+        QVERIFY(doc.function(QStringLiteral("old")));
+
+        // an expression in a plot made a function, and a value put in a label
+        ci.Add(QStringLiteral("page"), {{QStringLiteral("name"), QStringLiteral("p")}});
+        ci.To(QStringLiteral("/p"));
+        ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}});
+        ci.To(QStringLiteral("g"));
+        ci.Add(QStringLiteral("function"), {{QStringLiteral("name"), QStringLiteral("c")},
+                                            {QStringLiteral("variable"), QStringLiteral("t")},
+                                            {QStringLiteral("function"),
+                                             QStringLiteral("cos(t), maximum(t, 0)")}});
+        ci.Add(QStringLiteral("label"), {{QStringLiteral("name"), QStringLiteral("l")},
+                                         {QStringLiteral("label"), QStringLiteral("Fit:")}});
+        auto* props = w.findChild<PropertyEditor*>(QStringLiteral("PropertyEditor"));
+        if (!props)
+            props = w.findChildren<PropertyEditor*>().value(0);
+        std::unique_ptr<QMenu> menu(props->settingMenu(QStringLiteral("/p/g/c/function")));
+        auto* reg = menu->findChild<QAction*>(QStringLiteral("RegisterFunction"));
+        QVERIFY(reg);
+        reg->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Functions);
+        QCOMPARE(pane->current(), QStringLiteral("f2"));
+        QCOMPARE(doc.function(QStringLiteral("f2"))->exprs,
+                 (QStringList{QStringLiteral("cos(t)"), QStringLiteral("maximum(t, 0)")}));
+        const auto setting = [&](const char* path) {
+            return doc.resolveSetting(nullptr, QLatin1String(path))->value().toString();
+        };
+        QCOMPARE(setting("/p/g/c/function"), QStringLiteral("f2"));
+        menu.reset(props->settingMenu(QStringLiteral("/p/g/c/function")));
+        QVERIFY(menu->findChild<QAction*>(QStringLiteral("EditFunction")));
+        doc.undo();
+        QCOMPARE(setting("/p/g/c/function"), QStringLiteral("cos(t), maximum(t, 0)"));
+        props->setWidgetPath(QStringLiteral("/p/g/l"));
+        menu.reset(props->settingMenu(QStringLiteral("/p/g/l/label")));
+        auto* values = menu->findChild<QMenu*>(QStringLiteral("InsertValueMenu"));
+        QVERIFY(values);
+        for (QAction* a : values->actions())
+            if (a->data().toString() == QLatin1String("EQ(f)"))
+                a->trigger();
+        QTRY_COMPARE(setting("/p/g/l/label"), QStringLiteral("Fit: %{{ EQ(f) }}%"));
+        doc.setModified(false);
 #endif
     }
 

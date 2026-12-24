@@ -167,10 +167,12 @@ QVariant OperationPartsSet::apply(Document& doc) {
         const QString key = datapath::canonical(name);
         if (!part) {
             if (!doc.part(key))
-                throw Error(QStringLiteral("There is no variable '%1'").arg(name));
+                throw Error(QStringLiteral("There is no variable or function '%1'").arg(name));
         } else {
             if (const QString why = partNameProblem(name); !why.isEmpty())
                 throw Error(QStringLiteral("'%1' cannot be used as a name: %2").arg(name, why));
+            if (const auto* f = std::get_if<Function>(&*part))
+                checkFunction(*f);
             if (!doc.datasetKey(key).isEmpty())
                 throw Error(QStringLiteral("There is a dataset named '%1' already").arg(key));
         }

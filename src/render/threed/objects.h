@@ -116,6 +116,26 @@ public:
 // There should be 1 more values along edges than values in array.
 // idxval, edge1, edge2 give the index of the axis (x=0,y=1,z=2) for
 // that direction.
+// (Feusz) A surface through points of its own: n1 rows of n2 points (x, y,
+// z), neighbours joined
+class GridMesh : public Object {
+public:
+    GridMesh(const ValVector& _x, const ValVector& _y, const ValVector& _z, unsigned _n1,
+             unsigned _n2, const LineProp* lprop, const SurfaceProp* sprop, bool _hidehorzline,
+             bool _hidevertline)
+        : x(_x), y(_y), z(_z), n1(_n1), n2(_n2), lineprop(lprop), surfaceprop(sprop),
+          hidehorzline(_hidehorzline), hidevertline(_hidevertline) {}
+
+    void getFragments(const Mat4& perspM, const Mat4& outerM, FragmentVector& v);
+
+public:
+    ValVector x, y, z;
+    unsigned n1, n2;
+    PropSmartPtr<const LineProp> lineprop;
+    PropSmartPtr<const SurfaceProp> surfaceprop;
+    bool hidehorzline, hidevertline;
+};
+
 class DataMesh : public Object {
 public:
     DataMesh(const ValVector& _edges1, const ValVector& _edges2, const ValVector& _vals,

@@ -2,6 +2,7 @@
 #include "core/parts.h"
 
 #include "core/datapath.h"
+#include "core/datasetrename.h"
 #include "core/dates.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -35,7 +36,162 @@ Variable::Kind variableKind(const QString& name) {
     throw Error(QStringLiteral("'%1' is not a kind of variable (number, text or date)").arg(name));
 }
 
-QString partKind(const Part&) { return QStringLiteral("variable"); }
+QString partKind(const Part& part) {
+    return std::holds_alternative<Function>(part) ? QStringLiteral("function")
+                                                  : QStringLiteral("variable");
+}
+
+namespace {
+
+// The words of an expression that can be names, in order: not attributes,
+// the names of keyword arguments, or within strings
+QStringList expressionWords(const QString& expr) {
+    static const QRegularExpression re(QStringLiteral(
+        R"re('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`[^`]*`|\.\s*[A-Za-z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|([A-Za-z_]\w*)(?!\w)(?!\s*=(?!=)))re"));
+    QStringList out;
+    for (auto it = re.globalMatch(expr); it.hasNext();)
+        if (const QString w = it.next().captured(1); !w.isEmpty() && !out.contains(w))
+            out << w;
+    return out;
+}
+
+bool pythonWord(const QString& word) {
+    static const QStringList reserved = QStringLiteral(
+        "False None True and as assert async await break class continue def del elif else except "
+        "finally for from global if import in is lambda nonlocal not or pass raise return try "
+        "while with yield").split(QLatin1Char(' '));
+    return reserved.contains(word);
+}
+
+} // namespace
+
+QStringList parameterOrder(const Function& f) {
+    QStringList out;
+    for (const QString& e : f.exprs)
+        for (const QString& w : expressionWords(e))
+            if (f.params.count(w) && !out.contains(w))
+                out << w;
+    for (const auto& [name, value] : f.params)
+        if (!out.contains(name))
+            out << name;
+    return out;
+}
+
+QStringList unknownNames(const Document& doc, const Function& f) {
+    QStringList out;
+    ExpressionEvaluator* evaluator = expressionEvaluator();
+    for (const QString& e : f.exprs)
+        for (const QString& w : expressionWords(e)) {
+            if (out.contains(w) || f.over.contains(w) || f.params.count(w) || pythonWord(w) ||
+                !partNameProblem(w).isEmpty())
+                continue;
+            if (doc.nameTaken(w) || (evaluator && evaluator->knowsName(doc, w)))
+                continue;
+            // (a folder: "fit1.a")
+            const auto within = [&](const auto& names) {
+                const auto it = names.lower_bound(w + datapath::kSeparator);
+                return it != names.end() && it->first.startsWith(w + datapath::kSeparator);
+            };
+            if (!within(doc.datasetsByName()) && !within(doc.parts()))
+                out << w;
+        }
+    return out;
+}
+
+void checkFunction(const Function& f) {
+    if (f.over.isEmpty())
+        throw Error(QStringLiteral("A function needs a variable that runs, such as x"));
+    QStringList names = f.over;
+    for (const auto& [name, value] : f.params)
+        names << name;
+    for (const QString& n : std::as_const(names)) {
+        if (const QString why = partNameProblem(n); !why.isEmpty() || n.contains(datapath::kSeparator))
+            throw Error(QStringLiteral("'%1' cannot be a variable or parameter: %2")
+                            .arg(n, why.isEmpty() ? QStringLiteral("it is a path") : why));
+        if (names.count(n) > 1)
+            throw Error(QStringLiteral("'%1' is there twice").arg(n));
+    }
+    if (f.exprs.isEmpty() || f.exprs.size() > 3)
+        throw Error(QStringLiteral("A function has one expression, or two or three for the "
+                                   "coordinates of its points"));
+    if (f.exprs.size() > 1 && f.over.size() > 2)
+        throw Error(QStringLiteral("The points of a function run over one or two variables"));
+    if (f.implicit && (f.exprs.size() != 1 || f.over.size() != 2))
+        throw Error(QStringLiteral("F(x, y) = 0 needs one expression of two variables"));
+    for (const auto& [var, range] : f.domain)
+        if (!f.over.contains(var))
+            throw Error(QStringLiteral("'%1' has a domain, but does not run").arg(var));
+}
+
+const Function* functionNamed(const Document& doc, const QString& expr) {
+    static const QRegularExpression re(
+        QStringLiteral(R"(^\s*(?:`([^`]+)`|([A-Za-z_][\w.]*))\s*(\(.*\))?\s*$)"),
+        QRegularExpression::DotMatchesEverythingOption);
+    const auto m = re.match(expr);
+    if (!m.hasMatch() || doc.parts().empty())
+        return nullptr;
+    // ("line(x) + (1)" is not a call)
+    if (const QString call = m.captured(3); !call.isEmpty()) {
+        int depth = 0;
+        for (qsizetype i = 0; i < call.size(); ++i) {
+            depth += call[i] == QLatin1Char('(') ? 1 : call[i] == QLatin1Char(')') ? -1 : 0;
+            if (depth == 0 && i + 1 < call.size())
+                return nullptr;
+        }
+    }
+    const QString name = m.captured(1).isEmpty()
+                             ? m.captured(2).replace(QLatin1Char('.'), datapath::kSeparator)
+                             : m.captured(1);
+    const QString key = doc.partKey(name);
+    const Part* p = key.isEmpty() ? nullptr : doc.part(key);
+    return p ? std::get_if<Function>(p) : nullptr;
+}
+
+DomainRange functionDomain(const Document& doc, const Function& f, const QString& var) {
+    DomainRange out;
+    const auto it = f.domain.find(var);
+    if (it == f.domain.end())
+        return out;
+    const auto value = [&](const QString& text) -> std::optional<double> {
+        if (text.trimmed().isEmpty())
+            return std::nullopt;
+        Variable v;
+        v.value = text;
+        const DataScopeGuard top{QString()};
+        const VariableValue r = computeVariable(doc, v);
+        if (!r.ok || !std::isfinite(r.number))
+            throw Error(QStringLiteral("The domain of %1: %2")
+                            .arg(var, r.ok ? QStringLiteral("not a number") : r.problem()));
+        return r.number;
+    };
+    out.min = value(it->second.min);
+    out.max = value(it->second.max);
+    return out;
+}
+
+std::optional<Part> definitionPart(const QString& name, const QString& value) {
+    if (value.trimmed().isEmpty())
+        return std::nullopt;
+    if (isIdentifier(name)) {
+        Variable v;
+        v.value = value;
+        return partNameProblem(name).isEmpty() ? std::optional<Part>(v) : std::nullopt;
+    }
+    static const QRegularExpression re(
+        QStringLiteral(R"(^\s*([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*(?:[\s,]+[A-Za-z_]\w*)*)\s*\)\s*$)"));
+    const auto m = re.match(name);
+    if (!m.hasMatch() || !partNameProblem(m.captured(1)).isEmpty())
+        return std::nullopt;
+    Function f;
+    f.over = m.captured(2).split(QRegularExpression(QStringLiteral("[\\s,]+")), Qt::SkipEmptyParts);
+    f.exprs = {value};
+    try {
+        checkFunction(f);
+    } catch (const Error&) {
+        return std::nullopt;
+    }
+    return Part(f);
+}
 
 QString definitionName(const QString& name) {
     return name.section(QLatin1Char('('), 0, 0).trimmed();
@@ -73,15 +229,75 @@ QString changedLabel(const QString& text, const std::function<QString(const QStr
     });
 }
 
-void forEachPartText(Part& part,
-                     const std::function<void(const char*, QString&, TextKind)>& fn) {
+void forEachPartText(
+    Part& part,
+    const std::function<void(const char*, QString&, TextKind, const QStringList& own)>& fn) {
+    if (auto* f = std::get_if<Function>(&part)) {
+        QStringList own = f->over;
+        for (const auto& [name, value] : f->params)
+            own << name;
+        for (QString& e : f->exprs)
+            fn("expression", e, TextKind::Expression, own);
+        for (auto& [name, value] : f->params)
+            fn("parameter", value, TextKind::Expression, {});
+        for (auto& [name, range] : f->domain) {
+            fn("domain", range.min, TextKind::Expression, {});
+            fn("domain", range.max, TextKind::Expression, {});
+        }
+        return;
+    }
     auto& v = std::get<Variable>(part);
-    fn("value", v.value,
-       v.kind == Variable::Kind::Text ? TextKind::Label : TextKind::Expression);
-    fn("error", v.error, TextKind::Expression);
+    fn("value", v.value, v.kind == Variable::Kind::Text ? TextKind::Label : TextKind::Expression,
+       {});
+    fn("error", v.error, TextKind::Expression, {});
 }
 
+namespace {
+
+// The text of an expression as an argument: a number as one
+QString numberOrText(const QString& text) {
+    const QString t = text.trimmed();
+    double v = 0;
+    // (no other spelling when it is read again)
+    return plainNumber(t, &v) && pyRepr(v) == t ? t : pyReprString(text);
+}
+
+QString functionSaveText(const QString& name, const Function& f) {
+    QString text = QStringLiteral("SetFunction(%1, ").arg(pyReprString(name));
+    QStringList items;
+    for (const QString& e : f.exprs)
+        items << pyReprString(e);
+    text += items.size() == 1 ? items.first()
+                              : QStringLiteral("[%1]").arg(items.join(QStringLiteral(", ")));
+    items.clear();
+    for (const QString& v : f.over)
+        items << pyReprString(v);
+    text += QStringLiteral(", over=[%1]").arg(items.join(QStringLiteral(", ")));
+    items.clear();
+    for (const QString& p : parameterOrder(f))
+        items << pyReprString(p) + QStringLiteral(": ") + numberOrText(f.params.at(p));
+    if (!items.isEmpty())
+        text += QStringLiteral(", params={%1}").arg(items.join(QStringLiteral(", ")));
+    items.clear();
+    const auto end = [](const QString& v) {
+        return v.trimmed().isEmpty() ? QStringLiteral("None") : numberOrText(v);
+    };
+    for (const auto& [var, r] : f.domain)
+        items << QStringLiteral("%1: [%2, %3]").arg(pyReprString(var), end(r.min), end(r.max));
+    if (!items.isEmpty())
+        text += QStringLiteral(", domain={%1}").arg(items.join(QStringLiteral(", ")));
+    if (f.implicit)
+        text += QStringLiteral(", implicit=True");
+    if (!f.format.isEmpty())
+        text += QStringLiteral(", format=%1").arg(pyReprString(f.format));
+    return text + QStringLiteral(")\n");
+}
+
+} // namespace
+
 QString partSaveText(const QString& name, const Part& part) {
+    if (const auto* f = std::get_if<Function>(&part))
+        return functionSaveText(name, *f);
     const auto& v = std::get<Variable>(part);
     QString text = QStringLiteral("SetVariable(%1, %2").arg(pyReprString(name), pyReprString(v.value));
     const auto add = [&](const char* arg, const QString& value) {
@@ -211,26 +427,104 @@ QString variableText(const VariableValue& value, Variable::Kind kind, const QStr
     return fixed(v, decimals, decimalPoint) + pm + fixed(e, decimals, decimalPoint);
 }
 
+QString variableNumberText(const VariableValue& value, Variable::Kind kind,
+                           const QString& format) {
+    VariableValue v = value;
+    if (kind == Variable::Kind::Number && format.isEmpty() && std::isfinite(v.error) &&
+        v.error > 0 && std::isfinite(v.number)) {
+        QString text = variableText(v, kind, format);
+        const QString pm = QStringLiteral(" \u00b1 ");
+        const qsizetype at = text.indexOf(pm);
+        if (!text.startsWith(QLatin1Char('(')))
+            return text.left(at);
+        return text.mid(1, at - 1) + text.mid(text.indexOf(QLatin1Char(')')) + 1);
+    }
+    v.error = std::numeric_limits<double>::quiet_NaN();
+    return variableText(v, kind, format);
+}
+
 QString partNameProblem(const QString& name) {
     if (const QString why = datapath::nameProblem(name); !why.isEmpty())
         return why;
-    static const QStringList reserved = QStringLiteral(
-        "False None True and as assert async await break class continue def del elif else except "
-        "finally for from global if import in is lambda nonlocal not or pass raise return try "
-        "while with yield").split(QLatin1Char(' '));
     for (const QString& part : datapath::canonical(name).split(datapath::kSeparator)) {
         if (!isIdentifier(part))
             return QStringLiteral("'%1' is not made of letters, digits and \"_\", starting with a "
                                   "letter").arg(part);
         if (part.startsWith(QLatin1Char('_')))
             return QStringLiteral("names starting with \"_\" are reserved");
-        if (reserved.contains(part))
+        if (pythonWord(part))
             return QStringLiteral("'%1' is a word of Python").arg(part);
         for (const char* suffix : {"_data", "_serr", "_perr", "_nerr"})
             if (part.endsWith(QLatin1String(suffix)))
                 return QStringLiteral("\"%1\" at the end names a column").arg(QLatin1String(suffix));
     }
     return {};
+}
+
+QString partReference(const QString& name) {
+    return QString(name).replace(datapath::kSeparator, QLatin1Char('.'));
+}
+
+std::optional<FunctionPlot> functionPlot(const QString& name, const Function& f) {
+    const QString ref = partReference(name);
+    QStringList over = f.over;
+    over.sort();
+    const qsizetype n = f.exprs.size();
+    const auto set = [](const char* setting, const QString& value) {
+        return std::pair<QString, QVariant>(QLatin1String(setting), value);
+    };
+    if (f.implicit)
+        return FunctionPlot{QStringLiteral("implicit"), {set("function", ref)}};
+    if (over.size() == 1 && n < 3) {
+        FunctionPlot out{QStringLiteral("function"), {set("function", ref)}};
+        if (n == 2)
+            out.settings << set("variable", QStringLiteral("t"));
+        else if (over.first() == QLatin1String("y"))
+            out.settings << set("variable", QStringLiteral("y"));
+        return out;
+    }
+    if (n == 3)
+        return FunctionPlot{QStringLiteral("function3d"),
+                            {set("mode", over.size() == 1 ? QStringLiteral("x,y,z=fns(t)")
+                                                          : QStringLiteral("x,y,z=fns(u,v)")),
+                             set("fnx", ref)}};
+    if (n == 1 && over.size() == 2) {
+        const QString vars = over.join(QString());
+        const QString value = vars == QLatin1String("yz")   ? QStringLiteral("x")
+                              : vars == QLatin1String("xz") ? QStringLiteral("y")
+                                                            : QStringLiteral("z");
+        const QString mode = value == QLatin1String("x")   ? QStringLiteral("x=fn(y,z)")
+                             : value == QLatin1String("y") ? QStringLiteral("y=fn(x,z)")
+                                                           : QStringLiteral("z=fn(x,y)");
+        return FunctionPlot{QStringLiteral("function3d"),
+                            {set("mode", mode), {QStringLiteral("fn") + value, ref}}};
+    }
+    return std::nullopt;
+}
+
+std::map<QString, std::optional<Part>> definitionsToParts(const Document& doc, const QString& name,
+                                                          const Part& part) {
+    std::map<QString, std::optional<Part>> out;
+    out.emplace(name, part);
+    if (doc.part(name))
+        return out;
+    QStringList todo = definitionUsers(doc, name);
+    while (!todo.isEmpty()) {
+        const QString user = todo.takeFirst();
+        if (out.count(user))
+            continue;
+        std::optional<Part> made;
+        for (const auto& [n, value] : doc.customs(CustomKind::Definition))
+            if (definitionName(n) == user)
+                made = definitionPart(n, value.toString());
+        if (!made)
+            throw Error(QStringLiteral("\u201c%1\u201d in Custom definitions uses it, and can only "
+                                       "use other definitions there")
+                            .arg(user));
+        out.emplace(user, std::move(made));
+        todo += definitionUsers(doc, user);
+    }
+    return out;
 }
 
 QString uniquePartName(const Document& doc, const QString& stem) {

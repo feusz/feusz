@@ -12,6 +12,7 @@
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/parts.h"
 #include "core/expression.h"
 #include "core/operations.h"
 #include "core/pyrepr.h"
@@ -24,6 +25,7 @@
 #include "render/style.h"
 #include "settingicons.h"
 #include "textformat.h"
+#include "valuemenu.h"
 #include "translation.h"
 #include "uicolors.h"
 
@@ -1116,7 +1118,8 @@ private:
 // Veusz _EditBox, with PR #840's formatting buttons above the text
 class TextPopup : public QFrame {
 public:
-    TextPopup(const QString& text, bool readOnly, QWidget* parent,
+    // (`doc`: of a label, which can show values of it)
+    TextPopup(const QString& text, bool readOnly, const Document* doc, QWidget* parent,
               std::function<void(const QString&)> closing)
         : QFrame(parent), m_orig(text), m_closing(std::move(closing)) {
         setObjectName(QStringLiteral("TextPopupFrame"));
@@ -1139,6 +1142,22 @@ public:
         layout->setSpacing(0);
         layout->addWidget(bar);
         layout->addWidget(m_edit, 1);
+        if (doc && !readOnly) {
+            // (Feusz, plan §7.6) what the document's parts give
+            auto* values = new QToolButton(this);
+            values->setObjectName(QStringLiteral("InsertValueButton"));
+            values->setText(PropertyEditor::tr("Insert value"));
+            values->setAutoRaise(true);
+            values->setPopupMode(QToolButton::InstantPopup);
+            auto* menu = new QMenu(values);
+            menu->setObjectName(QStringLiteral("InsertValueMenu"));
+            fillValueMenu(menu, *doc, [this](const QString& markup) {
+                m_edit->insertPlainText(markup);
+                m_edit->setFocus();
+            });
+            values->setMenu(menu);
+            bar->layout()->addWidget(values);
+        }
         const int h = fontMetrics().height();
         resize(h * 40, h * 3 + bar->sizeHint().height());
         placeBelow(this, parent);
@@ -1207,8 +1226,10 @@ QWidget* PropertyEditor::withTextBox(const QString& path, QWidget* editor,
     more->setAutoRaise(true);
     connect(more, &QToolButton::clicked, this, [this, path, current, more, readOnly] {
         const QString before = current();
+        const Setting* s = m_doc->findSetting(path);
+        const bool label = s && isLabelSetting(*s);
         auto* popup =
-            new TextPopup(before, readOnly, more, [this, path, before, readOnly](const QString& t) {
+            new TextPopup(before, readOnly, label ? m_doc : nullptr, more, [this, path, before, readOnly](const QString& t) {
                 // (Veusz boxClosing())
                 if (!readOnly && t != before)
                     commit(path, t);
@@ -2562,6 +2583,48 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
             try {
                 m_doc->applyOperation(
                     OperationSettingSet::value(settingPath, QVariant::fromValue(PyTuple{sorted})));
+            } catch (const Error& e) {
+                emit errorMessage(e.message());
+            }
+        });
+    }
+
+    // (Feusz, plan §7.6) a label showing a value; an expression plotted made a
+    // function of the document, or the one it is shown
+    if (isLabelSetting(*s) && !s->spec().readonly) {
+        menu->addSeparator();
+        QMenu* values = menu->addMenu(tr("Insert value"));
+        values->setObjectName(QStringLiteral("InsertValueMenu"));
+        const QString text = s->value().toString();
+        fillValueMenu(values, *m_doc, [this, settingPath, text](const QString& markup) {
+            const bool space = !text.isEmpty() && !text.back().isSpace();
+            commit(settingPath, text + (space ? QStringLiteral(" ") : QString()) + markup);
+        });
+    }
+    if (isFunctionSetting(*s)) {
+        menu->addSeparator();
+        const QString name = [&] {
+            const DataScopeGuard scope(effectiveDataScope(*widget));
+            const Function* f = functionNamed(*m_doc, s->value().toString());
+            for (const auto& [n, part] : m_doc->parts())
+                if (f && std::get_if<Function>(&part) == f)
+                    return n;
+            return QString();
+        }();
+        QAction* a = menu->addAction(name.isEmpty() ? tr("Register as function")
+                                                    : tr("Edit function “%1”").arg(name));
+        a->setObjectName(name.isEmpty() ? QStringLiteral("RegisterFunction")
+                                        : QStringLiteral("EditFunction"));
+        a->setEnabled(!name.isEmpty() || !s->value().toString().trimmed().isEmpty());
+        connect(a, &QAction::triggered, this, [this, name, settingPath] {
+            if (!name.isEmpty()) {
+                emit partRequested(name);
+                return;
+            }
+            try {
+                QString made;
+                m_doc->applyOperation(registerFunctionOperation(*m_doc, settingPath, &made));
+                emit partRequested(made);
             } catch (const Error& e) {
                 emit errorMessage(e.message());
             }

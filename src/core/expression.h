@@ -159,6 +159,37 @@ public:
         throw Error(QStringLiteral("Expressions need Python"));
     }
 
+    // (Feusz, plan §7.6) `outputs` coordinates for each point (of a
+    // function or a list of so many), the variables having `rows` values
+    // each. A function alone is called with them. Throws feusz::Error.
+    virtual std::vector<Column>
+    evaluatePoints(const Document& doc, const QString& expr,
+                   const std::vector<std::pair<QString, Column>>& variables, int outputs,
+                   QStringList& log) {
+        (void)doc;
+        (void)expr;
+        (void)variables;
+        (void)outputs;
+        (void)log;
+        throw Error(QStringLiteral("Expressions need Python"));
+    }
+    // Whether an expression can use `name` without a dataset or part of
+    // that name: numpy's, Python's, or one of the old definitions
+    virtual bool knowsName(const Document& doc, const QString& name) {
+        (void)doc;
+        (void)name;
+        return false;
+    }
+    // `expr` with the functions in it written out and the parts as Veusz
+    // can name them ("a_b" for "a/b"), but not the names `own`. Throws
+    // feusz::Error if Veusz could not evaluate it.
+    virtual QString expandedForVeusz(const Document& doc, const QString& expr,
+                                     const QStringList& own) {
+        (void)doc;
+        (void)own;
+        return expr;
+    }
+
     // Veusz FunctionPlotter: `expr` evaluated in the document's context
     // (imports and definitions, no datasets) and `constants` (Veusz
     // Fit.initEnviron(): the fit's parameters) with `variable` set to

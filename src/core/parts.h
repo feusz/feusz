@@ -6,8 +6,13 @@
 // follows them. Expressions name it as they name datasets ("a", "fit1.a",
 // `fit1/a`; "a_serr" is its error).
 //
+// A function gives the points of a line or a surface from the values that
+// run ("a*x + b" for x), with parameters that have values of their own.
+// Expressions and plots call it: "line(x)", "line(x, a=2)"; where a plot
+// takes a function its name alone will do.
+//
 // Names are paths, as those of datasets (core/datapath.h), and one name is
-// one part: a dataset or a variable. Those at the top level can be used
+// one part: a dataset, a variable or a function. Those at the top level can be used
 // in every data scope.
 #pragma once
 
@@ -18,7 +23,9 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <variant>
+#include <vector>
 
 namespace feusz {
 
@@ -40,14 +47,56 @@ struct Variable {
     bool operator==(const Variable&) const = default;
 };
 
+struct Function {
+    // the variables that run, in the order they are given: one makes a
+    // line, two a surface, more a helper for other expressions
+    QStringList over{QStringLiteral("x")};
+    // its value; or two or three: the coordinates (x, y) or (x, y, z)
+    QStringList exprs;
+    // The values the parameters have unless a call gives others:
+    // expressions, which may use datasets and variables. A call gives
+    // them by name.
+    std::map<QString, QString> params;
+    // where a plot draws it, by the variable that runs: expressions of
+    // the lowest and highest value (empty: as the plot)
+    struct Range {
+        QString min, max;
+        bool operator==(const Range&) const = default;
+    };
+    std::map<QString, Range> domain;
+    bool implicit = false; // F(x, y), the curve where it is 0
+    // how EQ() writes it: "y = {a}x + {b}"; empty: from the expression
+    QString format;
+
+    bool operator==(const Function&) const = default;
+};
+
+// The parameters of `f` as they first appear in its expressions
+QStringList parameterOrder(const Function& f);
+// Names in `f`'s expressions that nothing else has: likely parameters
+QStringList unknownNames(const Document& doc, const Function& f);
+// Throws feusz::Error if `f` cannot be a function
+void checkFunction(const Function& f);
+// The function expression `expr` is, called or by its name alone
+// ("fit1.model", "line(x, a=2)"); nullptr if it is another expression
+const Function* functionNamed(const Document& doc, const QString& expr);
+// The part of the domain of `f` for variable `var` that is given: its
+// expressions computed. Throws feusz::Error if they are not numbers.
+struct DomainRange {
+    std::optional<double> min, max;
+};
+DomainRange functionDomain(const Document& doc, const Function& f, const QString& var);
 QString variableKindName(Variable::Kind kind); // "number", "text", "date"
 // Throws feusz::Error for another name.
 Variable::Kind variableKind(const QString& name);
 
 // A part of a document that is not a dataset
-using Part = std::variant<Variable>;
+using Part = std::variant<Variable, Function>;
 using Parts = std::map<QString, Part>;
-// "variable"
+// An old definition (AddCustom()) as a part: a constant as a variable, and
+// "f(x, a)" as a function; nullopt for one that can be neither
+std::optional<Part> definitionPart(const QString& name, const QString& value);
+// "variable", "function"
 QString partKind(const Part& part);
 
 // What a variable is worth now
@@ -70,6 +119,8 @@ VariableValue computeVariable(const Document& doc, const Variable& v);
 // or a date. `format` as Variable::format; the text markup is Veusz'.
 QString variableText(const VariableValue& value, Variable::Kind kind, const QString& format,
                      QChar decimalPoint = QLatin1Char('.'));
+// ... without its error, but to the digits this allows
+QString variableNumberText(const VariableValue& value, Variable::Kind kind, const QString& format);
 
 // Why `name` cannot be that of a new variable, or empty: each part of the
 // path is a Python name, not one Python or an expression reserves ("lambda",
@@ -84,14 +135,34 @@ QString partSaveText(const QString& name, const Part& part);
 // The texts of `part` that can name other parts and datasets, and what
 // each is to it ("value", "error")
 enum class TextKind { Expression, Label }; // (a label: in its %{{ }}%)
-void forEachPartText(Part& part,
-                     const std::function<void(const char*, QString&, TextKind)>& fn);
+// (`own`: names that mean something else in it, a function's variables)
+void forEachPartText(
+    Part& part,
+    const std::function<void(const char*, QString&, TextKind, const QStringList& own)>& fn);
 
 // `text` with each "%{{ expr }}%" in it replaced by fn(whole, expr)
 QString replacedInLabel(const QString& text,
                         const std::function<QString(const QString&, const QString&)>& fn);
 // `text` with each expression in it ("%{{ expr }}%") changed by `fn`
 QString changedLabel(const QString& text, const std::function<QString(const QString&)>& fn);
+
+// How expressions write the name of a part: "fit1.a" for "fit1/a"
+QString partReference(const QString& name);
+
+// The widget that plots function `f`, called `name`: its type and settings
+// (of "function", "implicit" or "function3d"); nullopt for a helper
+struct FunctionPlot {
+    QString widget;
+    QList<std::pair<QString, QVariant>> settings;
+};
+std::optional<FunctionPlot> functionPlot(const QString& name, const Function& f);
+
+// What makes old definition `name` of `doc` into `part`: also the
+// definitions that use it, which can only use definitions, as parts. As it
+// is for a name that is no definition. Throws feusz::Error if one cannot
+// be a part.
+std::map<QString, std::optional<Part>> definitionsToParts(const Document& doc, const QString& name,
+                                                          const Part& part);
 
 // `stem`, or it with a number ("a2"), that no part or dataset has
 QString uniquePartName(const Document& doc, const QString& stem);

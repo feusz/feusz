@@ -213,6 +213,10 @@ public:
         const Part* p = part(name);
         return p ? std::get_if<Variable>(p) : nullptr;
     }
+    const Function* function(const QString& name) const {
+        const Part* p = part(name);
+        return p ? std::get_if<Function>(p) : nullptr;
+    }
     // Low-level replacement used by OperationPartsSet: set or (nullopt)
     // remove
     void replacePart(const QString& name, std::optional<Part> part);

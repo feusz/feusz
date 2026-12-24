@@ -111,6 +111,13 @@ QStringList datasetExpressions(const Dataset& ds);
 bool isFunctionSetting(const Setting& setting);
 QStringList functionSettingNames(const Setting& setting);
 
+// The operation making the expression of function setting `path` a function
+// of the document, `name`, which the setting then names. Its variables are
+// those of the setting, its parameters a fit's and the names nothing else
+// has. Throws feusz::Error if it cannot be one.
+std::unique_ptr<Operation> registerFunctionOperation(const Document& doc, const QString& path,
+                                                     QString* name);
+
 // (Feusz, dataset hierarchy H2) Renames: (from, to) pairs of dataset
 // names, applied in order by applyRenames().
 using DatasetRenames = std::vector<std::pair<QString, QString>>;
