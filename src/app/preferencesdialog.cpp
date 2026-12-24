@@ -3,6 +3,7 @@
 
 #include "core/preferences.h"
 #include "core/spec.h"
+#include "mainwindow.h"
 #include "pageview.h"
 #include "translation.h"
 #include "uicolors.h"
@@ -11,6 +12,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDir>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -21,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
@@ -376,8 +379,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
     connect(addDir, &QPushButton::clicked, this, [this] {
         const QString dir =
             QFileDialog::getExistingDirectory(this, tr("Choose secure directory to add"));
-        if (!dir.isEmpty())
-            m_secureDirs->addItem(dir);
+        addSecureDirectory(dir);
     });
     auto* removeDir = new QPushButton(tr("Remove"), security);
     removeDir->setObjectName(QStringLiteral("SecurityDirRemove"));
@@ -407,6 +409,23 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent) {
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(tabs, 1);
     layout->addWidget(buttons);
+}
+
+bool PreferencesDialog::addSecureDirectory(const QString& dir) {
+    if (dir.isEmpty())
+        return false;
+    // (the folders Feusz does not offer when it asks about a document)
+    if (MainWindow::isUnsuitableTrustLocation(dir) &&
+        QMessageBox::warning(
+            this, tr("Are you sure?"),
+            tr("'%1' holds, or may hold, files from elsewhere, such as downloads and "
+               "attachments. Any document in it, or in a folder in it, will be able to run "
+               "programs without a question. Are you really sure that you want to trust it?")
+                .arg(QDir::toNativeSeparators(dir)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return false;
+    m_secureDirs->addItem(dir);
+    return true;
 }
 
 void PreferencesDialog::accept() {

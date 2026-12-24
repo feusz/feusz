@@ -6160,6 +6160,21 @@ private slots:
             auto* remove = d.findChild<QPushButton*>(QStringLiteral("SecurityDirRemove"));
             QCOMPARE(list->count(), 2);
             QVERIFY(!remove->isEnabled());
+            // (the home folder only after a question)
+            const auto answer = [](QMessageBox::StandardButton b) {
+                QTimer::singleShot(0, [b] {
+                    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                    QVERIFY(box);
+                    box->button(b)->click();
+                });
+            };
+            answer(QMessageBox::No);
+            QVERIFY(!d.addSecureDirectory(QDir::homePath()));
+            QCOMPARE(list->count(), 2);
+            answer(QMessageBox::Yes);
+            QVERIFY(d.addSecureDirectory(QDir::homePath()));
+            QCOMPARE(list->count(), 3);
+            delete list->takeItem(2);
             list->item(0)->setSelected(true);
             QVERIFY(remove->isEnabled());
             remove->click();
@@ -6168,6 +6183,135 @@ private slots:
         QCOMPARE(prefs.value(QStringLiteral("secure_dirs")).toStringList(),
                  QStringList{QStringLiteral("/b")});
         prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+    }
+
+    // (plan 5.3) what the user saved or allowed is trusted afterwards, by
+    // its contents
+    void trustedContents() {
+#ifdef FEUSZ_WITH_PYTHON
+        auto& prefs = feusz::Preferences::instance();
+        const auto reset = qScopeGuard([&] {
+            prefs.setValue(QStringLiteral("secure_dirs"), QStringList());
+            prefs.setValue(QStringLiteral("trusted_documents"), QStringList());
+        });
+        prefs.setValue(QStringLiteral("trusted_documents"), QStringList());
+        QTemporaryDir tmp;
+        const auto write = [&](const char* name, const QByteArray& text) {
+            const QString path = tmp.filePath(QLatin1String(name));
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly) || f.write(text) != text.size())
+                qFatal("cannot write %s", name);
+            return path;
+        };
+        MainWindow w;
+        // the user's own document
+        const QString mine = tmp.filePath(QStringLiteral("mine.fsz"));
+        QVERIFY(w.document()->isTrusted());
+        QVERIFY(w.saveFile(mine));
+        // (saved again: the entry of the version just before is replaced)
+        w.document()->applyOperation(
+            std::make_unique<feusz::OperationWidgetAdd>(QStringLiteral("/"), QStringLiteral("page")));
+        QVERIFY(w.saveFile(mine));
+        QVERIFY(w.openFile(mine, false));
+        QVERIFY(w.document()->isTrusted());
+        QCOMPARE(prefs.value(QStringLiteral("trusted_documents")).toStringList().size(), 1);
+        // changed by something else
+        {
+            QFile f(mine);
+            QVERIFY(f.open(QIODevice::Append));
+            f.write("SetDataExpression('m', 'b.mean()')\n");
+        }
+        QVERIFY(w.openFile(mine, false));
+        QVERIFY(!w.document()->isTrusted());
+        // someone else's: saving it does not make it trusted
+        const QString other = write("other.fsz", "Add('page')\n");
+        QVERIFY(w.openFile(other, false));
+        QVERIFY(!w.document()->isTrusted());
+        const QString copy = tmp.filePath(QStringLiteral("copy.fsz"));
+        QVERIFY(w.saveFile(copy));
+        QVERIFY(w.openFile(copy, false));
+        QVERIFY(!w.document()->isTrusted());
+        // ... but the user can
+        QVERIFY(w.openFile(other, false));
+        w.trustDocument();
+        QVERIFY(w.openFile(copy, false));
+        QVERIFY(!w.document()->isTrusted());
+        QVERIFY(w.openFile(other, false));
+        QVERIFY(w.document()->isTrusted());
+        QVERIFY(MainWindow::isTrustedFile(other));
+        // with --unsafe-mode nothing is recorded
+        prefs.setValue(QStringLiteral("trusted_documents"), QStringList());
+        MainWindow::setUnsafeMode(true);
+        QVERIFY(w.openFile(copy, false));
+        QVERIFY(w.saveFile(copy));
+        MainWindow::setUnsafeMode(false);
+        QVERIFY(prefs.value(QStringLiteral("trusted_documents")).toStringList().isEmpty());
+
+        // a program: allowed once, it is not asked about again
+        const QString program = write("p.vsz", "for i in range(2):\n    Add('page')\n");
+        QString buttons;
+        const auto answer = [&](const char* press) {
+            QTimer::singleShot(0, this, [&buttons, press] {
+                auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                QVERIFY(box);
+                buttons.clear();
+                QAbstractButton* chosen = box->button(QMessageBox::Cancel);
+                for (QAbstractButton* b : box->buttons()) {
+                    buttons += b->text() + (b->isVisibleTo(box) && b->isEnabled() ? "+" : "-");
+                    if (b->text() == QLatin1String(press))
+                        chosen = b;
+                }
+                chosen->click();
+            });
+        };
+        answer("Run");
+        QVERIFY(w.openFile(program));
+        QCOMPARE(w.document()->root()->children().size(), size_t(2));
+        QVERIFY(w.openFile(program, false));
+        QCOMPARE(w.document()->root()->children().size(), size_t(2));
+
+        // an image's folder cannot be trusted for it
+        const QString home = QDir::homePath();
+        QTemporaryDir outside(home + QStringLiteral("/feusz-test-XXXXXX"));
+        QVERIFY(outside.isValid());
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        QImage(4, 4, QImage::Format_RGB32).save(&buffer, "PNG");
+        const QByteArray other2 = "for i in range(3):\n    Add('page')\n";
+        {
+            QFile a(outside.filePath(QStringLiteral("a.png")));
+            QVERIFY(a.open(QIODevice::WriteOnly));
+            a.write(feusz::embedDocumentInPng(png, QString::fromLatin1(other2)));
+            QFile b(outside.filePath(QStringLiteral("b.vsz")));
+            QVERIFY(b.open(QIODevice::WriteOnly));
+            b.write(other2);
+        }
+        answer("Cancel");
+        QVERIFY(!w.openFile(outside.filePath(QStringLiteral("a.png"))));
+        QVERIFY2(buttons.contains(QLatin1String("Add to trusted locations-")), qPrintable(buttons));
+        answer("Cancel");
+        QVERIFY(!w.openFile(outside.filePath(QStringLiteral("b.vsz"))));
+        QVERIFY2(buttons.contains(QLatin1String("Add to trusted locations+")), qPrintable(buttons));
+
+        // links to folders are followed
+        QVERIFY(QDir(outside.path()).mkpath(QStringLiteral("real/deep")));
+        QFile inside(outside.filePath(QStringLiteral("real/deep/x.vsz")));
+        QVERIFY(inside.open(QIODevice::WriteOnly));
+        inside.close();
+        prefs.setValue(QStringLiteral("secure_dirs"),
+                       QStringList{outside.filePath(QStringLiteral("real/deep/../deep"))});
+        QVERIFY(MainWindow::isTrustedLocation(inside.fileName()));
+#ifndef Q_OS_WIN
+        QVERIFY(QFile::link(outside.filePath(QStringLiteral("real")),
+                            outside.filePath(QStringLiteral("way"))));
+        QVERIFY(MainWindow::isTrustedLocation(outside.filePath(QStringLiteral("way/deep/x.vsz"))));
+        // ... out of a trusted folder too
+        QVERIFY(QFile::link(outside.filePath(QStringLiteral("b.vsz")),
+                            outside.filePath(QStringLiteral("real/deep/out.vsz"))));
+        QVERIFY(!MainWindow::isTrustedLocation(outside.filePath(QStringLiteral("real/deep/out.vsz"))));
+#endif
+#endif
     }
 
     // Veusz DatasetBrowser: datasets grouped by file (the default), type,

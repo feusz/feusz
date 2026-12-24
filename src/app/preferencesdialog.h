@@ -28,6 +28,9 @@ public:
 
     // Veusz accept(): the preferences shown are kept
     void accept() override;
+    // Adds `dir` to the trusted folders listed, asking first if it is one
+    // of MainWindow::isUnsuitableTrustLocation(); whether it was added
+    bool addSecureDirectory(const QString& dir);
 
 private:
     QCheckBox* m_antialias;

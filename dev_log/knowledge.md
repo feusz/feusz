@@ -494,8 +494,7 @@ The owner reshaped this design several times. The final model:
 - **Distinction between accepted risks and security bugs (review of
   `a8a5a30`):** running untrusted expressions in process (and
   unbounded work inside a single C call) is an accepted risk, whereas
-  ways around the size checks, unrestricted clipboard
-  `ScriptRunner::Live`,
+  ways around the size checks,
   decompression bombs, and bounds errors in the data readers are
   unintended bugs tracked for fixing in `future_plan.md` §1. File reads
   by untrusted documents are not among them (next item).

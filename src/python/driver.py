@@ -2066,6 +2066,23 @@ def tools_plugin(name, fields, commands):
 def has_dataset_plugin(name):
     return any(k.name == name for k in _plugins().datasetpluginregistry)
 
+def _limited(helper):
+    """helper.getDatasets() for the plugins of untrusted documents that join
+    datasets: a few of them, each joining the one before with itself, would
+    otherwise fill the memory. (The others' results are not larger than what
+    they are given.)"""
+    def get(names, dimensions=1):
+        found = {n: helper.getDataset(n, dimensions=dimensions) for n in dict.fromkeys(names)}
+        sizes = [len(found[n].data) for n in names]
+        largest = max(sizes, default=0)
+        limit = max(_MAX_ELEMENTS, largest)
+        # (Interleave fills them up to the same length first)
+        if sum(sizes) > limit or largest * len(sizes) > 4 * limit:
+            raise RuntimeError('The joined dataset would be too large for a document that is '
+                               'not trusted')
+        return [found[n] for n in names]
+    return get
+
 def dataset_plugin(name, fields, compute, names, imports, definitions, trusted):
     """Veusz DatasetPluginManager: the plugin's fields (missing ones set to
     their defaults) and its output datasets, computed if `compute`.
@@ -2095,6 +2112,8 @@ def dataset_plugin(name, fields, compute, names, imports, definitions, trusted):
                            tuple(map(tuple, definitions)))
     log.extend(ctxlog)
     helper = dp.DatasetPluginHelper(_PluginDocument(ctx, frozenset(names), trusted, log))
+    if not trusted and name in ('Concatenate', 'Interleave'):
+        helper.getDatasets = _limited(helper)
     try:
         plugin.updateDatasets(fields, helper)
     except Exception as e:

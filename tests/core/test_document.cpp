@@ -563,6 +563,17 @@ private slots:
         const QString evil =
             QStringLiteral("1\nxy\n'e'\n'/e'\n1\nSet('marker', __import__('os').getcwd())\n");
         QVERIFY_THROWS_EXCEPTION(Error, pasteWidgets(doc, QStringLiteral("/page1/graph1"), evil));
+        // nor commands that no copied widget has
+        const size_t before = doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1"))->children().size();
+        for (const char* command :
+             {"AddCustom('constant', 'pasted', '1')", "SetData('pasted', [1, 2])",
+              "ImportFile('pasted.dat', 'x')", "AddImportPath('.')", "Remove('..')"}) {
+            const QString text =
+                QStringLiteral("1\nxy\n'pasted'\n'/page1/graph1/pasted'\n1\n%1\n")
+                    .arg(QLatin1String(command));
+            QVERIFY_THROWS_EXCEPTION(Error, pasteWidgets(doc, QStringLiteral("/page1/graph1"), text));
+        }
+        QCOMPARE(doc.resolveWidget(nullptr, QStringLiteral("/page1/graph1"))->children().size(), before);
         QVERIFY(!g->child(QStringLiteral("e")));
         QCOMPARE(doc.undoDescription(), undoBefore);
         // a widget that cannot go anywhere here
@@ -664,6 +675,10 @@ private slots:
         const QString evil =
             QStringLiteral("SetData('z', [1])\n__import__('os').system('echo hi')\n");
         QVERIFY_THROWS_EXCEPTION(Error, pasteDatasets(other, evil));
+        // nor commands that no copied dataset has
+        for (const char* command : {"SetData('q', [1.0])\nAdd('page')\n",
+                                    "ImportFile('pasted.dat', 'q')\n", "AddImportPath('.')\n"})
+            QVERIFY_THROWS_EXCEPTION(Error, pasteDatasets(other, QLatin1String(command)));
         QVERIFY(!other.datasets().count(QStringLiteral("z")));
     }
 

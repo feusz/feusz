@@ -126,6 +126,8 @@ public:
     // commands that are preserved). Returns what the command returns,
     // e.g. the name of an added widget. Throws feusz::Error.
     QVariant run(const ScriptStatement& statement);
+    // Refuse all commands but these (what is pasted: only what is copied)
+    void allowOnly(const QStringList& commands);
     // Store the kept statements, report warnings in `result`, clear the
     // undo history and mark the document unmodified.
     void finish(LoadResult& result);
@@ -152,7 +154,9 @@ private:
 // Only calls with literal arguments are run (never Python); commands
 // Feusz cannot carry out are errors. Throws feusz::Error (the document
 // is then unchanged).
-void runCommandsOnDocument(Document& doc, const QString& text, const QString& descr);
+// (with `allowed`, other commands are refused.)
+void runCommandsOnDocument(Document& doc, const QString& text, const QString& descr,
+                           const QStringList& allowed = {});
 // ... of a file (a stylesheet or custom definitions). Returns a warning
 // about text that is not UTF-8, or nothing.
 QString runCommandFile(Document& doc, const QString& filename, const QString& descr);

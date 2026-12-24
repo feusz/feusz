@@ -86,6 +86,10 @@ public:
     // Veusz Evaluate.updateSecurityFromPath(): whether `filename` is in
     // one of the trusted folders (the preference secure_dirs)
     static bool isTrustedLocation(const QString& filename);
+    // (Feusz) the same, or with the contents of a document that the user
+    // saved here (one that was trusted) or allowed (the preference
+    // trusted_documents); an image's folder does not count
+    static bool isTrustedFile(const QString& filename);
     // Veusz --unsafe-mode (setting.transient_settings['unsafe_mode']):
     // every document opened is trusted, its Python run without asking
     static void setUnsafeMode(bool on);
@@ -314,6 +318,11 @@ private:
     // Veusz MainWindow.dirname: where the open and save dialogs start
     QString m_dirname;
     void setDialogDirectory(const QString& dir);
+    // what the document's file held when it was read or written here, as
+    // the preference trusted_documents names it, and whether saving it
+    // here recorded that
+    QString m_fileContents;
+    bool m_savedAsTrusted = false;
 
     QAction* m_undo = nullptr;
     QAction* m_fileReload = nullptr;
@@ -323,8 +332,8 @@ private:
     void updateSecurity();
     void askTrustDocument();
     // Veusz checkUnsafe(): may the Python program `filename` run? (maybe
-    // adding its folder to the trusted ones)
-    bool askRunPython(const QString& filename, const QString& why);
+    // adding its folder to the trusted ones, except for an image)
+    bool askRunPython(const QString& filename, const QString& why, bool fromImage);
     // (kept for the page views of later documents)
     PageView::ClickMode m_clickMode = PageView::ClickMode::Select;
     QAction* m_redo = nullptr;

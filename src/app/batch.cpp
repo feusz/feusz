@@ -2,7 +2,6 @@
 #include "batch.h"
 
 #include "core/document.h"
-#include "core/pngembed.h"
 #include "core/pyrepr.h"
 #include "core/vszreader.h"
 #include "mainwindow.h"
@@ -188,12 +187,8 @@ std::optional<BatchExport> parseExportOptions(const QStringList& options, QStrin
 QString exportDocument(const QString& document, const QString& output, const BatchExport& how,
                        bool unsafeMode) {
     installDrawing();
-    // as MainWindow::openFile(): a document from an image is never trusted
-    // by its folder (plan §7.4)
-    bool fromImage = false;
-    if (QFile f(document); f.open(QIODevice::ReadOnly))
-        fromImage = isPng(f.read(8));
-    const bool trusted = unsafeMode || (!fromImage && MainWindow::isTrustedLocation(document));
+    // as MainWindow::openFile()
+    const bool trusted = unsafeMode || MainWindow::isTrustedFile(document);
     auto doc = std::make_unique<Document>();
     LoadOptions options;
     options.trusted = trusted;

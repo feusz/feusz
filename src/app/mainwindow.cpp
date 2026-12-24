@@ -66,6 +66,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDockWidget>
@@ -1423,25 +1424,80 @@ void MainWindow::dropEvent(QDropEvent* event) {
         openFile(files.front());
 }
 
-bool MainWindow::isTrustedLocation(const QString& filename) {
-    const QString file = QDir::cleanPath(QFileInfo(filename).absoluteFilePath());
-#ifdef Q_OS_WIN
-    constexpr auto cs = Qt::CaseInsensitive;
+namespace {
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+constexpr auto kPathCase = Qt::CaseInsensitive;
 #else
-    constexpr auto cs = Qt::CaseSensitive;
+constexpr auto kPathCase = Qt::CaseSensitive;
 #endif
+
+// the path without links and "..", so that one folder has one name; as it
+// is given if there is no such file
+QString realPath(const QString& path) {
+    const QFileInfo fi(path);
+    const QString real = fi.canonicalFilePath();
+    return real.isEmpty() ? QDir::cleanPath(fi.absoluteFilePath()) : real;
+}
+
+bool isImageFile(const QString& filename) {
+    QFile f(filename);
+    return f.open(QIODevice::ReadOnly) && isPng(f.read(8));
+}
+
+// a file's contents, as the preference trusted_documents names them; empty
+// if it cannot be read
+QString contentsOf(const QString& filename) {
+    QFile f(filename);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!f.open(QIODevice::ReadOnly) || !hash.addData(&f))
+        return {};
+    return QStringLiteral("sha256:%1:%2")
+        .arg(f.size())
+        .arg(QString::fromLatin1(hash.result().toHex()));
+}
+
+QStringList trustedContents() {
+    return Preferences::instance().value(QStringLiteral("trusted_documents")).toStringList();
+}
+
+// (`instead`: an entry this one replaces)
+void trustContents(const QString& contents, const QString& instead = {}) {
+    if (contents.isEmpty())
+        return;
+    QStringList all = trustedContents();
+    all.removeAll(instead);
+    all.removeAll(contents);
+    all.prepend(contents);
+    Preferences::instance().setValue(QStringLiteral("trusted_documents"), all);
+}
+
+} // namespace
+
+bool MainWindow::isTrustedLocation(const QString& filename) {
+    const QString file = realPath(filename);
     const QStringList dirs =
         Preferences::instance().value(QStringLiteral("secure_dirs")).toStringList();
     for (const QString& d : dirs) {
         if (d.isEmpty())
             continue;
-        QString dir = QDir::cleanPath(QFileInfo(d).absoluteFilePath());
+        QString dir = realPath(d);
         if (!dir.endsWith(QLatin1Char('/')))
             dir += QLatin1Char('/');
-        if (file.startsWith(dir, cs))
+        if (file.startsWith(dir, kPathCase))
             return true;
     }
     return false;
+}
+
+bool MainWindow::isTrustedFile(const QString& filename) {
+    if (!isImageFile(filename) && isTrustedLocation(filename))
+        return true;
+    // (the file is read only if there is one of its size)
+    const QStringList all = trustedContents();
+    const QString size = QStringLiteral("sha256:%1:").arg(QFileInfo(filename).size());
+    return std::any_of(all.begin(), all.end(), [&](const QString& c) { return c.startsWith(size); }) &&
+           all.contains(contentsOf(filename));
 }
 
 namespace {
@@ -1463,12 +1519,8 @@ bool MainWindow::unsafeMode() {
 bool MainWindow::isUnsuitableTrustLocation(const QString& dir) {
     if (dir.isEmpty())
         return true;
-    const QString d = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
-#ifdef Q_OS_WIN
-    constexpr auto cs = Qt::CaseInsensitive;
-#else
-    constexpr auto cs = Qt::CaseSensitive;
-#endif
+    const QString d = realPath(dir);
+    constexpr auto cs = kPathCase;
     // (a whole drive or the root)
     if (QDir(d).isRoot())
         return true;
@@ -1477,15 +1529,15 @@ bool MainWindow::isUnsuitableTrustLocation(const QString& dir) {
     const QStringList bad = QStandardPaths::standardLocations(QStandardPaths::DownloadLocation) +
                             QStandardPaths::standardLocations(QStandardPaths::TempLocation);
     for (const QString& b : bad) {
-        const QString bc = QDir::cleanPath(QFileInfo(b).absoluteFilePath());
+        const QString bc = realPath(b);
         if (d.compare(bc, cs) == 0 || d.startsWith(bc + QLatin1Char('/'), cs) ||
             bc.startsWith(d + QLatin1Char('/'), cs))
             return true;
     }
-    return d.compare(QDir::cleanPath(QDir::homePath()), cs) == 0;
+    return d.compare(realPath(QDir::homePath()), cs) == 0;
 }
 
-bool MainWindow::askRunPython(const QString& filename, const QString& why) {
+bool MainWindow::askRunPython(const QString& filename, const QString& why, bool fromImage) {
     // Veusz checkUnsafe(): run once, or trust the folder from now on
     const QString dir = QFileInfo(filename).absolutePath();
     QMessageBox box(
@@ -1499,7 +1551,8 @@ bool MainWindow::askRunPython(const QString& filename, const QString& why) {
     QPushButton* allow = box.addButton(tr("Run"), QMessageBox::AcceptRole);
     QPushButton* addLocation =
         box.addButton(tr("Add to trusted locations"), QMessageBox::AcceptRole);
-    addLocation->setEnabled(!isUnsuitableTrustLocation(dir));
+    // (plan §5.3: a document from an image is not trusted by its folder)
+    addLocation->setEnabled(!fromImage && !isUnsuitableTrustLocation(dir));
     QPushButton* skip = box.addButton(QMessageBox::Cancel);
     box.setDefaultButton(skip);
     QApplication::setOverrideCursor(Qt::ArrowCursor);
@@ -1547,6 +1600,8 @@ void MainWindow::askTrustDocument() {
 
 void MainWindow::trustDocument() {
     document()->setTrusted(true);
+    // (also when it is opened again, as it was opened now)
+    trustContents(m_fileContents);
     // (Veusz plot.actionForceUpdate())
     if (m_pageView)
         m_pageView->refresh();
@@ -1575,15 +1630,9 @@ void MainWindow::resetLayout() {
 
 MainWindow* MainWindow::showing(const QString& filename) {
     const QString path = QFileInfo(filename).absoluteFilePath();
-    const Qt::CaseSensitivity cs =
-#ifdef Q_OS_WIN
-        Qt::CaseInsensitive;
-#else
-        Qt::CaseSensitive;
-#endif
     for (QWidget* w : QApplication::topLevelWidgets())
         if (auto* m = qobject_cast<MainWindow*>(w);
-            m && !m->m_filename.isEmpty() && m->m_filename.compare(path, cs) == 0)
+            m && !m->m_filename.isEmpty() && m->m_filename.compare(path, kPathCase) == 0)
             return m;
     return nullptr;
 }
@@ -1600,12 +1649,11 @@ bool MainWindow::openFile(const QString& filename, bool interactive) {
     // (plan §7.4) a document from an image: a new one, saved elsewhere,
     // not into the image; never trusted by its place (plan §6: its Python
     // is not run without asking)
-    bool fromImage = false;
-    if (QFile f(filename); f.open(QIODevice::ReadOnly))
-        fromImage = isPng(f.read(8));
+    const bool fromImage = isImageFile(filename);
     // Veusz updateSecurityFromPath(): documents in trusted folders are
     // trusted, and with Veusz --unsafe-mode any document
-    const bool trustedLocation = g_unsafeMode || (!fromImage && isTrustedLocation(filename));
+    const bool trustedLocation = g_unsafeMode || isTrustedFile(filename);
+    const QString contents = trustedLocation ? QString() : contentsOf(filename);
     auto doc = std::make_unique<Document>();
     LoadOptions options;
     options.trusted = trustedLocation;
@@ -1614,8 +1662,10 @@ bool MainWindow::openFile(const QString& filename, bool interactive) {
     // A Python program can do anything the user can: run it only if the
     // user trusts it (plan §6), or it is in a trusted folder.
     if (!r.ok && r.needsTrustedPython && (interactive || trustedLocation)) {
-        if (!trustedLocation && !askRunPython(filename, r.error))
+        if (!trustedLocation && !askRunPython(filename, r.error, fromImage))
             return false;
+        if (!trustedLocation)
+            trustContents(contents);
         QApplication::setOverrideCursor(Qt::WaitCursor);
         r = loadDocumentFile(*doc, filename, python::loadOptions());
         QApplication::restoreOverrideCursor();
@@ -1636,6 +1686,8 @@ bool MainWindow::openFile(const QString& filename, bool interactive) {
     }
     setDocument(std::move(doc));
     m_filename = QFileInfo(filename).absoluteFilePath();
+    m_fileContents = contents;
+    m_savedAsTrusted = false;
     // (read again: stamped again)
     if (m_fileWatcher && !m_watchedFile.isEmpty())
         m_fileWatcher->removePath(m_watchedFile);
@@ -1817,7 +1869,16 @@ bool MainWindow::saveFile(const QString& filename) {
         return false;
     }
     document()->setModified(false);
-    m_filename = QFileInfo(filename).absoluteFilePath();
+    // (plan §5.3) the user's own work is trusted when it is opened again;
+    // what was not trusted does not become so by saving it
+    const QString path = QFileInfo(filename).absoluteFilePath();
+    const bool record = document()->isTrusted() && !g_unsafeMode;
+    const QString contents = contentsOf(path);
+    if (record)
+        trustContents(contents, m_savedAsTrusted && path == m_filename ? m_fileContents : QString());
+    m_fileContents = contents;
+    m_savedAsTrusted = record;
+    m_filename = path;
     document()->setFileName(m_filename);
     Preferences::instance().addRecentFile(m_filename);
     updateTitle();
@@ -2251,6 +2312,8 @@ void MainWindow::newDocument(const QString& mode) {
     document()->clearHistory();
     document()->setModified(false);
     m_filename.clear();
+    m_fileContents.clear();
+    m_savedAsTrusted = false;
     updateTitle();
     // Veusz doInitialWidgetSelect(): two levels down the first children
     const Widget* w = document()->root();

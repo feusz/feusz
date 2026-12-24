@@ -1391,6 +1391,7 @@ struct ScriptRunner::Impl {
     CommandInterface ci;
     bool python;
     bool live = false; // (a console)
+    QStringList allowed; // (all if empty)
     // preserved statements, with the dataset each defines (if known)
     std::vector<std::pair<QString, std::optional<QString>>> preserved;
     QHash<QString, int> ignoredCounts;
@@ -1424,10 +1425,14 @@ ScriptRunner::ScriptRunner(Document& doc, Live) : d(std::make_unique<Impl>(doc, 
 
 ScriptRunner::~ScriptRunner() = default;
 
-void runCommandsOnDocument(Document& doc, const QString& text, const QString& descr) {
+void ScriptRunner::allowOnly(const QStringList& commands) { d->allowed = commands; }
+
+void runCommandsOnDocument(Document& doc, const QString& text, const QString& descr,
+                           const QStringList& allowed) {
     doc.beginBatch(descr);
     try {
         ScriptRunner runner(doc, ScriptRunner::Live{});
+        runner.allowOnly(allowed);
         for (const ScriptStatement& st : parseCommandScript(restoreFeuszStatements(text))) {
             if (!st.isLiteralCall)
                 throw Error(QStringLiteral("Line %1: %2").arg(st.line).arg(st.problem));
@@ -1492,6 +1497,8 @@ QStringList ScriptRunner::knownCommands() {
 
 QVariant ScriptRunner::run(const ScriptStatement& st) {
     Document& doc = d->doc;
+    if (!d->allowed.isEmpty() && !d->allowed.contains(st.function))
+        throw Error(QStringLiteral("%1() is not allowed here").arg(st.function));
     const auto keepWarnings = qScopeGuard([&] {
         if (!d->live)
             for (const QString& w : d->ci.takeWarnings())

@@ -1287,3 +1287,26 @@ workflows have not run on GitHub.
   licence.
 - Not done: signing from the inside out instead of `codesign --deep` (it needs
   a Mac; now in §5, Signing).
+
+## 2026-12-24: Trust and pasted contents
+
+`future_plan.md` §1.2, group 1.
+
+- Pasted widgets may only add widgets and set settings; pasted datasets may
+  only define data. Before, a text on the clipboard could run any command.
+  Style sheets and custom definitions are files the user chooses, and no
+  command there writes a file or runs Python, so they are not limited.
+  Tests: `widgetClipboard`, `copyPasteDatasets`.
+- `Concatenate` and `Interleave` in untrusted documents check the size of
+  their result: a chain doubling it each time could ask for terabytes. The
+  other built-in plugins make nothing larger than their data. Test:
+  `untrustedLimits`.
+- Trust by contents (SHA-256, at most 500): a document you trusted, or one you
+  saved while it was trusted, opens as trusted wherever it is. **Saving an
+  untrusted document does not make it trusted.** The plan said it would; but
+  one saves without having looked at the expressions. Test:
+  `trustedContents`.
+- Trusted folders are compared with links resolved, and without regard to case
+  on Windows and macOS. The preferences ask before an unsuitable folder
+  (such as Downloads) is added. "Add to trusted locations" is off for
+  documents in PNG files. Test: `trustDocument`.

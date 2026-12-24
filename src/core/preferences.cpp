@@ -43,6 +43,9 @@ const std::vector<Key>& keys() {
         {"stylesheetdialog_recent", QMetaType::QStringList, QStringList(), 10},
         // folders whose documents are trusted (Veusz secure_dirs)
         {"secure_dirs", QMetaType::QStringList, QStringList(), 100},
+        // documents the user saved or allowed (Feusz), by their contents
+        // (MainWindow::trustFile()), the latest first
+        {"trusted_documents", QMetaType::QStringList, QStringList(), 500},
         // files loaded into new documents, and their color theme
         {"stylesheet_default", QMetaType::QString, QString()},
         {"custom_default", QMetaType::QString, QString()},

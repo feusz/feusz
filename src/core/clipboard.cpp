@@ -130,6 +130,9 @@ QStringList pasteWidgets(Document& doc, const QString& parentPath, const QString
     try {
         Widget* parent = doc.resolveWidget(nullptr, parentPath);
         ScriptRunner runner(doc, ScriptRunner::Live{});
+        // (what widgetsMimeText() writes, and Veusz)
+        runner.allowOnly({QStringLiteral("To"), QStringLiteral("Add"), QStringLiteral("Set"),
+                          QStringLiteral("SetToReference")});
         int line = p->firstBodyLine;
         // (Feusz, Veusz #338) widgets going up to an ancestor of `parent`:
         // just after the branch holding it (the copied widget), not at
@@ -409,7 +412,15 @@ QString datasetsCsv(const Document& doc, const QStringList& names) {
 QStringList pasteDatasets(Document& doc, const QString& text) {
     // Veusz OperationDataPaste: read into a document of its own first
     Document temp;
-    runCommandsOnDocument(temp, text, QStringLiteral("paste data"));
+    // (what Dataset::saveText() writes, and Veusz)
+    runCommandsOnDocument(
+        temp, text, QStringLiteral("paste data"),
+        {QStringLiteral("SetData"), QStringLiteral("SetDataText"), QStringLiteral("SetDataDateTime"),
+         QStringLiteral("SetDataRange"), QStringLiteral("SetData2D"), QStringLiteral("SetDataND"),
+         QStringLiteral("SetDataExpression"), QStringLiteral("SetData2DExpression"),
+         QStringLiteral("SetData2DExpressionXYZ"), QStringLiteral("SetData2DXYFunc"),
+         QStringLiteral("ImportString"), QStringLiteral("ImportString2D"),
+         QStringLiteral("ImportStringND"), QStringLiteral("TagDatasets")});
     OperationDatasetsSet::Datasets sets;
     QStringList names;
     for (const auto& [name, entry] : temp.datasets()) {

@@ -187,9 +187,11 @@ user together.
    - *File reads (D21):* `AddImportPath`, `ImportFile*` and QDP `@`
      includes may read any path without trust: local files, network
      paths and devices.
-   - *Implementation gaps (review of `a8a5a30`):* clipboard/stylesheet pastes use unrestricted
-     `ScriptRunner::Live` instead of context-specific command
-     allow-lists.
+   - *Pasted contents* may only use the commands they need: widgets
+     `To`, `Add`, `Set` and `SetToReference`; datasets those that define
+     data. Style sheets and custom definitions are files the user chooses.
+     They may use all commands, none of which writes a file or runs
+     Python.
 2. **Expressions.** Expressions are still evaluated with Python and
    numpy, as in Veusz. For untrusted documents the AST is checked
    against an allow-list: literals, operators, comparisons, subscripts
@@ -197,20 +199,13 @@ user together.
    comprehensions are refused. There are limits on length, time and
    array sizes. A refused expression is not evaluated, and a diagnostic
    is shown.
-   - *Implementation gaps (review of `a8a5a30`):* fixed on
-     2026-12-23, except that the arrays of the built-in dataset plugins
-     are not checked (see `future_plan.md` §1.2 and `knowledge.md` §5).
 3. **Trust.** Custom imports and functions, plugins, and files that are
    written or run need a trusted document. A document is trusted if it
-   is in a trusted folder, if the user saved it, or if the user allowed
-   it (recorded by hash). A document opened from an image is never
-   trusted by its folder.
-   - *Implementation gaps (review of `a8a5a30`):* hash-based trust is
-     not implemented yet; `MainWindow::saveFile()` does not mark the
-     saved document trusted; PNG-embedded documents still offer "Add to
-     trusted locations" in `askRunPython()`; `Preferences > Security`
-     does not check unsuitable folders; and macOS path checks need
-     case-insensitive / symlink-resolved comparison.
+   is in a trusted folder, or if its contents are those of one the user
+   trusted, or saved while it was trusted (recorded by hash, at most
+   500). Saving an untrusted document does not make it trusted: one saves
+   without having looked at the expressions. A document opened from an
+   image is never trusted by its folder.
    - *Python API (D22, D24):* documents made by a program with
      `import feusz` or `feusz.embed` are trusted. Files read with
      `Load()` are trusted only with `trusted=True`. Without it, a file
