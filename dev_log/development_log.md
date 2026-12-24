@@ -1267,3 +1267,23 @@ HDF5. No report. All tests passed but four that need HDF5
 `noWidgetOutlivesItsDocument`). When these fail in a full run of the GUI test
 they make 17 later ones fail too, which pass without them. The changed
 workflows have not run on GitHub.
+
+## 2026-12-24: Releases, supply chain and licences
+
+`future_plan.md` §1.2, group 5. The changed workflows have not run on GitHub.
+
+- The version is 0.0.5 in `CMakeLists.txt`, `pyproject.toml` and `vcpkg.json`
+  (it was 0.0.2, with tags up to v0.0.4). `check_version.py` compares the
+  three on every CI run, and the tag as well for a release.
+- GitHub Actions are pinned to commits. The tools that make the AppImage are
+  fixed versions, checked by SHA-256; they were tried together on Ubuntu
+  (WSL). Inputs of the fuzz workflow reach the shell as variables.
+- `LICENSES/` holds the licences of the libraries Feusz includes. They are in
+  the packages and the wheel, and in Help > About > "Third-party licenses".
+  `THIRD_PARTY_LICENSES.md` names the files taken from Veusz that it missed;
+  ported 3D files and the tutorial have Veusz' copyright notice again.
+- `bundle_python.py` copies packages from where they are installed (some
+  systems keep compiled ones apart). `smoke_test.py` looks for Python's
+  licence.
+- Not done: signing from the inside out instead of `codesign --deep` (it needs
+  a Mac; now in §5, Signing).

@@ -9,7 +9,9 @@
 
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -64,6 +66,23 @@ QString AboutDialog::licenseText() {
     return QString::fromUtf8(f.readAll());
 }
 
+QString AboutDialog::thirdPartyText() {
+    QStringList files{QStringLiteral(":/THIRD_PARTY_LICENSES.md"),
+                      QStringLiteral(":/src/app/icons/LICENSE-icons")};
+    for (const QString& name : QDir(QStringLiteral(":/LICENSES")).entryList(QDir::Files, QDir::Name))
+        files << QStringLiteral(":/LICENSES/") + name;
+    QString out;
+    for (const QString& file : files) {
+        QFile f(file);
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        if (!out.isEmpty())
+            out += QStringLiteral("\n\n==== %1 ====\n\n").arg(QFileInfo(file).fileName());
+        out += QString::fromUtf8(f.readAll());
+    }
+    return out;
+}
+
 AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     setObjectName(QStringLiteral("AboutDialog"));
     setWindowTitle(tr("About Feusz"));
@@ -72,6 +91,7 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     auto* text = new QLabel(
         tr("<p><span style=\"font-size:14pt; font-weight:600;\">Feusz %1</span><br/>"
            "<a href=\"%2\">%2</a></p>"
+           "<p>Copyright &copy; 2026 the Feusz contributors.</p>"
            "<p>Feusz is a rewrite of Veusz, Copyright &copy; 2003-2025 Jeremy Sanders and "
            "contributors.</p>"
            "<p>Veusz' main author:<br/>Jeremy Sanders<br/><br/>"
@@ -93,11 +113,17 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok, this);
     QPushButton* license = buttons->addButton(tr("Show license"), QDialogButtonBox::ActionRole);
     license->setObjectName(QStringLiteral("ShowLicense"));
+    QPushButton* others =
+        buttons->addButton(tr("Third-party licenses"), QDialogButtonBox::ActionRole);
+    others->setObjectName(QStringLiteral("ShowThirdParty"));
     QPushButton* versions =
         buttons->addButton(tr("Software versions"), QDialogButtonBox::ActionRole);
     versions->setObjectName(QStringLiteral("SoftwareVersions"));
     connect(license, &QPushButton::clicked, this,
             [this] { showText(this, tr("License"), licenseText(), "LicenseText"); });
+    connect(others, &QPushButton::clicked, this, [this] {
+        showText(this, tr("Third-party licenses"), thirdPartyText(), "ThirdPartyText");
+    });
     connect(versions, &QPushButton::clicked, this, [this] {
         showText(this, tr("Software versions"), softwareVersions(), "VersionsText");
     });

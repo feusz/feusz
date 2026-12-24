@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # GUI components as a library so tests can drive them offscreen.
 add_library(feusz_gui STATIC
     mainwindow.h mainwindow.cpp
@@ -57,9 +58,12 @@ file(GLOB feusz_icons RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS
 qt_add_resources(feusz_gui "feusz_icons" PREFIX "/" FILES ${feusz_icons})
 # Feusz' own application icon (provisional)
 qt_add_resources(feusz_gui "feusz_appicon" PREFIX "/" FILES appicon/feusz.svg)
-# the licence, shown by Help > About
+# the licence and those of what Feusz includes, shown by Help > About
+file(GLOB feusz_licenses CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/LICENSES/*.txt")
 qt_add_resources(feusz_gui "feusz_license" PREFIX "/" BASE "${PROJECT_SOURCE_DIR}"
-                 FILES "${PROJECT_SOURCE_DIR}/LICENSE")
+                 FILES "${PROJECT_SOURCE_DIR}/LICENSE"
+                       "${PROJECT_SOURCE_DIR}/THIRD_PARTY_LICENSES.md"
+                       "${PROJECT_SOURCE_DIR}/src/app/icons/LICENSE-icons" ${feusz_licenses})
 target_compile_definitions(feusz_gui PRIVATE FEUSZ_HOMEPAGE_URL="${PROJECT_HOMEPAGE_URL}")
 # Veusz' check for a newer version: the project's latest GitHub release;
 # packagers may turn it off (Veusz disableVersionChecks)

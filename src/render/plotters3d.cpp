@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from Veusz veusz/widgets/plotters3d.py, point3d.py, function3d.py,
+// surface3d.py and volume3d.py (Copyright (C) 2014-2017
+// Jeremy S. Sanders; GPL-2.0-or-later).
 #include "render/plotters3d.h"
 
 #include "core/error.h"

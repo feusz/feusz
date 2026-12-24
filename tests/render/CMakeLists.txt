@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 qt_add_executable(test_render test_render.cpp veuszcompare.h veuszcompare.cpp)
 target_link_libraries(test_render PRIVATE Feusz::render Qt6::Test)
 target_compile_definitions(test_render PRIVATE

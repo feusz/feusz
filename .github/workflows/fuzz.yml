@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: Fuzz
 
 # Review 9eb892f #15: a longer mutation fuzz of document loading and export,
@@ -24,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -32,13 +33,13 @@ jobs:
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
             libfontconfig1-dev libfreetype-dev ninja-build
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: '6.*'
           cache: true
       - name: Install Python
         id: python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.x'
       - name: Install numpy
@@ -60,19 +61,21 @@ jobs:
         id: documents
         env:
           ASAN_OPTIONS: detect_leaks=0
+          CASES: ${{ github.event.inputs.cases || '2000' }}
         run: >
           python tools/ci/fuzz_documents.py --feusz build/src/app/feusz
-          --cases ${{ github.event.inputs.cases || '2000' }} --timeout 120 --out fuzz-out
+          --cases "$CASES" --timeout 120 --out fuzz-out
       - name: Fuzz the data readers
         if: ${{ success() || steps.documents.outcome == 'failure' }}
         env:
           ASAN_OPTIONS: detect_leaks=0
+          CASES: ${{ github.event.inputs.data_cases || '1000' }}
         run: >
           python tools/ci/fuzz_data.py --feusz build/src/app/feusz
-          --cases ${{ github.event.inputs.data_cases || '1000' }} --timeout 120 --out fuzz-out
+          --cases "$CASES" --timeout 120 --out fuzz-out
       - name: Upload failing cases
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-cases
           path: fuzz-out

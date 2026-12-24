@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from Veusz veusz/widgets/axis3d.py (Copyright (C) 2014
+// Jeremy S. Sanders; GPL-2.0-or-later).
 #include "render/axis3d.h"
 
 #include "core/setting.h"

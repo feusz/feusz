@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: CI
 
 on:
@@ -23,7 +24,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -38,7 +39,7 @@ jobs:
       # each compiler's packages apart (aqtinstall #1000, fixed in its master):
       # Windows stays on Qt 6.10 until an aqtinstall release reads it.
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
           modules: qtimageformats
@@ -48,7 +49,7 @@ jobs:
       # that are Python programs need numpy (as in Veusz).
       - name: Install Python
         id: python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.x'
 
@@ -62,14 +63,14 @@ jobs:
       # the build can keep going past the first error, and ccache between runs
       - name: Set up MSVC
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
         run: brew install ninja
 
       - name: Compiler cache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: ci-${{ matrix.os }}
           max-size: 1G
@@ -82,6 +83,9 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
           -DFEUSZ_WARNINGS_AS_ERRORS=ON
           -DPython_EXECUTABLE="${{ steps.python.outputs.python-path }}"
+
+      - name: Check that the versions agree
+        run: python -I tools/packaging/check_version.py build/CMakeCache.txt
 
       # -k 0: report every file that fails to compile in one run, not only
       # the first (a new compiler's warnings are often in several files)
@@ -99,7 +103,7 @@ jobs:
 
       - name: Keep test diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tests-${{ matrix.os }}
           path: |
@@ -115,7 +119,7 @@ jobs:
       # that did not run must not pass.
       - name: Install Veusz (Linux)
         if: runner.os == 'Linux'
-        uses: mamba-org/setup-micromamba@v2
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2.0.7
         with:
           environment-name: veusz
           create-args: >-
@@ -151,7 +155,7 @@ jobs:
 
       - name: Upload comparison dumps (on failure)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: compare-${{ matrix.os }}
           path: compare-*.txt
@@ -167,7 +171,7 @@ jobs:
     name: ASan + UBSan (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -175,21 +179,21 @@ jobs:
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
             libfontconfig1-dev libfreetype-dev ninja-build
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: '6.*'
           modules: qtimageformats
           cache: true
       - name: Install Python
         id: python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.x'
       - name: Install numpy
         run: python -m pip install numpy
       - uses: ./.github/actions/setup-vcpkg
       - name: Compiler cache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: sanitizers
           max-size: 1G
@@ -226,7 +230,7 @@ jobs:
         run: python tools/ci/fuzz_data.py --feusz build/src/app/feusz --cases 60 --timeout 120 --out fuzz-out
       - name: Upload failing fuzz cases
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-cases-sanitizers
           path: fuzz-out
@@ -236,8 +240,8 @@ jobs:
     name: Python tools and specs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.x'
       - name: Compile the Python files

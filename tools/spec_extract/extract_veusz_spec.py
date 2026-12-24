@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Extract the user-visible specification of a Veusz installation.
 
 This runs the *reference* Veusz implementation (a source checkout) and

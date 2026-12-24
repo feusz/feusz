@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 qt_add_executable(test_gui_smoke test_gui_smoke.cpp)
 target_link_libraries(test_gui_smoke PRIVATE Feusz::gui Qt6::Test)
 feusz_set_warnings(test_gui_smoke)

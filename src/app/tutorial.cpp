@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Derived from Veusz veusz/windows/tutorial.py (GPL-2.0-or-later), its
-// steps' texts with Veusz' name replaced by Feusz'.
+// Derived from Veusz veusz/windows/tutorial.py (Copyright (C) 2011
+// Jeremy S. Sanders; GPL-2.0-or-later), its steps' texts with Veusz' name
+// replaced by Feusz'.
 #include "tutorial.h"
 
 #include "core/document.h"

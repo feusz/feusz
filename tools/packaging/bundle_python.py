@@ -39,11 +39,14 @@ def ignore(directory, names):
     return out
 
 
-def copy_package(name, site, dest_site):
+def copy_package(name, dest_site):
     """The files of distribution `name`, with its .dist-info (which has its
     licences), and the folders of shared libraries pip puts beside it,
     such as numpy.libs."""
     dist = importlib.metadata.distribution(name)
+    # (its own site-packages: some systems keep those with compiled modules
+    # apart, in lib64)
+    site = pathlib.Path(dist.locate_file(""))
     tops = set()
     for f in dist.files or []:
         top = pathlib.PurePath(f).parts[0]
@@ -76,7 +79,6 @@ def main():
         return 1
 
     stdlib = pathlib.Path(sysconfig.get_path("stdlib", vars={"installed_base": sys.base_prefix}))
-    site = pathlib.Path(sysconfig.get_path("purelib"))
     if os.name == "nt":
         lib = args.dest / "Lib"
         extra = [(pathlib.Path(sys.base_prefix) / "DLLs", args.dest / "DLLs")]
@@ -95,7 +97,7 @@ def main():
     dest_site = lib / "site-packages"
     dest_site.mkdir(parents=True, exist_ok=True)
     for name in packages:
-        print("  %s: %s" % (name, ", ".join(copy_package(name, site, dest_site))))
+        print("  %s: %s" % (name, ", ".join(copy_package(name, dest_site))))
     if not (lib / "os.py").is_file():
         print("error: no os.py in %s" % lib, file=sys.stderr)
         return 1

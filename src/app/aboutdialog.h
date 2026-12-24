@@ -19,6 +19,8 @@ public:
     static QString softwareVersions();
     // Veusz utils.getLicense(): the GPL text Feusz is distributed under
     static QString licenseText();
+    // what Feusz includes from others, with their licences
+    static QString thirdPartyText();
 };
 
 } // namespace feusz::app

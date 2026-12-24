@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Rendering (plan §5.6): display lists, QPainter replay, SVG writer, export.
 # Depends on Qt Gui only, so it can run headless (no Widgets).
 add_library(feusz_render STATIC

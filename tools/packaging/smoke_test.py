@@ -20,8 +20,10 @@ EXAMPLES = ROOT / "tests" / "data" / "golden"
 
 # a document that is a Python program (run only with --unsafe-mode):
 # it writes where its Python and numpy are
-PROBE = """import sys, numpy
-open(%r, 'w').write(sys.base_prefix + chr(10) + numpy.__file__)
+PROBE = """import os, sys, numpy
+licences = [os.path.join(d, 'LICENSE.txt') for d in (sys.base_prefix, os.path.dirname(os.__file__))]
+open(%r, 'w').write(sys.base_prefix + chr(10) + numpy.__file__ + chr(10)
+                    + str(any(os.path.isfile(f) for f in licences)))
 SetData('x', numpy.linspace(0, 1, 5))
 To(Add('page'))
 To(Add('graph'))
@@ -154,14 +156,15 @@ def main():
     code = run(feusz, ["--unsafe-mode", "--export", str(image), str(probe)])
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     print("\n".join("  " + line for line in lines))
-    check(code == 0 and len(lines) == 2 and image.is_file() and image.stat().st_size > 0,
+    check(code == 0 and len(lines) == 3 and image.is_file() and image.stat().st_size > 0,
           "the probe ran and exported a plot")
-    if len(lines) == 2:
+    if len(lines) == 3:
         home = pathlib.PurePath(lines[0])
         build = pathlib.Path(sys.base_prefix).resolve()
         check(home.name == "python" and pathlib.Path(lines[0]).resolve() != build,
               "Feusz used its own Python (%s)" % home)
         check(pathlib.PurePath(lines[1]).is_relative_to(home), "and its own numpy")
+        check(lines[2] == "True", "Python's licence is with it")
 
     if failures:
         print("%d check(s) failed" % len(failures))

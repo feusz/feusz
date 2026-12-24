@@ -6444,6 +6444,13 @@ private slots:
         QVERIFY(!feusz::app::appIcon().isNull());
         QVERIFY(feusz::app::AboutDialog::licenseText().contains(
             QLatin1String("GNU GENERAL PUBLIC LICENSE")));
+        QVERIFY(text.contains(QLatin1String("the Feusz contributors")));
+        // and the licences of what Feusz includes
+        const QString others = feusz::app::AboutDialog::thirdPartyText();
+        for (const char* part : {"Third-party components", "The HDF Group", "Mathis Rosenhauer",
+                                 "Wenzel Jakob", "Danny Allen", "GNU LESSER GENERAL PUBLIC LICENSE"})
+            QVERIFY2(others.contains(QLatin1String(part)), part);
+        QVERIFY(d.findChild<QPushButton*>(QStringLiteral("ShowThirdParty")));
         const QString versions = feusz::app::AboutDialog::softwareVersions();
         QVERIFY(versions.startsWith(QLatin1String("Feusz version: 0.0.1\nQt version: ")));
         QVERIFY(versions.contains(QLatin1String("Python")));

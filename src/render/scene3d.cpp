@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from Veusz veusz/widgets/scene3d.py, graph3d.py (Copyright (C) 2013-2018
+// Jeremy S. Sanders; GPL-2.0-or-later).
 #include "render/scene3d.h"
 #include "render/palette.h"
 

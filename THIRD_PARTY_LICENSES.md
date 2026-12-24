@@ -22,6 +22,9 @@ their licenses. Update it whenever a dependency or derived asset is added.
 | `src/app/tutorial.cpp` | Ported from Veusz 4.2.1 `veusz/windows/tutorial.py` (its steps' texts, with Veusz' name replaced by Feusz') | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
 | `src/render/scene3d.cpp`, `axis3d.cpp`, `plotters3d.cpp` | Ported from Veusz 4.2.1 `veusz/widgets/scene3d.py`, `graph3d.py`, `axis3d.py`, `plotters3d.py`, `point3d.py`, `function3d.py`, `surface3d.py`, `volume3d.py` | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
 | `tests/data/golden/{3d_*,mathml}.selftest` | Rendered by Veusz 4.2.1 (C++ helpers built) with `tools/spec_extract/make_selftests.py`, which uses Veusz' self-test settings | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
+| `src/python/nodes.py` | Veusz 4.2.1 `veusz/embed.py` (the `Node` classes), adapted (its notice is in the file) | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
+| `src/python/toolsplugin.py` | Veusz 4.2.1 `veusz/plugins/toolsplugin.py`, adapted (its notice is in the file) | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
+| `tests/data/selftests/*` | Copied from Veusz 4.2.1 `tests/selftests/` and `tests/comparison/` with `tools/spec_extract/copy_selftests.py` | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
 | `src/python/plugin_field.py` | The field API of Veusz `veusz/plugins/field.py` (names and defaults) | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
 | `src/app/icons/{button,error,settings,veusz}*.svg` | Copied from Veusz 4.2.1 `icons/` (menu and toolbar icons; see `src/app/icons/LICENSE-icons`) | GPL-2.0-or-later (Veusz icons, © 2008 Jeremy Sanders), redistributed under GPL-3.0-or-later |
 | `translations/feusz_*.ts` | Translations of Veusz 4.2.1 `translation/veusz-strings_*.ts` (by Veusz' translators), carried over to the same texts in Feusz by `tools/translations/import_veusz.py` | GPL-2.0-or-later (Veusz), redistributed under GPL-3.0-or-later |
@@ -32,13 +35,15 @@ Veusz: Copyright © 2003-2025 Jeremy Sanders and contributors,
 
 ## Build and runtime dependencies
 
+Their licence texts are in `LICENSES/`, or below.
+
 | Dependency | Use | License |
 |---|---|---|
 | Qt 6 (Core, Gui, Widgets, Network, PrintSupport, Svg, Test; Linguist tools at build time) | Application framework; its own translations (`qtbase_*.qm`) are loaded when present | LGPL-3.0 (or commercial) |
 | Qt Image Formats (optional module of Qt 6; TIFF and WebP plugins) | Exporting TIFF and WebP files | LGPL-3.0 (or GPL-2.0, or commercial) |
 | libtiff, libwebp (in Qt Image Formats' plugins) | TIFF and WebP encoding | libtiff, BSD-3-Clause (notices below) |
 | CPython ≥ 3.12 | Embedded interpreter for documents that are Python programs | PSF-2.0 |
-| nanobind 3.1.0 (fetched at build time) | C++/Python bindings | BSD-3-Clause |
+| nanobind 3.1.0 (fetched at build time), with robin-map | C++/Python bindings | BSD-3-Clause, MIT |
 | NumPy (run time, in the embedded Python) | Names available to documents, as in Veusz | BSD-3-Clause |
 | HDF5 (via vcpkg, `vcpkg.json`) | Reading HDF5 files (Veusz `ImportFileHDF5`) | BSD-3-Clause |
 | zlib, libaec (HDF5's compression filters, via vcpkg) | Compressed HDF5 data | Zlib, BSD-2-Clause |
@@ -108,7 +113,7 @@ zlib, libaec and, on Windows, the C++ runtime; Qt is used under the
 LGPL-3.0 as shared libraries that can be replaced.
 
 The program packages (`.github/workflows/release.yml`,
-`cmake/FeuszPackaging.cmake`) include, beside `LICENSE` and this file:
+`cmake/FeuszPackaging.cmake`) include, beside `LICENSE`, `LICENSES` and this file:
 Qt's libraries, plugins and translations (deployed by `windeployqt`,
 `macdeployqt` or linuxdeploy's Qt plugin; LGPL-3.0, as shared libraries
 that can be replaced), CPython with its standard library (PSF-2.0; its
@@ -123,6 +128,6 @@ used only to make the AppImage.
 The marker-name tuple `_MARKER_CODES` in `src/python/driver.py` is
 copied from Veusz `utils/points.py` (GPL-2.0-or-later).
 
-Veusz assets with separate licenses that may be adopted later: `src/qtmml` (LGPL-2.1), `icons/kde_*.svg` (LGPL-2.1).
+Veusz assets with separate licenses that may be adopted later: `src/qtmml` (LGPL-2.1).
 Veusz' contour tracer `src/nc_cntr` (matplotlib license) is not used: Feusz traces contours
 with its own code (`src/render/contourtrace.cpp`).

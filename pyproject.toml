@@ -8,10 +8,11 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "feusz"
-version = "0.0.2"
+version = "0.0.5"
 description = "Scientific plotting (Veusz successor): documents from Python, drawn without a screen"
 readme = "README.md"
-license = { text = "GPL-3.0-or-later" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md", "LICENSES/*.txt"]
 requires-python = ">=3.12"
 dependencies = ["numpy"]
 

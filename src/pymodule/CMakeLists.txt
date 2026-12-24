@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # feusz._core and the feusz package (plan D4 ②; a Phase B prototype of the
 # wheel, built with scikit-build-core as plan §5 says)
 nanobind_add_module(feusz_pymodule NB_STATIC module.cpp)

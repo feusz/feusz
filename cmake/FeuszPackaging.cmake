@@ -5,7 +5,8 @@
 # bundled_python, give
 #   Windows  bin/feusz.exe, feusz_ole.exe, Qt (windeployqt), HDF5, Python
 #            and the C++ runtime's DLLs, bin/python (with FEUSZ_BUNDLE_PYTHON),
-#            bin/examples, LICENSE, THIRD_PARTY_LICENSES.md and README.md
+#            bin/examples, LICENSE, THIRD_PARTY_LICENSES.md,
+#            LICENSES and README.md
 #   macOS    feusz.app (macdeployqt), Contents/Resources/python and examples
 #   Linux    bin/feusz, lib/feusz/python, share/feusz/examples, the desktop
 #            entry, file types and icon;
@@ -36,6 +37,9 @@ endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_LICENSES.md"
               "${PROJECT_SOURCE_DIR}/README.md"
         DESTINATION ${feusz_doc_dest} COMPONENT app)
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/LICENSES" DESTINATION ${feusz_doc_dest} COMPONENT app)
+install(FILES "${PROJECT_SOURCE_DIR}/src/app/icons/LICENSE-icons"
+        DESTINATION ${feusz_doc_dest}/LICENSES RENAME icons.txt COMPONENT app)
 
 # Veusz' example documents (Help > Example documents; app/fileopen.h
 # exampleDirectory()), with their data. FDR_example is left out: its data

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 qt_add_executable(test_ole test_ole.cpp)
 target_link_libraries(test_ole PRIVATE Feusz::oleplot Qt6::Test)
 feusz_set_warnings(test_ole)

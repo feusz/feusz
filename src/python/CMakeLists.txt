@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 nanobind_build_library(nanobind-static)
 # nanobind's headers are not built with Feusz' warning flags
 set_target_properties(nanobind-static PROPERTIES SYSTEM ON)
