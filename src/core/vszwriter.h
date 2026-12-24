@@ -66,10 +66,14 @@ QString customsFileText(const Document& doc);
 QString styleSheetSaveText(const Document& doc, Dialect dialect = Dialect::Feusz);
 QString styleSheetFileText(const Document& doc, Dialect dialect = Dialect::Veusz);
 
+// How to save: as the name's extension says, or as given
+enum class SaveFormat { ByName, Text, Hdf5 };
+
 // Atomically save a script or an HDF5 document (.fszh5 / .vszh5), in the
 // dialect of its name. Throws Error without replacing the original file on
 // failure.
-void saveDocumentFile(const Document& doc, const QString& filename);
+void saveDocumentFile(const Document& doc, const QString& filename,
+                      SaveFormat format = SaveFormat::ByName);
 
 // Complete document file text.
 QString documentSaveText(const Document& doc, const QString& saveDir = {},

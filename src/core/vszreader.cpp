@@ -12,6 +12,7 @@
 #include "core/operations.h"
 #include "core/pyrepr.h"
 #include "core/readhdf5.h"
+#include "core/reload.h"
 #include "core/widget.h"
 
 #include <QFile>
@@ -577,6 +578,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
         QStringLiteral("SetDataRange"),   QStringLiteral("ImportString"),
         QStringLiteral("SetData2D"),      QStringLiteral("ImportString2D"),
+        QStringLiteral("SetDataND"),      QStringLiteral("SetDataDateTime"),
         QStringLiteral("TagDatasets"),    QStringLiteral("ImportFile"),
         QStringLiteral("ImportFileCSV"),  QStringLiteral("ImportFile2D"),
         QStringLiteral("ImportFileND"),   QStringLiteral("ImportStringND"),
@@ -895,6 +897,15 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
                      a.optional(QStringLiteral("xrange")), a.optional(QStringLiteral("yrange")),
                      a.optional(QStringLiteral("xedge")), a.optional(QStringLiteral("yedge")),
                      a.optional(QStringLiteral("xcent")), a.optional(QStringLiteral("ycent")));
+    } else if (f == QLatin1String("SetDataND")) {
+        Args a(st, {QStringLiteral("name"), QStringLiteral("val")});
+        strict(a);
+        ci.SetDataND(a.requiredString(QStringLiteral("name")), a.required(QStringLiteral("val")));
+    } else if (f == QLatin1String("SetDataDateTime")) {
+        Args a(st, {QStringLiteral("name"), QStringLiteral("vals")});
+        strict(a);
+        ci.SetDataDateTime(a.requiredString(QStringLiteral("name")),
+                           a.required(QStringLiteral("vals")));
     } else if (f == QLatin1String("ImportString2D")) {
         Args a(st, {QStringLiteral("datasetnames"), QStringLiteral("dstring"),
                     QStringLiteral("xrange"), QStringLiteral("yrange"),
@@ -1125,6 +1136,29 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
     return {};
 }
 
+// Veusz Dataset2DBase.xrange: the edges of pixels with these centres
+Dataset2D::Range centresRange(const Column& c) {
+    if (c.size() < 2)
+        return {c.front() - 0.5, c.front() + 0.5};
+    const size_t n = c.size();
+    return {c[0] - 0.5 * (c[1] - c[0]), c[n - 1] + 0.5 * (c[n - 1] - c[n - 2])};
+}
+
+// an n-dimensional array as lists in lists, as numpy's tolist()
+QVariantList nestedLists(const Column& data, const std::vector<qsizetype>& shape, size_t axis,
+                         qsizetype& at) {
+    QVariantList l;
+    if (axis >= shape.size())
+        return l;
+    for (qsizetype i = 0; i < shape[axis]; ++i) {
+        if (axis + 1 == shape.size())
+            l << data[size_t(at++)];
+        else
+            l << QVariant(nestedLists(data, shape, axis + 1, at));
+    }
+    return l;
+}
+
 QVariant columnOrNone(const std::optional<Column>& c) {
     if (!c)
         return {};
@@ -1210,6 +1244,53 @@ QVariant query(Document& doc, CommandInterface& ci, const ScriptStatement& st, b
         }
         if (const auto* dd = dynamic_cast<const DatasetDateTime*>(ds.get()))
             return columnOrNone(dd->data());
+        if (const auto* d2 = dynamic_cast<const Dataset2D*>(ds.get())) {
+            // (data, xrange, yrange)
+            QVariantList rows;
+            for (const Column& row : d2->rows())
+                rows << QVariant(columnOrNone(row));
+            const auto range = [](const Dataset2D::Axis& a, qsizetype n) {
+                Dataset2D::Range r{0, double(n)};
+                if (a.range)
+                    r = *a.range;
+                else if (a.edge && !a.edge->empty())
+                    r = {a.edge->front(), a.edge->back()};
+                else if (a.cent && !a.cent->empty())
+                    r = centresRange(*a.cent);
+                return QVariant::fromValue(PyTuple{{r.first, r.second}});
+            };
+            return QVariant::fromValue(PyTuple{{QVariant(rows), range(d2->xAxis(), d2->columnCount()),
+                                                range(d2->yAxis(), d2->rowCount())}});
+        }
+        if (const auto* nd = dynamic_cast<const DatasetND*>(ds.get())) {
+            qsizetype at = 0;
+            return nestedLists(nd->data(), nd->shape(), 0, at);
+        }
+    }
+    if (f == QLatin1String("GetDataType")) {
+        Args a(st, {QStringLiteral("name")});
+        const auto ds = doc.evaluated(a.requiredString(QStringLiteral("name")));
+        if (!ds)
+            return {};
+        if (ds->dataType() == QLatin1String("text"))
+            return QStringLiteral("text");
+        if (ds->dataType() == QLatin1String("date"))
+            return QStringLiteral("datetime");
+        return ds->dimensions() == 2 ? QStringLiteral("2d") : QStringLiteral("1d");
+    }
+    // (Python programs and callers only: a document's own command to read
+    // its files again adds nothing to reading them)
+    if (f == QLatin1String("ReloadData") && strictMode) {
+        const ReloadResult r = reloadLinkedDatasets(doc);
+        for (const QString& problem : r.problems)
+            ci.warn(problem);
+        QVariantMap errors;
+        for (auto it = r.errors.cbegin(); it != r.errors.cend(); ++it)
+            errors[it.key()] = it.value();
+        QVariantList read;
+        for (const QString& name : r.read)
+            read << name;
+        return QVariant::fromValue(PyTuple{{QVariant(read), QVariant(errors)}});
     }
     if (f == QLatin1String("SetVerbose") || f == QLatin1String("ReloadData"))
         return {};

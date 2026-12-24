@@ -361,7 +361,7 @@ QString dataSaveText(const Document& doc, const QString& saveDir, LinkedData lin
     return dataScript(doc, saveDir, linked, nullptr, false, dialect);
 }
 
-void saveDocumentFile(const Document& doc, const QString& filename) {
+void saveDocumentFile(const Document& doc, const QString& filename, SaveFormat format) {
     const QFileInfo info(filename);
     const QString ext = info.suffix().toLower();
     QSaveFile file(filename);
@@ -370,18 +370,20 @@ void saveDocumentFile(const Document& doc, const QString& filename) {
     };
     if (!file.open(QIODevice::WriteOnly))
         throw failed();
-    if (ext == QLatin1String("fszh5") || ext == QLatin1String("vszh5")) {
+    const Dialect dialect = dialectOfFile(filename);
+    if (format == SaveFormat::Hdf5 ||
+        (format == SaveFormat::ByName &&
+         (ext == QLatin1String("fszh5") || ext == QLatin1String("vszh5")))) {
         Vszh5Document h5;
         h5.veuszVersion = doc.spec().veuszVersion();
         h5.script = documentHeader(doc);
         h5.script += dataScript(doc, info.absolutePath(), LinkedData::Linked, &h5,
-                                ext == QLatin1String("fszh5"), dialectOfFile(filename));
-        h5.script += widgetSaveText(*doc.root(), false, dialectOfFile(filename));
+                                dialect == Dialect::Feusz, dialect);
+        h5.script += widgetSaveText(*doc.root(), false, dialect);
         writeVszh5Document(h5, file);
     } else {
-        const QByteArray bytes = documentSaveText(doc, info.absolutePath(), LinkedData::Linked,
-                                                  dialectOfFile(filename))
-                                     .toUtf8();
+        const QByteArray bytes =
+            documentSaveText(doc, info.absolutePath(), LinkedData::Linked, dialect).toUtf8();
         if (file.write(bytes) != bytes.size())
             throw failed();
     }

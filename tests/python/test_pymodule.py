@@ -387,6 +387,94 @@ class TestModule(unittest.TestCase):
             with self.assertRaises(NotImplementedError):
                 doc.Export(os.path.join(tmp, "x.svg"), color=False)
 
+    def test_export_options(self):
+        # (as `feusz --export-option`, and Veusz' Export)
+        doc = feusz.Document()
+        doc.Add("page")
+        with tempfile.TemporaryDirectory() as tmp:
+            def pixel(**options):
+                path = os.path.join(tmp, "a.png")
+                doc.Export(path, dpi=20, **options)
+                return _first_pixel(path)
+            # (Veusz' default: transparent. "#ffffff00" is yellow to Qt)
+            self.assertEqual(pixel()[3], 0)
+            self.assertEqual(pixel(backcolor="#ff0000ff"), (255, 0, 0, 255))
+            self.assertEqual(pixel(backcolor="blue")[:3], (0, 0, 255))
+            doc.AddCustom("color", "mine", "#102030")
+            self.assertEqual(pixel(backcolor="mine")[:3], (0x10, 0x20, 0x30))
+            with self.assertRaisesRegex((ValueError, RuntimeError), "not a colour"):
+                pixel(backcolor="nothing")
+            doc.Export(os.path.join(tmp, "a.pdf"), pdfdpi=300)
+            doc.Export(os.path.join(tmp, "a.svg"), svgdpi=72)
+            for wrong in ({"pdfdpi": 0}, {"svgdpi": -1}, {"quality": 101}, {"quality": -1},
+                          {"quality": 2.5}, {"pdfdpi": float("nan")}):
+                with self.assertRaises(ValueError, msg=wrong):
+                    pixel(**wrong)
+            for name in ("a.eps", "a.PS"):
+                with self.assertRaisesRegex(RuntimeError, "PDF or SVG"):
+                    doc.Export(os.path.join(tmp, name))
+
+    def test_save_mode(self):
+        doc = self.make()
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, mode, magic in (("a.fszh5", "vsz", b"# F"), ("b.fsz", None, b"# F")):
+                path = os.path.join(tmp, name)
+                doc.Save(path, mode=mode)
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(3), magic)
+                self.assertEqual(feusz.Document(path).GetChildren("/"), ["page1"])
+            with self.assertRaisesRegex(ValueError, "mode"):
+                doc.Save(os.path.join(tmp, "c.fsz"), mode="zip")
+            self.assertFalse(os.path.exists(os.path.join(tmp, "c.fsz")))
+            path = os.path.join(tmp, "d.fsz")
+            try:
+                doc.Save(path, mode="hdf5")
+            except RuntimeError as exc:
+                self.skipTest(str(exc)) # (built without HDF5)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(4), b"\x89HDF")
+            self.assertEqual(feusz.Document(path).GetChildren("/"), ["page1"])
+
+    def test_data_queries(self):
+        doc = feusz.Document()
+        doc.SetData("x", [1, 2])
+        doc.SetDataText("t", ["a"])
+        doc.SetData2D("g", [[1, 2, 3], [4, 5, 6]], xrange=(0, 6), yrange=(2, 4))
+        doc.SetData2D("c", [[1, 2, 3], [4, 5, 6]], xcent=[1, 3, 5], ycent=[0, 1])
+        doc.SetDataND("n", [[[1, 2]], [[3, 4]]])
+        self.assertEqual([doc.GetDataType(n) for n in ("x", "t", "g", "no")],
+                         ["1d", "text", "2d", None])
+        self.assertEqual(doc.GetData("g"), ([[1, 2, 3], [4, 5, 6]], (0, 6), (2, 4)))
+        self.assertEqual(doc.GetData("c")[1:], ((0, 6), (-0.5, 1.5)))
+        self.assertEqual(doc.GetData("n"), [[[1, 2]], [[3, 4]]])
+        for wrong in (3, [[1, 2], [3]], [[1], 2], [1, [2]], "ab"):
+            with self.assertRaises(RuntimeError, msg=wrong):
+                doc.SetDataND("w", wrong)
+        self.assertIsNone(doc.GetDataType("w"))
+        import datetime
+        times = [datetime.datetime(2008, 12, 31, 12), datetime.datetime(2026, 1, 2, 3, 4, 5, 500000)]
+        doc.SetDataDateTime("d", times)
+        self.assertEqual(doc.GetDataType("d"), "datetime")
+        self.assertEqual(doc.GetData("d"), times)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.vsz")
+            doc.Save(path)
+            back = feusz.Document(path)
+            self.assertEqual(back.GetData("d"), times)
+            self.assertEqual(back.GetData("n"), doc.GetData("n"))
+
+    def test_reload(self):
+        doc = feusz.Document()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.dat")
+            for values in ("1\n2\n", "5\n6\n7\n"):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(values)
+                if values.startswith("1"):
+                    doc.ImportFile(path, "x", linked=True)
+            self.assertEqual(doc.ReloadData(), (["x"], {"x": 0}))
+            self.assertEqual(list(doc.GetData("x")[0]), [5, 6, 7])
+
     def test_export_tiff_webp(self):
         doc = self.make()
         with tempfile.TemporaryDirectory() as tmp:
@@ -578,11 +666,29 @@ class TestEmbed(unittest.TestCase):
         second = g.StartSecondView()
         self.assertEqual(second.Get("/page1/plot/x/label"), "Time")
         g.Zoom(2)
+        g.ForceUpdate()
+        self.assertFalse(g.IsClosed())
+        with self.assertRaisesRegex(NotImplementedError, "window"):
+            g.GetClick()
+        with self.assertRaisesRegex(NotImplementedError, "PDF"):
+            g.Print()
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            g.List("/page1")
+        self.assertEqual(out.getvalue().split(), ["plot", "graph"])
         g.WaitForClose()
         self.assertEqual(g._apiVersion(), 2)
         with tempfile.TemporaryDirectory() as tmp:
             g.Export(os.path.join(tmp, "plot.svg"))
             self.assertTrue(os.path.exists(os.path.join(tmp, "plot.svg")))
+        g.SetData("x", [1])
+        g.Wipe()
+        self.assertEqual(second.GetChildren("/"), [])
+        self.assertEqual(g.GetDatasets(), [])
+        g.To(g.Add("page"))
+        self.assertEqual(g.CurrentPath(), "/page1")
 
     def test_compatlevel(self):
         from feusz.embed import Embedded
@@ -624,6 +730,24 @@ class TestEmbed(unittest.TestCase):
         finally:
             sys.modules.pop("veusz", None)
             sys.modules.pop("veusz.embed", None)
+
+
+def _first_pixel(path):
+    """The first pixel (red, green, blue, alpha) of a PNG file with 8 bits
+    a channel."""
+    import struct
+    import zlib
+    with open(path, "rb") as f:
+        png = f.read()
+    kind, data, at = png[25], b"", 8
+    while at < len(png):
+        size, = struct.unpack(">I", png[at:at + 4])
+        if png[at + 4:at + 8] == b"IDAT":
+            data += png[at + 8:at + 8 + size]
+        at += size + 12
+    row = zlib.decompress(data)
+    channels = {2: 3, 6: 4}[kind]
+    return tuple(row[1:1 + channels]) + ((255,) if channels == 3 else ())
 
 
 def _has_infix_qt():

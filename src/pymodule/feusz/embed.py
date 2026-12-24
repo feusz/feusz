@@ -30,7 +30,7 @@ API_VERSION = 2
 
 # the window commands of Veusz' embedded windows (embed_remote.py), which
 # have nothing to act on here
-_WINDOW_COMMANDS = ("Close", "EnableToolbar", "MoveToPage", "ResizeWindow", "SetAntiAliasing",
+_WINDOW_COMMANDS = ("Close", "EnableToolbar", "ForceUpdate", "MoveToPage", "ResizeWindow", "SetAntiAliasing",
                     "SetUpdateInterval", "Zoom")
 
 _warned_window = False
@@ -68,6 +68,18 @@ class Embedded(Document):
     def StartSecondView(self, name="Veusz"):
         """Another Embedded on the same document."""
         return Embedded(name=name, copyof=self, hidden=True)
+
+    def Wipe(self):
+        """Empty the document."""
+        self._doc.wipe()
+
+    def GetClick(self):
+        raise NotImplementedError("Feusz' embed shows no window yet, so there is nowhere to "
+                                  "click")
+
+    def IsClosed(self):
+        """False: there is no window that could be closed."""
+        return False
 
     def WaitForClose(self):
         """Returns at once: there is no window to wait for."""

@@ -9,6 +9,7 @@
 #include "render/export.h"
 #include "render/fit.h"
 #include "render/renderer.h"
+#include "render/style.h"
 #include "render/svgwriter.h"
 
 #include <QBuffer>
@@ -152,7 +153,9 @@ NB_MODULE(_core, m) {
                 o.dpi = dpi;
                 o.antialias = antialias;
                 o.quality = quality;
-                o.background = QColor::fromString(QString::fromStdString(background));
+                // (Veusz' #rrggbbaa, not Qt's #aarrggbb, and the document's names)
+                o.background =
+                    render::DocColors(*d.doc).get(QString::fromStdString(background));
                 if (!o.background.isValid())
                     throw std::invalid_argument("not a colour: " + background);
                 const QString name = QString::fromStdString(filename);

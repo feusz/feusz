@@ -172,8 +172,7 @@ I/O: .vsz/.vszh5/.fsz/.fszh5, atomic saves
   correction — see `future_plan.md`).
 - `feusz.embed` provides Veusz' embedding interface, also under the name
   `veusz.embed`. A dropped feature that is called reports why and what
-  to use instead *(partially done; `.eps`/`.ps` and some
-  `Embedded` methods still emit generic errors)*.
+  to use instead.
 
 ## 5. Security
 
@@ -230,9 +229,9 @@ Also:
   comments *(incomplete: `feuszChoices`, `auto:<palette>`, `Palette`
   customs, and Feusz-only link arguments are currently missed by
   `feuszOnlyFeatures()` / `Dialect::Veusz`)*.
-- Unknown items and missing data give diagnostics. A partial load is
-  not reported as success *(gap: `ScriptRunner::finish()` currently
-  still sets `LoadResult::ok = true` with warnings)*.
+- Unknown items and missing data give diagnostics. A document opened
+  only in part is opened with warnings that say what is missing, and
+  what could not be applied is saved again.
 - Saves are atomic.
 - Export: PDF, SVG, PNG, JPG, TIFF, BMP, WebP, AVIF (if Qt has it) and
   EMF. No EPS/PS. Bitmap formats are offered if `QImageWriter` can write

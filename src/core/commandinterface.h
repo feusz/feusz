@@ -169,6 +169,10 @@ public:
                              bool useblocks = false);
     // SetData2D(name, data, xrange, yrange, xedge, yedge, xcent, ycent):
     // data is a sequence of rows, the first with the lowest y.
+    void SetDataND(const QString& name, const QVariant& val);
+    // `vals`: seconds from the start of 2009, as Veusz stores dates (the
+    // Python package takes datetime objects)
+    void SetDataDateTime(const QString& name, const QVariant& vals);
     void SetData2D(const QString& name, const QVariant& data, const QVariant& xrange = {},
                    const QVariant& yrange = {}, const QVariant& xedge = {},
                    const QVariant& yedge = {}, const QVariant& xcent = {},

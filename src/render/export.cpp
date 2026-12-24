@@ -131,6 +131,9 @@ QString exportLists(const std::vector<const DisplayList*>& lists, const QString&
             return QStringLiteral("Cannot composite EMF image at 300 DPI");
         return writeFile(filename, emf);
     }
+    if (ext == QLatin1String("eps") || ext == QLatin1String("ps"))
+        return QStringLiteral("Feusz does not write EPS or PostScript files. Export to PDF or "
+                              "SVG instead");
     if (!exportFormats().contains(ext))
         return QStringLiteral("Unknown export format '%1'").arg(ext);
     // Veusz ExportRunnable.doExport(): PNG files may be transparent, others

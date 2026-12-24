@@ -798,6 +798,49 @@ QStringList toNames(const QVariant& v) {
 
 } // namespace
 
+void CommandInterface::SetDataND(const QString& name, const QVariant& val) {
+    // (lists in lists, all of one shape)
+    std::vector<qsizetype> shape;
+    QVariantList items;
+    for (QVariant v = val; pySequence(v, &items); v = items.first()) {
+        shape.push_back(items.size());
+        if (items.isEmpty())
+            break;
+    }
+    if (shape.empty())
+        throw Error(QStringLiteral("SetDataND() needs an array"));
+    const auto uneven = [] {
+        return Error(QStringLiteral("SetDataND() needs rows of one length in each dimension"));
+    };
+    Column data;
+    const std::function<void(const QVariant&, size_t)> read = [&](const QVariant& v, size_t axis) {
+        QVariantList l;
+        if (!pySequence(v, &l) || l.size() != shape[axis])
+            throw uneven();
+        if (axis + 1 < shape.size()) {
+            for (const QVariant& x : l)
+                read(x, axis + 1);
+            return;
+        }
+        for (const QVariant& x : l)
+            if (pySequence(x))
+                throw uneven();
+        const Column row = *toColumn(v, "val");
+        data.insert(data.end(), row.begin(), row.end());
+    };
+    read(val, 0);
+    m_doc.applyOperation(OperationDatasetsSet::one(
+        name, std::make_shared<DatasetND>(std::move(shape), std::move(data))));
+}
+
+void CommandInterface::SetDataDateTime(const QString& name, const QVariant& vals) {
+    const std::optional<Column> c = toColumn(vals, "vals");
+    if (!c)
+        throw Error(QStringLiteral("SetDataDateTime() needs a list of times"));
+    m_doc.applyOperation(
+        OperationDatasetsSet::one(name, std::make_shared<DatasetDateTime>(*c)));
+}
+
 void CommandInterface::SetData2D(const QString& name, const QVariant& data, const QVariant& xrange,
                                  const QVariant& yrange, const QVariant& xedge,
                                  const QVariant& yedge, const QVariant& xcent,

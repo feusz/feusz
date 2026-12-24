@@ -145,8 +145,10 @@ class TestVeuszIssues(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write("t,y\n2021-08-18T15:55:40.445,1\n")
         doc.ImportFileCSV(path, dateformat="YYYY-MM-DDThh:mm:ss.sss")
-        # (a date dataset gives its values alone, as Veusz)
-        self.assertAlmostEqual(float(doc.GetData("t")[0]) % 60, 40.445, places=3)
+        # (a date dataset gives datetime objects, as Veusz)
+        t = doc.GetData("t")[0]
+        self.assertEqual(t.second, 40)
+        self.assertAlmostEqual(t.microsecond, 445000, delta=2)
 
     def test_521_basename_in_documents(self):
         path = self.path("named.vsz")
@@ -312,7 +314,7 @@ class TestVeuszIssues(unittest.TestCase):
 
         def ink(mode):
             doc.Set("xy1/clip", mode)
-            doc.Export(png, dpi=72, antialias=False)
+            doc.Export(png, dpi=72, antialias=False, backcolor="white")
             from PIL import Image
             im = Image.open(png).convert("RGB")
             w, h = im.size

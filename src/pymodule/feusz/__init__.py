@@ -19,6 +19,8 @@ first.
 """
 
 import atexit
+import datetime
+import math
 import os
 import posixpath
 import sys
@@ -50,6 +52,10 @@ if os.path.isdir(_plugins):
 __all__ = ["Document", "embed", "init_drawing"]
 
 __version__ = _core.__version__
+
+
+# (Veusz' dates are counted from here)
+_DATE_ZERO = datetime.datetime(2009, 1, 1)
 
 
 def init_drawing():
@@ -93,13 +99,22 @@ class Document:
 
         With strict=True, unresolved series prevent export.
 
-        As Veusz' Export, except that text in SVG files is always text,
-        whatever `svgtextastext` is, and that `color`, `pdfdpi` and `svgdpi`
-        are not supported yet: other values than these defaults raise
-        NotImplementedError."""
-        if not color or pdfdpi != 150 or svgdpi != 96:
-            raise NotImplementedError(
-                "Feusz does not export in grey, or at other PDF or SVG resolutions yet")
+        `quality` (0 to 100) is for JPEG and WebP. `backcolor` is a colour's
+        name or "#RRGGBBAA", as in Veusz: transparent unless given, where
+        the format can be.
+
+        As Veusz' Export, except that PDF and SVG files have exact
+        coordinates and text, whatever `pdfdpi`, `svgdpi` and
+        `svgtextastext` are, and that color=False (grey) is not supported
+        yet: it raises NotImplementedError. Nor are EPS and PostScript
+        files written."""
+        if not color:
+            raise NotImplementedError("Feusz does not export in grey yet")
+        for name, value in (("pdfdpi", pdfdpi), ("svgdpi", svgdpi)):
+            if not value > 0:
+                raise ValueError("%s must be a positive number, not %r" % (name, value))
+        if int(quality) != quality or not 0 <= quality <= 100:
+            raise ValueError("quality must be a whole number from 0 to 100, not %r" % (quality,))
         try:
             pages = [int(p) for p in page]
         except TypeError:
@@ -107,9 +122,25 @@ class Document:
         self._doc.export(os.fspath(filename), pages, float(dpi), bool(antialias), int(quality),
                          backcolor, bool(strict))
 
-    def Save(self, filename):
-        """Save HDF5 for .fszh5 or .vszh5, otherwise a command script."""
-        self._doc.save(os.fspath(filename))
+    def Save(self, filename, mode=None):
+        """Save HDF5 for .fszh5 or .vszh5, otherwise a command script; or
+        with mode='hdf5' or mode='vsz' (a script), that, whatever the name.
+        Files are read by what they contain, so Load needs no mode."""
+        if mode not in (None, "vsz", "hdf5"):
+            raise ValueError("mode must be 'vsz' or 'hdf5', not %r" % (mode,))
+        self._doc.save(os.fspath(filename), mode or "")
+
+    def Print(self):
+        raise NotImplementedError("Feusz does not print from Python. Export a PDF file and "
+                                  "print that")
+
+    def List(self, where="."):
+        """Print the names and types of the widgets in `where`."""
+        names = self.GetChildren(where)
+        if not names:
+            print("%30s" % "No children found")
+        for name in names:
+            print("%10s %10s" % (name, self.WidgetType(posixpath.join(where, name))))
 
     def Load(self, filename, *, trusted=False):
         """Replace the document by the one in `filename`.
@@ -127,6 +158,25 @@ class Document:
     def trusted(self):
         """Whether the document's expressions may use all of Python."""
         return self._doc.trusted
+
+    def SetDataDateTime(self, name, vals):
+        """Set a dataset of dates and times: datetime.datetime objects, or
+        a numpy array of datetime64."""
+        if hasattr(vals, "astype"):
+            vals = vals.astype("datetime64[us]").tolist()
+        self._doc.call("SetDataDateTime",
+                       (name, [(v - _DATE_ZERO).total_seconds() for v in vals]), {})
+
+    def GetData(self, name):
+        """The data of a dataset, as Veusz returns them, in lists: (data,
+        serr, nerr, perr), or for a 2D dataset (data, xrange, yrange); the
+        values alone for n-dimensional data, text and dates (datetime
+        objects)."""
+        data = self._doc.call("GetData", (name,), {})
+        if self.GetDataType(name) == "datetime":
+            data = [_DATE_ZERO + datetime.timedelta(seconds=v) if math.isfinite(v) else None
+                    for v in data]
+        return data
 
     def GetColormap(self, name, invert=False, nvals=256):
         """The colour map `name` as a numpy array of `nvals` rows of red,

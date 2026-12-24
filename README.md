@@ -291,6 +291,11 @@ runs such files, so scripts that load them need the argument in Feusz.
 To draw on other threads (a web server, a thread pool), call
 `feusz.init_drawing()` on the main thread first.
 
+`Export()` takes the options of Veusz' command; pictures are transparent
+unless `backcolor` is given. Grey output (`color=False`), EPS and PostScript
+are not supported. `Save(name, mode='hdf5')` or `mode='vsz'` chooses the format
+whatever the name is.
+
 Veusz' embedding interface is `feusz.embed` (`Embedded`, with `Root`
 nodes); `feusz.embed.install_as_veusz()` lets programs that `import
 veusz.embed` run unchanged. No window is shown yet.

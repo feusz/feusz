@@ -1338,3 +1338,27 @@ workflows have not run on GitHub.
   same user could read the key anywhere else as well.
 - Looked at without finding a fault: pointers kept over dialogs in
   `palettedialog.cpp` and `exportdialog.cpp`.
+
+## 2026-12-24: The Python package and Veusz' interface
+
+`future_plan.md` §1.2, group 4. Tests in `test_pymodule.py`; each failed before.
+
+- **`Export()` without `backcolor` gave a yellow page** in PNG files (and the
+  other picture formats): Veusz' `#ffffff00`, transparent white, was read as
+  Qt's opaque yellow. Colours are now read as Veusz writes them, with the
+  names the document defines. `test_355_406_516_clip` relied on the yellow and
+  now asks for white.
+- `Export()` takes any positive `pdfdpi` and `svgdpi`, and refuses a `quality`
+  that is not 0 to 100. EPS and PostScript files are refused with what to use
+  instead.
+- `ReloadData()` did nothing and said nothing. It now reads the files again
+  and returns what was read and the errors.
+- New: `Save(mode=)`, `SetDataND`, `SetDataDateTime`, `GetDataType`, `List`, and
+  `GetData` of 2D and n-dimensional data. `GetData` gives `datetime` objects
+  for dates, as Veusz (it gave seconds).
+- `Embedded`: `Wipe`, `IsClosed` and `ForceUpdate`; `GetClick` and `Print` say why
+  they cannot work.
+- Checked and dropped: a reference that is a list is never written to a file
+  (only style sheets are saved with all settings, and they have none). A
+  document with statements Feusz cannot apply still opens; they are named in
+  a warning and saved again.

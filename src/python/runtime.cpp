@@ -1035,10 +1035,14 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
                  return result;
              })
         .def("save",
-             [](ScriptedDocument& d, nb::str filename) {
-                 // (as the application saves)
+             [](ScriptedDocument& d, nb::str filename, nb::str format) {
+                 // (as the application saves; mode: Veusz Save()'s)
                  const QString file = toQString(filename);
-                 saveDocumentFile(*d.doc, file);
+                 const QString mode = toQString(format);
+                 saveDocumentFile(*d.doc, file,
+                                  mode == QLatin1String("vsz")    ? SaveFormat::Text
+                                  : mode == QLatin1String("hdf5") ? SaveFormat::Hdf5
+                                                                  : SaveFormat::ByName);
                  // (a Veusz format: say what Veusz will leave out)
                  if (dialectOfFile(file) == Dialect::Veusz)
                      if (const QStringList only = feuszOnlyFeatures(*d.doc); !only.isEmpty()) {
@@ -1050,6 +1054,14 @@ nb::class_<ScriptedDocument> bindDocument(nb::module_& m) {
                          if (PyErr_WarnEx(PyExc_UserWarning, msg.constData(), 1) < 0)
                              throw nb::python_error();
                      }
+             })
+        .def("wipe",
+             [](ScriptedDocument& d) {
+                 // (as a new document)
+                 ScriptedDocument fresh;
+                 fresh.doc->setTrusted(d.doc->isTrusted());
+                 d.doc.swap(fresh.doc);
+                 d.runner.swap(fresh.runner);
              })
         .def_prop_ro("trusted", [](ScriptedDocument& d) { return d.doc->isTrusted(); })
         .def("load", [](ScriptedDocument& d, nb::str filename, bool trusted) {
