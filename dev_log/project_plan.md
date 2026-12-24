@@ -1,6 +1,6 @@
 # Feusz project plan
 
-Updated 2026-12-23. This is the plan as it stands now. It merges:
+Updated 2026-12-25. This is the plan as it stands now. It merges:
 - the owner's first request (2026-12-02);
 - plan v3 (2026-12-02, written in Japanese);
 - the decisions the owner made after v3.
@@ -88,6 +88,15 @@ These are the owner's decisions. Do not re-open them.
 | D22 | Trust in the Python API (2026-12-23) | Documents made with `import feusz` or `feusz.embed` are trusted |
 | D23 | Wrong numbers inherited from Veusz (2026-12-23) | Corrected one by one. Each is recorded as a known difference |
 | D24 | Python programs in `Load()` (2026-12-23) | The Python API refuses a file that is a Python program unless `trusted=True` is given. Veusz always runs it |
+| D25 | Variables, functions and analysis (2026-12-25) | Three modes join Plot and Data: Variables, Functions and Analysis. Each part of a document is edited in one place only, and what depends on it follows (§7.6) |
+| D26 | Variables (2026-12-25) | One value: a number with an optional error, a text or a date and time. A constant is a variable that refers to nothing. Arrays stay datasets |
+| D27 | Fitting (2026-12-25) | An operation of the Analysis mode, giving variables and a function. The fit widget can no longer be added. Old ones open and work unchanged, and are converted only when the user asks |
+| D28 | Fit results (2026-12-25) | **Changed:** saved in the document (before, they were not) |
+| D29 | Datasets made by an expression (2026-12-25) | Edited in the Data mode. Filters, histograms and dataset plugins move to the Analysis mode |
+| D30 | Recalculation (2026-12-25) | Automatic by default. An operation can be set to manual, and is then marked when out of date |
+| D31 | Functions (2026-12-25) | Have parameters with default values, which each plot may change. An expression can still be typed straight into a plot, with a button to register it as a function |
+| D32 | Results shown in plots (2026-12-25) | Labels refer to variables, equations and summaries by the existing `%{{ ... }}%`. No new widget type |
+| D33 | Variables in plot settings (2026-12-25) | Axis ranges, line widths and so on may use variables, as the last stage of this work |
 
 Later decisions on single features are listed in `knowledge.md`, with
 their designs. These cover the dataset editor (E1–E12), dataset folders
@@ -266,6 +275,7 @@ compatibility rates.
 | Appearance | HiDPI, dark schemes, changeable shortcuts, icons (low priority) |
 | Labels | Formatting buttons (Veusz PR #840) |
 | Data | A spreadsheet-like dataset editor in the main window (Plot and Data modes) |
+| Calculation | Variables, functions and analysis, each with its own mode (§7.6) |
 | Data structure | Dataset folders and data scopes |
 | Colours | Fixed, Series and Points colour modes; palettes; a palette editor |
 | Settings | Binding widgets, which set one setting of many widgets from a dataset or list |
@@ -283,7 +293,8 @@ error bars.
 - Fitting: Levenberg–Marquardt in C++, iminuit when installed. It has
   weights, fixed parameters, bounds, covariance, degrees of freedom,
   residuals, r², and confidence and prediction bands. Results are named
-  as in lmfit. Fit results are not saved in the document.
+  as in lmfit. Fitting becomes an operation whose results are saved in
+  the document (D27, D28, §7.6).
 - Bar charts: a `stacked-relative` mode and a `keyOrder` setting.
 - Fill between curves, a marker per point, gradient fills, exact tick
   control.
@@ -296,6 +307,120 @@ error bars.
 A static, signed catalogue in `feusz/plugins`. Python plugins first.
 C++ plugins and plugins that add widgets or formats come later.
 
+### 7.6 Variables, functions and analysis
+
+Designed with the owner on 2026-12-25 (D25–D33). Not built yet; the
+stages are in `future_plan.md` §7. Names of commands and of label
+functions are provisional.
+
+**Aim.** The way from raw data to a plot is kept in the document as a
+chain of named parts. Each part is edited in one place, and a change is
+followed by everything that uses it.
+
+| Part | What it is | Edited in |
+|---|---|---|
+| Dataset | Values entered, imported or given by an expression | Data |
+| Variable | One value (D26) | Variables |
+| Function | An expression giving points from coordinates or parameters | Functions |
+| Operation | Makes datasets, variables and functions, several at once, from inputs and settings | Analysis |
+
+**Common rules**
+1. The outputs of an operation are also listed in the mode of their
+   kind. They cannot be edited there; a link leads to the operation.
+2. Every part shows what it uses and where it is used.
+3. A part that depends on itself is an error. If an input fails, what
+   depends on it shows the failure. Old values are never used silently.
+4. Renaming a part updates what refers to it, in one undo step.
+5. New names are unique among datasets, variables and functions. Old
+   documents that use a name twice keep their meaning.
+6. Existing documents give the same results.
+7. Expressions of variables, functions and operations follow the trust
+   rules of §5, as definitions do now.
+
+**Names.** Parts may be in folders, as datasets are. The outputs of an
+operation go into a folder named after it by default: `fit1/a`,
+`fit1/model`, written `fit1.a` in expressions. Variables and functions
+at the top level can be used everywhere, whatever the data scope, as
+definitions can now.
+
+**Recalculation.** Only what depends on a change is computed again.
+(Now, any change of a definition discards all derived datasets.)
+Automatic operations are computed when the document is opened. The
+results of manual ones are saved, so opening a document does not change
+its numbers. Fits are manual by default.
+
+**Functions.** A function is described by the coordinates it gives and
+the number of variables that run: one gives a line, two a surface.
+
+| | One running variable | Two |
+|---|---|---|
+| 2D | y(x), x(y), (x, y)(u) | F(x, y) = 0 |
+| 3D | (x, y, z)(u), and two coordinates from the third | z(x, y), x(y, z), y(z, x), (x, y, z)(u, v) |
+
+- Three running variables (a volume) are left out for now.
+- A function holds its expression, parameters and domain. The plot holds
+  colours, lines, the number of steps and its own parameter values.
+- One function can be used by several plots, in expressions, and as the
+  model of a fit.
+- Functions of any number of arguments that cannot be plotted, as
+  definitions such as `f(a, b)` allow, are kept as helper functions.
+
+**Operations.** The dataset plugins, filters, histograms, statistics
+(mean, standard deviation and so on) and fits. Plugins may also give
+variables.
+
+**The fit widget (D27).** It chooses data, fits, keeps results, writes a
+label and draws, and one option makes the fit depend on the range of the
+plotted axis. These roles are divided: the operation calculates, and a
+plot draws the function and its confidence band. The old widget and
+`Add('fit')` keep working, with the same fitting code as the operation.
+Converting one fixes the axis range as numbers.
+
+**Results in plots (D32)**
+
+| In a label, key or axis label | Shows |
+|---|---|
+| `%{{ fit1.a }}%` | 2.31 ± 0.04, in the variable's own format |
+| `%{{ EQ(fit1.model) }}%` | y = 2.31x − 0.45 |
+| `%{{ EQ(fit1.model, 'symbols') }}%` | y = ax + b |
+| `%{{ SUMMARY(fit1) }}%` | Equation, parameters, R², χ², on several lines |
+
+- By default the error decides the number of digits. Calculations use
+  the full value.
+- Powers, fractions, roots and signs are set as mathematics. A function
+  can have a template, such as `y = {a}x + {b}`. What cannot be set is
+  shown as the source expression.
+- R² is given for every fit, the correlation coefficient R only for
+  straight lines.
+- A label that shows a result out of date is marked while editing, and
+  exporting warns. A failed result shows an error.
+- "Show in plot" (Functions, Analysis) adds a label. "Insert value", at
+  label and key settings, offers a list of what can be shown.
+
+**Screen.** The bar on the left switches between Plot, Data, Variables,
+Functions and Analysis. The three new modes are laid out alike: a list
+with folders and states on the left, the editor in the middle, a preview
+and the uses on the right. The menus of today, such as Data → Operations,
+stay and lead to the new modes. Custom definitions keeps the imports and
+colours.
+
+**Files and commands**
+
+```python
+SetVariable('g', '9.81', error='0.02')
+SetFunction('line', 'a*x + b', over=['x'], params={'a': 1, 'b': 0})
+AddOperation('fit1', 'Fit', {'x': 't', 'y': 'v', 'model': 'line'}, update='manual')
+```
+
+- `AddCustom`, `DatasetPlugin`, `FilterDatasets` and `CreateHistogram`
+  keep their meaning (§3, principle 6), and what they make appears in
+  the new modes.
+- Old definitions are shown as variables or functions. Others, such as
+  arrays, are kept as they are under "Other definitions".
+- Saving as `.vsz` writes variables and functions with `AddCustom`, the
+  outputs of operations Veusz lacks as values, and the label functions as
+  their present text. What is lost is reported.
+
 ## 8. Stages
 
 | Stage | Content | Done when | Status |
@@ -307,6 +432,7 @@ C++ plugins and plugins that add widgets or formats come later.
 | E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |
+| H: variables, functions and analysis | §7.6, in six steps (`future_plan.md` §7) | Each step can be released alone: its tests pass and existing documents give the same results | Designed 2026-12-25, not started |
 
 Large features are not developed at the same time. AI parallel work
 helps but is never assumed in estimates.
