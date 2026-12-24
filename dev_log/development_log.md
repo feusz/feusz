@@ -1396,3 +1396,22 @@ without HDF5) all pass but the four that need HDF5; the package built alone
 passes its tests there too. An incremental build there, with files unpacked
 over older ones, kept an object file made with an old header and crashed:
 unpack with new times (`tar -m`) or build afresh.
+
+## 2026-12-24: The CI build with Qt 6.13 and GCC 15
+
+The first CI run of `3fa0dba` failed to compile on Linux, on Windows and in the
+sanitizer job; the log had none for macOS. Builds here use Qt 6.9.1 and showed
+none of this.
+
+- `test_render.cpp` used `QElapsedTimer` without including it; newer Qt headers
+  no longer bring it along.
+- GCC 15 warns wrongly (`-Wfree-nonheap-object`) of a vector that is copied and
+  then erased from, in `boxPlotRange()`. The values are now copied one by one.
+- Two tests made a `QDragEnterEvent` from a `QPoint`, which Qt 6.12 deprecates.
+  With warnings as errors this would have failed next.
+
+Checked in a container like CI's (Ubuntu 26.04, GCC 15.2, Qt 6.13.0, Python
+3.14, HDF5, warnings as errors): the old `boxplot.cpp` gives CI's error, and the
+corrected sources build and pass all tests (without the speed tests). Such a
+container needs `LC_ALL=C.UTF-8`, or `test_batch` fails on Qt's message about
+the locale.

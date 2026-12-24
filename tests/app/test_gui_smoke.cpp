@@ -187,6 +187,14 @@ public slots:
     void open(const QUrl& url) { urls << url; }
 };
 
+// (QDragEnterEvent: Qt 6.12 takes a QPointF and deprecates the QPoint it took
+// before)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+using DragPoint = QPointF;
+#else
+using DragPoint = QPoint;
+#endif
+
 class TestGuiSmoke : public QObject {
     Q_OBJECT
 
@@ -3607,7 +3615,7 @@ private slots:
         {
             QMimeData mime;
             mime.setUrls({QUrl::fromLocalFile(one), QUrl::fromLocalFile(two)});
-            QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton,
+            QDragEnterEvent enter(DragPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton,
                                   Qt::NoModifier);
             QApplication::sendEvent(d, &enter);
             QVERIFY(enter.isAccepted());
@@ -3742,7 +3750,8 @@ private slots:
         // a file dropped on the dialog: read with the tab for its kind
         QMimeData mime;
         mime.setUrls({QUrl::fromLocalFile(csv)});
-        QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QDragEnterEvent enter(DragPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton,
+                              Qt::NoModifier);
         QApplication::sendEvent(d, &enter);
         QVERIFY(enter.isAccepted());
         QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
@@ -6702,12 +6711,6 @@ private slots:
         text.setText(QStringLiteral("hello"));
         QVERIFY(MainWindow::droppedDocuments(&text).isEmpty());
 
-        // (Qt 6.12 takes a QPointF and deprecates the QPoint it took before)
-#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
-        using DragPoint = QPointF;
-#else
-        using DragPoint = QPoint;
-#endif
         MainWindow w;
         QVERIFY(w.acceptDrops());
         QDragEnterEvent enter(DragPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, {});

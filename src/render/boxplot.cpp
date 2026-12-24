@@ -268,10 +268,14 @@ bool boxPlotRange(const Document& doc, const Widget& w, const QString& dep, bool
     bool unknown = false;
     const bool horz = horizontal(w);
     // (values a log axis cannot show are left out)
-    const auto shown = [logAxis](Vec v) {
-        if (logAxis)
-            std::erase_if(v, [](double x) { return !(x > 0); });
-        return v;
+    // (copied one by one: GCC 15 warns of a copy that is then erased from)
+    const auto shown = [logAxis](const Vec& v) {
+        Vec out;
+        out.reserve(v.size());
+        for (double x : v)
+            if (!logAxis || x > 0)
+                out.push_back(x);
+        return out;
     };
     if ((dep == QLatin1String("sx") && horz) || (dep == QLatin1String("sy") && !horz)) {
         // along the values
