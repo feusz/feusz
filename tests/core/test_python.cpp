@@ -1155,6 +1155,34 @@ private slots:
 
     // (plan §7.6) Variables: numbers with errors, texts and dates that
     // follow what they refer to
+    // every command there is can be called from a script
+    void commandsKnownToScripts() {
+        QStringList missing;
+        for (const QString& name : ScriptRunner::knownCommands()) {
+            Document doc;
+            doc.setTrusted(true);
+            const LoadResult r = run(doc, QStringLiteral("for i in range(1):\n"
+                                                         "    try:\n"
+                                                         "        %1()\n"
+                                                         "    except Exception as e:\n"
+                                                         "        SetDataText('e', [str(e)])\n")
+                                              .arg(name));
+            QVERIFY2(r.ok, qPrintable(name + r.error));
+            const auto* e = dynamic_cast<const DatasetText*>(doc.dataset(QStringLiteral("e")).get());
+            if (e && e->data().at(0).contains(QStringLiteral("not supported")))
+                missing << name;
+        }
+        QCOMPARE(missing.join(QLatin1Char(' ')), QStringLiteral("List"));
+        Document doc;
+        doc.setTrusted(true);
+        const LoadResult r = run(doc, QStringLiteral("SetData('y', [float(i) for i in range(5)])\n"
+                                                     "AddOperation('s', 'Statistics', {'data': 'y'},"
+                                                     " update='manual')\n"
+                                                     "RunOperation('s')\n"));
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QVERIFY(!doc.outOfDate(QStringLiteral("s")));
+    }
+
     // (plan §7.6, D33) settings that follow variables
     void settingExpressions() {
         Document doc;

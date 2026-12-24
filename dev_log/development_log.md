@@ -1596,3 +1596,7 @@ the errors.
   Veusz.
 - A binding wins over an expression. Typing a value, or dragging in the plot
   what the setting gives, replaces the expression, as it replaces a reference.
+
+`RunOperation` could not be called from a script that is a Python program or
+from the console: it was missing among the commands these know. Found with a
+sample document for the release build. A test now calls every command there is.

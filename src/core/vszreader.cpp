@@ -608,6 +608,8 @@ CommandClass classify(const QString& f) {
         QStringLiteral("GetDatasets"),   QStringLiteral("List"),
         QStringLiteral("GetFolders"),    QStringLiteral("DatasetReference"),
         QStringLiteral("GetVariable"),   QStringLiteral("GetParts"),
+        // (gives what it calculated)
+        QStringLiteral("RunOperation"),
         QStringLiteral("NodeChildren"),  QStringLiteral("NodeType"),
         QStringLiteral("ResolveReference"), QStringLiteral("SettingType"),
         QStringLiteral("WidgetType"),    QStringLiteral("ReloadData")};
