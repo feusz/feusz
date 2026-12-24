@@ -5,6 +5,7 @@
 #include "python/runtime.h"
 
 #include "python/module.h"
+#include "core/analysis.h"
 #include "core/vszwriter.h"
 
 #include "core/dataset.h"
@@ -253,6 +254,10 @@ nb::object partValue(const QString& key, const QString& part) {
             raiseValueError(QStringLiteral("Function '%1' does not have part '%2'").arg(key, part));
         return functionParts(key, *f);
     }
+    if (g_evalDoc->analysis(key))
+        raiseValueError(QStringLiteral("'%1' is an operation: use what it gives, such as %2")
+                            .arg(key, partReference(analysisOutputs(*g_evalDoc, key)
+                                                        .value(0, key + QStringLiteral("/mean")))));
     const auto v = g_evalDoc->variableValue(key);
     if (!v || !v->ok)
         raiseValueError(
@@ -295,7 +300,19 @@ nb::str partText(nb::str pyname, nb::str part) {
     return toPyStr(variableText(v, var->kind, var->format));
 }
 
-// _feusz.part_kind(name): "variable", "function" or None
+// _feusz.summary(name): SUMMARY() of an operation
+nb::str summaryText(nb::str pyname) {
+    if (!g_evalDoc)
+        raiseValueError(QStringLiteral("no expression is being evaluated"));
+    const QString key = g_evalDoc->partKey(toQString(pyname));
+    try {
+        return toPyStr(analysisSummary(*g_evalDoc, key.isEmpty() ? toQString(pyname) : key));
+    } catch (const Error& e) {
+        raiseValueError(e.message());
+    }
+}
+
+// _feusz.part_kind(name): "variable", "function", "operation" or None
 nb::object partKindOf(nb::str pyname) {
     const QString key = g_evalDoc ? g_evalDoc->partKey(toQString(pyname)) : QString();
     if (key.isEmpty())
@@ -325,7 +342,8 @@ nb::object functionContext() {
     for (const auto& kv : g_evalDoc->datasetsByName())
         names.append(toPyStr(kv.first));
     for (const auto& kv : g_evalDoc->parts())
-        names.append(toPyStr(kv.first));
+        if (!std::holds_alternative<Analysis>(kv.second))
+            names.append(toPyStr(kv.first));
     return nb::make_tuple(names, customList(*g_evalDoc, Document::CustomKind::Import),
                           customList(*g_evalDoc, Document::CustomKind::Definition),
                           g_evalDoc->isTrusted());
@@ -498,6 +516,7 @@ NB_MODULE(_feusz, m) {
     m.def("part_names", &partNames);
     m.def("part_text", &partText);
     m.def("part_kind", &partKindOf);
+    m.def("summary", &summaryText);
     m.def("key", &fullName);
     m.def("context", &functionContext);
     m.def("number_text", &numberText);
@@ -1216,7 +1235,13 @@ public:
             PluginOutput po;
             po.name = toQString(o[0]);
             po.kind = toQString(o[1]);
-            if (!o[2].is_none()) {
+            if (po.kind == QLatin1String("constant")) {
+                if (!o[2].is_none()) {
+                    const nb::tuple texts = nb::borrow<nb::tuple>(o[2]);
+                    po.text = toQString(texts[0]);
+                    po.error = toQString(texts[1]);
+                }
+            } else if (!o[2].is_none()) {
                 try {
                     po.values = pluginValues(po.kind, o[2]);
                 } catch (const Error& e) {

@@ -135,9 +135,13 @@ void VariablesPane::load(const QString& name) {
     m_shown->clear();
     if (!v)
         return;
+    // (an operation gives it: only its format is the user's)
+    const bool made = !v->from.isEmpty();
     using Kind = Variable::Kind;
     m_kind->setCurrentIndex(m_kind->findData(variableKindName(v->kind)));
-    editorForm()->setRowVisible(m_error, v->kind == Kind::Number);
+    editorForm()->setRowVisible(m_kind, !made);
+    editorForm()->setRowVisible(m_value, !made);
+    editorForm()->setRowVisible(m_error, !made && v->kind == Kind::Number);
     editorForm()->setRowVisible(m_format, v->kind != Kind::Text);
     // (not under the user's hands: another change may come while typing)
     const auto put = [](QLineEdit* e, const QString& text) {
@@ -190,6 +194,12 @@ void VariablesPane::commit() {
     if (v == *old)
         return;
     attempt([&] {
+        if (const Analysis* op = doc.analysis(v.from)) {
+            Analysis a = *op;
+            a.formats[name.mid(v.from.size() + 1)] = v.format;
+            doc.applyOperation(OperationPartsSet::one(v.from, a));
+            return;
+        }
         if (!doc.variable(name)) {
             // an old constant stays one while it can be written as one
             Variable plain;
@@ -222,8 +232,14 @@ QString VariablesPane::create() {
 }
 
 void VariablesPane::copy(const QString& name, const QString& copy) {
-    if (const auto v = variableNamed(*document(), name))
+    if (auto v = variableNamed(*document(), name)) {
+        if (!v->from.isEmpty()) {
+            // (a variable of its own, worth the same)
+            v->value = partReference(name);
+            v->from.clear();
+        }
         document()->applyOperation(OperationPartsSet::one(copy, *v));
+    }
 }
 
 void VariablesPane::remove(const QString& name) {
@@ -235,7 +251,7 @@ void VariablesPane::remove(const QString& name) {
 }
 
 void VariablesPane::rename(const QString& from, const QString& to) {
-    document()->applyOperation(partRenameOperation(*document(), from, to, true));
+    renamePart(*document(), from, to);
 }
 
 } // namespace feusz::app

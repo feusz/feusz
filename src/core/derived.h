@@ -99,6 +99,9 @@ private:
     QString m_type;
 };
 
+// A dataset without values: 1d, 2d, nd, text or date
+std::shared_ptr<const Dataset> emptyDatasetOfKind(const QString& kind);
+
 // Veusz DatasetPluginManager: one DatasetPlugin() call, shared by its
 // output datasets.
 struct PluginValues {

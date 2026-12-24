@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/datasetrename.h"
 
+#include "core/analysis.h"
 #include "core/datapath.h"
 #include "core/dataset.h"
 #include "core/derived.h"
@@ -279,6 +280,8 @@ bool textNames(const Document& doc, const QString& text, TextKind kind, const QS
         found = found || expressionNamesDataset(expr, name, {}, &doc);
         return expr;
     };
+    if (kind == TextKind::Data)
+        return namesDataset(doc, text, name, true);
     if (kind == TextKind::Label)
         changedLabel(text, one);
     else
@@ -469,7 +472,7 @@ std::vector<Match> expressionMatches(const QStringList& bits, const QString& nam
                 break;
             }
             if (j + 2 >= bits.size() || bits[j + 1].trimmed() != QLatin1String(".") ||
-                (doc && doc->nameTaken(candidate)) || !isIdentifier(bits[j]) ||
+                (doc && doc->nameTaken(candidate) && !doc->analysis(candidate)) || !isIdentifier(bits[j]) ||
                 !isIdentifier(bits[j + 2]))
                 break;
             prefix = datapath::joined(prefix, bits[j]);
@@ -486,7 +489,7 @@ bool canWriteDotted(const QString& to, const QString& scope, const Document* doc
         if (!isIdentifier(parts[i]) || wordName(parts[i], &part) != parts[i])
             return false;
         prefix = datapath::joined(prefix, parts[i]);
-        if (i + 1 < parts.size() && doc && doc->nameTaken(prefix))
+        if (i + 1 < parts.size() && doc && doc->nameTaken(prefix) && !doc->analysis(prefix))
             return false;
     }
     return true;
@@ -595,6 +598,8 @@ std::vector<DatasetReference> datasetReferences(const Document& doc, const QStri
                            QStringLiteral("plugin fields are not changed")});
     }
     for (const auto& [other, part] : doc.parts()) {
+        if (!madeBy(doc, other).isEmpty())
+            continue; // (its operation refers to it)
         Part copy = part;
         forEachPartText(copy, [&](const char* what, QString& text, TextKind kind, const QStringList& own) {
             if (textNames(doc, text, kind, own, name))
@@ -683,6 +688,21 @@ void renameInParts(const Document& doc, const QString& from, const QString& to,
                    OperationPartsSet::New& parts);
 void renameInSettings(const Document& doc, const QString& from, const QString& to,
                       OperationMultiple& op);
+void renameOutsideParts(const Document& doc, const QString& from, const QString& to,
+                        OperationMultiple& op);
+
+// The manual operations of `doc` that are up to date stay so: names alone
+// change (`from`, an operation, is `to` then)
+void noteInputs(const Document& doc, OperationMultiple& op, const QString& from = {},
+                const QString& to = {}) {
+    QStringList fresh;
+    for (const auto& [name, part] : doc.parts())
+        if (const auto* a = std::get_if<Analysis>(&part);
+            a && a->manual && a->results && !doc.outOfDate(name))
+            fresh << (name == from ? to : name);
+    if (!fresh.isEmpty())
+        op.add(std::make_unique<OperationInputsNoted>(fresh));
+}
 } // namespace
 
 std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& fromName,
@@ -729,6 +749,7 @@ std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QSt
         if (!parts.empty())
             op->add(std::make_unique<OperationPartsSet>(std::move(parts)));
         renameInSettings(doc, from, to, *op);
+        noteInputs(doc, *op);
     }
     return op;
 }
@@ -765,6 +786,9 @@ QStringList partInputs(const Document& doc, const QString& name) {
         forEachPartText(copy, [&](const char*, QString& text, TextKind kind, const QStringList& own) {
             if (kind == TextKind::Label)
                 changedLabel(text, [&](const QString& expr) { return add(expr); });
+            else if (const QString key = doc.datasetKey(text);
+                     kind == TextKind::Data && !key.isEmpty())
+                out += out.contains(key) ? QStringList{} : QStringList{key};
             else
                 add(text, own);
         });
@@ -857,6 +881,10 @@ std::unique_ptr<Operation> partRenameOperation(const Document& doc, const QStrin
     OperationPartsSet::New parts;
     if (references)
         renameInParts(doc, from, to, parts);
+    if (part && std::holds_alternative<Analysis>(*part))
+        throw Error(QStringLiteral("An operation is renamed with what it makes"));
+    if (const QString made = part ? madeBy(doc, from) : QString(); !made.isEmpty())
+        throw Error(QStringLiteral("'%1' is made by operation '%2', and named by it").arg(from, made));
     if (part) {
         parts[to] = parts.count(from) ? parts[from] : std::optional<Part>(*part);
         parts[from] = std::nullopt;
@@ -874,23 +902,70 @@ std::unique_ptr<Operation> partRenameOperation(const Document& doc, const QStrin
         op->add(std::make_unique<OperationPartsSet>(std::move(parts), descr));
     if (!references)
         return op;
+    renameOutsideParts(doc, from, to, *op);
+    noteInputs(doc, *op);
+    return op;
+}
+
+void renamePart(Document& doc, const QString& fromName, const QString& toName) {
+    const Analysis* a = doc.analysis(fromName);
+    if (!a) {
+        doc.applyOperation(partRenameOperation(doc, fromName, toName, true));
+        return;
+    }
+    if (const QString why = partNameProblem(toName); !why.isEmpty())
+        throw Error(QStringLiteral("'%1' cannot be used as a name: %2").arg(toName, why));
+    const QString from = datapath::canonical(fromName), to = datapath::canonical(toName);
+    if (doc.nameTaken(to) || isDefinition(doc, to))
+        throw Error(QStringLiteral("The name '%1' is used already").arg(to));
+    OperationMultiple fresh({});
+    noteInputs(doc, fresh, from, to);
+    const auto edit = [&] {
+        // what refers to it and to what it makes, one name after the other
+        for (const QString& name : analysisOutputs(doc, from) + QStringList{from}) {
+            const QString now = to + name.mid(from.size());
+            auto op = std::make_unique<OperationMultiple>(QStringLiteral("rename operation"));
+            OperationPartsSet::New parts;
+            renameInParts(doc, name, now, parts);
+            if (!parts.empty())
+                op->add(std::make_unique<OperationPartsSet>(std::move(parts)));
+            renameOutsideParts(doc, name, now, *op);
+            if (!op->isEmpty())
+                doc.applyOperation(std::move(op));
+        }
+        OperationPartsSet::New parts;
+        parts[to] = *doc.part(from);
+        parts[from] = std::nullopt;
+        doc.applyOperation(std::make_unique<OperationPartsSet>(std::move(parts)));
+        if (auto notes = fresh.takeAll(); !notes.empty())
+            doc.applyOperation(std::move(notes.front()));
+    };
+    if (doc.isBatching())
+        edit();
+    else
+        doc.applyBatch(QStringLiteral("rename operation"), edit);
+}
+
+namespace {
+
+// `from` named `to` in the datasets and the settings of the widgets
+void renameOutsideParts(const Document& doc, const QString& from, const QString& to,
+                        OperationMultiple& op) {
     OperationDatasetEntriesSet::Entries entries;
     renameInDatasets(doc, from, to, entries);
     if (!entries.empty())
-        op->add(std::make_unique<OperationDatasetEntriesSet>(std::move(entries), descr));
-    renameInSettings(doc, from, to, *op);
+        op.add(std::make_unique<OperationDatasetEntriesSet>(std::move(entries),
+                                                            QStringLiteral("rename")));
+    renameInSettings(doc, from, to, op);
     forEachPartSetting(doc, [&](const Setting& s, const QString& text, bool label) {
         if (!partSettingNames(doc, s, text, label, from))
             return;
         bool ok = true;
         const QString now = partTextRenamed(doc, text, label, from, to, &ok);
         if (ok)
-            op->add(OperationSettingSet::value(s.path(), now));
+            op.add(OperationSettingSet::value(s.path(), now));
     });
-    return op;
 }
-
-namespace {
 
 // `from` named `to` in the expressions of the datasets: those changed
 void renameInDatasets(const Document& doc, const QString& from, const QString& to,
@@ -916,6 +991,8 @@ void renameInDatasets(const Document& doc, const QString& from, const QString& t
 void renameInParts(const Document& doc, const QString& from, const QString& to,
                    OperationPartsSet::New& parts) {
     for (const auto& [other, part] : doc.parts()) {
+        if (!madeBy(doc, other).isEmpty())
+            continue; // (it follows its operation)
         Part now = part;
         forEachPartText(now, [&](const char*, QString& text, TextKind kind, const QStringList& own) {
             if (!textNames(doc, text, kind, own, from))
@@ -925,10 +1002,21 @@ void renameInParts(const Document& doc, const QString& from, const QString& to,
                                 .arg(other, to.section(datapath::kSeparator, 0, 0)));
             bool ok = true;
             const QString n =
-                partTextRenamed(doc, text, kind == TextKind::Label, from, to, &ok);
+                kind == TextKind::Data
+                    ? renamed(doc, text, from, to, true, &ok)
+                    : partTextRenamed(doc, text, kind == TextKind::Label, from, to, &ok);
             if (ok)
                 text = n;
         });
+        if (auto* a = std::get_if<Analysis>(&now)) {
+            const auto kind = analysisKind(a->kind);
+            if (const auto& was = std::get<Analysis>(part).settings;
+                kind && kind->inputRenamed && was != a->settings)
+                kind->inputRenamed(was, a->settings, from, to);
+            const QString use = QStringLiteral("d/");
+            if (a->inputs.contains(use + from))
+                a->inputs[use + to] = a->inputs.take(use + from);
+        }
         if (!(now == part))
             parts[other] = now;
     }

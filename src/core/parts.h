@@ -12,17 +12,19 @@
 // takes a function its name alone will do.
 //
 // Names are paths, as those of datasets (core/datapath.h), and one name is
-// one part: a dataset, a variable or a function. Those at the top level can be used
-// in every data scope.
+// one part: a dataset, a variable, a function or an operation. Those at the
+// top level can be used in every data scope.
 #pragma once
 
 #include <QString>
+#include <QMap>
 #include <QStringList>
 #include <QVariant>
 
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -43,6 +45,9 @@ struct Variable {
     QString error;
     // how it is shown (formatNumber()); empty: as its error allows
     QString format;
+    // the operation that gives it, in place of `value` and `error`
+    // (core/analysis.h); empty: none
+    QString from = {};
 
     bool operator==(const Variable&) const = default;
 };
@@ -67,8 +72,25 @@ struct Function {
     bool implicit = false; // F(x, y), the curve where it is 0
     // how EQ() writes it: "y = {a}x + {b}"; empty: from the expression
     QString format;
+    QString from = {}; // the operation that makes it, as Variable::from
 
     bool operator==(const Function&) const = default;
+};
+
+struct AnalysisResult;
+
+// An operation: what it calculates, and from what (core/analysis.h)
+struct Analysis {
+    QString kind;         // "Statistics", a dataset plugin's name, ...
+    QVariantMap settings; // all its kind has
+    bool manual = false;  // calculated only when asked
+    QMap<QString, QString> formats; // of the variables it makes, by output
+    // of a manual one: what its last run gave (nullptr: it has not run) and
+    // what that used, with a digest of each (Document::inputDigests())
+    std::shared_ptr<const AnalysisResult> results = {};
+    QVariantMap inputs = {};
+
+    bool operator==(const Analysis&) const = default;
 };
 
 // The parameters of `f` as they first appear in its expressions
@@ -91,12 +113,12 @@ QString variableKindName(Variable::Kind kind); // "number", "text", "date"
 Variable::Kind variableKind(const QString& name);
 
 // A part of a document that is not a dataset
-using Part = std::variant<Variable, Function>;
+using Part = std::variant<Variable, Function, Analysis>;
 using Parts = std::map<QString, Part>;
 // An old definition (AddCustom()) as a part: a constant as a variable, and
 // "f(x, a)" as a function; nullopt for one that can be neither
 std::optional<Part> definitionPart(const QString& name, const QString& value);
-// "variable", "function"
+// "variable", "function", "operation"
 QString partKind(const Part& part);
 
 // What a variable is worth now
@@ -134,7 +156,9 @@ QString partSaveText(const QString& name, const Part& part);
 
 // The texts of `part` that can name other parts and datasets, and what
 // each is to it ("value", "error")
-enum class TextKind { Expression, Label }; // (a label: in its %{{ }}%)
+// (a label: in its %{{ }}%; data: a dataset's name, whatever it is, or an
+// expression)
+enum class TextKind { Expression, Label, Data };
 // (`own`: names that mean something else in it, a function's variables)
 void forEachPartText(
     Part& part,

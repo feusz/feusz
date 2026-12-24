@@ -58,6 +58,7 @@
 #include "translation.h"
 #include "tutorial.h"
 #include "uicolors.h"
+#include "analysispane.h"
 #include "functionspane.h"
 #include "variablespane.h"
 #include "updatecheck.h"
@@ -5997,6 +5998,99 @@ private slots:
 
     // (plan §7.6) The Functions mode: expressions with their parameters found,
     // the kinds, the preview, plotted, and made from what a plot has
+    // (plan §7.6, step 4) the Analysis mode
+    void analysisMode() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 3, 4});
+        ci.FilterDatasets(QStringLiteral("y > 2"), {QStringLiteral("y")},
+                          QStringLiteral("f_"));
+        w.findChild<QAction*>(QStringLiteral("ViewModeAnalysis"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        auto* pane = w.analysisPane();
+        // what older commands made is listed, and leads to its dialog
+        QCOMPARE(pane->names(), QStringList{QStringLiteral("f_y")});
+        QVERIFY(pane->select(QStringLiteral("f_y")));
+        QVERIFY(pane->findChild<QPushButton*>(QStringLiteral("AnalysisEdit"))->isVisibleTo(pane));
+
+        const QString name = pane->addOperation(
+            QStringLiteral("Statistics"), {{QStringLiteral("data"), QStringLiteral("y")}});
+        QCOMPARE(name, QStringLiteral("statistics1"));
+        QCOMPARE(pane->current(), name);
+        auto* outputs = pane->findChild<QTableWidget*>(QStringLiteral("AnalysisOutputs"));
+        const auto rowOf = [&](const QString& what) {
+            for (int r = 0; r < outputs->rowCount(); ++r)
+                if (outputs->item(r, 0)->text() == what)
+                    return r;
+            return -1;
+        };
+        const int mean = rowOf(QStringLiteral("mean"));
+        QVERIFY(mean >= 0);
+        QVERIFY(outputs->item(mean, 1)->text().startsWith(QStringLiteral("2.5")));
+        // the format of a variable it gives, here and in the Variables mode
+        outputs->item(mean, 2)->setText(QStringLiteral("%.3f"));
+        QCOMPARE(doc.variable(QStringLiteral("statistics1/mean"))->format, QStringLiteral("%.3f"));
+        w.showPart(QStringLiteral("statistics1/mean"));
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        auto* made = w.variablesPane()->findChild<QPushButton*>(QStringLiteral("PartMadeBy"));
+        QVERIFY(made->isVisibleTo(w.variablesPane()));
+        QVERIFY(!w.variablesPane()
+                     ->findChild<QLineEdit*>(QStringLiteral("VariableValue"))
+                     ->isVisibleTo(w.variablesPane()));
+        made->click();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        QCOMPARE(pane->current(), name);
+
+        // calculated by the button only
+        auto* automatic = pane->findChild<QCheckBox*>(QStringLiteral("AnalysisAuto"));
+        auto* run = pane->findChild<QPushButton*>(QStringLiteral("AnalysisRun"));
+        QVERIFY(automatic->isChecked());
+        QVERIFY(!run->isEnabled());
+        automatic->click();
+        QVERIFY(doc.analysis(name)->manual);
+        QVERIFY(!doc.outOfDate(name));
+        QVERIFY(run->isEnabled());
+        pane->findChild<QPushButton*>(QStringLiteral("AnalysisSummary"))->click();
+        ci.SetData(QStringLiteral("y"), QVariantList{3, 4, 5, 6});
+        QVERIFY(doc.outOfDate(name));
+        QCOMPARE(doc.variableValue(QStringLiteral("statistics1/mean"))->number, 2.5);
+        // the page says so, and so does an export
+        const auto result = feusz::render::renderPage(doc, *feusz::render::pages(doc).front());
+        QCOMPARE(result.outOfDate.size(), 1u);
+        QCOMPARE(result.warnings.filter(QStringLiteral("statistics1")).size(), 1);
+        w.setMode(MainWindow::Mode::Analysis);
+        pane->select(name);
+        pane->calculate();
+        QVERIFY(!doc.outOfDate(name));
+        QCOMPARE(doc.variableValue(QStringLiteral("statistics1/mean"))->number, 4.5);
+        QVERIFY(feusz::render::renderPage(doc, *feusz::render::pages(doc).front()).outOfDate.empty());
+        doc.undo();
+        QVERIFY(doc.outOfDate(name));
+
+        // the settings, in the controls of the plugins' dialog
+        auto* fields = pane->findChild<QWidget*>(QStringLiteral("AnalysisFields"));
+        auto* data = fields->findChild<QComboBox*>(QStringLiteral("data"));
+        QVERIFY(data);
+        QCOMPARE(data->currentText(), QStringLiteral("y"));
+        data->lineEdit()->setFocus();
+        data->lineEdit()->selectAll();
+        QTest::keyClicks(data->lineEdit(), QStringLiteral("y*10"));
+        QTest::keyClick(data->lineEdit(), Qt::Key_Return);
+        QTRY_COMPARE(doc.analysis(name)->settings.value(QStringLiteral("data")).toString(),
+                     QStringLiteral("y*10"));
+        automatic->click();
+        QVERIFY(!doc.analysis(name)->manual);
+        QCOMPARE(doc.variableValue(QStringLiteral("statistics1/mean"))->number, 45.);
+#endif
+    }
+
     void functionsMode() {
 #ifndef FEUSZ_WITH_PYTHON
         QSKIP("built without Python");

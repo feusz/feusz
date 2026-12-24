@@ -308,6 +308,8 @@ private:
     // it can be moved; and moving it by `d` (points), or (plan §8.2) a
     // copy of it, `as`
     std::optional<QRectF> movableBounds(const QString& path) const;
+    // (Feusz, plan §7.6) what shows results out of date, marked
+    std::map<QString, QStringList> m_outOfDate;
     void moveWidget(const QString& path, QPointF d, const QString& as = {});
     // (plan §8.2) with Shift a move is kept across or down, whichever is
     // the larger, and its snapping too

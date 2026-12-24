@@ -321,6 +321,7 @@ void PageView::showDrawn(RenderJob& job) {
         } catch (const Error&) {
         }
     }
+    m_outOfDate = std::move(r.outOfDate);
     m_labels = std::move(r.labelBoxes);
     m_shapes = std::move(r.shapeBoxes);
     m_keys = std::move(r.keyBoxes);
@@ -2093,6 +2094,29 @@ void PageView::paintEvent(QPaintEvent*) {
     p.setPen(QPen(Qt::darkGray, 1));
     p.setBrush(Qt::NoBrush);
     p.drawRect(pageRect);
+
+    // (Feusz, plan §7.6) results out of date: a frame around what shows
+    // them, and their operations named
+    if (!m_outOfDate.empty()) {
+        QStringList names;
+        p.save();
+        p.setPen(QPen(QColor(220, 120, 0), 1.5, Qt::DashLine));
+        for (const auto& [path, operations] : m_outOfDate) {
+            if (const auto box = movableBounds(path))
+                p.drawRect(QRectF(viewPos(box->topLeft()), viewPos(box->bottomRight()))
+                               .normalized()
+                               .adjusted(-3, -3, 3, 3));
+            names += operations;
+        }
+        names.removeDuplicates();
+        const QString text = tr("Out of date: %1").arg(names.join(QStringLiteral(", ")));
+        const QRectF box = QRectF(p.fontMetrics().boundingRect(text)).adjusted(-8, -4, 8, 4);
+        const QRectF at(pageRect.topLeft() + QPointF(6, 6), box.size());
+        p.fillRect(at, QColor(220, 120, 0));
+        p.setPen(Qt::white);
+        p.drawText(at, Qt::AlignCenter, text);
+        p.restore();
+    }
 
     // a scene's box and rotation controls (Veusz _SceneRotationItem)
     if (const std::optional<render::SceneBox> scene = sceneBox()) {

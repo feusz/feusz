@@ -120,6 +120,7 @@ private:
     QFormLayout* m_form;
     QVBoxLayout *m_editorLayout, *m_previewLayout;
     QLabel *m_problem, *m_empty;
+    QPushButton* m_madeBy;
     QListWidget *m_inputs, *m_usages;
     QString m_current;
     QString m_refused; // (the last change's)

@@ -47,6 +47,9 @@ struct RenderResult {
     // scale cannot show (drawn, unlike skippedTypes; see Context::warn()),
     // or derived datasets that could not be computed (EvaluationProblems)
     QStringList warnings;
+    // (Feusz, plan §7.6) the widgets that show results of operations out of
+    // date, with these; each is in `warnings` too
+    std::map<QString, QStringList> outOfDate;
     std::vector<MarginBox> marginBoxes;
     std::vector<LabelBox> labelBoxes;
     std::vector<ShapeBox> shapeBoxes;

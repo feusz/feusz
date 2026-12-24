@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/parts.h"
 
+#include "core/analysis.h"
 #include "core/datapath.h"
 #include "core/datasetrename.h"
 #include "core/dates.h"
@@ -37,8 +38,9 @@ Variable::Kind variableKind(const QString& name) {
 }
 
 QString partKind(const Part& part) {
-    return std::holds_alternative<Function>(part) ? QStringLiteral("function")
-                                                  : QStringLiteral("variable");
+    return std::holds_alternative<Function>(part)   ? QStringLiteral("function")
+           : std::holds_alternative<Analysis>(part) ? QStringLiteral("operation")
+                                                    : QStringLiteral("variable");
 }
 
 namespace {
@@ -246,6 +248,40 @@ void forEachPartText(
         }
         return;
     }
+    if (auto* a = std::get_if<Analysis>(&part)) {
+        const auto kind = analysisKind(a->kind);
+        if (!kind)
+            return;
+        for (const auto& field : kind->fields) {
+            QVariant& value = a->settings[field.name];
+            // (those of a plugin that name its outputs refer to nothing)
+            if (namesOutput(field))
+                continue;
+            const auto each = [&](TextKind text, const QStringList& own = {}) {
+                QVariantList items;
+                if (value.typeId() != QMetaType::QString && pySequence(value, &items)) {
+                    for (QVariant& i : items) {
+                        QString s = i.toString();
+                        fn(field.name.toUtf8().constData(), s, text, own);
+                        i = s;
+                    }
+                    if (value.toList() != items)
+                        value = items;
+                } else if (QString s = value.toString(); !s.isEmpty()) {
+                    fn(field.name.toUtf8().constData(), s, text, own);
+                    if (s != value.toString())
+                        value = s;
+                }
+            };
+            if (field.type == QLatin1String("FieldData") ||
+                field.type == QLatin1String("FieldDataset") ||
+                field.type == QLatin1String("FieldDatasetMulti"))
+                each(TextKind::Data);
+            else if (field.type == QLatin1String("FieldFunction"))
+                each(TextKind::Expression, kind->ownNames ? kind->ownNames(a->settings) : QStringList{});
+        }
+        return;
+    }
     auto& v = std::get<Variable>(part);
     fn("value", v.value, v.kind == Variable::Kind::Text ? TextKind::Label : TextKind::Expression,
        {});
@@ -298,6 +334,21 @@ QString functionSaveText(const QString& name, const Function& f) {
 QString partSaveText(const QString& name, const Part& part) {
     if (const auto* f = std::get_if<Function>(&part))
         return functionSaveText(name, *f);
+    if (const auto* a = std::get_if<Analysis>(&part)) {
+        QString text = QStringLiteral("AddOperation(%1, %2, %3, update=%4")
+                           .arg(pyReprString(name), pyReprString(a->kind), pyRepr(a->settings),
+                                a->manual ? QStringLiteral("'manual'") : QStringLiteral("'auto'"));
+        QVariantMap formats;
+        for (const auto& [output, format] : a->formats.asKeyValueRange())
+            if (!format.isEmpty())
+                formats[output] = format;
+        if (!formats.isEmpty())
+            text += QStringLiteral(", formats=") + pyRepr(formats);
+        if (a->manual && a->results)
+            text += QStringLiteral(", results=%1, inputs=%2")
+                        .arg(resultsSaveText(*a->results), pyRepr(a->inputs));
+        return text + QStringLiteral(")\n");
+    }
     const auto& v = std::get<Variable>(part);
     QString text = QStringLiteral("SetVariable(%1, %2").arg(pyReprString(name), pyReprString(v.value));
     const auto add = [&](const char* arg, const QString& value) {

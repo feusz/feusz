@@ -45,6 +45,9 @@ void fillValueMenu(QMenu* menu, const Document& doc,
             if (!f->params.empty())
                 add(tr("%1: equation with the names").arg(ref), QString(),
                     QStringLiteral("EQ(%1, 'symbols')").arg(ref));
+        } else {
+            add(tr("%1: all results").arg(ref), std::get<Analysis>(part).kind,
+                QStringLiteral("SUMMARY(%1)").arg(ref));
         }
     }
     if (menu->isEmpty())

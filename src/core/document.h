@@ -217,6 +217,27 @@ public:
         const Part* p = part(name);
         return p ? std::get_if<Function>(p) : nullptr;
     }
+    const Analysis* analysis(const QString& name) const {
+        const Part* p = part(name);
+        return p ? std::get_if<Analysis>(p) : nullptr;
+    }
+    // What operation `name` gives: an automatic one's calculated when first
+    // needed after a change, a manual one's as it was when it last ran.
+    // nullptr if there is no such operation.
+    std::shared_ptr<const AnalysisResult> analysisResult(const QString& name) const;
+    // Operation `name` calculated now, and what that used: Analysis::inputs.
+    // It only reads the document, so it can run on another thread from a
+    // snapshot.
+    struct AnalysisRun {
+        std::shared_ptr<const AnalysisResult> result;
+        QVariantMap inputs;
+    };
+    AnalysisRun runAnalysis(const QString& name) const;
+    // Whether operation `name` is manual and what it used has changed since
+    // it ran, or it has not run, or it uses results out of date
+    bool outOfDate(const QString& name) const;
+    // The present digests of the `inputs` of an operation
+    QVariantMap inputDigests(const Analysis& a, const QVariantMap& inputs) const;
     // Low-level replacement used by OperationPartsSet: set or (nullopt)
     // remove
     void replacePart(const QString& name, std::optional<Part> part);
@@ -226,7 +247,8 @@ public:
     // this thread's expressions: one in it, else that of the name at the
     // top level. Empty if none.
     QString partKey(const QString& ref) const;
-    // The names expressions in that scope can use for parts
+    // The names expressions in that scope can use for parts (not those of
+    // operations, which have no value)
     QStringList partNames() const;
     // What a variable is worth, computed when first needed after a change;
     // nullptr if there is no such variable. (For itself while it is being
@@ -358,7 +380,19 @@ private:
         Uses uses;
     };
     mutable std::map<QString, Evaluation> m_evaluations;
+    struct AnalysisEvaluation {
+        std::shared_ptr<const AnalysisResult> result; // nullptr while computing
+        Uses uses;
+    };
+    struct Freshness {
+        std::optional<bool> outOfDate; // nullopt while it is being found
+        Uses uses;
+    };
     mutable std::map<QString, VariableEvaluation> m_variableValues;
+    mutable std::map<QString, AnalysisEvaluation> m_analysisResults; // (automatic ones)
+    mutable std::map<QString, Freshness> m_freshness;
+    AnalysisRun calculate(const QString& key, const Analysis& a, Uses* uses) const;
+    friend class OutOfDateWatch;
     mutable std::map<std::shared_ptr<const PluginCall>, KeptPluginValues> m_pluginValues;
     // (incremented as the evaluations are cleared: see adoptEvaluations())
     mutable quint64 m_evaluationEpoch = 0;
@@ -366,6 +400,8 @@ private:
     void clearEvaluations() const {
         m_evaluations.clear();
         m_variableValues.clear();
+        m_analysisResults.clear();
+        m_freshness.clear();
         m_pluginValues.clear();
         ++m_evaluationEpoch;
     }
@@ -373,6 +409,22 @@ private:
     // and trimming the oldest undo entries. Empty when unreachable.
     std::optional<qint64> m_savedOffset = 0;
     void recordEdit(bool joined = false);
+};
+
+// (Feusz, plan §7.6) While it exists, notes which operations the work of
+// this thread on `doc` uses: those of the numbers a page shows
+class OutOfDateWatch {
+public:
+    explicit OutOfDateWatch(const Document& doc);
+    ~OutOfDateWatch();
+    OutOfDateWatch(const OutOfDateWatch&) = delete;
+    OutOfDateWatch& operator=(const OutOfDateWatch&) = delete;
+    // those out of date, sorted
+    QStringList names() const;
+
+private:
+    const Document& m_doc;
+    std::unique_ptr<Document::UsesFrame> m_frame;
 };
 
 // (Feusz) While it exists, collects the problems of the derived datasets

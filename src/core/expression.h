@@ -238,8 +238,9 @@ public:
     virtual bool hasDatasetPlugin(const QString& name) = 0;
     struct PluginOutput {
         QString name;
-        QString kind; // 1d, 2d, nd, text or date
+        QString kind; // 1d, 2d, nd, text or date; (Feusz) or constant
         std::shared_ptr<const Dataset> values; // null unless computed
+        QString text, error; // of a constant: expressions of its value and error
     };
     struct PluginResult {
         QVariantMap fields; // with defaults for those not given

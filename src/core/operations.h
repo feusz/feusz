@@ -253,7 +253,10 @@ private:
 
 // (Feusz, plan §7.6) Set, replace or (nullopt) delete parts. A new one
 // takes the place of an old definition of its name. Throws feusz::Error if
-// a name is not valid or is a dataset's.
+// a name is not valid or is a dataset's, or a part is made by an operation.
+//
+// What operations make (core/analysis.h) is set along with them, and with
+// the functions it depends on (a fit has a variable for each parameter).
 class OperationPartsSet final : public Operation {
 public:
     using New = std::map<QString, std::optional<Part>>;
@@ -263,11 +266,31 @@ public:
     QString description() const override { return m_descr; }
     QVariant apply(Document& doc) override; // returns the names
     void revert(Document& doc) override;
+    void heldDatasets(std::vector<const Dataset*>& out) const override;
 
 private:
+    void makeOutputs(Document& doc);
+    void set(Document& doc, const QString& name, std::optional<Part> part);
+
     New m_new, m_old;
+    // what operations make, changed with them: the datasets before
+    std::map<QString, std::optional<DatasetEntry>> m_oldDatasets;
     QString m_descr;
     std::optional<CustomList> m_definitions; // before, if changed
+};
+
+// (Feusz) What manual operations `names` used noted as it is now: after a
+// change of names alone, which leaves them up to date
+class OperationInputsNoted final : public Operation {
+public:
+    explicit OperationInputsNoted(QStringList names) : m_names(std::move(names)) {}
+    QString description() const override { return QStringLiteral("note inputs"); }
+    QVariant apply(Document& doc) override;
+    void revert(Document& doc) override;
+
+private:
+    QStringList m_names;
+    std::map<QString, Part> m_old;
 };
 
 // Several operations applied and undone as one (OperationMultiple).
@@ -281,6 +304,7 @@ public:
         m_applied = m_ops.size();
     }
     bool isEmpty() const { return m_ops.empty(); }
+    std::vector<std::unique_ptr<Operation>> takeAll() { return std::move(m_ops); }
     QString description() const override { return m_descr; }
     QVariant apply(Document& doc) override;
     void revert(Document& doc) override;

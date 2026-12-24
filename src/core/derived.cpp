@@ -403,9 +403,7 @@ QString DatasetPluginOutput::dataType() const {
                                         : QStringLiteral("numeric");
 }
 
-namespace {
-
-std::shared_ptr<const Dataset> emptyOfKind(const QString& kind) {
+std::shared_ptr<const Dataset> emptyDatasetOfKind(const QString& kind) {
     if (kind == QLatin1String("2d"))
         return std::make_shared<Dataset2D>(std::vector<Column>{}, Dataset2D::Range{0.0, 1.0},
                                            Dataset2D::Range{0.0, 1.0}, std::nullopt,
@@ -418,8 +416,6 @@ std::shared_ptr<const Dataset> emptyOfKind(const QString& kind) {
         return std::make_shared<DatasetDateTime>(Column{});
     return emptyDataset();
 }
-
-} // namespace
 
 // Veusz DatasetPluginManager.update(): the plugin runs once for all its
 // outputs after each change of the document
@@ -450,7 +446,7 @@ std::shared_ptr<const Dataset> DatasetPluginOutput::compute(const Document& doc,
     }
     log << result->log;
     const auto& v = result->values[size_t(m_index)];
-    return v ? v : emptyOfKind(kind());
+    return v ? v : emptyDatasetOfKind(kind());
 }
 
 // Veusz _DatasetPlugin.saveDataRelationToText() and

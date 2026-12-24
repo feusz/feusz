@@ -212,6 +212,10 @@ void FunctionsPane::load(const QString& name) {
         return;
     }
     m_kind->setCurrentIndex(kind);
+    // (one an operation makes is changed there)
+    for (QWidget* w : std::initializer_list<QWidget*>{m_kind, m_over, m_format, m_params, m_domain,
+                                                      m_exprs[0], m_exprs[1], m_exprs[2]})
+        w->setEnabled(f->from.isEmpty());
     // (not under the user's hands)
     const auto put = [](QLineEdit* e, const QString& text) {
         if (!e->hasFocus() || !e->isModified())
@@ -484,8 +488,10 @@ QString FunctionsPane::create() {
 }
 
 void FunctionsPane::copy(const QString& name, const QString& copy) {
-    if (const auto f = functionNamedIn(*document(), name))
+    if (auto f = functionNamedIn(*document(), name)) {
+        f->from.clear();
         document()->applyOperation(OperationPartsSet::one(copy, *f));
+    }
 }
 
 void FunctionsPane::remove(const QString& name) {
@@ -503,7 +509,7 @@ void FunctionsPane::remove(const QString& name) {
 }
 
 void FunctionsPane::rename(const QString& from, const QString& to) {
-    document()->applyOperation(partRenameOperation(*document(), from, to, true));
+    renamePart(*document(), from, to);
 }
 
 } // namespace feusz::app

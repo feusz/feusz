@@ -18,6 +18,8 @@ add_library(feusz_gui STATIC
     histodatadialog.h histodatadialog.cpp
     filterdialog.h filterdialog.cpp
     plugindialog.h plugindialog.cpp
+    pluginfields.h pluginfields.cpp
+    analysispane.h analysispane.cpp
     reloaddialog.h reloaddialog.cpp
     capturedialog.h capturedialog.cpp
     customdialog.h customdialog.cpp

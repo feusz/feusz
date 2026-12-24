@@ -20,6 +20,8 @@ class Document;
 
 namespace feusz::app {
 
+class PluginFields;
+
 class PluginDialog : public QDialog {
     Q_OBJECT
 
@@ -53,7 +55,6 @@ public:
                        const QVariantMap& fields, Kind kind = Kind::Dataset);
 
 private:
-    struct Control;
     void addFields();
     void apply();
 
@@ -64,7 +65,7 @@ private:
     Kind m_kind;
     std::function<QString()> m_currentWidget;
     QWidget* m_fieldBox;
-    std::vector<Control> m_controls;
+    PluginFields* m_fields = nullptr;
     QLabel* m_status;
 };
 

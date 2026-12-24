@@ -577,7 +577,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("DeleteFolder"),
         // (Feusz, plan §7.6)
         QStringLiteral("SetVariable"),    QStringLiteral("RemovePart"),
-        QStringLiteral("SetFunction"),
+        QStringLiteral("SetFunction"),    QStringLiteral("AddOperation"),
         QStringLiteral("RenamePart"),
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
         QStringLiteral("SetDataRange"),   QStringLiteral("ImportString"),
@@ -1161,6 +1161,19 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
                        a.optional(QStringLiteral("over")), map("params"), map("domain"),
                        a.optionalBool(QStringLiteral("implicit"), false),
                        a.optionalString(QStringLiteral("format")));
+    } else if (f == QLatin1String("AddOperation")) {
+        Args a(st, {QStringLiteral("name"), QStringLiteral("kind"), QStringLiteral("settings"),
+                    QStringLiteral("update"), QStringLiteral("formats"), QStringLiteral("results"),
+                    QStringLiteral("inputs")});
+        strict(a);
+        const QVariant results = a.optional(QStringLiteral("results"));
+        ci.AddOperation(a.requiredString(QStringLiteral("name")),
+                        a.requiredString(QStringLiteral("kind")),
+                        a.optionalDict(QStringLiteral("settings")),
+                        a.optionalString(QStringLiteral("update")),
+                        a.optionalDict(QStringLiteral("formats")),
+                        results.isNull() ? std::nullopt : std::optional(results.toMap()),
+                        a.optionalDict(QStringLiteral("inputs")));
     } else if (f == QLatin1String("RemovePart")) {
         Args a(st, {QStringLiteral("name")});
         strict(a);
@@ -1235,6 +1248,10 @@ QVariant query(Document& doc, CommandInterface& ci, const ScriptStatement& st, b
         Args a(st, {QStringLiteral("name"), QStringLiteral("part")});
         return ci.GetVariable(a.requiredString(QStringLiteral("name")),
                               a.optionalString(QStringLiteral("part"), QStringLiteral("value")));
+    }
+    if (f == QLatin1String("RunOperation")) {
+        Args a(st, {QStringLiteral("name")});
+        return ci.RunOperation(a.optionalString(QStringLiteral("name")));
     }
     if (f == QLatin1String("GetParts")) {
         Args a(st, {QStringLiteral("kind")});
@@ -1622,7 +1639,8 @@ QStringList ScriptRunner::knownCommands() {
           // (Feusz, dataset hierarchy H5)
           "GetFolders", "RenameFolder", "MoveDatasets", "DeleteFolder", "DatasetReference",
           // (Feusz, plan §7.6)
-          "SetVariable", "SetFunction", "GetVariable", "GetParts", "RemovePart", "RenamePart"})
+          "SetVariable", "SetFunction", "GetVariable", "GetParts", "RemovePart", "RenamePart",
+          "AddOperation", "RunOperation"})
         out << QString::fromLatin1(c);
     return out;
 }

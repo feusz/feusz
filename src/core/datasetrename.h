@@ -94,6 +94,9 @@ std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QSt
 // `from`, renamed `to`, and the expressions and labels that name it.
 std::unique_ptr<Operation> partRenameOperation(const Document& doc, const QString& from,
                                                const QString& to, bool references);
+// The same applied, also to an operation (core/analysis.h), with what it
+// makes and what refers to that; one undo step
+void renamePart(Document& doc, const QString& from, const QString& to);
 
 // The datasets and parts that part or definition `name` names in its
 // expressions, sorted; and those that expression `expr` names

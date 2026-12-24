@@ -262,12 +262,22 @@ class DatasetText(_DatasetBase):
 class Constant(_DatasetBase):
     """Dataset to return to set a Veusz constant after import.
     This is only useful in an ImportPlugin, not a DatasetPlugin
+    (Feusz) In a DatasetPlugin run as an operation (AddOperation()) it is
+    a variable: update(val, err), with numbers or expressions.
     """
-    def __init__(self, name, val):
+    def __init__(self, name, val=None, err=None):
         """Map string value val to name.
         Convert float vals to strings first!"""
         self.name = name
         self.val = val
+        self.err = err
+
+    def update(self, val, err=None):
+        self.val = val
+        self.err = err
+
+    def _null(self):
+        self.val = self.err = None
 
     def _customs(self):
         return [['constant', self.name, self.val]]

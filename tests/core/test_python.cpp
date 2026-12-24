@@ -1397,6 +1397,224 @@ private slots:
         QCOMPARE(expressionEvaluator()->evaluateText(doc, QStringLiteral("a")), QStringLiteral("4"));
     }
 
+    // (plan §7.6, step 4) Operations: what they make, following their inputs or
+    // run by hand and then out of date, renamed, undone, saved
+    void operations() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ExpressionEvaluator* ev = expressionEvaluator();
+        const auto number = [](const Document& d, const char* name) {
+            const auto v = d.variableValue(QLatin1String(name));
+            return v && v->ok ? v->number : std::numeric_limits<double>::quiet_NaN();
+        };
+        const auto text = [&](const char* expr) {
+            return ev->evaluateText(doc, QLatin1String(expr));
+        };
+        const auto refused = [&](const std::function<void()>& f) {
+            try {
+                f();
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        const auto name = [](const char* s) { return QString::fromLatin1(s); };
+        ci.SetData(name("y"), QVariantList{1, 2, 3, 4});
+        ci.AddOperation(name("s"), name("Statistics"), {{name("data"), name("y")}});
+        QCOMPARE(number(doc, "s/mean"), 2.5);
+        QCOMPARE(number(doc, "s/n"), 4.);
+        QCOMPARE(number(doc, "s/median"), 2.5);
+        QCOMPARE(number(doc, "s/q1"), 1.75);
+        QVERIFY(qFuzzyCompare(number(doc, "s/std"), std::sqrt(5. / 3)));
+        QVERIFY(qFuzzyCompare(doc.variableValue(name("s/mean"))->error, std::sqrt(5. / 12)));
+        ci.SetVariable(name("twice"), name("2*s.mean"));
+        QCOMPARE(number(doc, "twice"), 5.);
+        QCOMPARE(text("s.mean"), QStringLiteral("2.5 \u00b1 0.6"));
+        QVERIFY(text("SUMMARY(s)").contains(QLatin1String("median = 2.5")));
+        QVERIFY(text("s + 1").contains(QLatin1String("not defined")));
+        // it follows, and gives no old values if it fails
+        ci.SetData(name("y"), QVariantList{2, 4, 6, 8});
+        QCOMPARE(number(doc, "twice"), 10.);
+        QVERIFY(!doc.outOfDate(name("s")));
+        ci.SetDataExpression(name("y"), name("1/undefined"), {}, {}, {}, true);
+        QVERIFY(std::isnan(number(doc, "twice")));
+        QVERIFY2(doc.variableValue(name("twice"))->problem().contains(QLatin1String("undefined")),
+                 qPrintable(doc.variableValue(name("twice"))->problem()));
+        doc.undo();
+        QCOMPARE(number(doc, "twice"), 10.);
+        // one value has no spread
+        ci.SetData(name("one"), QVariantList{3});
+        ci.AddOperation(name("t"), name("Statistics"), {{name("data"), name("one")}});
+        QCOMPARE(number(doc, "t/mean"), 3.);
+        QVERIFY(std::isnan(doc.variableValue(name("t/mean"))->error));
+        QVERIFY(doc.variableValue(name("t/std"))->problem().contains(QLatin1String("did not give")));
+        // weighted by errors
+        ci.SetData(name("w"), QVariantList{1, 3}, QVariantList{1, 2});
+        ci.AddOperation(name("t"), name("Statistics"),
+                        {{name("data"), name("w")}, {name("weighted"), true}});
+        QCOMPARE(number(doc, "t/mean"), 1.4);
+        QCOMPARE(doc.variableValue(name("t/mean"))->error, std::sqrt(0.8));
+
+        // what it makes is changed with it alone
+        QVERIFY(refused([&] { ci.SetVariable(name("s/mean"), 1); }).contains(QLatin1String("'s'")));
+        QVERIFY(refused([&] { ci.RemovePart(name("s/mean")); }).contains(QLatin1String("'s'")));
+        QVERIFY(refused([&] { ci.RenamePart(name("s/mean"), name("m")); })
+                    .contains(QLatin1String("'s'")));
+        QVERIFY(!refused([&] { ci.AddOperation(name("u"), name("Nothing")); }).isEmpty());
+        QVERIFY(refused([&] {
+                    ci.AddOperation(name("u"), name("Statistics"), {{name("dta"), 1}});
+                }).contains(QLatin1String("'dta'")));
+        ci.SetVariable(name("u/mean"), 1);
+        QVERIFY(refused([&] {
+                    ci.AddOperation(name("u"), name("Statistics"), {{name("data"), name("y")}});
+                }).contains(QLatin1String("already")));
+        QVERIFY(!doc.part(name("u")) && !doc.part(name("u/n")));
+        ci.RemovePart(name("u/mean"));
+
+        // datasets: Filter, Histogram, a plugin
+        ci.SetData(name("x"), QVariantList{10, 20, 30, 40});
+        ci.AddOperation(name("big"), name("Filter"),
+                        {{name("expr"), name("y > 2*twice/5")},
+                         {name("datasets"), QVariantList{name("x"), name("y")}}});
+        QCOMPARE(valuesOf(doc, name("big/x")), (Column{30, 40}));
+        QCOMPARE(valuesOf(doc, name("big/y")), (Column{6, 8}));
+        QVERIFY(refused([&] { ci.SetData(name("big/x"), QVariantList{1}); })
+                    .contains(QLatin1String("'big'")));
+        ci.AddOperation(name("h"), name("Histogram"),
+                        {{name("expr"), name("big.x")}, {name("bins"), 2}});
+        QCOMPARE(valuesOf(doc, name("h/values")), (Column{1, 1}));
+        ci.AddOperation(name("p"), name("Multiply"),
+                        {{name("ds_in"), name("x")}, {name("factor"), 3.}}, name("manual"));
+        QVERIFY(doc.outOfDate(name("p")));
+        QVERIFY(doc.evaluationProblem(name("p/out")).contains(QLatin1String("not been calculated")));
+        QCOMPARE(ci.RunOperation(), QStringList{name("p")});
+        QCOMPARE(valuesOf(doc, name("p/out")), (Column{30, 60, 90, 120}));
+        QVERIFY(!doc.outOfDate(name("p")));
+
+        // by hand: kept until it is run again, and what uses it is as old
+        ci.AddOperation(name("m"), name("Statistics"), {{name("data"), name("x")}}, name("manual"));
+        ci.RunOperation(name("m"));
+        ci.AddOperation(name("m2"), name("Statistics"), {{name("data"), name("[m.mean, 1]")}});
+        QVERIFY(!doc.outOfDate(name("m2")));
+        ci.SetData(name("other"), QVariantList{1});
+        QVERIFY(!doc.outOfDate(name("m")));
+        ci.SetData(name("x"), QVariantList{10, 20, 30, 80});
+        QVERIFY(doc.outOfDate(name("m")) && doc.outOfDate(name("m2")));
+        QCOMPARE(number(doc, "m/mean"), 25.);
+        {
+            OutOfDateWatch watch(doc);
+            text("m2.max + 1");
+            QCOMPARE(watch.names(), (QStringList{name("m"), name("m2")}));
+        }
+        doc.undo();
+        QVERIFY(!doc.outOfDate(name("m")) && !doc.outOfDate(name("m2")));
+        doc.redo();
+        ci.RunOperation(name("m"));
+        QCOMPARE(number(doc, "m/mean"), 35.);
+        QVERIFY(!doc.outOfDate(name("m2")));
+        // (other settings: out of date too; a failed run keeps the old one)
+        ci.SetData(name("x"), QVariantList{});
+        QVERIFY(refused([&] { ci.RunOperation(name("m")); }).contains(QLatin1String("no values")));
+        QCOMPARE(number(doc, "m/mean"), 35.);
+        doc.undo();
+
+        // renamed with what refers to it, which leaves it up to date
+        ci.Add(name("page"), {{name("name"), name("pg")}});
+        ci.To(name("/pg"));
+        ci.Add(name("label"), {{name("name"), name("l")},
+                               {name("label"), name("%{{ m.mean }}% %{{ SUMMARY(m) }}%")}});
+        ci.RenamePart(name("m"), name("res/m"));
+        QCOMPARE(doc.resolveSetting(nullptr, name("/pg/l/label"))->value().toString(),
+                 name("%{{ res.m.mean }}% %{{ SUMMARY(`res/m`) }}%"));
+        QCOMPARE(doc.analysis(name("m2"))->settings.value(name("data")).toString(),
+                 name("[res.m.mean, 1]"));
+        QVERIFY(!doc.part(name("m/mean")) && doc.part(name("res/m/mean")));
+        QVERIFY(!doc.outOfDate(name("res/m")) && !doc.outOfDate(name("m2")));
+        doc.undo();
+        QVERIFY(doc.part(name("m/mean")) && !doc.outOfDate(name("m")));
+        doc.redo();
+        doc.applyOperation(datasetRenameOperation(doc, name("x"), name("time"), true));
+        QVERIFY(!doc.outOfDate(name("res/m")));
+        QCOMPARE(doc.analysis(name("res/m"))->settings.value(name("data")).toString(), name("time"));
+        // (a filter's outputs keep their names)
+        QCOMPARE(valuesOf(doc, name("big/x")), (Column{30, 80}));
+
+        // saved, and read again the same
+        ci.AddOperation(name("p"), name("Multiply"),
+                        {{name("ds_in"), name("time")}, {name("factor"), 3.}}, name("manual"));
+        ci.RunOperation(name("p"));
+        ci.SetData(name("time"), QVariantList{1, 2, 3, 4});
+        for (const Dialect dialect : {Dialect::Feusz, Dialect::Veusz}) {
+            const QString saved = documentSaveText(doc, {}, LinkedData::Linked, dialect);
+            Document again;
+            const LoadResult r = loadCommandScript(again, saved, {}, true);
+            QVERIFY2(r.warnings.isEmpty(), qPrintable(r.warnings.join(u'\n') + saved));
+            QCOMPARE(number(again, "res/m/mean"), 35.);
+            QVERIFY(again.outOfDate(name("res/m")) && again.outOfDate(name("p")));
+            QVERIFY(!again.outOfDate(name("s")));
+            QCOMPARE(valuesOf(again, name("p/out")), (Column{30, 60, 90, 240}));
+            QCOMPARE(valuesOf(again, name("big/x")), (Column{3, 4}));
+            QCOMPARE(number(again, "twice"), 10.);
+            QCOMPARE(documentSaveText(again).section(u'\n', 3), documentSaveText(doc).section(u'\n', 3));
+            if (dialect == Dialect::Veusz) {
+                // (Veusz reads the values)
+                Document veusz;
+                QString plain;
+                for (const QString& l : saved.split(u'\n'))
+                    if (!l.startsWith(QLatin1String("#feusz:")))
+                        plain += l + u'\n';
+                loadCommandScript(veusz, plain, {}, true);
+                QCOMPARE(valuesOf(veusz, name("big/x")), (Column{3, 4}));
+                QVERIFY(plain.contains(QLatin1String("AddCustom('constant', 's_mean', '5.0')")));
+                QVERIFY(feuszOnlyFeatures(doc).contains(name("operation s")));
+            }
+        }
+        // removed with what it makes
+        ci.RemovePart(name("big"));
+        QVERIFY(!doc.dataset(name("big/x")));
+        doc.undo();
+        QCOMPARE(valuesOf(doc, name("big/x")), (Column{3, 4}));
+    }
+
+    // A dataset plugin that also gives values, as variables of an operation
+    void operationOfPlugin() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
+        QVERIFY(!expressionEvaluator()->datasetPlugins().empty());
+        const LoadResult loaded = python::runCommandScript(
+            doc,
+            QStringLiteral("import feusz_datasetplugin as p, feusz_plugin_field as pf\n"
+                           "class Both(p.DatasetPlugin):\n"
+                           "    menu = ('Test', 'Both')\n"
+                           "    name = 'BothTest'\n"
+                           "    def __init__(self):\n"
+                           "        self.fields = [pf.FieldDataset('ds_in', 'Input'),\n"
+                           "                       pf.FieldDataset('ds_out', 'Output')]\n"
+                           "    def getDatasets(self, fields):\n"
+                           "        self.o = p.Dataset1D(fields['ds_out'])\n"
+                           "        self.v = p.Constant('total')\n"
+                           "        return [self.o, self.v]\n"
+                           "    def updateDatasets(self, fields, helper):\n"
+                           "        d = helper.getDataset(fields['ds_in'])\n"
+                           "        self.o.update(data=d.data*2)\n"
+                           "        self.v.update(d.data.sum(), err=0.5)\n"
+                           "p.datasetpluginregistry.append(Both)\n"),
+            QString(), QString());
+        QVERIFY2(loaded.error.isEmpty(), qPrintable(loaded.error + loaded.details));
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
+        ci.AddOperation(QStringLiteral("b"), QStringLiteral("BothTest"),
+                        {{QStringLiteral("ds_in"), QStringLiteral("x")}});
+        QCOMPARE(valuesOf(doc, QStringLiteral("b/out")), (Column{2, 4}));
+        QCOMPARE(doc.variableValue(QStringLiteral("b/total"))->number, 3.);
+        QCOMPARE(doc.variableValue(QStringLiteral("b/total"))->error, 0.5);
+        QVERIFY_THROWS_EXCEPTION(Error, ci.DatasetPlugin(QStringLiteral("BothTest"),
+                                                         {{QStringLiteral("ds_in"), QStringLiteral("x")},
+                                                          {QStringLiteral("ds_out"), QStringLiteral("o")}}));
+    }
+
     // (plan §7.6, step 3) Functions
     void functions() {
         Document doc;

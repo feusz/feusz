@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/document.h"
 
+#include "core/analysis.h"
 #include "core/binding.h"
 #include "core/datapath.h"
 #include "core/error.h"
 #include "core/expression.h"
 #include "core/operations.h"
+#include "core/pyrepr.h"
 
 #include <QScopeGuard>
 #include <algorithm>
@@ -74,7 +76,9 @@ void Document::forgetUses(Uses changed) const {
         more = false;
         forgetIn(m_evaluations);
         forgetIn(m_variableValues);
+        forgetIn(m_analysisResults);
     }
+    std::erase_if(m_freshness, [&](const auto& e) { return e.second.uses.intersects(changed); });
     std::erase_if(m_pluginValues, [&](const auto& e) { return e.second.uses.intersects(changed); });
 }
 
@@ -231,6 +235,12 @@ std::unique_ptr<Document> Document::snapshot() const {
     for (const auto& [name, e] : m_variableValues)
         if (e.value)
             out->m_variableValues.emplace(name, e);
+    for (const auto& [name, e] : m_analysisResults)
+        if (e.result)
+            out->m_analysisResults.emplace(name, e);
+    for (const auto& [name, e] : m_freshness)
+        if (e.outOfDate)
+            out->m_freshness.emplace(name, e);
     out->m_pluginValues = m_pluginValues;
     copyTree(*m_root, *out->m_root, out.get());
     out->m_savedOffset = m_savedOffset;
@@ -248,6 +258,12 @@ void Document::adoptEvaluations(const Document& copy) {
     for (const auto& [name, e] : copy.m_variableValues)
         if (e.value)
             m_variableValues.emplace(name, e);
+    for (const auto& [name, e] : copy.m_analysisResults)
+        if (e.result)
+            m_analysisResults.emplace(name, e);
+    for (const auto& [name, e] : copy.m_freshness)
+        if (e.outOfDate)
+            m_freshness.emplace(name, e);
     m_pluginValues.insert(copy.m_pluginValues.begin(), copy.m_pluginValues.end());
 }
 
@@ -781,10 +797,200 @@ QStringList Document::partNames() const {
     QStringList out;
     const QString scope = expressionDataScope();
     for (const auto& kv : m_parts) {
+        if (std::holds_alternative<Analysis>(kv.second))
+            continue; // (a folder of what it makes)
         if (!scope.isEmpty() && datapath::isWithin(kv.first, scope))
             out << datapath::reference(kv.first, scope);
         out << kv.first;
     }
+    return out;
+}
+
+namespace {
+
+// The value of a variable that an operation gives
+VariableValue outputValue(const Document& doc, const QString& key, const Variable& v) {
+    const auto result = doc.analysisResult(v.from);
+    VariableValue out;
+    if (!result) {
+        out.log << QStringLiteral("there is no operation '%1'").arg(v.from);
+    } else if (const auto it = result->variables.find(key.mid(v.from.size() + 1));
+               result->ok && it != result->variables.end()) {
+        out = it->second;
+    } else {
+        out.log << (result->ok ? QStringLiteral("operation '%1' did not give it").arg(v.from)
+                               : result->problem());
+    }
+    return out;
+}
+
+} // namespace
+
+Document::AnalysisRun Document::calculate(const QString& key, const Analysis& a,
+                                          Uses* uses) const {
+    // (its names at the top level, whichever widget needs it)
+    const DataScopeGuard top{QString()};
+    auto result = std::make_shared<AnalysisResult>();
+    UsesFrame frame(this, true);
+    addUse(datasetUse(key));
+    try {
+        const auto kind = analysisKind(a.kind);
+        if (!kind)
+            throw Error(QStringLiteral("there is no kind of operation '%1'").arg(a.kind));
+        *result = kind->run(*this, a.settings);
+    } catch (const Error& e) {
+        result->ok = false;
+        result->variables.clear();
+        result->datasets.clear();
+        result->log << e.message();
+    }
+    if (!result->ok && result->log.isEmpty())
+        result->log << QStringLiteral("it gave nothing");
+    if (uses)
+        *uses = frame.uses;
+    return {result, {}};
+}
+
+std::shared_ptr<const AnalysisResult> Document::analysisResult(const QString& name) const {
+    const Analysis* a = analysis(name);
+    if (!a)
+        return nullptr;
+    const auto failed = [](const QString& why) {
+        auto r = std::make_shared<AnalysisResult>();
+        r->log << why;
+        return r;
+    };
+    const QString key = m_parts.count(name) ? name : datapath::canonical(name);
+    if (a->manual)
+        return a->results ? a->results
+                          : failed(QStringLiteral("operation '%1' has not been calculated yet").arg(key));
+    if (auto it = m_analysisResults.find(key); it != m_analysisResults.end()) {
+        if (!it->second.result)
+            return failed(QStringLiteral("it depends on itself"));
+        addUses(it->second.uses);
+        return it->second.result;
+    }
+    m_analysisResults[key] = {};
+    auto forget = qScopeGuard([&] { m_analysisResults.erase(key); });
+    Uses uses;
+    const auto result = calculate(key, *a, &uses).result;
+    // (its own outputs are not among what it can use)
+    forget.dismiss();
+    m_analysisResults[key] = {result, std::move(uses)};
+    return result;
+}
+
+Document::AnalysisRun Document::runAnalysis(const QString& name) const {
+    const Analysis* a = analysis(name);
+    if (!a)
+        throw Error(QStringLiteral("There is no operation '%1'").arg(name));
+    const QString key = datapath::canonical(name);
+    Uses uses;
+    AnalysisRun run = calculate(key, *a, &uses);
+    QVariantMap inputs{{kSettingsInput, QString()}};
+    for (const QString& use : std::as_const(uses)) {
+        if (use == kUsesNames || use == datasetUse(key))
+            continue;
+        if (const QString used = use.mid(2);
+            use.startsWith(QLatin1String("d/")) && (!nameTaken(used) || madeBy(*this, used) == key))
+            continue; // (a name looked for and not there; a parameter of its own)
+        inputs[use] = QString();
+    }
+    run.inputs = inputDigests(*a, inputs);
+    return run;
+}
+
+QVariantMap Document::inputDigests(const Analysis& a, const QVariantMap& inputs) const {
+    const auto ofDataset = [this](const QString& name) {
+        const auto values = evaluated(name);
+        return values ? contentDigest(*values) : QString();
+    };
+    QVariantMap out;
+    for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+        const QString& use = it.key();
+        QString digest;
+        if (use == kSettingsInput) {
+            digest = settingsDigest(a);
+        } else if (use == kUsesAll) {
+            for (const auto& [name, entry] : m_data)
+                digest += name + ofDataset(name);
+            digest = contentDigest(digest.toUtf8());
+        } else if (use.startsWith(QLatin1String("customs/"))) {
+            QString text;
+            const int kind = use.mid(8).toInt();
+            if (kind >= 0 && kind < kCustomKinds)
+                for (const auto& [name, value] : m_customs[kind])
+                    text += name + QLatin1Char('\n') + pyRepr(value) + QLatin1Char('\n');
+            digest = contentDigest(text.toUtf8());
+        } else {
+            const QString name = use.mid(2);
+            const Part* p = part(name);
+            if (const auto* v = p ? std::get_if<Variable>(p) : nullptr) {
+                const auto value = variableValue(name);
+                digest = contentDigest(QStringLiteral("%1 %2 %3")
+                                           .arg(pyRepr(value->number), pyRepr(value->error), value->text)
+                                           .toUtf8());
+            } else if (p && std::holds_alternative<Function>(*p)) {
+                digest = contentDigest(partSaveText(QStringLiteral("f"), *p).toUtf8());
+            } else if (!p) {
+                digest = ofDataset(name);
+            } // (an operation: what it gave is used by its own names)
+        }
+        out[use] = digest;
+    }
+    return out;
+}
+
+bool Document::outOfDate(const QString& name) const {
+    const Analysis* a = analysis(name);
+    if (!a)
+        return false;
+    const QString key = datapath::canonical(name);
+    if (const auto it = m_freshness.find(key); it != m_freshness.end()) {
+        addUses(it->second.uses);
+        return it->second.outOfDate.value_or(false);
+    }
+    m_freshness[key] = {};
+    auto forget = qScopeGuard([&] { m_freshness.erase(key); });
+    bool old = false;
+    Uses uses;
+    {
+        const DataScopeGuard top{QString()};
+        UsesFrame frame(this);
+        addUse(datasetUse(key));
+        if (a->manual) {
+            old = !a->results || inputDigests(*a, a->inputs) != a->inputs;
+        } else {
+            analysisResult(key);
+        }
+        // those it was calculated from
+        const Uses used = frame.uses;
+        for (const QString& use : used)
+            if (const QString other = use.mid(2); !old && use.startsWith(QLatin1String("d/")) &&
+                                                  other != key && m_parts.count(other) &&
+                                                  analysis(other))
+                old = outOfDate(other);
+        uses = frame.uses;
+    }
+    forget.dismiss();
+    m_freshness[key] = {old, std::move(uses)};
+    return old;
+}
+
+OutOfDateWatch::OutOfDateWatch(const Document& doc)
+    : m_doc(doc), m_frame(std::make_unique<Document::UsesFrame>(&doc)) {}
+
+OutOfDateWatch::~OutOfDateWatch() = default;
+
+QStringList OutOfDateWatch::names() const {
+    QStringList out;
+    const Document::Uses uses = m_frame->uses;
+    for (const QString& use : uses)
+        if (const QString name = use.mid(2);
+            use.startsWith(QLatin1String("d/")) && m_doc.m_parts.count(name) &&
+            m_doc.analysis(name) && m_doc.outOfDate(name))
+            out << name;
+    out.sort();
     return out;
 }
 
@@ -811,7 +1017,8 @@ std::shared_ptr<const VariableValue> Document::variableValue(const QString& name
     Uses uses;
     {
         UsesFrame frame(this, true);
-        value = std::make_shared<const VariableValue>(computeVariable(*this, *v));
+        value = std::make_shared<const VariableValue>(
+            v->from.isEmpty() ? computeVariable(*this, *v) : outputValue(*this, key, *v));
         uses = frame.uses;
     }
     forget.dismiss();

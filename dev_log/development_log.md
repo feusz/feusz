@@ -1504,3 +1504,36 @@ of one fit, for example. This is noted in `future_plan.md`.
   on labels, keys and titles, also in the larger text box.
 - The renderer comparison with Veusz found one mistake on the way: a function
   on a reversed axis lost its range.
+
+## 2026-12-25: Analysis (step 4)
+
+- `core/analysis`: an operation has a kind, settings and a name; what it makes
+  is in the folder of that name (`statistics1.mean`). Kinds: Statistics,
+  Filter, Histogram, and every dataset plugin. `AddOperation` and
+  `RunOperation` are the commands. In the code an operation is an `Analysis`,
+  because `Operation` is an undoable change there.
+- What an operation makes is kept in step with it in the same undo step, and
+  cannot be changed or deleted by itself. A name that is taken already is
+  refused. Only the format of a variable is the user's; the operation keeps it.
+- Automatic operations are calculated when something needs them, as datasets
+  given by expressions are. Manual ones keep the results of the last run, which
+  are saved with a digest of each thing they used. So they are known to be out
+  of date after reopening too, and up to date again if the old values return.
+- Out of date passes on: an automatic operation that uses such a result is
+  marked as well. Pages frame what shows it and name the operations; exporting
+  warns. The marks are never part of an exported file.
+- Plugins may give variables: `Constant(name)` in `getDatasets()`. The old
+  `DatasetPlugin()` refuses such plugins, as it has nowhere to put them.
+- `SUMMARY(name)` in a label writes one line for each variable.
+- Saved as `.vsz`: the present values as datasets and constants, and the
+  command itself as a `#feusz:` line.
+- The Analysis mode (Alt+5). Calculating runs on another thread, from a copy
+  of the document. The controls of the plugins' dialog are now a widget of
+  their own (`pluginfields`), used by both. What the older commands made is
+  listed there and is edited in the dialogs as before; it is not converted.
+- The first look at the mode showed what its test could not: all the inputs
+  in one place on top of each other. They are laid out one below the other
+  when a kind does not say where they go.
+
+If one dataset plugin cannot be loaded, an operation of any plugin says that
+there is no such kind. The reason is shown in the menu only.

@@ -20,6 +20,7 @@ add_library(feusz_core STATIC
     dates.h dates.cpp
     numberformat.h numberformat.cpp
     parts.h parts.cpp
+    analysis.h analysis.cpp
     simpleread.h simpleread.cpp
     capture.h capture.cpp
     linkedfile.h linkedfile.cpp

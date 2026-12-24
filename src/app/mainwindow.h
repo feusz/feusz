@@ -45,6 +45,7 @@ namespace feusz::app {
 class ConsoleWindow;
 class DataBrowser;
 class DataEditor;
+class AnalysisPane;
 class FunctionsPane;
 class PartsPane;
 class VariablesPane;
@@ -164,16 +165,19 @@ public:
     void setDataMode(bool toData) { setMode(toData ? Mode::Data : Mode::Plot); }
     // (plan §7.6) What the middle of the window shows: the page, or an
     // editor of one kind of the document's parts
-    enum class Mode { Plot, Data, Variables, Functions };
-    static constexpr int kModes = 4;
+    enum class Mode { Plot, Data, Variables, Functions, Analysis };
+    static constexpr int kModes = 5;
     Mode mode() const { return m_mode; }
     void setMode(Mode mode);
     VariablesPane* variablesPane() const;
     FunctionsPane* functionsPane() const;
+    AnalysisPane* analysisPane() const;
     // (plan §7.6) function `name` plotted, or its equation written, in the
     // graph chosen, or in a new one
     void plotFunction(const QString& name);
     void showEquation(const QString& name);
+    // ... or what operation `name` gives
+    void showSummary(const QString& name);
     // dataset or part `name` shown in the mode that edits it
     void showPart(const QString& name);
     // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'
@@ -297,6 +301,7 @@ private:
     QPointer<DataEditor> m_dataEditor;
     QPointer<VariablesPane> m_variables;
     QPointer<FunctionsPane> m_functions;
+    QPointer<AnalysisPane> m_analysis;
     Mode m_mode = Mode::Plot;
     QWidget* modeWidget(Mode mode) const; // (its page of m_modes)
     void connectPane(PartsPane* pane);

@@ -2309,6 +2309,8 @@ def _text_functions(filename, lang):
 
 _one_part_re = re.compile(r"""^\(*_DS_\(('[^']*'), '(data|serr)'\)\)*$""")
 
+_summary_re = re.compile(r'\bSUMMARY\(\s*(?:`([^`]+)`|([A-Za-z_][\w.]*))\s*\)')
+
 def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     """Veusz _StdRenderer._expandExpr(): the text of an expression in a
     label (an untrusted document's must pass the allow-list)."""
@@ -2317,10 +2319,13 @@ def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     ctx.update(_text_functions(filename, lang))
     old = _old_functions(ctx, definitions)
     ctx['EQ'] = lambda f, how='values': _equation(f, how, old)
+    # (the name of an operation, which has no value)
+    ctx['SUMMARY'] = lambda name: _feusz.summary(str(name))
     ctx['_DS_'] = _dataset
     try:
         _check_length(expr, trusted)
-        text = _with_parts(expr.strip())
+        text = _with_parts(_summary_re.sub(
+            lambda m: 'SUMMARY(%r)' % (m.group(1) or m.group(2).replace('.', '/')), expr.strip()))
         code = _compile(text, trusted, _allowed_names(ctx) | {'_DS_'}, substituted=True)
     except Exception:
         return '* Evaluation error *'
@@ -2590,6 +2595,11 @@ def _plugin_output(dp, ds):
         return (ds.name, 'date', _array(ds.data))
     if isinstance(ds, dp.DatasetText):
         return (ds.name, 'text', [str(x) for x in ds.data])
+    if isinstance(ds, dp.Constant):
+        # (Feusz) a variable of an operation: its value and error
+        val, err = ds.val, getattr(ds, 'err', None)
+        text = lambda v: '' if v is None else v if isinstance(v, str) else repr(float(v))
+        return (ds.name, 'constant', (text(val), text(err)))
     raise RuntimeError('Plugin returned an unknown kind of dataset: %r' % (ds,))
 
 def dataset_plugin_list():

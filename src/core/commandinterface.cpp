@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/commandinterface.h"
 
+#include "core/analysis.h"
 #include "core/expression.h"
 
 #include <algorithm>
@@ -605,6 +606,9 @@ void CommandInterface::DatasetPlugin(const QString& pluginname, const QVariantMa
     call->fields = setup.fields;
     OperationDatasetsSet::Datasets out;
     for (const auto& o : setup.outputs) {
+        if (o.kind == QLatin1String("constant"))
+            throw Error(QStringLiteral("Plugin '%1' also gives values: use AddOperation()")
+                            .arg(pluginname));
         auto ds = std::make_shared<DatasetPluginOutput>(call, int(call->names.size()));
         call->names << o.name;
         call->kinds << o.kind;
@@ -854,7 +858,99 @@ void CommandInterface::RemovePart(const QString& name) {
 }
 
 void CommandInterface::RenamePart(const QString& oldname, const QString& newname) {
-    m_doc.applyOperation(partRenameOperation(m_doc, oldname, newname, true));
+    renamePart(m_doc, oldname, newname);
+}
+
+void CommandInterface::AddOperation(const QString& name, const QString& kindName,
+                                    const QVariantMap& settings, const QString& update,
+                                    const QVariantMap& formats,
+                                    const std::optional<QVariantMap>& results,
+                                    const QVariantMap& inputs) {
+    if (!update.isEmpty() && update != QLatin1String("auto") && update != QLatin1String("manual"))
+        throw Error(QStringLiteral("update is 'auto' or 'manual'"));
+    Analysis a;
+    a.kind = kindName;
+    a.settings = settings;
+    const auto kind = analysisKind(kindName);
+    if (kind) {
+        a.settings = completeSettings(*kind, settings);
+        if (kind->complete && !results)
+            a.settings = kind->complete(m_doc, a.settings);
+    } else if (!results && update.isEmpty()) {
+        // (a saved one of a plugin that is not there is kept)
+        throw Error(QStringLiteral("There is no kind of operation '%1'").arg(kindName));
+    }
+    a.manual = update.isEmpty() ? kind && kind->manual : update == QLatin1String("manual");
+    for (auto it = formats.begin(); it != formats.end(); ++it)
+        a.formats[it.key()] = it.value().toString();
+    OperationDatasetsSet::Datasets replaced;
+    if (results) {
+        // its datasets are saved as datasets, which it takes
+        const auto saved = resultsFromMap(*results);
+        const QString key = datapath::canonical(name);
+        if (kind)
+            try {
+                for (const auto& o : kind->outputs(m_doc, a.settings))
+                    if (o.what == AnalysisOutput::What::Dataset)
+                        if (const QString n = datapath::joined(key, o.name);
+                            m_doc.dataset(n) && madeBy(m_doc, n).isEmpty()) {
+                            saved->datasets[o.name] = m_doc.dataset(n);
+                            replaced[n] = nullptr;
+                        }
+            } catch (const Error&) {
+                // (as when it runs)
+            }
+        if (a.manual) {
+            a.results = saved;
+            a.inputs = inputs;
+        }
+    }
+    auto set = OperationPartsSet::one(name, a, QStringLiteral("set operation"));
+    if (replaced.empty()) {
+        m_doc.applyOperation(std::move(set));
+        return;
+    }
+    auto both = std::make_unique<OperationMultiple>(QStringLiteral("set operation"));
+    both->add(std::make_unique<OperationDatasetsSet>(std::move(replaced)));
+    both->add(std::move(set));
+    m_doc.applyOperation(std::move(both));
+}
+
+QStringList CommandInterface::RunOperation(const QString& name) {
+    QStringList names;
+    if (!name.isEmpty()) {
+        names << name;
+    } else {
+        for (const auto& [n, part] : m_doc.parts())
+            if (const auto* a = std::get_if<Analysis>(&part); a && a->manual && m_doc.outOfDate(n))
+                names << n;
+    }
+    QStringList done;
+    // (those that use what others give after them)
+    while (!names.isEmpty()) {
+        qsizetype next = 0;
+        for (qsizetype i = 0; i < names.size(); ++i) {
+            const QStringList uses = partInputs(m_doc, names[i]);
+            const bool waits = std::any_of(names.begin(), names.end(), [&](const QString& other) {
+                return other != names[i] &&
+                       std::any_of(uses.begin(), uses.end(), [&](const QString& u) {
+                           return u == other || madeBy(m_doc, u) == other;
+                       });
+            });
+            if (!waits) {
+                next = i;
+                break;
+            }
+        }
+        const QString n = names.takeAt(next);
+        const Document::AnalysisRun run = m_doc.runAnalysis(n);
+        if (!run.result->ok)
+            throw Error(QStringLiteral("Operation '%1': %2").arg(n, run.result->problem()));
+        if (m_doc.analysis(n)->manual)
+            m_doc.applyOperation(analysisResultOperation(m_doc, n, run));
+        done << n;
+    }
+    return done;
 }
 
 QStringList CommandInterface::ImportString(const QString& descriptor, const QString& dstring,

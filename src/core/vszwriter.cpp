@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/vszwriter.h"
 
+#include "core/analysis.h"
 #include "core/datapath.h"
 #include "core/datasetedit.h"
 #include "core/datasetrename.h"
@@ -323,7 +324,7 @@ QStringList feuszOnlyFeatures(const Document& doc) {
     // (a number alone is a constant of Veusz)
     for (const auto& [name, part] : doc.parts())
         if (const auto* v = std::get_if<Variable>(&part);
-            !v || !plainNumber(v->value) || !v->error.isEmpty() || !v->format.isEmpty())
+            madeBy(doc, name).isEmpty() && (!v || !plainNumber(v->value) || !v->error.isEmpty() || !v->format.isEmpty()))
             out << partKind(part) + QLatin1Char(' ') + name;
     std::set<const LinkedFile*> links;
     for (const auto& [name, entry] : doc.datasets())
@@ -356,6 +357,8 @@ QString partsSaveText(const Document& doc, Dialect dialect, bool after) {
     if (after != (dialect == Dialect::Veusz))
         return text;
     for (const auto& [name, part] : doc.parts()) {
+        if (std::holds_alternative<Analysis>(part))
+            continue; // (operationsSaveText())
         const auto* f = std::get_if<Function>(&part);
         const QString there = nameForVeusz(name);
         if (after && f && f->exprs.size() == 1 && expressionEvaluator()) {
@@ -388,11 +391,40 @@ QString partsSaveText(const Document& doc, Dialect dialect, bool after) {
                 text += commentedForVeusz(
                     QStringLiteral("RemoveCustom(%1)\n").arg(pyReprString(there)));
         }
+        if (!madeBy(doc, name).isEmpty())
+            continue;
         const QString command = partSaveText(name, part);
         text += after ? commentedForVeusz(command) : command;
     }
     return text;
 }
+
+namespace {
+
+// Whether dataset `ds`, made by an operation, is written with its values:
+// Veusz knows no operations, and a manual one's are those of its last run
+bool outputValuesSaved(const Document& doc, const DatasetAnalysisOutput& ds, Dialect dialect) {
+    const Analysis* a = doc.analysis(ds.analysis());
+    return a && (dialect == Dialect::Veusz || (a->manual && a->results));
+}
+
+// The operations, after the datasets and the functions they use
+QString operationsSaveText(const Document& doc, Dialect dialect) {
+    QString text;
+    for (const auto& [name, part] : doc.parts()) {
+        const auto* a = std::get_if<Analysis>(&part);
+        if (!a)
+            continue;
+        QString command = partSaveText(name, part);
+        if (dialect == Dialect::Veusz && !(a->manual && a->results))
+            // (it takes the place of the values written for Veusz)
+            command.insert(command.size() - 2, QStringLiteral(", results={}"));
+        text += dialect == Dialect::Veusz ? commentedForVeusz(command) : command;
+    }
+    return text;
+}
+
+} // namespace
 
 QString documentSaveText(const Document& doc, const QString& saveDir, LinkedData linked,
                          Dialect dialect) {
@@ -440,7 +472,11 @@ static QString dataScript(const Document& doc, const QString& saveDir, LinkedDat
             const auto* derived = dynamic_cast<const DerivedDataset*>(entry.dataset.get());
             // Veusz writes nD arrays but its HDF5 loader only knows 1d,
             // 2d, date and text. ImportStringND works in its script.
-            if (derived) {
+            if (const auto* made = dynamic_cast<const DatasetAnalysisOutput*>(derived)) {
+                if (outputValuesSaved(doc, *made, dialect))
+                    if (const auto values = datasetCopy(doc, name))
+                        text += values->saveText(name);
+            } else if (derived) {
                 const QString command = derived->saveTextIn(doc, name);
                 // (one naming a part Veusz has by another name: its values)
                 const bool lost = dialect == Dialect::Veusz && namesPartPath(doc, *derived);
@@ -494,6 +530,7 @@ static QString dataScript(const Document& doc, const QString& saveDir, LinkedDat
 
     text += customsSaveText(doc, dialect);
     text += partsSaveText(doc, dialect, true);
+    text += operationsSaveText(doc, dialect);
     return text;
 }
 

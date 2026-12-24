@@ -2,6 +2,7 @@
 #include "core/operations.h"
 
 #include "core/binding.h"
+#include "core/analysis.h"
 #include "core/datapath.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -50,6 +51,31 @@ int widgetHeight(const Widget* w) {
     for (const auto& c : w->children())
         height = std::max(height, 1 + widgetHeight(c.get()));
     return height;
+}
+
+// The names of what operation `op` made, whether it is still there or not
+QStringList analysisOutputsOf(const Document& doc, const QString& op) {
+    QStringList out;
+    const QString folder = op + datapath::kSeparator;
+    for (const auto& [name, part] : doc.parts())
+        if (name.startsWith(folder)) {
+            const auto* v = std::get_if<Variable>(&part);
+            const auto* f = std::get_if<Function>(&part);
+            if ((v && v->from == op) || (f && f->from == op))
+                out << name;
+        }
+    for (const auto& [name, entry] : doc.datasets())
+        if (name.startsWith(folder))
+            if (const auto* d = dynamic_cast<const DatasetAnalysisOutput*>(entry.dataset.get());
+                d && d->analysis() == op)
+                out << name;
+    return out;
+}
+
+// (what an operation makes is changed there)
+void checkNotOutput(const Document& doc, const QString& name) {
+    if (const QString op = madeBy(doc, name); !op.isEmpty())
+        throw Error(QStringLiteral("'%1' is made by operation '%2', and changed there").arg(name, op));
 }
 
 // (a name is one part's)
@@ -165,6 +191,9 @@ QVariant OperationPartsSet::apply(Document& doc) {
     New named;
     for (auto& [name, part] : m_new) {
         const QString key = datapath::canonical(name);
+        if (const QString op = madeBy(doc, key); !op.isEmpty())
+            throw Error(QStringLiteral("'%1' is made by operation '%2', and changed there")
+                            .arg(key, op));
         if (!part) {
             if (!doc.part(key))
                 throw Error(QStringLiteral("There is no variable or function '%1'").arg(name));
@@ -180,19 +209,25 @@ QVariant OperationPartsSet::apply(Document& doc) {
     }
     m_new = std::move(named);
     m_old.clear();
+    m_oldDatasets.clear();
     m_definitions.reset();
     QStringList names;
-    for (const auto& [name, part] : m_new) {
-        const Part* old = doc.part(name);
-        m_old[name] = old ? std::optional<Part>(*old) : std::nullopt;
-        doc.replacePart(name, part);
-        names << name;
+    try {
+        for (const auto& [name, part] : m_new) {
+            set(doc, name, part);
+            names << name;
+        }
+        makeOutputs(doc);
+    } catch (...) {
+        revert(doc);
+        throw;
     }
     const CustomList& now = doc.customs(CustomKind::Definition);
     CustomList kept;
     for (const auto& d : now) {
-        const auto it = m_new.find(definitionName(d.first));
-        if (it == m_new.end() || !it->second)
+        const Part* there = m_old.count(definitionName(d.first)) ? doc.part(definitionName(d.first))
+                                                                 : nullptr;
+        if (!there)
             kept.push_back(d);
     }
     if (kept.size() != now.size()) {
@@ -202,11 +237,161 @@ QVariant OperationPartsSet::apply(Document& doc) {
     return names;
 }
 
+void OperationPartsSet::set(Document& doc, const QString& name, std::optional<Part> part) {
+    const Part* old = doc.part(name);
+    // (as it was before all this)
+    m_old.emplace(name, old ? std::optional<Part>(*old) : std::nullopt);
+    doc.replacePart(name, std::move(part));
+}
+
+void OperationPartsSet::makeOutputs(Document& doc) {
+    const auto setDataset = [&](const QString& name, std::optional<DatasetEntry> entry) {
+        const auto it = doc.datasets().find(name);
+        m_oldDatasets.emplace(name, it == doc.datasets().end() ? std::nullopt
+                                                               : std::optional(it->second));
+        doc.replaceDatasetEntry(name, std::move(entry));
+    };
+    // those of operations that are not there now
+    std::vector<QString> gone;
+    for (const auto& [name, part] : m_old)
+        if (part && std::holds_alternative<Analysis>(*part) && !doc.analysis(name))
+            gone.push_back(name);
+    for (const QString& op : gone)
+        for (const QString& name : analysisOutputsOf(doc, op)) {
+            if (doc.part(name))
+                set(doc, name, std::nullopt);
+            else
+                setDataset(name, std::nullopt);
+        }
+    // (what one makes can depend on what another does)
+    bool changed = true;
+    for (int pass = 0; changed && pass < 10; ++pass) {
+        changed = false;
+        QStringList operations;
+        for (const auto& [name, part] : doc.parts())
+            if (std::holds_alternative<Analysis>(part))
+                operations << name;
+        for (const QString& op : std::as_const(operations)) {
+            const Analysis a = *doc.analysis(op);
+            std::vector<AnalysisOutput> outputs;
+            try {
+                const auto kind = analysisKind(a.kind);
+                if (!kind)
+                    continue;
+                outputs = kind->outputs(doc, a.settings);
+            } catch (const Error&) {
+                continue; // (as they were; its result says what is wrong)
+            }
+            QStringList before = analysisOutputsOf(doc, op);
+            for (const AnalysisOutput& o : outputs) {
+                const QString name = datapath::joined(op, o.name);
+                before.removeAll(name);
+                const Part* there = doc.part(name);
+                const QString made = madeBy(doc, name);
+                const auto taken = [&](const QString& what) {
+                    return Error(QStringLiteral("Operation '%1' makes '%2', which is the name of a "
+                                                "%3 already")
+                                     .arg(op, name, what));
+                };
+                if (there && made != op)
+                    throw taken(partKind(*there));
+                if (o.what == AnalysisOutput::What::Dataset) {
+                    const auto ds = doc.dataset(name);
+                    const auto* now = dynamic_cast<const DatasetAnalysisOutput*>(ds.get());
+                    if (now && now->analysis() == op && now->kind() == o.datasetKind)
+                        continue;
+                    // (its saved values are taken in place of the dataset)
+                    const bool own = made == op || (a.results && a.results->datasets.count(o.name) &&
+                                                    a.results->datasets.at(o.name) == ds);
+                    if (ds && !own)
+                        throw taken(QStringLiteral("dataset"));
+                    if (const QString why = datapath::nameProblem(name); !why.isEmpty())
+                        throw Error(QStringLiteral("'%1' cannot be used as a name: %2").arg(name, why));
+                    if (there)
+                        set(doc, name, std::nullopt);
+                    setDataset(name, DatasetEntry{std::make_shared<DatasetAnalysisOutput>(
+                                                      op, o.name, o.datasetKind),
+                                                  {},
+                                                  nullptr});
+                    changed = true;
+                    continue;
+                }
+                if (doc.dataset(name)) {
+                    if (made != op)
+                        throw taken(QStringLiteral("dataset"));
+                    setDataset(name, std::nullopt);
+                }
+                if (const QString why = partNameProblem(name); !why.isEmpty())
+                    throw Error(QStringLiteral("'%1' cannot be used as a name: %2").arg(name, why));
+                Part wanted;
+                if (o.what == AnalysisOutput::What::Function) {
+                    Function f = o.function;
+                    f.from = op;
+                    wanted = f;
+                } else {
+                    Variable v;
+                    v.kind = o.kind;
+                    v.format = a.formats.value(o.name);
+                    v.from = op;
+                    wanted = v;
+                }
+                if (!there || !(*there == wanted)) {
+                    set(doc, name, wanted);
+                    changed = true;
+                }
+            }
+            for (const QString& name : std::as_const(before)) {
+                changed = true;
+                if (doc.part(name))
+                    set(doc, name, std::nullopt);
+                else
+                    setDataset(name, std::nullopt);
+            }
+        }
+    }
+}
+
 void OperationPartsSet::revert(Document& doc) {
+    for (const auto& [name, entry] : m_oldDatasets)
+        if (!entry)
+            doc.replaceDatasetEntry(name, entry);
     for (const auto& [name, part] : m_old)
         doc.replacePart(name, part);
+    for (const auto& [name, entry] : m_oldDatasets)
+        if (entry)
+            doc.replaceDatasetEntry(name, entry);
     if (m_definitions)
         doc.replaceCustoms(CustomKind::Definition, *m_definitions);
+}
+
+void OperationPartsSet::heldDatasets(std::vector<const Dataset*>& out) const {
+    for (const New* parts : {&m_new, &m_old})
+        for (const auto& [name, part] : *parts)
+            if (const auto* a = part ? std::get_if<Analysis>(&*part) : nullptr; a && a->results)
+                for (const auto& [output, ds] : a->results->datasets)
+                    out.push_back(ds.get());
+    for (const auto& [name, entry] : m_oldDatasets)
+        if (entry)
+            out.push_back(entry->dataset.get());
+}
+
+QVariant OperationInputsNoted::apply(Document& doc) {
+    m_old.clear();
+    for (const QString& name : std::as_const(m_names)) {
+        const Analysis* a = doc.analysis(name);
+        if (!a || !a->manual || !a->results)
+            continue;
+        Analysis now = *a;
+        now.inputs = doc.inputDigests(now, now.inputs);
+        m_old.emplace(name, *a);
+        doc.replacePart(name, now);
+    }
+    return {};
+}
+
+void OperationInputsNoted::revert(Document& doc) {
+    for (const auto& [name, part] : m_old)
+        doc.replacePart(name, part);
 }
 
 // --------------------------------------------------------------------------
@@ -501,6 +686,7 @@ QVariant OperationDatasetsSet::apply(Document& doc) {
                 throw Error(QStringLiteral("No dataset '%1'").arg(name));
             throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(name));
         }
+        checkNotOutput(doc, key);
         if (ds)
             checkNotPart(doc, key);
         named[key] = ds;
@@ -540,6 +726,9 @@ QVariant OperationDatasetEntriesSet::apply(Document& doc) {
         QString key = entry ? datapath::canonical(name) : doc.datasetKey(name);
         if (key.isEmpty() && entry)
             throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(name));
+        // (its tags may change)
+        if (const auto now = doc.dataset(key); !key.isEmpty() && (!entry || entry->dataset != now))
+            checkNotOutput(doc, key);
         if (entry)
             checkNotPart(doc, key);
         named[key.isEmpty() ? name : key] = entry;

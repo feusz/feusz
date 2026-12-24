@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace feusz {
@@ -329,6 +330,19 @@ public:
     // a part deleted, or renamed with what refers to it
     void RemovePart(const QString& name);
     void RenamePart(const QString& oldname, const QString& newname);
+    // AddOperation(name, kind, settings={}, update='', formats={},
+    // results=None, inputs={}): an operation (core/analysis.h) made or
+    // changed. `update`: 'auto', 'manual' or as its kind usually is.
+    // `formats` of the variables it makes. `results` and `inputs`, of a
+    // saved document: what its last run gave (its datasets are those there
+    // with their names), and what that used.
+    void AddOperation(const QString& name, const QString& kind, const QVariantMap& settings = {},
+                      const QString& update = {}, const QVariantMap& formats = {},
+                      const std::optional<QVariantMap>& results = std::nullopt,
+                      const QVariantMap& inputs = {});
+    // RunOperation(name=''): calculates a manual operation, or all that
+    // are out of date; those calculated
+    QStringList RunOperation(const QString& name = {});
 
     // For the import dialog (not commands): tags the datasets imported
     // from files get (Veusz ImportParamsBase tags), and the values the

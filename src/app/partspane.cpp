@@ -3,6 +3,7 @@
 
 #include "uicolors.h"
 
+#include "core/analysis.h"
 #include "core/datapath.h"
 #include "core/datasetrename.h"
 #include "core/document.h"
@@ -103,6 +104,12 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     m_name->setObjectName(QStringLiteral("PartName"));
     m_name->setToolTip(tr("Its name in expressions. In a folder: “fit/a”, written fit.a"));
     m_form->addRow(tr("Name"), m_name);
+    // (made by an operation: changed there)
+    m_madeBy = new QPushButton(m_editor);
+    m_madeBy->setObjectName(QStringLiteral("PartMadeBy"));
+    m_editorLayout->addWidget(m_madeBy, 0, Qt::AlignLeft);
+    connect(m_madeBy, &QPushButton::clicked, this,
+            [this] { emit nameRequested(madeBy(*m_doc, m_current)); });
     m_editorLayout->addLayout(m_form);
     ml->addWidget(m_editor);
     m_problem = new QLabel(middle);
@@ -297,11 +304,18 @@ void PartsPane::loadCurrent() {
     m_empty->setVisible(m_current.isEmpty());
     m_duplicate->setEnabled(!m_current.isEmpty());
     m_remove->setEnabled(!m_current.isEmpty());
+    const QString operation = m_current.isEmpty() ? QString() : madeBy(*m_doc, m_current);
+    m_madeBy->setVisible(!operation.isEmpty());
+    m_madeBy->setText(tr("Made by %1: go there").arg(operation));
+    if (!operation.isEmpty())
+        m_remove->setEnabled(false);
     m_name->setEnabled(true);
     if (!m_name->hasFocus() || !m_name->isModified())
         m_name->setText(m_current);
     showProblem({});
     load(m_current);
+    if (!operation.isEmpty())
+        m_name->setEnabled(false);
     updateUses();
 }
 
@@ -388,7 +402,19 @@ void PartsPane::updateUses() {
         auto* item = new QListWidgetItem(n, m_inputs);
         item->setData(TargetRole, n);
     }
-    for (const DatasetReference& r : datasetReferences(*m_doc, m_current)) {
+    std::vector<DatasetReference> references = datasetReferences(*m_doc, m_current);
+    // (an operation is used where what it makes is)
+    if (m_doc->analysis(m_current))
+        for (const QString& n : analysisOutputs(*m_doc, m_current))
+            for (DatasetReference& r : datasetReferences(*m_doc, n)) {
+                const bool there = std::any_of(references.begin(), references.end(),
+                                               [&](const DatasetReference& o) {
+                                                   return o.where == r.where && o.what == r.what;
+                                               });
+                if (!there)
+                    references.push_back(std::move(r));
+            }
+    for (const DatasetReference& r : references) {
         QListWidgetItem* item = nullptr;
         if (!r.where.startsWith(QLatin1Char('/'))) {
             // ("dataset d", "variable b")

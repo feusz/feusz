@@ -27,6 +27,7 @@
 #include "render/xyplot.h"
 
 #include <QHash>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,8 @@ public:
         : m_ctx(doc, size), m_out(size), m_layoutOnly(options.layoutOnly) {
         if (options.metrics)
             m_ctx.setMetrics(*options.metrics);
+        for (const auto& [name, part] : doc.parts())
+            m_operations = m_operations || std::holds_alternative<Analysis>(part);
     }
 
     RenderResult finish() {
@@ -89,6 +92,7 @@ public:
         r.axisDataRanges = std::move(m_axisDataRanges);
         r.sceneBoxes = std::move(m_sceneBoxes);
         r.pickSets = std::move(m_pickSets);
+        r.outOfDate = std::move(m_outOfDate);
         return r;
     }
 
@@ -102,6 +106,15 @@ public:
             return;
         const OwnerScope owner(m_out, w);
         const QString type = w.typeName();
+        // (what it uses, also what was read for the axes: kept values count)
+        std::optional<OutOfDateWatch> watch;
+        if (m_operations && w.children().empty())
+            watch.emplace(m_ctx.document());
+        const auto note = qScopeGuard([&] {
+            if (watch)
+                if (const QStringList names = watch->names(); !names.isEmpty())
+                    m_outOfDate[w.path()] = names;
+        });
         Bounds bounds = parent;
         // Veusz graph.py, grid.py, nonorthgraph.py, scene3d.py: margin boxes
         if (type == QLatin1String("graph") || type == QLatin1String("grid") ||
@@ -955,6 +968,8 @@ private:
                 m_axisBoxes.push_back(std::move(*box));
     }
     std::set<QString> m_skipped;
+    std::map<QString, QStringList> m_outOfDate;
+    bool m_operations = false;
     bool m_layoutOnly = false;
     std::map<const Widget*, std::unique_ptr<Axis>> m_axes;
     std::map<const Widget*, QString> m_unknownRange;
@@ -991,6 +1006,15 @@ RenderResult renderPage(const Document& doc, const Widget& page, const RenderOpt
     }
     RenderResult result = r.finish();
     result.warnings << problems.messages();
+    QStringList old;
+    for (const auto& [path, names] : result.outOfDate)
+        for (const QString& n : names)
+            if (!old.contains(n))
+                old << n;
+    for (const QString& n : std::as_const(old))
+        result.warnings << QStringLiteral("Operation '%1' is out of date: what is shown is not "
+                                          "calculated from the present data")
+                               .arg(n);
     // the pick sets in the order of the tree (Veusz draws children in
     // reverse)
     QHash<QString, int> order;

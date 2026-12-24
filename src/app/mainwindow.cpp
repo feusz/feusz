@@ -9,6 +9,7 @@
 #include "core/datasetrename.h"
 #include "core/document.h"
 #include "core/error.h"
+#include "core/analysis.h"
 #include "core/parts.h"
 #include "core/linkedfile.h"
 #include "core/pngembed.h"
@@ -56,6 +57,7 @@
 #include "stylesheetdialog.h"
 #include "tutorial.h"
 #include "uicolors.h"
+#include "analysispane.h"
 #include "functionspane.h"
 #include "variablespane.h"
 #include "updatecheck.h"
@@ -434,6 +436,9 @@ void MainWindow::createToolbars() {
     addMode(Mode::Functions, "ModeFunctions", "feusz-mode-functions", tr("Functions"),
             tr("Functions, to plot, to use in expressions and to fit (%1)")
                 .arg(QKeySequence(tr("Alt+4")).toString(QKeySequence::NativeText)));
+    addMode(Mode::Analysis, "ModeAnalysis", "feusz-mode-analysis", tr("Analysis"),
+            tr("Fits, statistics and other calculations (%1)")
+                .arg(QKeySequence(tr("Alt+5")).toString(QKeySequence::NativeText)));
     m_modeActions[size_t(m_mode)]->setChecked(true);
 
     setToolbarIconSize(Preferences::instance().value(QStringLiteral("toolbar_size")).toInt());
@@ -446,6 +451,8 @@ DataEditor* MainWindow::dataEditor() const { return m_dataEditor; }
 VariablesPane* MainWindow::variablesPane() const { return m_variables; }
 
 FunctionsPane* MainWindow::functionsPane() const { return m_functions; }
+
+AnalysisPane* MainWindow::analysisPane() const { return m_analysis; }
 
 void MainWindow::closeSession() {
     // Capture sessions can outlive the dialog that started them.
@@ -686,6 +693,12 @@ void MainWindow::createDocks() {
     connect(m_functions, &FunctionsPane::plotRequested, this, &MainWindow::plotFunction);
     connect(m_functions, &FunctionsPane::equationRequested, this, &MainWindow::showEquation);
     connectPane(m_functions);
+    m_analysis = new AnalysisPane(document());
+    m_modes->addWidget(m_analysis);
+    connect(m_analysis, &AnalysisPane::editDatasetRequested, this, &MainWindow::recreateDataset);
+    connect(m_analysis, &AnalysisPane::summaryRequested, this, &MainWindow::showSummary);
+    connect(m_analysis, &AnalysisPane::plotRequested, this, &MainWindow::plotFunction);
+    connectPane(m_analysis);
     // (dataset_editor.md §4) under the Data pane, in both modes: where
     // the selected datasets are used, and the buttons to add datasets
     auto* dataPane = new QWidget;
@@ -980,6 +993,7 @@ void MainWindow::createActions() {
         {Mode::Data, "ViewModeData", tr("&Data"), QKeySequence(tr("Alt+2"))},
         {Mode::Variables, "ViewModeVariables", tr("&Variables"), QKeySequence(tr("Alt+3"))},
         {Mode::Functions, "ViewModeFunctions", tr("&Functions"), QKeySequence(tr("Alt+4"))},
+        {Mode::Analysis, "ViewModeAnalysis", tr("&Analysis"), QKeySequence(tr("Alt+5"))},
     };
     for (const auto& entry : modeEntries) {
         const Mode mode = std::get<0>(entry);
@@ -1357,6 +1371,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     m_session->bind(m_dataEditor.data());
     m_session->bind(m_variables.data());
     m_session->bind(m_functions.data());
+    m_session->bind(m_analysis.data());
     setMode(m_mode); // (the new panes as the mode wants them)
     m_tree->expandAll();
     m_treeNameFit->fit();
@@ -2108,6 +2123,8 @@ QWidget* MainWindow::modeWidget(Mode mode) const {
         return m_variables;
     case Mode::Functions:
         return m_functions;
+    case Mode::Analysis:
+        return m_analysis;
     case Mode::Plot:
         break;
     }
@@ -2134,6 +2151,8 @@ void MainWindow::showPart(const QString& name) {
         setMode(Mode::Variables);
     else if (m_functions->select(name))
         setMode(Mode::Functions);
+    else if (m_analysis->select(name))
+        setMode(Mode::Analysis);
 }
 
 QString MainWindow::graphFor(const QString& type, CommandInterface& ci) {
@@ -2184,6 +2203,15 @@ void MainWindow::showEquation(const QString& name) {
               {QStringLiteral("xPos"), QVariantList{0.05}},
               {QStringLiteral("yPos"), QVariantList{0.9}}},
              tr("show equation"));
+}
+
+void MainWindow::showSummary(const QString& name) {
+    addShown(QStringLiteral("label"),
+             {{QStringLiteral("label"), QStringLiteral("%{{ SUMMARY(%1) }}%").arg(partReference(name))},
+              {QStringLiteral("xPos"), QVariantList{0.05}},
+              {QStringLiteral("yPos"), QVariantList{0.9}},
+              {QStringLiteral("alignVert"), QStringLiteral("top")}},
+             tr("show results"));
 }
 
 void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QVariant>>& settings,
@@ -2293,6 +2321,11 @@ void MainWindow::showDataCreate2DDialog(const QString& dataset) {
 }
 
 void MainWindow::recreateDataset(const QString& dataset) {
+    // (Feusz, plan §7.6) what an operation makes is changed there
+    if (const QString operation = madeBy(*document(), dataset); !operation.isEmpty()) {
+        showPart(operation);
+        return;
+    }
     // Veusz recreate_register
     if (DataCreateDialog::canReEdit(*document(), dataset))
         showDataCreateDialog(dataset);
