@@ -149,6 +149,10 @@ class OperationSettingSet final : public Operation {
 public:
     static std::unique_ptr<OperationSettingSet> value(QString path, QVariant v);
     static std::unique_ptr<OperationSettingSet> reference(QString path, QString ref);
+    // (Feusz, plan §7.6, D33) Setting::setExpression()
+    static std::unique_ptr<OperationSettingSet> expression(QString path, QString expr);
+    // `state` as another setting has it
+    static std::unique_ptr<OperationSettingSet> state(QString path, SettingState state);
     static std::unique_ptr<OperationSettingSet> reset(QString path);
 
     QString description() const override;

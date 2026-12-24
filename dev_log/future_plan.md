@@ -259,82 +259,17 @@ relevant). Every open issue is listed below.
 
 ## 7. Variables, functions and analysis (stage H)
 
-The design and the owner's decisions are in `project_plan.md` §7.6 and
-D25–D33. Each step can be released alone. For every step:
-- tests first, for the core, the commands, the GUI, undo, saving and
-  reopening;
-- the existing documents (golden, render and Veusz comparison tests) give
-  the same results;
-- saving as `.vsz` reports what Veusz cannot hold;
-- untrusted documents get no new way around the limits of
-  `project_plan.md` §5.
-
-### Step 1: foundation
-
-- A graph of what each dataset, definition and operation uses. Compute
-  again only what depends on a change, in place of
-  `Document::clearEvaluations()`, also in snapshots drawn on worker
-  threads.
-- Detect parts that depend on themselves. Pass failures on to what
-  depends on them.
-- One place for the names of all parts: folders, scopes, unique new
-  names, renaming in expressions, plugin fields and labels.
-- `MainWindow::setDataMode(bool)` becomes a choice among several modes.
-  Decide the shortcuts: Ctrl+E switches Plot and Data, and Ctrl+1 is
-  already Zoom 1:1.
-- A common frame for the new modes: list, editor, preview and uses.
-
-### Step 2: variables
-
-- `SetVariable`; numbers with errors, texts, dates; expressions that use
-  datasets, such as `mean(y)`. Definitions cannot use datasets now.
-- Decide how errors are carried through expressions (datasets already do
-  so) and what is done with errors that are not independent.
-- A display format for each variable, used by `%{{ name }}%`.
-- Old constants shown as variables; "Other definitions" for the rest.
-- The Variables mode.
-
-### Step 3: functions
-
-- `SetFunction` with parameters, domain and template. Old function
-  definitions shown as functions or helper functions.
-- The function widgets and the implicit function take a registered
-  function or an expression typed in, with "Register as function".
-- New kinds: (x, y)(u) in 2D and surfaces (x, y, z)(u, v) in 3D.
-- `EQ()`: expression to text. Test signs, powers, fractions, nesting,
-  names with underscores, and the fallback to the source.
-- "Show in plot" and "Insert value".
-- The Functions mode.
-
-### Step 4: analysis
-
-- `AddOperation`: name, inputs, settings, outputs, automatic or manual.
-  Results of manual operations are saved, with what is needed to know
-  that they are out of date after reopening.
-- Dataset plugins, filters and histograms shown as operations, made by
-  the old commands too.
-- Variables as outputs of plugins; a statistics operation.
-- Out-of-date marks in lists and labels, and a warning on export.
-- The Analysis mode. The dialogs of the Data menu lead to it.
-
-### Step 5: fitting
-
-- A fit operation with the present fitting code: parameters, errors, χ²,
-  R² and so on as variables, the fitted function as a function, the
-  covariance kept for the bands.
-- Confidence and prediction bands drawn by the function plot.
-- `SUMMARY()`.
-- The fit widget taken out of the Insert menu and toolbar; "Convert to
-  analysis" as one undo step, with the same curve, numbers and band.
-  `Add('fit')` and its Fit action keep working. Test Veusz documents and
-  scripts that use them.
-
-### Step 6: variables in plot settings
-
-- Settings of numbers, distances and colours that take a variable. Decide
-  the way it is written, how Properties shows it, and how it goes with
-  the binding widget, which already sets settings from data.
-- Avoid cycles: a plot setting must not feed back into a calculation.
+The six steps were built on 2026-12-25 (`development_log.md`); the design is
+in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
+- Errors that are not independent are added as if they were, such as those
+  of two parameters of one fit. The covariance of a fit is kept with its
+  results, so expressions could use it.
+- If one dataset plugin cannot be loaded, an operation of any plugin says
+  that there is no such kind; the reason is shown in the menu only.
+- Only numbers, distances and colours can follow an expression. Choices,
+  switches, lists and texts cannot (labels have `%{{ ... }}%`).
+- The new modes have been tried by automatic tests and pictures only, and
+  not yet in daily use.
 
 ### Later
 

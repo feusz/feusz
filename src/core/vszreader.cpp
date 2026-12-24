@@ -577,6 +577,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("DeleteFolder"),
         // (Feusz, plan §7.6)
         QStringLiteral("SetVariable"),    QStringLiteral("RemovePart"),
+        QStringLiteral("SetToExpression"),
         QStringLiteral("SetFunction"),    QStringLiteral("AddOperation"),
         QStringLiteral("RenamePart"),
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
@@ -751,6 +752,11 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         strict(a);
         ci.SetToReference(a.requiredString(QStringLiteral("setting_path")),
                           a.requiredString(QStringLiteral("val")));
+    } else if (f == QLatin1String("SetToExpression")) {
+        Args a(st, {QStringLiteral("setting_path"), QStringLiteral("expression")});
+        strict(a);
+        ci.SetToExpression(a.requiredString(QStringLiteral("setting_path")),
+                           a.requiredString(QStringLiteral("expression")));
     } else if (f == QLatin1String("Remove")) {
         Args a(st, {QStringLiteral("name")});
         strict(a);
@@ -1640,7 +1646,7 @@ QStringList ScriptRunner::knownCommands() {
           "GetFolders", "RenameFolder", "MoveDatasets", "DeleteFolder", "DatasetReference",
           // (Feusz, plan §7.6)
           "SetVariable", "SetFunction", "GetVariable", "GetParts", "RemovePart", "RenamePart",
-          "AddOperation", "RunOperation"})
+          "AddOperation", "RunOperation", "SetToExpression"})
         out << QString::fromLatin1(c);
     return out;
 }

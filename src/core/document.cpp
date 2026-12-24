@@ -9,6 +9,7 @@
 #include "core/operations.h"
 #include "core/pyrepr.h"
 
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <algorithm>
 #include <map>
@@ -649,6 +650,11 @@ EvaluationProblems::EvaluationProblems() : m_outer(g_problems) { g_problems = th
 
 EvaluationProblems::~EvaluationProblems() { g_problems = m_outer; }
 
+void EvaluationProblems::add(const QString& message) {
+    if (g_problems && !g_problems->m_messages.contains(message))
+        g_problems->m_messages << message;
+}
+
 std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
     const auto report = [](const QString& name, const QStringList& log) {
         if (!g_problems || log.isEmpty())
@@ -999,6 +1005,32 @@ std::shared_ptr<const VariableValue> Document::variableValue(const QString& name
     if (!v)
         return nullptr;
     const QString key = m_parts.count(name) ? name : datapath::canonical(name);
+    return computed(key, [&] {
+        return v->from.isEmpty() ? computeVariable(*this, *v) : outputValue(*this, key, *v);
+    });
+}
+
+std::shared_ptr<const VariableValue> Document::expressionValue(const QString& expr) const {
+    // (kept beside the variables: no name has a "=")
+    return computed(QLatin1Char('=') + expr, [&] {
+        static const QRegularExpression name(
+            QStringLiteral(R"(^(?:`([^`]+)`|([A-Za-z_][\w.]*))$)"));
+        if (const auto m = name.match(expr); m.hasMatch()) {
+            const QString key =
+                partKey(m.captured(1).isEmpty()
+                            ? m.captured(2).replace(QLatin1Char('.'), datapath::kSeparator)
+                            : m.captured(1));
+            if (const auto v = key.isEmpty() ? nullptr : variableValue(key))
+                return *v;
+        }
+        Variable v;
+        v.value = expr;
+        return computeVariable(*this, v);
+    });
+}
+
+std::shared_ptr<const VariableValue>
+Document::computed(const QString& key, const std::function<VariableValue()>& compute) const {
     if (auto it = m_variableValues.find(key); it != m_variableValues.end()) {
         if (it->second.value) {
             addUses(it->second.uses);
@@ -1017,13 +1049,16 @@ std::shared_ptr<const VariableValue> Document::variableValue(const QString& name
     Uses uses;
     {
         UsesFrame frame(this, true);
-        value = std::make_shared<const VariableValue>(
-            v->from.isEmpty() ? computeVariable(*this, *v) : outputValue(*this, key, *v));
+        value = std::make_shared<const VariableValue>(compute());
         uses = frame.uses;
     }
     forget.dismiss();
     m_variableValues[key] = {value, std::move(uses)};
     return value;
+}
+
+bool Document::computingPart() const {
+    return t_frame && t_frame->m_doc == this && t_frame->m_forPart;
 }
 
 QString Document::inputProblem(const QString& name) const {

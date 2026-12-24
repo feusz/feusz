@@ -254,6 +254,13 @@ public:
     // nullptr if there is no such variable. (For itself while it is being
     // computed: a value that says so.)
     std::shared_ptr<const VariableValue> variableValue(const QString& name) const;
+    // The same for an expression of a setting (SetToExpression): a variable's
+    // name, which may be a text, or what gives a number. Never nullptr.
+    std::shared_ptr<const VariableValue> expressionValue(const QString& expr) const;
+    // Whether a part, or such an expression, is being computed (in this
+    // thread, not a dataset it needs): it cannot read settings, which are
+    // not among the inputs that are watched, and may follow it
+    bool computingPart() const;
     // Why the values of dataset `name`, needed for a part, cannot be used:
     // it depends on the part, or could not be computed. Empty outside the
     // computation of a part (a dataset then has the values Veusz gives it)
@@ -391,6 +398,8 @@ private:
     mutable std::map<QString, VariableEvaluation> m_variableValues;
     mutable std::map<QString, AnalysisEvaluation> m_analysisResults; // (automatic ones)
     mutable std::map<QString, Freshness> m_freshness;
+    std::shared_ptr<const VariableValue>
+    computed(const QString& key, const std::function<VariableValue()>& compute) const;
     AnalysisRun calculate(const QString& key, const Analysis& a, Uses* uses) const;
     friend class OutOfDateWatch;
     mutable std::map<std::shared_ptr<const PluginCall>, KeptPluginValues> m_pluginValues;
@@ -435,6 +444,8 @@ public:
     EvaluationProblems();
     ~EvaluationProblems();
     EvaluationProblems(const EvaluationProblems&) = delete;
+    // another problem, for the innermost of this thread
+    static void add(const QString& message);
     EvaluationProblems& operator=(const EvaluationProblems&) = delete;
     const QStringList& messages() const { return m_messages; }
 

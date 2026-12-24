@@ -6191,6 +6191,103 @@ private slots:
 #endif
     }
 
+    // (plan §7.6, step 6) settings that follow variables, in Properties
+    void settingFollowsVariable() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetVariable(QStringLiteral("limit"), 10);
+        ci.SetVariable(QStringLiteral("tone"), QStringLiteral("red"), {}, QStringLiteral("text"));
+        ci.Add(QStringLiteral("page"), {{QStringLiteral("name"), QStringLiteral("p")}});
+        ci.To(QStringLiteral("/p"));
+        ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}});
+        const QString max = QStringLiteral("/p/g/x/max");
+        const QString color = QStringLiteral("/p/g/x/Line/color");
+        const auto setting = [&](const QString& path) { return doc.resolveSetting(nullptr, path); };
+        w.selectWidget(QStringLiteral("/p/g/x"), QStringLiteral("new"));
+        QTRY_VERIFY(editorOf(w, max));
+        const auto type = [&](const QString& path, const QString& text) {
+            QWidget* e = editorOf(w, path);
+            auto* line = qobject_cast<QLineEdit*>(e);
+            if (!line)
+                line = e->findChild<QLineEdit*>();
+            line->setFocus();
+            line->selectAll();
+            QTest::keyClicks(line, text);
+            QTest::keyClick(line, Qt::Key_Return);
+        };
+        const auto shown = [&](const QString& path) {
+            QWidget* e = editorOf(w, path);
+            auto* line = qobject_cast<QLineEdit*>(e);
+            return line ? line->text() : QString();
+        };
+        // typed with "="; shown so, with its value in the tip
+        type(max, QStringLiteral("= limit*2"));
+        QTRY_COMPARE(setting(max)->value().toDouble(), 20.);
+        QTRY_COMPARE(shown(max), QStringLiteral("= limit*2"));
+        QVERIFY(editorOf(w, max)->toolTip().contains(QStringLiteral("20")));
+        ci.SetVariable(QStringLiteral("limit"), 15);
+        QTRY_VERIFY(editorOf(w, max)->toolTip().contains(QStringLiteral("30")));
+        // (leaving it as it is changes nothing)
+        doc.setModified(false);
+        type(max, QStringLiteral("= limit*2"));
+        QTest::qWait(20);
+        QVERIFY(!doc.isModified());
+        // from the menu: a colour offers texts only
+        PropertyEditor* props = nullptr;
+        for (PropertyEditor* e : w.findChildren<PropertyEditor*>())
+            if (!w.findChild<feusz::app::FormattingTabs*>()->isAncestorOf(e))
+                props = e;
+        const auto offered = [&](const QString& path, QMenu& menu) {
+            QStringList out;
+            Q_UNUSED(path);
+            for (QAction* a : menu.findChild<QMenu*>(QStringLiteral("FollowVariable"))->actions())
+                if (a->data().isValid())
+                    out << a->data().toString();
+            return out;
+        };
+        std::unique_ptr<QMenu> menu(props->settingMenu(color));
+        QCOMPARE(offered(color, *menu), QStringList{QStringLiteral("tone")});
+        menu->findChild<QMenu*>(QStringLiteral("FollowVariable"))->actions().at(0)->trigger();
+        QTRY_COMPARE(setting(color)->value().toString(), QStringLiteral("red"));
+        menu.reset(props->settingMenu(color));
+        menu->findChild<QAction*>(QStringLiteral("GoToVariable"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        QCOMPARE(w.variablesPane()->current(), QStringLiteral("tone"));
+        // (used there, which a click goes to)
+        QCOMPARE(w.variablesPane()->usages()->count(), 1);
+        emit w.variablesPane()->usages()->itemClicked(w.variablesPane()->usages()->item(0));
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        // the value kept
+        menu.reset(props->settingMenu(color));
+        menu->findChild<QAction*>(QStringLiteral("StopFollowing"))->trigger();
+        QVERIFY(!setting(color)->state().expression);
+        QCOMPARE(setting(color)->value().toString(), QStringLiteral("red"));
+        // others have no such menu
+        menu.reset(props->settingMenu(QStringLiteral("/p/g/x/label")));
+        QVERIFY(!menu->findChild<QMenu*>(QStringLiteral("FollowVariable")));
+        // drawn; without a value: a warning, and the default
+        const auto drawn = [&] {
+            return feusz::render::renderPage(doc, *doc.resolveWidget(nullptr, QStringLiteral("/p"))).warnings;
+        };
+        QVERIFY2(drawn().isEmpty(), qPrintable(drawn().join(QLatin1Char('|'))));
+        ci.RemovePart(QStringLiteral("limit"));
+        QVERIFY(drawn().join(QLatin1Char('|')).contains(QStringLiteral("limit")));
+        QTRY_VERIFY(editorOf(w, max) && editorOf(w, max)->toolTip().contains(QStringLiteral("limit")));
+        // a number typed over it
+        type(max, QStringLiteral("7"));
+        QTRY_COMPARE(setting(max)->value().toDouble(), 7.);
+        QVERIFY(!setting(max)->state().expression);
+        doc.setModified(false);
+#endif
+    }
+
     void functionsMode() {
 #ifndef FEUSZ_WITH_PYTHON
         QSKIP("built without Python");

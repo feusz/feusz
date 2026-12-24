@@ -223,12 +223,15 @@ bool definitionNames(const std::pair<QString, QVariant>& d, const QString& name)
            expressionNamesDataset(d.second.toString(), name);
 }
 
-// The settings whose texts can name parts: labels ("%{{ a }}%") and the
-// functions plotted; fn(setting, its text, whether it is a label)
+// The settings whose texts can name parts: labels ("%{{ a }}%"), the
+// functions plotted and those that follow an expression (which can name
+// datasets too); fn(setting, its text, whether it is a label)
 void forEachPartSetting(const Document& doc,
                         const std::function<void(const Setting&, const QString&, bool)>& fn) {
     const std::function<void(const SettingsGroup&)> group = [&](const SettingsGroup& g) {
         g.forEachSetting([&](const Setting* s) {
+            if (s->state().expression)
+                return fn(*s, *s->state().expression, false);
             if (s->spec().isBackwardCompat() || !s->state().value || s->state().reference ||
                 !isString(*s->state().value))
                 return;
@@ -251,6 +254,8 @@ void forEachPartSetting(const Document& doc,
 // Whether the text of a setting forEachPartSetting() gives names `name`
 bool partSettingNames(const Document& doc, const Setting& s, const QString& text, bool label,
                       const QString& name) {
+    if (s.state().expression)
+        return expressionNamesDataset(text, name, {}, &doc);
     if (!label)
         return !functionSettingNames(s).contains(name.section(datapath::kSeparator, 0, 0)) &&
                expressionNamesDataset(text, name, {}, &doc);
@@ -611,11 +616,11 @@ std::vector<DatasetReference> datasetReferences(const Document& doc, const QStri
             if (definitionName(d.first) != name && definitionNames(d, name))
                 out.push_back({QStringLiteral("definition ") + definitionName(d.first),
                                QStringLiteral("expression")});
-    if (isPartName(doc, name))
-        forEachPartSetting(doc, [&](const Setting& s, const QString& text, bool label) {
-            if (partSettingNames(doc, s, text, label, name))
-                out.push_back({s.path(), s.name()});
-        });
+    const bool part = isPartName(doc, name);
+    forEachPartSetting(doc, [&](const Setting& s, const QString& text, bool label) {
+        if ((part || s.state().expression) && partSettingNames(doc, s, text, label, name))
+            out.push_back({s.path(), s.name()});
+    });
     for (const QString& st : doc.preservedStatements())
         if (st.contains(name)) {
             out.push_back({QStringLiteral("Python statements"), QString(), false,
@@ -643,6 +648,10 @@ std::set<QString> referencedDatasets(const Document& doc, const QString& under) 
         const QVariant v = owner.value();
         const QString scope = settingScope(s);
         check([&](const QString& n) { return settingNames(doc, s.spec().cls, v, n, scope); });
+    });
+    forEachPartSetting(doc, [&](const Setting& s, const QString& text, bool label) {
+        if (s.state().expression && (under.isEmpty() || s.path().startsWith(prefix)))
+            check([&](const QString& n) { return partSettingNames(doc, s, text, label, n); });
     });
     if (!under.isEmpty())
         return used; // (only the widgets' settings)
@@ -690,6 +699,8 @@ void renameInSettings(const Document& doc, const QString& from, const QString& t
                       OperationMultiple& op);
 void renameOutsideParts(const Document& doc, const QString& from, const QString& to,
                         OperationMultiple& op);
+void renameInExpressions(const Document& doc, const QString& from, const QString& to,
+                         OperationMultiple& op, bool all = false);
 
 // The manual operations of `doc` that are up to date stay so: names alone
 // change (`from`, an operation, is `to` then)
@@ -749,6 +760,7 @@ std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QSt
         if (!parts.empty())
             op->add(std::make_unique<OperationPartsSet>(std::move(parts)));
         renameInSettings(doc, from, to, *op);
+        renameInExpressions(doc, from, to, *op);
         noteInputs(doc, *op);
     }
     return op;
@@ -979,13 +991,21 @@ void renameOutsideParts(const Document& doc, const QString& from, const QString&
         op.add(std::make_unique<OperationDatasetEntriesSet>(std::move(entries),
                                                             QStringLiteral("rename")));
     renameInSettings(doc, from, to, op);
+    renameInExpressions(doc, from, to, op, true);
+}
+
+// ... in the expressions settings follow; `all`: in those of labels and
+// functions too, which can only name parts
+void renameInExpressions(const Document& doc, const QString& from, const QString& to,
+                         OperationMultiple& op, bool all) {
     forEachPartSetting(doc, [&](const Setting& s, const QString& text, bool label) {
-        if (!partSettingNames(doc, s, text, label, from))
+        if ((!all && !s.state().expression) || !partSettingNames(doc, s, text, label, from))
             return;
         bool ok = true;
         const QString now = partTextRenamed(doc, text, label, from, to, &ok);
         if (ok)
-            op.add(OperationSettingSet::value(s.path(), now));
+            op.add(s.state().expression ? OperationSettingSet::expression(s.path(), now)
+                                        : OperationSettingSet::value(s.path(), now));
     });
 }
 

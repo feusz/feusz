@@ -210,7 +210,7 @@ void ownColorSettings(SettingsGroup& g, std::vector<Setting*>& out) {
         auto* s = static_cast<Setting*>(node.get());
         if (!isColorClass(s->spec().cls))
             continue;
-        if (s->state().reference || (s->isDefault() && !s->effectiveDefault().ref.isEmpty()))
+        if (s->state().reference || s->state().expression || (s->isDefault() && !s->effectiveDefault().ref.isEmpty()))
             continue;
         out.push_back(s);
     }
@@ -337,6 +337,11 @@ void CommandInterface::SetToReference(const QString& settingPath, const QString&
     m_doc.applyOperation(OperationSettingSet::reference(s->path(), reference));
 }
 
+void CommandInterface::SetToExpression(const QString& settingPath, const QString& expression) {
+    Setting* s = m_doc.resolveSetting(currentWidget(), settingPath);
+    m_doc.applyOperation(OperationSettingSet::expression(s->path(), expression));
+}
+
 QVariant CommandInterface::Get(const QString& path) const {
     return m_doc.resolveSetting(currentWidget(), path)->value();
 }
@@ -408,7 +413,7 @@ QVariant CommandInterface::ResolveReference(const QString& settingPath) const {
         const Setting* next = nullptr;
         if (real->state().reference)
             next = real->followReference(*real->state().reference);
-        else if (!real->state().value)
+        else if (!real->state().value && !real->state().expression)
             next = real->stylesheetSetting();
         if (!next)
             break;

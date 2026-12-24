@@ -1495,12 +1495,12 @@ QString convertFit(Document& doc, const QString& path) {
     struct Set {
         QString path;
         QVariant value;
-        std::optional<QString> reference;
+        SettingState state;
     };
     std::vector<Set> same;
     s.forEachSetting([&](Setting* st) {
         if (!st->spec().isBackwardCompat())
-            same.push_back({st->relativePath(), st->value(), st->state().reference});
+            same.push_back({st->relativePath(), st->value(), st->state()});
     });
     const Widget* parent = w->parent();
     int index = 0;
@@ -1531,8 +1531,8 @@ QString convertFit(Document& doc, const QString& path) {
             const Setting* now = made->settings().findSetting(one.path);
             if (!now || one.path == QLatin1String("function"))
                 continue;
-            if (one.reference)
-                doc.applyOperation(OperationSettingSet::reference(base + one.path, *one.reference));
+            if (one.state.reference || one.state.expression)
+                doc.applyOperation(OperationSettingSet::state(base + one.path, one.state));
             else if (now->value() != one.value)
                 doc.applyOperation(OperationSettingSet::value(base + one.path, one.value));
         }

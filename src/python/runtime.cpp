@@ -452,6 +452,10 @@ nb::list datasetList() {
 nb::object settingValue(nb::str path) {
     if (!g_evalDoc)
         raiseValueError(QStringLiteral("no expression is being evaluated"));
+    // ((Feusz, plan §7.6, D33) calculations do not depend on the plots)
+    if (g_evalDoc->computingPart())
+        raiseValueError(QStringLiteral("SETTING() cannot be used in variables, functions, "
+                                       "operations or the expressions of settings"));
     const Setting* s = nullptr;
     try {
         // (Feusz, Veusz #498) a relative path from the widget drawn

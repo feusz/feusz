@@ -132,7 +132,7 @@ QStringList pasteWidgets(Document& doc, const QString& parentPath, const QString
         ScriptRunner runner(doc, ScriptRunner::Live{});
         // (what widgetsMimeText() writes, and Veusz)
         runner.allowOnly({QStringLiteral("To"), QStringLiteral("Add"), QStringLiteral("Set"),
-                          QStringLiteral("SetToReference")});
+                          QStringLiteral("SetToReference"), QStringLiteral("SetToExpression")});
         int line = p->firstBodyLine;
         // (Feusz, Veusz #338) widgets going up to an ancestor of `parent`:
         // just after the branch holding it (the copied widget), not at

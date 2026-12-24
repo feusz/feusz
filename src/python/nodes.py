@@ -217,6 +217,12 @@ class SettingNode(Node):
 
         self._ci.SetToReference(self._path, othernode._path)
 
+    def setToExpression(self, expression):
+        """(Feusz) Make this setting follow an expression of variables and
+        datasets, such as "limit*1.1"."""
+
+        self._ci.SetToExpression(self._path, expression)
+
     @property
     def settingtype(self):
         """Get the type of setting, which is a string."""

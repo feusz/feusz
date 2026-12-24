@@ -608,6 +608,17 @@ std::unique_ptr<OperationSettingSet> OperationSettingSet::reference(QString path
     return std::unique_ptr<OperationSettingSet>(new OperationSettingSet(std::move(path), s));
 }
 
+std::unique_ptr<OperationSettingSet> OperationSettingSet::expression(QString path, QString expr) {
+    SettingState s;
+    s.expression = std::move(expr);
+    return state(std::move(path), std::move(s));
+}
+
+std::unique_ptr<OperationSettingSet> OperationSettingSet::state(QString path, SettingState s) {
+    return std::unique_ptr<OperationSettingSet>(
+        new OperationSettingSet(std::move(path), std::move(s)));
+}
+
 std::unique_ptr<OperationSettingSet> OperationSettingSet::reset(QString path) {
     return std::unique_ptr<OperationSettingSet>(new OperationSettingSet(std::move(path), {}));
 }
@@ -634,6 +645,8 @@ QVariant OperationSettingSet::apply(Document& doc) {
         s->setValue(*m_new.value); // validates; throws before any change
     else if (m_new.reference)
         s->setReference(*m_new.reference);
+    else if (m_new.expression)
+        s->setExpression(*m_new.expression);
     else
         s->resetToDefault();
     return {};

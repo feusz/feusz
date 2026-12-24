@@ -50,6 +50,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QKeyEvent>
+#include <QInputDialog>
 #include <QLabel>
 #include <QAction>
 #include <QApplication>
@@ -130,7 +131,7 @@ public:
 QStringList referencePaths(const Setting& s) {
     if (s.state().reference)
         return {*s.state().reference};
-    if (s.state().value)
+    if (s.state().value || s.state().expression)
         return {};
     if (const DefaultSpec d = s.effectiveDefault(); !d.ref.isEmpty())
         return {d.ref};
@@ -574,6 +575,13 @@ QTreeWidgetItem* PropertyEditor::addSetting(QTreeWidgetItem* parentItem, Setting
     const QStringList links = referencePaths(*s);
     if (!links.isEmpty())
         tip += QLatin1Char('\n') + tr("Linked to: %1").arg(links.join(QStringLiteral(", ")));
+    // (Feusz, plan §7.6, D33) what it follows, and is worth now
+    QString problem;
+    if (s->state().expression) {
+        problem = s->expressionProblem();
+        tip += QLatin1Char('\n') + tr("Follows: %1").arg(*s->state().expression) + QLatin1Char('\n') +
+               (problem.isEmpty() ? tr("Now: %1").arg(s->toUIText()) : problem);
+    }
     // (Feusz, colour design §2) set by a binding: not edited here
     const Widget* bound = binding::bindingOf(*m_doc, *s);
     if (bound)
@@ -581,13 +589,18 @@ QTreeWidgetItem* PropertyEditor::addSetting(QTreeWidgetItem* parentItem, Setting
     item->setToolTip(0, tip);
     item->setData(0, kPathRole, s->path());
     item->setData(0, kLinkRole,
-                  (s->state().reference.has_value() && !s->isDefault()) || bound != nullptr);
+                  ((s->state().reference || s->state().expression) && !s->isDefault()) ||
+                      bound != nullptr);
     const bool multi = multivalued(*s);
     QFont f = item->font(0);
     f.setBold(!s->isDefault() || multi);
     f.setItalic(multi);
     item->setFont(0, f);
     QWidget* editor = makeEditor(s);
+    if (!problem.isEmpty())
+        item->setForeground(0, errorTextColor());
+    if (s->state().expression)
+        editor->setToolTip(tip);
     if (bound) {
         editor->setEnabled(false);
         editor->setToolTip(tr("Set by the binding %1").arg(bound->path()));
@@ -660,10 +673,10 @@ bool PropertyEditor::multivalued(const Setting& s) const {
     // Veusz SettingsProxyMulti.multivalued()
     if (m_others.isEmpty())
         return false;
-    const QString text = s.toUIText();
+    const QString text = s.editText();
     for (const QString& path : otherSettingPaths(s.path())) {
         try {
-            if (const Setting* o = m_doc->resolveSetting(nullptr, path); o && o->toUIText() != text)
+            if (const Setting* o = m_doc->resolveSetting(nullptr, path); o && o->editText() != text)
                 return true;
         } catch (const Error&) {
         }
@@ -695,10 +708,14 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
     const QString path = s->path();
     QString text;
     try {
-        text = s->toUIText();
+        text = s->editText();
     } catch (const Error& e) {
         text = e.message();
     }
+
+    // (Feusz, plan §7.6, D33) an expression is typed, whatever the setting
+    if (s->state().expression)
+        return expressionEditor(path, text);
 
     if (sp.cls == QLatin1String("Colormap")) {
         // Veusz controls Colormap: the maps, with previews
@@ -2296,6 +2313,28 @@ QStringList PropertyEditor::axisNames(const Setting& s) const {
     return out;
 }
 
+namespace {
+// What typed `text` does to setting `s`: "= limit*1.1" is what it follows
+std::unique_ptr<OperationSettingSet> changeTo(const Setting& s, const QString& path,
+                                              const QString& text) {
+    if (s.takesExpression() && text.trimmed().startsWith(QLatin1Char('=')))
+        return OperationSettingSet::expression(path, text.trimmed().mid(1).trimmed());
+    return OperationSettingSet::value(path, s.fromUIText(text));
+}
+} // namespace
+
+QWidget* PropertyEditor::expressionEditor(const QString& path, const QString& text) {
+    auto* edit = new QLineEdit(text);
+    edit->setObjectName(QStringLiteral("SettingExpression"));
+    connect(edit, &QLineEdit::editingFinished, this,
+            [this, path, edit] { commit(path, edit->text()); });
+    return edit;
+}
+
+void PropertyEditor::followExpression(const QString& settingPath, const QString& expr) {
+    commit(settingPath, QStringLiteral("= ") + expr.trimmed());
+}
+
 void PropertyEditor::commit(const QString& settingPath, const QString& text) {
     if (const QStringList others = otherSettingPaths(settingPath); !others.isEmpty()) {
         // Veusz SettingsProxyMulti.onSettingChanged(): each widget's that
@@ -2304,8 +2343,8 @@ void PropertyEditor::commit(const QString& settingPath, const QString& text) {
             auto op = std::make_unique<OperationMultiple>(tr("change settings"));
             for (const QString& path : QStringList{settingPath} + others) {
                 Setting* s = m_doc->resolveSetting(nullptr, path);
-                if (s->toUIText() != text)
-                    op->add(OperationSettingSet::value(path, s->fromUIText(text)));
+                if (s->editText() != text)
+                    op->add(changeTo(*s, path, text));
             }
             if (op->isEmpty())
                 return;
@@ -2328,15 +2367,16 @@ void PropertyEditor::commit(const QString& settingPath, const QString& text) {
     }
     try {
         Setting* s = m_doc->resolveSetting(nullptr, settingPath);
-        if (s->toUIText() == text)
+        if (s->editText() == text)
             return;
-        const QVariant v = s->fromUIText(text);
+        auto change = std::make_shared<std::unique_ptr<OperationSettingSet>>(
+            changeTo(*s, settingPath, text));
         // Defer: the edit may come from an editor that rebuild() deletes.
         QMetaObject::invokeMethod(
             this,
-            [this, settingPath, v] {
+            [this, change] {
                 try {
-                    m_doc->applyOperation(OperationSettingSet::value(settingPath, v));
+                    m_doc->applyOperation(std::move(*change));
                 } catch (const Error& e) {
                     emit errorMessage(e.message());
                 }
@@ -2345,6 +2385,19 @@ void PropertyEditor::commit(const QString& settingPath, const QString& text) {
     } catch (const Error& e) {
         emit errorMessage(e.message());
         rebuild();
+    }
+}
+
+void PropertyEditor::stopFollowing(const QString& settingPath) {
+    try {
+        auto op = std::make_unique<OperationMultiple>(tr("change settings"));
+        for (const QString& path : QStringList{settingPath} + otherSettingPaths(settingPath))
+            if (const Setting* s = m_doc->resolveSetting(nullptr, path); s && s->state().expression)
+                op->add(OperationSettingSet::value(path, s->value()));
+        if (!op->isEmpty())
+            m_doc->applyOperation(std::move(op));
+    } catch (const Error& e) {
+        emit errorMessage(e.message());
     }
 }
 
@@ -2406,6 +2459,64 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
     reset->setObjectName(QStringLiteral("ResetDefault"));
     connect(reset, &QAction::triggered, this, [this, settingPath] { resetToDefault(settingPath); });
 
+    // (Feusz, plan §7.6, D33) following a variable or an expression
+    if (s->takesExpression()) {
+        const QString now = s->state().expression.value_or(QString());
+        const QString cls = s->spec().cls;
+        const bool color = cls == QLatin1String("Color");
+        QMenu* follow = menu->addMenu(tr("Follow a variable"));
+        follow->setObjectName(QStringLiteral("FollowVariable"));
+        QString one; // (the variable it follows, if that is all)
+        for (const auto& [name, part] : m_doc->parts()) {
+            const auto* v = std::get_if<Variable>(&part);
+            if (!v || (color && v->kind != Variable::Kind::Text))
+                continue;
+            const QString expr = partReference(name);
+            if (expr == now)
+                one = name;
+            const auto value = m_doc->variableValue(name);
+            QString shown = value->ok ? variableText(*value, v->kind, v->format).simplified()
+                                      : tr("(no value)");
+            if (shown.size() > 30)
+                shown = shown.left(29) + QChar(0x2026);
+            QAction* a = follow->addAction(
+                QStringLiteral("%1 = %2").arg(name, shown).replace(QLatin1Char('&'), QLatin1String("&&")));
+            a->setData(expr);
+            a->setCheckable(true);
+            a->setChecked(expr == now);
+            connect(a, &QAction::triggered, this,
+                    [this, settingPath, expr] { followExpression(settingPath, expr); });
+        }
+        if (!follow->isEmpty())
+            follow->addSeparator();
+        QAction* typed = follow->addAction(tr("Expression…"));
+        typed->setObjectName(QStringLiteral("FollowExpression"));
+        connect(typed, &QAction::triggered, this, [this, settingPath, now, color, cls] {
+            bool ok = false;
+            const QString expr = QInputDialog::getText(
+                this, tr("Follow an expression"),
+                color ? tr("A variable that is a text, such as “red” or “#2060a0”:")
+                : cls.startsWith(QLatin1String("Dis"))
+                    ? tr("An expression in points, such as “size*2”, or a variable that is a "
+                         "text such as “2cm”:")
+                    : tr("An expression of variables and datasets, such as “limit*1.1”:"),
+                QLineEdit::Normal, now, &ok);
+            if (ok && !expr.trimmed().isEmpty())
+                followExpression(settingPath, expr);
+        });
+        if (!one.isEmpty()) {
+            QAction* go = menu->addAction(tr("Go to variable “%1”").arg(one));
+            go->setObjectName(QStringLiteral("GoToVariable"));
+            connect(go, &QAction::triggered, this, [this, one] { emit partRequested(one); });
+        }
+        if (s->state().expression) {
+            QAction* stop = menu->addAction(tr("Stop following (keep the value)"));
+            stop->setObjectName(QStringLiteral("StopFollowing"));
+            connect(stop, &QAction::triggered, this,
+                    [this, settingPath] { stopFollowing(settingPath); });
+        }
+    }
+
     // (colour design §1, 3B) the same setting of the widget's other parts
     // (its other groups) given this one's value; a colour with its mode,
     // the colour map
@@ -2438,8 +2549,8 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
         auto op = std::make_unique<OperationMultiple>(descr);
         for (const Widget* w : to) {
             const QString path = settingPrefix(w->path()).chopped(1) + relPath;
-            if (state.reference)
-                op->add(OperationSettingSet::reference(path, *state.reference));
+            if (state.reference || state.expression)
+                op->add(OperationSettingSet::state(path, state));
             else if (state.value)
                 op->add(OperationSettingSet::value(path, *state.value));
             else

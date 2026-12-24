@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/setting.h"
 
+#include "core/parts.h"
+
 #include "core/dates.h"
 #include "core/document.h"
 #include "core/error.h"
@@ -8,6 +10,7 @@
 #include "core/pyrepr.h"
 #include "core/widget.h"
 
+#include <QSet>
 #include <QRegularExpression>
 
 #include <cmath>
@@ -622,6 +625,74 @@ void Setting::setReference(const QString& path) {
     m_state = std::move(s);
 }
 
+bool Setting::takesExpression() const {
+    static const QSet<QString> classes{
+        QStringLiteral("Int"),          QStringLiteral("Float"),
+        QStringLiteral("FloatSlider"),  QStringLiteral("FloatChoice"),
+        QStringLiteral("FloatOrAuto"),  QStringLiteral("AxisBound"),
+        QStringLiteral("Distance"),     QStringLiteral("DistancePt"),
+        QStringLiteral("DistanceOrAuto"), QStringLiteral("DistancePhysical"),
+        QStringLiteral("DisplacementPt"), QStringLiteral("Color")};
+    return classes.contains(m_spec->cls) && !m_spec->readonly && !m_spec->isBackwardCompat() &&
+           widget();
+}
+
+void Setting::setExpression(const QString& expr) {
+    if (!takesExpression())
+        throw Error(QStringLiteral("Setting '%1' cannot follow an expression: only numbers, "
+                                   "distances and colours can")
+                        .arg(name()));
+    if (expr.trimmed().isEmpty())
+        throw Error(QStringLiteral("Empty expression for setting '%1'").arg(name()));
+    SettingState s;
+    s.expression = expr.trimmed();
+    m_state = std::move(s);
+}
+
+QVariant Setting::expressionValue(QString* problem) const {
+    const Document* doc = widget() ? widget()->document() : nullptr;
+    if (!doc)
+        return {};
+    const auto value = doc->expressionValue(*m_state.expression);
+    if (!value->ok) {
+        *problem = value->problem();
+        return {};
+    }
+    const QString& cls = m_spec->cls;
+    try {
+        // ("red", "2cm")
+        if (!value->text.isEmpty())
+            return normalize(value->text);
+        if (cls == QLatin1String("Color"))
+            throw Error(QStringLiteral("'%1' is a number, not a colour").arg(*m_state.expression));
+        if (!std::isfinite(value->number))
+            throw Error(QStringLiteral("'%1' is not a number").arg(*m_state.expression));
+        if (cls == QLatin1String("Int")) {
+            if (std::abs(value->number) > 2e9)
+                throw Error(QStringLiteral("'%1' is too large").arg(*m_state.expression));
+            return normalize(qlonglong(std::llround(value->number)));
+        }
+        // (a distance: in points)
+        if (cls.startsWith(QLatin1String("Dis")))
+            return normalize(uiFloatToString(value->number) + QStringLiteral("pt"));
+        return normalize(value->number);
+    } catch (const Error& e) {
+        *problem = e.message();
+        return {};
+    }
+}
+
+QString Setting::expressionProblem() const {
+    QString why;
+    if (m_state.expression)
+        expressionValue(&why);
+    return why;
+}
+
+QString Setting::editText() const {
+    return m_state.expression ? QStringLiteral("= ") + *m_state.expression : toUIText();
+}
+
 void Setting::resetToDefault() { m_state = {}; }
 
 QString Setting::stylesheetPath() const {
@@ -760,6 +831,8 @@ bool Setting::isDefault() const {
     // a linked setting is the stylesheet Reference(Multiple).
     if (const Setting* fwd = forwardTarget())
         return fwd->isDefault();
+    if (m_state.expression)
+        return false;
     if (!m_state.value && !m_state.reference)
         return true;
     const DefaultSpec def = effectiveDefault();
@@ -787,6 +860,14 @@ QVariant Setting::resolve(int depth) const {
             throw Error(QStringLiteral("Cannot resolve reference '%1' of setting %2")
                             .arg(*m_state.reference, path()));
         return target->resolve(depth + 1);
+    }
+
+    if (m_state.expression) {
+        QString why;
+        if (const QVariant v = expressionValue(&why); v.isValid())
+            return v;
+        // (said where evaluations are; not an old value, but the default)
+        EvaluationProblems::add(QStringLiteral("Setting '%1': %2").arg(path(), why));
     }
 
     const DefaultSpec def = effectiveDefault();

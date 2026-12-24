@@ -141,6 +141,8 @@ std::optional<QVariant> partsForVeusz(const Setting& s, const QVariant& value) {
 // What Veusz reads instead of the value of `s`, if that has something only
 // Feusz knows; invalid: the default. nullopt: Veusz knows the value.
 std::optional<QVariant> valueForVeusz(const Setting& s) {
+    if (s.state().expression)
+        return s.value(); // (as it is now)
     if (s.state().reference || !s.state().value)
         return std::nullopt;
     const SettingSpec& sp = s.spec();
@@ -232,6 +234,8 @@ QString settingSaveTextImpl(const Setting& s, const QString& rootname, bool save
     const SettingState& st = s.state();
     if (st.reference)
         return QStringLiteral("SetToReference('%1', %2)\n").arg(path, pyReprString(*st.reference));
+    if (st.expression)
+        return QStringLiteral("SetToExpression('%1', %2)\n").arg(path, pyReprString(*st.expression));
     if (st.value)
         return QStringLiteral("Set('%1', %2)\n").arg(path, pyRepr(*st.value));
 

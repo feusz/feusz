@@ -175,6 +175,27 @@ for parallel tests. Qt Test logs are under `Testing/Qt` in the build tree.
 On Windows, CTest sets the Qt DLL path and gives each test its own profile
 under `Testing/profiles`. Run through CTest to get this environment.
 
+### Variables, functions and analysis
+
+The bar on the left (Alt+1 to Alt+5) switches between Plot, Data, Variables,
+Functions and Analysis. Change a value in one of them, and everything that
+uses it follows. These are not in Veusz; a document saved as `.vsz` has the
+present values, and Feusz lists what Veusz will not read.
+
+- **Variables**: a number with an error, a text or a date, also from data
+  (`mean(y)`).
+- **Functions**: with parameters and a domain, for plots, expressions and fits.
+- **Analysis**: fits, filters, histograms, statistics and plugins. Results of
+  a manual operation, as fits are by default, stay as they are until you
+  calculate again, and are marked when they are out of date.
+- In labels: `%{{ fit1.a }}%` (a value with its error),
+  `%{{ EQ(fit1.model) }}%` (the equation), `%{{ SUMMARY(fit1) }}%`.
+- In Properties, a number, distance or colour can follow a variable:
+  type `= limit*1.1`.
+
+A fit is made with Insert > Fit… and kept in Analysis. Fit widgets in
+existing documents still work, and can be converted there.
+
 ### Command line
 
 `feusz` takes Veusz' options (`feusz --help` lists them):

@@ -66,6 +66,9 @@ public:
     QString CurrentPath() const;
     void Set(const QString& settingPath, const QVariant& value);
     void SetToReference(const QString& settingPath, const QString& reference);
+    // (Feusz, plan §7.6, D33) the setting follows an expression of variables
+    // and datasets
+    void SetToExpression(const QString& settingPath, const QString& expression);
     QVariant Get(const QString& path) const;
     void Remove(const QString& path);
     // Action(action, widget='.'): run a widget action: the grid's

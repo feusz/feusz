@@ -190,6 +190,11 @@ private:
     // (relative to the widget, of class `cls` for a setting)?
     bool othersHave(const QString& relPath, const QString* cls) const;
     void resetToDefault(const QString& settingPath);
+    // (Feusz, plan §7.6, D33) the setting (of each widget edited) follows
+    // expression `expr`, or keeps the value it had from one
+    void followExpression(const QString& settingPath, const QString& expr);
+    void stopFollowing(const QString& settingPath);
+    QWidget* expressionEditor(const QString& path, const QString& text);
     void showContextMenu(const QPoint& pos);
     void keyPressEvent(QKeyEvent* event) override;
 

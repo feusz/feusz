@@ -62,7 +62,7 @@ void fixFractions(const Widget& w, double maxdim, bool withChildren, Values& out
             cls != QLatin1String("DistancePt"))
             return;
         // (one following the stylesheet follows it as it is fixed)
-        if (s->state().reference || (!s->state().value && s->stylesheetSetting()))
+        if (s->state().reference || (!s->state().value && !s->state().expression && s->stylesheetSetting()))
             return;
         const QString text = s->value().toString();
         const auto pt = distanceToPt(text, maxdim);

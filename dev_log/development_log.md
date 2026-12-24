@@ -1570,3 +1570,29 @@ A fit widget adds the range of its data to an automatic axis, a function plot
 the range of its values. After converting, such an axis can differ a little if
 nothing else shows the data. The label is written anew, so its digits follow
 the errors.
+
+## 2026-12-25: Variables in plot settings (step 6)
+
+- A setting has, beside a value and a reference, an expression that it follows
+  (`SettingState::expression`, `Setting::setExpression()`). `value()` gives its
+  result, so nothing that reads settings had to change. Numbers, distances
+  (a number is in points) and colours can have one.
+- The results are kept beside those of the variables, by the text of the
+  expression, and forgotten with them (`Document::expressionValue()`).
+- A name alone may be a text variable (`red`, `2cm`). If there is no value, or
+  not one the setting can have, it has its default and drawing warns.
+- `SetToExpression(path, expression)`, also `setToExpression()` of the Python
+  nodes. A `.vsz` file gets the present value, and the command as a `#feusz:`
+  line; it is among what saving as `.vsz` reports.
+- Renaming a variable or a dataset changes the expressions, and the uses shown
+  include the settings.
+- Properties: typed with "=", shown with the link mark, with the value now, or
+  the problem, in the tip and the name in red if there is one. The menu has
+  "Follow a variable", "Go to variable" and "Stop following (keep the value)".
+  Copying to other widgets copies the expression.
+- `SETTING()` is refused in variables, functions, operations and these
+  expressions. What depends on a setting is not watched, so such a value would
+  not follow it, and it could be a circle. Labels and datasets can use it as in
+  Veusz.
+- A binding wins over an expression. Typing a value, or dragging in the plot
+  what the setting gives, replaces the expression, as it replaces a reference.

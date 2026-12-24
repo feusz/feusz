@@ -43,6 +43,9 @@ private:
 struct SettingState {
     std::optional<QVariant> value;   // explicitly set value
     std::optional<QString> reference; // explicit SetToReference path
+    // (Feusz, plan §7.6, D33) what it is worth, from variables and
+    // datasets: "limit*1.1" (SetToExpression)
+    std::optional<QString> expression = {};
     friend bool operator==(const SettingState&, const SettingState&) = default;
 };
 
@@ -74,13 +77,22 @@ public:
     void setValue(const QVariant& v);
     // Link this setting to another setting (Veusz SetToReference).
     void setReference(const QString& path);
+    // (Feusz, plan §7.6, D33) Give it the value of an expression, which it
+    // follows. Its names are those of the top level. Throws feusz::Error if
+    // the setting cannot have one: only numbers, distances and colours do.
+    void setExpression(const QString& expr);
+    bool takesExpression() const;
+    // Why its expression has no value, or empty. It then has its default.
+    QString expressionProblem() const;
+    // What an editor shows, and is given: "= limit*1.1", else toUIText()
+    QString editText() const;
     void resetToDefault();
 
     // Veusz Setting.isDefault(): true unless the setting differs from its
     // (stylesheet-linked) default. Non-default settings are saved.
     bool isDefault() const;
     // True if an explicit value or reference is set.
-    bool hasExplicitState() const { return m_state.value || m_state.reference; }
+    bool hasExplicitState() const { return m_state.value || m_state.reference || m_state.expression; }
 
     const SettingState& state() const { return m_state; }
     void restoreState(const SettingState& s) { m_state = s; }
@@ -106,6 +118,8 @@ public:
 
 private:
     QVariant resolve(int depth) const;
+    // the value of its expression; invalid, and why, if it has none
+    QVariant expressionValue(QString* problem) const;
 
     const SettingSpec* m_spec;
     SettingState m_state;

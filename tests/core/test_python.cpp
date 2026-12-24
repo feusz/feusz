@@ -279,6 +279,9 @@ private slots:
             "lc.val = 'red'\n"
             "assert not lc.isreference and lc.resolveReference() is None\n"
             "g.y.Line.color.setToReference(lc)\n"
+            "SetVariable('w', 1.5)\n"
+            "g.y.Line.width.setToExpression('w*2')\n"
+            "assert g.y.Line.width.val == '3pt'\n"
             "assert g.y.Line.color.resolveReference() == lc\n"
             "c = g.Clone(page, newname='copy')\n"
             "assert c.path == '/page1/copy' and c.leftMargin.val == '2cm'\n"
@@ -1152,6 +1155,142 @@ private slots:
 
     // (plan §7.6) Variables: numbers with errors, texts and dates that
     // follow what they refer to
+    // (plan §7.6, D33) settings that follow variables
+    void settingExpressions() {
+        Document doc;
+        doc.setTrusted(true);
+        const auto load = [&](Document& d, const QString& script) {
+            const auto r = loadCommandScript(d, script);
+            return r.ok ? QString() : r.error;
+        };
+        QCOMPARE(load(doc, QStringLiteral("Add('page', name='page1')\n"
+                                          "To('page1')\n"
+                                          "Add('graph', name='graph1')\n"
+                                          "To('graph1')\n"
+                                          "Add('xy', name='xy1')\n")),
+                 QString());
+        CommandInterface ci(doc);
+        const QString axis = QStringLiteral("/page1/graph1/x/");
+        const QString xy = QStringLiteral("/page1/graph1/xy1/");
+        const auto follow = [&](const QString& path, const char* expr) {
+            try {
+                ci.SetToExpression(path, QString::fromUtf8(expr));
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        const auto get = [&](const QString& path) { return ci.Get(path); };
+        const auto problem = [&](const QString& path) {
+            return doc.resolveSetting(nullptr, path)->expressionProblem();
+        };
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 6});
+        ci.SetVariable(QStringLiteral("limit"), 10);
+        ci.SetVariable(QStringLiteral("tone"), QStringLiteral("red"), {}, QStringLiteral("text"));
+        ci.SetVariable(QStringLiteral("wide"), QStringLiteral("2cm"), {}, QStringLiteral("text"));
+        // a number, a distance (points), a colour, a whole number
+        QCOMPARE(follow(axis + QStringLiteral("max"), "limit*1.5 + max(y)"), QString());
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 21.);
+        QCOMPARE(follow(xy + QStringLiteral("markerSize"), "limit/4"), QString());
+        QCOMPARE(get(xy + QStringLiteral("markerSize")).toString(), QStringLiteral("2.5pt"));
+        QCOMPARE(follow(xy + QStringLiteral("PlotLine/color"), "tone"), QString());
+        QCOMPARE(get(xy + QStringLiteral("PlotLine/color")).toString(), QStringLiteral("red"));
+        QCOMPARE(follow(QStringLiteral("/page1/graph1/leftMargin"), "wide"), QString());
+        QCOMPARE(get(QStringLiteral("/page1/graph1/leftMargin")).toString(), QStringLiteral("2cm"));
+        QCOMPARE(follow(xy + QStringLiteral("thinfactor"), "limit/3"), QString());
+        QCOMPARE(get(xy + QStringLiteral("thinfactor")).toInt(), 3);
+        // it follows a change of a variable and of a dataset, and undo
+        ci.SetVariable(QStringLiteral("limit"), 20);
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 36.);
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 8});
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 38.);
+        doc.undo();
+        doc.undo();
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 21.);
+        ci.Set(axis + QStringLiteral("max"), 5.);
+        QVERIFY(!doc.resolveSetting(nullptr, axis + QStringLiteral("max"))->state().expression);
+        doc.undo();
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 21.);
+        // one linked to it, and one that follows the style sheet
+        ci.SetToReference(axis + QStringLiteral("min"), QStringLiteral("../max"));
+        QCOMPARE(get(axis + QStringLiteral("min")).toDouble(), 21.);
+        ci.Set(axis + QStringLiteral("min"), QStringLiteral("Auto"));
+
+        // saved, opened, copied for drawing
+        const QString saved = documentSaveText(doc);
+        QVERIFY(saved.contains(QStringLiteral("SetToExpression('max', 'limit*1.5 + max(y)')")));
+        Document again;
+        again.setTrusted(true);
+        QCOMPARE(load(again, saved), QString());
+        QCOMPARE(again.resolveSetting(nullptr, axis + QStringLiteral("max"))->value().toDouble(), 21.);
+        QCOMPARE(documentSaveText(again).section(QLatin1Char('\n'), 3),
+                 saved.section(QLatin1Char('\n'), 3));
+        // Veusz reads the value it has now, Feusz the expression
+        const QString veusz = documentSaveText(doc, {}, LinkedData::Linked, Dialect::Veusz);
+        QVERIFY(veusz.contains(QStringLiteral("\nSet('max', 21.0)\n")));
+        QVERIFY(veusz.contains(QStringLiteral("\nSet('color', 'red')\n")) ||
+                veusz.contains(QStringLiteral("\nSet('PlotLine/color', 'red')\n")));
+        QVERIFY(!veusz.contains(QStringLiteral("\nSetToExpression")));
+        QVERIFY(feuszOnlyFeatures(doc).contains(axis + QStringLiteral("max")));
+        Document fromVeusz;
+        fromVeusz.setTrusted(true);
+        QCOMPARE(load(fromVeusz, veusz), QString());
+        QCOMPARE(fromVeusz.resolveSetting(nullptr, axis + QStringLiteral("max"))
+                     ->state().expression.value_or(QString()),
+                 QStringLiteral("limit*1.5 + max(y)"));
+
+        // renaming a variable or a dataset changes the expressions; where
+        // each is used is known
+        QCOMPARE(int(datasetReferences(doc, QStringLiteral("y")).size()), 2); // (yData too)
+        QVERIFY(referencedDatasets(doc, {}).count(QStringLiteral("y")));
+        ci.RenamePart(QStringLiteral("limit"), QStringLiteral("top"));
+        doc.applyOperation(datasetRenameOperation(doc, QStringLiteral("y"), QStringLiteral("z"), true));
+        QCOMPARE(doc.resolveSetting(nullptr, axis + QStringLiteral("max"))->state().expression.value(),
+                 QStringLiteral("top*1.5 + max(z)"));
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 21.);
+
+        // no value: the default, and why
+        ci.RemovePart(QStringLiteral("top"));
+        QCOMPARE(get(axis + QStringLiteral("max")).toString(), QStringLiteral("Auto"));
+        QVERIFY2(problem(axis + QStringLiteral("max")).contains(QStringLiteral("top")),
+                 qPrintable(problem(axis + QStringLiteral("max"))));
+        {
+            EvaluationProblems problems;
+            get(axis + QStringLiteral("max"));
+            QCOMPARE(problems.messages().size(), 1);
+            QVERIFY(problems.messages().at(0).contains(axis + QStringLiteral("max")));
+        }
+        QCOMPARE(follow(xy + QStringLiteral("PlotLine/color"), "3"), QString());
+        QVERIFY(problem(xy + QStringLiteral("PlotLine/color")).contains(QStringLiteral("not a colour")));
+        QCOMPARE(follow(axis + QStringLiteral("max"), "z"), QString());
+        QVERIFY(!problem(axis + QStringLiteral("max")).isEmpty()); // (three values)
+        // not every setting can, nor nothing
+        QVERIFY(follow(axis + QStringLiteral("label"), "wide").contains(QStringLiteral("cannot follow")));
+        QVERIFY(!follow(axis + QStringLiteral("max"), " ").isEmpty());
+
+        // a plot does not feed back into a calculation
+        ci.SetVariable(QStringLiteral("back"), QStringLiteral("SETTING('/page1/graph1/x/max')"));
+        QVERIFY(!doc.variableValue(QStringLiteral("back"))->ok);
+        QVERIFY2(doc.variableValue(QStringLiteral("back"))->problem().contains(QStringLiteral("SETTING")),
+                 qPrintable(doc.variableValue(QStringLiteral("back"))->problem()));
+        // (through a dataset, which can as in Veusz: it ends)
+        ci.SetDataExpression(QStringLiteral("loop"),
+                             QStringLiteral("z*0 + SETTING('/page1/graph1/x/max')"), {}, {}, {}, true);
+        QCOMPARE(follow(axis + QStringLiteral("max"), "max(loop)"), QString());
+        get(axis + QStringLiteral("max"));
+
+        // a document that is not trusted computes no more than others
+        Document safe;
+        QCOMPARE(load(safe, saved), QString());
+        ci.SetVariable(QStringLiteral("limit"), 1);
+        CommandInterface sci(safe);
+        sci.SetToExpression(axis + QStringLiteral("max"),
+                            QStringLiteral("__import__('os').getpid()"));
+        QVERIFY(!safe.resolveSetting(nullptr, axis + QStringLiteral("max"))->expressionProblem().isEmpty());
+        sci.SetToExpression(axis + QStringLiteral("max"), QStringLiteral("limit*2"));
+        QCOMPARE(sci.Get(axis + QStringLiteral("max")).toDouble(), 20.);
+    }
+
     void variables() {
         Document doc;
         doc.setTrusted(true);

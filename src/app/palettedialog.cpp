@@ -623,7 +623,7 @@ void PaletteDialog::rename(const QString& to) {
     std::vector<std::pair<QString, QVariant>> changes;
     std::function<void(const Widget&)> walk = [&](const Widget& w) {
         w.settings().forEachSetting([&](const Setting* s) {
-            if (s->state().reference)
+            if (s->state().reference || s->state().expression)
                 return;
             const QString cls = s->spec().cls;
             const QString v = s->value().toString();

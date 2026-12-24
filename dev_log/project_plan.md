@@ -309,9 +309,8 @@ C++ plugins and plugins that add widgets or formats come later.
 
 ### 7.6 Variables, functions and analysis
 
-Designed with the owner on 2026-12-25 (D25–D33). Not built yet; the
-stages are in `future_plan.md` §7. Names of commands and of label
-functions are provisional.
+Designed with the owner and built on 2026-12-25 (D25–D33). What is left
+is in `future_plan.md` §7.
 
 **Aim.** The way from raw data to a plot is kept in the document as a
 chain of named parts. Each part is edited in one place, and a change is
@@ -397,8 +396,22 @@ Converting one fixes the axis range as numbers.
 - "Show in plot" (Functions, Analysis) adds a label. "Insert value", at
   label and key settings, offers a list of what can be shown.
 
+**Settings (D33).** A setting that is a number, a distance or a colour
+can follow an expression. In Properties it is typed with "=", as in a
+spreadsheet: `= limit*1.1`; without "=" an expression is calculated once,
+as in Veusz.
+- Its names are those of the top level, whatever the data scope.
+- A number is a distance in points; a text variable gives a colour or a
+  distance with its unit (`2cm`).
+- Without a value the setting has its default, and drawing warns.
+- Variables, functions, operations and these expressions cannot read
+  settings (`SETTING()`), so plots do not feed back into calculations.
+- One value for one setting is an expression; the values of a dataset for
+  a row of widgets are the work of the binding widget, which wins if both
+  are given.
+
 **Screen.** The bar on the left switches between Plot, Data, Variables,
-Functions and Analysis. The three new modes are laid out alike: a list
+Functions and Analysis (Alt+1 to Alt+5). The three new modes are laid out alike: a list
 with folders and states on the left, the editor in the middle, a preview
 and the uses on the right. The menus of today, such as Data → Operations,
 stay and lead to the new modes. Custom definitions keeps the imports and
@@ -410,6 +423,7 @@ colours.
 SetVariable('g', '9.81', error='0.02')
 SetFunction('line', 'a*x + b', over=['x'], params={'a': 1, 'b': 0})
 AddOperation('fit1', 'Fit', {'x': 't', 'y': 'v', 'model': 'line'}, update='manual')
+SetToExpression('/page1/graph1/x/max', 'limit*1.1')
 ```
 
 - `AddCustom`, `DatasetPlugin`, `FilterDatasets` and `CreateHistogram`
@@ -432,7 +446,7 @@ AddOperation('fit1', 'Fit', {'x': 't', 'y': 'v', 'model': 'line'}, update='manua
 | E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |
-| H: variables, functions and analysis | §7.6, in six steps (`future_plan.md` §7) | Each step can be released alone: its tests pass and existing documents give the same results | Designed 2026-12-25, not started |
+| H: variables, functions and analysis | §7.6, in six steps (`future_plan.md` §7) | Each step can be released alone: its tests pass and existing documents give the same results | Built 2026-12-25 |
 
 Large features are not developed at the same time. AI parallel work
 helps but is never assumed in estimates.
