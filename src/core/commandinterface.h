@@ -307,6 +307,20 @@ public:
     // names into settings
     QString DatasetReference(const QString& name, const QString& widget = QStringLiteral(".")) const;
 
+    // (Feusz, plan §7.6) variable `name` set to `value`: a number, or the
+    // text of an expression, a text or a date (`kind` "number", "text" or
+    // "date"); `error` as `value`; `format` how it is shown
+    void SetVariable(const QString& name, const QVariant& value, const QVariant& error = {},
+                     const QString& kind = QStringLiteral("number"), const QString& format = {});
+    // its value now: a number, or a text for a text or a date; `part`
+    // "error" its error (None without one), "text" as a label shows it
+    QVariant GetVariable(const QString& name, const QString& part = QStringLiteral("value")) const;
+    // the names of the variables ("variable"; all the parts but datasets)
+    QStringList GetParts(const QString& kind = {}) const;
+    // a part deleted, or renamed with what refers to it
+    void RemovePart(const QString& name);
+    void RenamePart(const QString& oldname, const QString& newname);
+
     // For the import dialog (not commands): tags the datasets imported
     // from files get (Veusz ImportParamsBase tags), and the values the
     // last ImportFile() could not convert, by descriptor name (Veusz

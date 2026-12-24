@@ -234,6 +234,47 @@ nb::object numpyArray(const Column& values, const std::vector<size_t>& shape) {
     throw nb::value_error(msg.toUtf8().constData());
 }
 
+// (Feusz, plan §7.6) `part` of the variable `key`: its value ("data"), or
+// its error ("serr")
+nb::object partValue(const QString& key, const QString& part) {
+    const auto v = g_evalDoc->variableValue(key);
+    if (!v || !v->ok)
+        raiseValueError(
+            QStringLiteral("Variable '%1': %2").arg(key, v ? v->problem() : QStringLiteral("?")));
+    if (part == QLatin1String("data"))
+        return g_evalDoc->variable(key)->kind == Variable::Kind::Text
+                   ? nb::object(toPyStr(v->text))
+                   : nb::object(nb::float_(v->number));
+    if (part != QLatin1String("serr") || !std::isfinite(v->error))
+        raiseValueError(QStringLiteral("Variable '%1' does not have part '%2'").arg(key, part));
+    return nb::float_(v->error);
+}
+
+// _feusz.part_names(): what expressions can name but datasets
+nb::list partNames() {
+    if (!g_evalDoc)
+        raiseValueError(QStringLiteral("no expression is being evaluated"));
+    nb::list out;
+    for (const QString& n : g_evalDoc->partNames())
+        out.append(toPyStr(n));
+    return out;
+}
+
+// _feusz.part_text(name, part): it as a label shows it
+nb::str partText(nb::str pyname, nb::str part) {
+    const QString key = g_evalDoc ? g_evalDoc->partKey(toQString(pyname)) : QString();
+    const Variable* var = key.isEmpty() ? nullptr : g_evalDoc->variable(key);
+    if (!var)
+        raiseValueError(QStringLiteral("'%1' is not defined").arg(toQString(pyname)));
+    partValue(key, toQString(part)); // (raises if it has none)
+    VariableValue v = *g_evalDoc->variableValue(key);
+    if (toQString(part) == QLatin1String("serr"))
+        v.number = v.error;
+    if (toQString(part) != QLatin1String("data"))
+        v.error = std::numeric_limits<double>::quiet_NaN();
+    return toPyStr(variableText(v, var->kind, var->format));
+}
+
 // _feusz.dataset(name, part): Veusz _evaluateDataset(), the values of a
 // dataset used in an expression
 nb::object datasetValues(nb::str pyname, nb::str pypart) {
@@ -242,6 +283,12 @@ nb::object datasetValues(nb::str pyname, nb::str pypart) {
     const QString name = toQString(pyname), part = toQString(pypart);
     // ((Feusz, dataset hierarchy H3) in the data scope: "x", "/x", "../b/x")
     const std::shared_ptr<const Dataset> ds = g_evalDoc->scopedEvaluated(name);
+    if (ds)
+        if (const QString why = g_evalDoc->inputProblem(g_evalDoc->scopedKey(name)); !why.isEmpty())
+            raiseValueError(why);
+    if (!ds)
+        if (const QString key = g_evalDoc->partKey(name); !key.isEmpty())
+            return partValue(key, part);
     if (!ds)
         raiseValueError(QStringLiteral("Dataset '%1' is not defined").arg(name));
     auto missing = [&]() -> nb::object {
@@ -385,6 +432,8 @@ NB_MODULE(_feusz, m) {
     m.def("color_from_hsv", &colorFromHsv);
     m.def("dataset", &datasetValues);
     m.def("datasets", &datasetList);
+    m.def("part_names", &partNames);
+    m.def("part_text", &partText);
     m.def("resource", &resourceText);
     m.def("setting", &settingValue);
     // (review 9eb892f #12: see CancelScope)
@@ -667,6 +716,17 @@ std::shared_ptr<const Dataset> pluginValues(const QString& kind, nb::handle h) {
                           pluginArray(t[3]), pluginArray(t[2]));
 }
 
+// The names an expression can use for data: those of datasets ((Feusz,
+// dataset hierarchy H3) as in the data scope) and of parts
+nb::list expressionNames(const Document& doc) {
+    nb::list names;
+    for (const QString& n : doc.scopedNames())
+        names.append(toPyStr(n));
+    for (const QString& n : doc.partNames())
+        names.append(toPyStr(n));
+    return names;
+}
+
 class PythonEvaluator final : public ExpressionEvaluator {
 public:
     void allowingOtherThreads(const std::function<void()>& wait) override {
@@ -685,10 +745,7 @@ public:
         nb::gil_scoped_acquire gil;
         QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
-        nb::list names;
-        // ((Feusz, dataset hierarchy H3) as named in the data scope)
-        for (const QString& n : doc.scopedNames())
-            names.append(toPyStr(n));
+        const nb::list names = expressionNames(doc);
         nb::tuple r;
         try {
             r = nb::borrow<nb::tuple>(driverFunction("evaluate1d")(
@@ -722,6 +779,30 @@ public:
         return out;
     }
 
+    Scalar evaluateScalar(const Document& doc, const QString& expr, const QString& error,
+                          QStringList& log) override {
+        QString problem;
+        if (!initialize(&problem))
+            throw Error(QStringLiteral("Python is not available: %1").arg(problem));
+        nb::gil_scoped_acquire gil;
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
+        nb::tuple r;
+        try {
+            r = nb::borrow<nb::tuple>(driverFunction("evaluate_scalar")(
+                toPyStr(expr), toPyStr(error), expressionNames(doc),
+                customList(doc, Document::CustomKind::Import),
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+        } catch (const nb::python_error& e) {
+            throw Error(QString::fromUtf8(e.what()));
+        }
+        for (nb::handle h : nb::borrow<nb::list>(r[0]))
+            if (!log.contains(toQString(h)))
+                log << toQString(h);
+        if (!r[3].is_none())
+            throw Error(toQString(r[3]));
+        return {nb::cast<double>(r[1]), nb::cast<double>(r[2])};
+    }
+
     Column evaluateFunction(const Document& doc, const QString& expr, const QString& variable,
                             const Column& values, QStringList& log,
                             const std::vector<std::pair<QString, double>>& constants) override {
@@ -729,6 +810,7 @@ public:
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
         nb::gil_scoped_acquire gil;
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
         nb::tuple r;
         try {
             const nb::bytes in(values.data(), values.size() * sizeof(double));
@@ -815,6 +897,7 @@ public:
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
         nb::gil_scoped_acquire gil;
+        QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
         nb::tuple r;
         try {
             nb::list vars;
@@ -976,10 +1059,7 @@ public:
         nb::gil_scoped_acquire gil;
         QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
-        nb::list names;
-        // ((Feusz, dataset hierarchy H3) as named in the data scope)
-        for (const QString& n : doc.scopedNames())
-            names.append(toPyStr(n));
+        const nb::list names = expressionNames(doc);
         nb::tuple r;
         try {
             r = nb::borrow<nb::tuple>(driverFunction("dataset_plugin")(
@@ -1022,10 +1102,7 @@ public:
         nb::gil_scoped_acquire gil;
         QScopedValueRollback<const Document*> context(g_evalDoc, &doc);
 
-        nb::list names;
-        // ((Feusz, dataset hierarchy H3) as named in the data scope)
-        for (const QString& n : doc.scopedNames())
-            names.append(toPyStr(n));
+        const nb::list names = expressionNames(doc);
         nb::tuple r;
         try {
             r = nb::borrow<nb::tuple>(driverFunction("evaluate2d")(

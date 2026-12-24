@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "render/numberformat.h"
+#include "core/numberformat.h"
 
 #include "core/dates.h"
 
@@ -12,7 +12,7 @@
 #include <cstdio>
 #include <optional>
 
-namespace feusz::render {
+namespace feusz {
 
 namespace {
 
@@ -227,4 +227,4 @@ QString formatNumber(double num, const QString& format, QChar dp) {
     return out;
 }
 
-} // namespace feusz::render
+} // namespace feusz

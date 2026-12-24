@@ -58,6 +58,7 @@
 #include "translation.h"
 #include "tutorial.h"
 #include "uicolors.h"
+#include "variablespane.h"
 #include "updatecheck.h"
 #include "widgettreemodel.h"
 
@@ -5884,6 +5885,112 @@ private slots:
         name->setText(QStringLiteral("temps"));
         QTest::keyClick(name, Qt::Key_Return);
         QTRY_VERIFY(w.document()->datasets().count(QStringLiteral("temps")));
+    }
+
+    // (plan §7.6) The Variables mode: values, errors and formats edited,
+    // the old constants among them
+    void variablesMode() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("y"), QVariantList{1.0, 2.0, 6.0});
+        ci.AddCustom(QStringLiteral("constant"), QStringLiteral("k"), QStringLiteral("2*3"),
+                     QStringLiteral("append"));
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("f(x)"), QStringLiteral("k*x"),
+                     QStringLiteral("append"));
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("arr"), QStringLiteral("[1,2]"),
+                     QStringLiteral("append"));
+        w.findChild<QAction*>(QStringLiteral("ViewModeVariables"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("ModeVariables"))->isChecked());
+        QVERIFY(!w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"))->isVisible());
+        auto* pane = w.variablesPane();
+        QVERIFY(pane->isVisible());
+        QCOMPARE(pane->names(), (QStringList{QStringLiteral("k"), QStringLiteral("arr")}));
+        const auto line = [&](const char* n) { return pane->findChild<QLineEdit*>(QLatin1String(n)); };
+        const auto shown = [&] {
+            return pane->findChild<QLabel*>(QStringLiteral("VariableShown"))->text();
+        };
+        const auto type = [&](QLineEdit* e, const QString& text) {
+            e->setFocus();
+            e->selectAll();
+            QTest::keyClicks(e, text);
+            QTest::keyClick(e, Qt::Key_Return);
+        };
+        // a new one, given a name, a value and an error
+        QTest::mouseClick(pane->findChild<QPushButton*>(QStringLiteral("NewPart")), Qt::LeftButton);
+        QCOMPARE(pane->current(), QStringLiteral("a"));
+        type(pane->nameEdit(), QStringLiteral("m"));
+        QCOMPARE(pane->current(), QStringLiteral("m"));
+        type(line("VariableValue"), QStringLiteral("mean(y)"));
+        QCOMPARE(shown(), QStringLiteral("3"));
+        type(line("VariableError"), QStringLiteral("0.5"));
+        QCOMPARE(shown(), QStringLiteral("3.0 \u00b1 0.5"));
+        QCOMPARE(doc.variable(QStringLiteral("m"))->error, QStringLiteral("0.5"));
+        type(pane->findChild<QComboBox*>(QStringLiteral("VariableFormat"))->lineEdit(),
+             QStringLiteral("%.2f"));
+        QCOMPARE(shown(), QStringLiteral("3.00 \u00b1 0.50"));
+        // what it uses, and where it is used; a click goes there
+        QCOMPARE(pane->inputs()->count(), 1);
+        QCOMPARE(pane->inputs()->item(0)->text(), QStringLiteral("y"));
+        ci.Add(QStringLiteral("page"));
+        ci.Add(QStringLiteral("label"), {{QStringLiteral("widget"), QStringLiteral("/page1")},
+                                         {QStringLiteral("label"), QStringLiteral("%{{ m }}%")},
+                                         {QStringLiteral("name"), QStringLiteral("note")}});
+        QCOMPARE(pane->usages()->count(), 1);
+        emit pane->usages()->itemClicked(pane->usages()->item(0));
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        QCOMPARE(tree->currentIndex().data().toString(), QStringLiteral("note"));
+        w.showPart(QStringLiteral("m"));
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        emit pane->inputs()->itemClicked(pane->inputs()->item(0));
+        QCOMPARE(w.mode(), MainWindow::Mode::Data);
+        w.showPart(QStringLiteral("m"));
+        // refused: said, and nothing changed
+        type(pane->nameEdit(), QStringLiteral("y"));
+        QVERIFY(pane->problem().contains(QLatin1String("used already")));
+        QVERIFY(doc.variable(QStringLiteral("m")));
+        type(line("VariableValue"), QStringLiteral("y"));
+        QVERIFY(pane->problem().contains(QLatin1String("3 values")));
+        doc.undo();
+        QVERIFY(pane->problem().isEmpty());
+        // an old constant stays one while it can
+        QVERIFY(pane->select(QStringLiteral("k")));
+        QCOMPARE(shown(), QStringLiteral("6"));
+        type(line("VariableValue"), QStringLiteral("7"));
+        QCOMPARE(doc.customs(feusz::CustomKind::Definition).at(0).second.toString(),
+                 QStringLiteral("7"));
+        // (f uses it, and can only use definitions)
+        type(line("VariableError"), QStringLiteral("1"));
+        QVERIFY(!doc.variable(QStringLiteral("k")));
+        QVERIFY2(pane->problem().contains(QLatin1String("f")), qPrintable(pane->problem()));
+        ci.RemoveCustom(QStringLiteral("f(x)"));
+        type(line("VariableError"), QStringLiteral("1"));
+        QVERIFY(doc.variable(QStringLiteral("k")));
+        QCOMPARE(doc.customs(feusz::CustomKind::Definition).size(), size_t(1));
+        // one that is no single value is only shown
+        QVERIFY(pane->select(QStringLiteral("arr")));
+        QVERIFY(!line("VariableValue")->isVisible());
+        QVERIFY(!pane->nameEdit()->isEnabled());
+        // copied and deleted
+        QVERIFY(pane->select(QStringLiteral("m")));
+        pane->duplicateCurrent();
+        QCOMPARE(pane->current(), QStringLiteral("m2"));
+        pane->removeCurrent();
+        QVERIFY(!doc.part(QStringLiteral("m2")));
+        // a document opened in its place
+        doc.setModified(false);
+        w.findChild<QAction*>(QStringLiteral("FileNew.graph"))->trigger();
+        QVERIFY(w.variablesPane()->names().isEmpty());
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+#endif
     }
 
     void dataMode() {

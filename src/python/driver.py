@@ -1231,7 +1231,16 @@ def _dataset(name, part):
     v = _feusz.dataset(name, part)
     if isinstance(v, tuple):
         return N.frombuffer(v[0], dtype=N.float64).reshape(v[1]).copy()
+    if type(v) is float: # (a variable: numpy's division by zero, ...)
+        return N.float64(v)
     return v
+
+def _with_parts(expr, own=()):
+    """(Feusz, plan 7.6) An expression that uses no datasets, with the
+    document's variables in it; `own`: the names it has a meaning of its
+    own for. (As it is, if the document has none.)"""
+    names = frozenset(n for n in _feusz.part_names() if n.split('/')[0] not in own)
+    return _substitute(names, expr, 'data') if names else expr
 
 _compiled = {}
 
@@ -1526,6 +1535,8 @@ def _carried_errors(ctx, names, trusted, expr, values):
             def ds(n, p, name=name, moved=data + step):
                 return moved.copy() if n == name and p == 'data' else _dataset(n, p)
             out = N.asarray(_evaluate(ctx, names, trusted, expr, 'data', None, ds), N.float64)
+            if out.size == values.size: # (one value, as a number or a list)
+                out = out.reshape(values.shape)
             if out.shape != values.shape:
                 return None
             changed.append(out - values)
@@ -1567,6 +1578,43 @@ def evaluate1d(expr, part, names, imports, definitions, trusted, parametric):
     except Exception as e:
         return (log, False, b'', str(e), 1)
 
+def evaluate_scalar(expr, error, names, imports, definitions, trusted):
+    """(Feusz, plan 7.6) A variable: (log, value, error, problem or None).
+    The error is that of an expression, or if it is empty those of what
+    `expr` uses carried through it; nan if there is none."""
+    import numpy as N
+    nan = float('nan')
+    ctx, log = _context(bool(trusted), tuple(map(tuple, imports)),
+                        tuple(map(tuple, definitions)))
+    log = list(log)
+
+    def one(e):
+        out = N.asarray(_evaluate(ctx, names, trusted, e, 'data'), dtype=N.float64)
+        if out.size != 1:
+            raise RuntimeError("'%s' gives %i values, not one" % (e, out.size))
+        return out
+
+    try:
+        value = one(expr)
+        if error.strip():
+            return (log, float(value.item()), abs(float(one(error).item())), None)
+        try:
+            carried = _carried_errors(ctx, names, trusted, expr, value)
+        except Exception:
+            carried = None
+        spread = nan
+        if carried is not None:
+            spread = float(N.mean(N.abs(carried[1:])))
+        return (log, float(value.item()), spread, None)
+    except UnsafeExpression as e:
+        return (log, nan, nan, 'unsafe expression: %s' % e)
+    except (TypeError, ValueError) as e:
+        if 'could not convert string' in str(e) or 'must be a string or a' in str(e):
+            return (log, nan, nan, "'%s' does not give a number" % expr)
+        return (log, nan, nan, str(e))
+    except Exception as e:
+        return (log, nan, nan, str(e))
+
 def evaluate_function(expr, variable, values, imports, definitions, trusted,
                       constants=()):
     """Veusz FunctionPlotter: expr evaluated in the document's context and
@@ -1582,9 +1630,12 @@ def evaluate_function(expr, variable, values, imports, definitions, trusted,
             raise RuntimeError('invalid variable')
         points = N.frombuffer(values, dtype=N.float64).copy()
         constants = [(str(n), float(v)) for n, v in constants]
-        code = _compile(expr, trusted,
-                        _allowed_names(ctx) | {variable} | {n for n, v in constants})
+        own = {variable} | {n for n, v in constants}
+        _check_length(expr, trusted)
+        code = _compile(_with_parts(expr, own), trusted, _allowed_names(ctx) | own | {'_DS_'},
+                        substituted=True)
         env = dict(ctx)
+        env['_DS_'] = _dataset
         env.update(constants)
         env[variable] = points
         out = N.asarray(_filled(eval(code, env), points.shape, trusted), dtype=N.float64)
@@ -1670,12 +1721,15 @@ def evaluate_grid(expr, variables, rows, cols, imports, definitions, trusted):
             raise _too_large('the grid')
         names = set()
         env = dict(ctx)
+        env['_DS_'] = _dataset
         for name, values in variables:
             if not _identifier_re.match(name):
                 raise RuntimeError('invalid variable')
             names.add(name)
             env[name] = N.frombuffer(values, dtype=N.float64).copy().reshape(shape)
-        code = _compile(expr, trusted, _allowed_names(ctx) | names)
+        _check_length(expr, trusted)
+        code = _compile(_with_parts(expr, names), trusted, _allowed_names(ctx) | names | {'_DS_'},
+                        substituted=True)
         out = N.asarray(_filled(eval(code, env), shape, trusted), dtype=N.float64)
         if out.shape != shape:
             raise RuntimeError('Result has the wrong shape')
@@ -1735,17 +1789,26 @@ def _text_functions(filename, lang):
             'BASENAME': BASENAME, 'ESCAPE': _latex_escape, 'SETTING': SETTING,
             'LANG': LANG}
 
+_one_part_re = re.compile(r"""^\(*_DS_\(('[^']*'), '(data|serr)'\)\)*$""")
+
 def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     """Veusz _StdRenderer._expandExpr(): the text of an expression in a
     label (an untrusted document's must pass the allow-list)."""
     ctx = dict(_context(bool(trusted), tuple(map(tuple, imports)),
                         tuple(map(tuple, definitions)))[0])
     ctx.update(_text_functions(filename, lang))
+    ctx['_DS_'] = _dataset
     try:
-        code = _compile(expr.strip(), trusted, _allowed_names(ctx))
+        _check_length(expr, trusted)
+        text = _with_parts(expr.strip())
+        code = _compile(text, trusted, _allowed_names(ctx) | {'_DS_'}, substituted=True)
     except Exception:
         return '* Evaluation error *'
     try:
+        # (a variable alone: as it is to be shown, with its error)
+        m = _one_part_re.match(text)
+        if m:
+            return _feusz.part_text(ast.literal_eval(m.group(1)), m.group(2))
         return str(_result(eval(code, ctx), trusted))
     except Exception as e:
         return '* Evaluation error: %s *' % _latex_escape(str(e))
@@ -1756,8 +1819,11 @@ def evaluate_texts(expr, imports, definitions, trusted):
     the allow-list): a text is one item. Returns (items, error or None)."""
     ctx = dict(_context(bool(trusted), tuple(map(tuple, imports)),
                         tuple(map(tuple, definitions)))[0])
+    ctx['_DS_'] = _dataset
     try:
-        code = _compile(expr.strip(), trusted, _allowed_names(ctx))
+        _check_length(expr, trusted)
+        code = _compile(_with_parts(expr.strip()), trusted, _allowed_names(ctx) | {'_DS_'},
+                        substituted=True)
         out = _result(eval(code, ctx), trusted)
         if isinstance(out, (str, bytes)) or not hasattr(out, '__iter__'):
             out = [out]
@@ -1828,7 +1894,9 @@ def evaluate2d(kind, args, names, imports, definitions, trusted):
             env['x'] = xarange[xi]
             env['y'] = yarange[yi]
             # as in Veusz, dataset names are not substituted here
-            code = _compile(expr, trusted, allowed | {'x', 'y'})
+            _check_length(expr, trusted)
+            code = _compile(_with_parts(expr, ('x', 'y')), trusted, allowed | {'x', 'y'},
+                            substituted=True)
             try:
                 data = _result(eval(code, env), trusted)
             except Exception as e:

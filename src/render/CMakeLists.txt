@@ -9,7 +9,7 @@ add_library(feusz_render STATIC
     style.h style.cpp
     text.h text.cpp textsymbols.inc
     axisticks.h axisticks.cpp
-    numberformat.h numberformat.cpp
+    numberformat.h
     axis.h axis.cpp
     plotters.h plotters.cpp
     clip.h clip.cpp

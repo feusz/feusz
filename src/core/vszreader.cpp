@@ -575,6 +575,9 @@ CommandClass classify(const QString& f) {
         // (Feusz, dataset hierarchy H5)
         QStringLiteral("RenameFolder"),   QStringLiteral("MoveDatasets"),
         QStringLiteral("DeleteFolder"),
+        // (Feusz, plan §7.6)
+        QStringLiteral("SetVariable"),    QStringLiteral("RemovePart"),
+        QStringLiteral("RenamePart"),
         QStringLiteral("SetData"),        QStringLiteral("SetDataText"),
         QStringLiteral("SetDataRange"),   QStringLiteral("ImportString"),
         QStringLiteral("SetData2D"),      QStringLiteral("ImportString2D"),
@@ -602,6 +605,7 @@ CommandClass classify(const QString& f) {
         QStringLiteral("GetData"),       QStringLiteral("GetDataType"),
         QStringLiteral("GetDatasets"),   QStringLiteral("List"),
         QStringLiteral("GetFolders"),    QStringLiteral("DatasetReference"),
+        QStringLiteral("GetVariable"),   QStringLiteral("GetParts"),
         QStringLiteral("NodeChildren"),  QStringLiteral("NodeType"),
         QStringLiteral("ResolveReference"), QStringLiteral("SettingType"),
         QStringLiteral("WidgetType"),    QStringLiteral("ReloadData")};
@@ -1132,6 +1136,24 @@ QVariant apply(Document& doc, CommandInterface& ci, const ScriptStatement& st) {
         Args a(st, {QStringLiteral("folder")});
         strict(a);
         ci.DeleteFolder(a.requiredString(QStringLiteral("folder")));
+    } else if (f == QLatin1String("SetVariable")) {
+        // (Feusz, plan §7.6)
+        Args a(st, {QStringLiteral("name"), QStringLiteral("value"), QStringLiteral("error"),
+                    QStringLiteral("kind"), QStringLiteral("format")});
+        strict(a);
+        ci.SetVariable(a.requiredString(QStringLiteral("name")), a.required(QStringLiteral("value")),
+                       a.optional(QStringLiteral("error")),
+                       a.optionalString(QStringLiteral("kind"), QStringLiteral("number")),
+                       a.optionalString(QStringLiteral("format")));
+    } else if (f == QLatin1String("RemovePart")) {
+        Args a(st, {QStringLiteral("name")});
+        strict(a);
+        ci.RemovePart(a.requiredString(QStringLiteral("name")));
+    } else if (f == QLatin1String("RenamePart")) {
+        Args a(st, {QStringLiteral("oldname"), QStringLiteral("newname")});
+        strict(a);
+        ci.RenamePart(a.requiredString(QStringLiteral("oldname")),
+                      a.requiredString(QStringLiteral("newname")));
     }
     return {};
 }
@@ -1192,6 +1214,15 @@ QVariant query(Document& doc, CommandInterface& ci, const ScriptStatement& st, b
         const bool recursive = a.optionalBool(QStringLiteral("recursive"), true);
         return f == QLatin1String("GetDatasets") ? ci.GetDatasets(folder, recursive)
                                                  : ci.GetFolders(folder, recursive);
+    }
+    if (f == QLatin1String("GetVariable")) {
+        Args a(st, {QStringLiteral("name"), QStringLiteral("part")});
+        return ci.GetVariable(a.requiredString(QStringLiteral("name")),
+                              a.optionalString(QStringLiteral("part"), QStringLiteral("value")));
+    }
+    if (f == QLatin1String("GetParts")) {
+        Args a(st, {QStringLiteral("kind")});
+        return ci.GetParts(a.optionalString(QStringLiteral("kind")));
     }
     if (f == QLatin1String("SettingType")) {
         Args a(st, {QStringLiteral("setting_path")});
@@ -1332,6 +1363,8 @@ void clearDocument(Document& doc) {
             doc.root()->children().back()->path()));
     while (!doc.datasets().empty())
         doc.replaceDatasetEntry(doc.datasets().begin()->first, std::nullopt);
+    while (!doc.parts().empty())
+        doc.replacePart(doc.parts().begin()->first, std::nullopt);
     for (auto kind : {Document::CustomKind::Import, Document::CustomKind::Definition,
                       Document::CustomKind::Color, Document::CustomKind::Colormap,
                       Document::CustomKind::Palette})
@@ -1571,7 +1604,9 @@ QStringList ScriptRunner::knownCommands() {
           // (later Veusz; Veusz #432)
           "MoveWidget",
           // (Feusz, dataset hierarchy H5)
-          "GetFolders", "RenameFolder", "MoveDatasets", "DeleteFolder", "DatasetReference"})
+          "GetFolders", "RenameFolder", "MoveDatasets", "DeleteFolder", "DatasetReference",
+          // (Feusz, plan §7.6)
+          "SetVariable", "GetVariable", "GetParts", "RemovePart", "RenamePart"})
         out << QString::fromLatin1(c);
     return out;
 }

@@ -53,6 +53,12 @@ enum class LinkedData { Linked, Embedded };
 QString dataSaveText(const Document& doc, const QString& saveDir = {},
                      LinkedData linked = LinkedData::Linked, Dialect dialect = Dialect::Feusz);
 
+// (Feusz, plan §7.6) The commands making the document's variables. For
+// Veusz, constants of their values now (named "a_b" for "a/b"), and the
+// commands themselves as comments for Feusz; `after` is what is written
+// after the datasets and custom definitions (Veusz' part).
+QString partsSaveText(const Document& doc, Dialect dialect, bool after);
+
 // Veusz Evaluate.saveCustomDefinitions(): AddCustom() commands for the
 // custom definitions (imports, definitions, colors, colormaps; Feusz'
 // palettes, as comments for Veusz)

@@ -90,7 +90,7 @@ std::optional<Column> evaluateExpression1D(const Document& doc, const QString& e
         if (const auto* nd = dynamic_cast<const DatasetND*>(d.get()); nd && nd->shape().size() == 1)
             return nd->data();
     }
-    if (isIdentifier(expr))
+    if (isIdentifier(expr) && doc.partKey(expr).isEmpty())
         return std::nullopt;
     ExpressionEvaluator* evaluator = expressionEvaluator();
     if (!evaluator) {
@@ -119,7 +119,7 @@ std::shared_ptr<const Dataset1D> evaluateDataset1D(const Document& doc, const QS
         if (const auto* dt = dynamic_cast<const DatasetDateTime*>(d.get()))
             return std::make_shared<Dataset1D>(dt->data());
     }
-    if (isIdentifier(expr))
+    if (isIdentifier(expr) && doc.partKey(expr).isEmpty())
         return nullptr;
     ExpressionEvaluator* evaluator = expressionEvaluator();
     if (!evaluator) {
@@ -279,7 +279,7 @@ std::shared_ptr<const Dataset> Dataset2DExpression::compute(const Document& doc,
         }
     }
     // any other name is not a dataset (yet): nothing, without an error
-    if (isIdentifier(m_expr))
+    if (isIdentifier(m_expr) && doc.partKey(m_expr).isEmpty())
         return emptyGrid();
     return Derived2D::compute(doc, log);
 }

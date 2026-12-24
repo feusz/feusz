@@ -20,7 +20,11 @@ thread_local Document::UsesFrame* Document::t_frame = nullptr;
 
 class Document::UsesFrame {
 public:
-    explicit UsesFrame(const Document* doc) : m_doc(doc), m_outer(t_frame) { t_frame = this; }
+    // (`forPart`: of a variable, ..., not a dataset)
+    explicit UsesFrame(const Document* doc, bool forPart = false)
+        : m_doc(doc), m_outer(t_frame), m_forPart(forPart) {
+        t_frame = this;
+    }
     ~UsesFrame() {
         t_frame = m_outer;
         // (what a part of a computation used, the whole used)
@@ -36,6 +40,7 @@ private:
     friend class Document;
     const Document* m_doc;
     UsesFrame* m_outer;
+    bool m_forPart;
 };
 
 void Document::addUse(const QString& use) const {
@@ -53,17 +58,22 @@ void Document::forgetUses(Uses changed) const {
     changed.insert(kUsesAll);
     // (the uses of a value include those of the values it used, but not in
     // a circle, where one was not known yet: so those forgotten count too)
-    for (bool more = true; more;) {
-        more = false;
-        for (auto it = m_evaluations.begin(); it != m_evaluations.end();) {
+    bool more = true;
+    const auto forgetIn = [&](auto& kept) {
+        for (auto it = kept.begin(); it != kept.end();) {
             if (!it->second.uses.intersects(changed)) {
                 ++it;
                 continue;
             }
             more = true;
             changed.insert(datasetUse(it->first));
-            it = m_evaluations.erase(it);
+            it = kept.erase(it);
         }
+    };
+    while (more) {
+        more = false;
+        forgetIn(m_evaluations);
+        forgetIn(m_variableValues);
     }
     std::erase_if(m_pluginValues, [&](const auto& e) { return e.second.uses.intersects(changed); });
 }
@@ -209,6 +219,7 @@ std::unique_ptr<Document> Document::snapshot() const {
     out->m_compatLevel = m_compatLevel;
     out->m_preserved = m_preserved;
     out->m_data = m_data;
+    out->m_parts = m_parts;
     for (int i = 0; i < kCustomKinds; ++i)
         out->m_customs[i] = m_customs[i];
     out->m_trusted = m_trusted;
@@ -217,6 +228,9 @@ std::unique_ptr<Document> Document::snapshot() const {
     for (const auto& [name, e] : m_evaluations)
         if (e.values) // (not those being computed)
             out->m_evaluations.emplace(name, e);
+    for (const auto& [name, e] : m_variableValues)
+        if (e.value)
+            out->m_variableValues.emplace(name, e);
     out->m_pluginValues = m_pluginValues;
     copyTree(*m_root, *out->m_root, out.get());
     out->m_savedOffset = m_savedOffset;
@@ -231,6 +245,9 @@ void Document::adoptEvaluations(const Document& copy) {
     for (const auto& [name, e] : copy.m_evaluations)
         if (e.values)
             m_evaluations.emplace(name, e); // (not replacing any)
+    for (const auto& [name, e] : copy.m_variableValues)
+        if (e.value)
+            m_variableValues.emplace(name, e);
     m_pluginValues.insert(copy.m_pluginValues.begin(), copy.m_pluginValues.end());
 }
 
@@ -713,6 +730,107 @@ QStringList Document::scopedNames() const {
         if (datapath::isWithin(kv.first, scope))
             out << datapath::reference(kv.first, scope);
     return out;
+}
+
+const Part* Document::part(const QString& name) const {
+    noteUse(datasetUse(name));
+    auto it = m_parts.find(name);
+    if (it == m_parts.end()) {
+        const QString key = datapath::canonical(name);
+        if (key == name)
+            return nullptr;
+        noteUse(datasetUse(key));
+        it = m_parts.find(key);
+    }
+    return it == m_parts.end() ? nullptr : &it->second;
+}
+
+void Document::replacePart(const QString& name, std::optional<Part> part) {
+    const auto it = m_parts.find(name);
+    if (it == m_parts.end() ? !part : part && it->second == *part)
+        return;
+    Uses changed{datasetUse(name)};
+    if (it == m_parts.end() || !part || it->second.index() != part->index())
+        changed.insert(kUsesNames);
+    if (part)
+        m_parts.insert_or_assign(name, std::move(*part));
+    else
+        m_parts.erase(it);
+    m_variableValues.erase(name);
+    forgetUses(std::move(changed));
+}
+
+bool Document::nameTaken(const QString& name) const {
+    return !datasetKey(name).isEmpty() || part(name);
+}
+
+QString Document::partKey(const QString& ref) const {
+    if (m_parts.empty())
+        return {};
+    const QString scope = expressionDataScope();
+    const auto known = [&](const QString& key) { return !key.isEmpty() && part(key); };
+    if (!scope.isEmpty())
+        if (const auto path = datapath::resolve(ref, scope); path && known(*path))
+            return *path;
+    const QString key = datapath::canonical(ref);
+    return known(key) ? key : QString();
+}
+
+QStringList Document::partNames() const {
+    noteUse(kUsesNames);
+    QStringList out;
+    const QString scope = expressionDataScope();
+    for (const auto& kv : m_parts) {
+        if (!scope.isEmpty() && datapath::isWithin(kv.first, scope))
+            out << datapath::reference(kv.first, scope);
+        out << kv.first;
+    }
+    return out;
+}
+
+std::shared_ptr<const VariableValue> Document::variableValue(const QString& name) const {
+    const Variable* v = variable(name);
+    if (!v)
+        return nullptr;
+    const QString key = m_parts.count(name) ? name : datapath::canonical(name);
+    if (auto it = m_variableValues.find(key); it != m_variableValues.end()) {
+        if (it->second.value) {
+            addUses(it->second.uses);
+            return it->second.value;
+        }
+        auto circular = std::make_shared<VariableValue>();
+        circular->log << QStringLiteral("it depends on itself");
+        return circular;
+    }
+    m_variableValues[key] = {};
+    // (not left as being computed, if computing throws)
+    auto forget = qScopeGuard([&] { m_variableValues.erase(key); });
+    // (its names at the top level, whichever widget needs it)
+    const DataScopeGuard top{QString()};
+    std::shared_ptr<const VariableValue> value;
+    Uses uses;
+    {
+        UsesFrame frame(this, true);
+        value = std::make_shared<const VariableValue>(computeVariable(*this, *v));
+        uses = frame.uses;
+    }
+    forget.dismiss();
+    m_variableValues[key] = {value, std::move(uses)};
+    return value;
+}
+
+QString Document::inputProblem(const QString& name) const {
+    if (!t_frame || t_frame->m_doc != this || !t_frame->m_forPart)
+        return {};
+    const QString key = datasetKey(name);
+    const auto it = m_evaluations.find(key.isEmpty() ? name : key);
+    if (it == m_evaluations.end())
+        return {};
+    if (!it->second.values)
+        return QStringLiteral("Dataset '%1' depends on itself").arg(it->first);
+    return it->second.values->size() == 0 && !it->second.log.isEmpty()
+               ? problemMessage(it->first, it->second.log)
+               : QString();
 }
 
 void Document::replaceCustoms(CustomKind kind, CustomList list) {

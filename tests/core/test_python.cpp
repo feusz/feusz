@@ -19,6 +19,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -1147,6 +1148,253 @@ private slots:
         before = values();
         ci.AddCustom(QStringLiteral("color"), QStringLiteral("mine"), QStringLiteral("#123456"));
         QCOMPARE(kept(before).size(), names.size());
+    }
+
+    // (plan §7.6) Variables: numbers with errors, texts and dates that
+    // follow what they refer to
+    void variables() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        const auto text = [&](const char* name) {
+            return ci.GetVariable(QLatin1String(name), QStringLiteral("text")).toString();
+        };
+        const auto value = [&](const char* name) { return ci.GetVariable(QLatin1String(name)); };
+        const auto problem = [&](const char* name) {
+            return doc.variableValue(QLatin1String(name))->problem();
+        };
+        ci.SetVariable(QStringLiteral("g"), 9.81, QStringLiteral("0.02"));
+        QCOMPARE(value("g").toDouble(), 9.81);
+        QCOMPARE(ci.GetVariable(QStringLiteral("g"), QStringLiteral("error")).toDouble(), 0.02);
+        QCOMPARE(text("g"), QStringLiteral("9.810 \u00b1 0.020"));
+        // an expression of a dataset and other variables, with their errors
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 6});
+        ci.SetVariable(QStringLiteral("m"), QStringLiteral("mean(y)"));
+        ci.SetVariable(QStringLiteral("p"), QStringLiteral("2*g + m"));
+        QCOMPARE(value("m").toDouble(), 3.);
+        QVERIFY(ci.GetVariable(QStringLiteral("m"), QStringLiteral("error")).isNull());
+        QCOMPARE(value("p").toDouble(), 22.62);
+        QVERIFY(std::abs(ci.GetVariable(QStringLiteral("p"), QStringLiteral("error")).toDouble() -
+                         0.04) < 1e-9);
+        // in a dataset, a function, a label and a 2D dataset
+        ci.SetDataExpression(QStringLiteral("d"), QStringLiteral("y*g_serr + `m`"), {}, {}, {},
+                             true);
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{3.02, 3.04, 3.12}));
+        // (its error is every point's)
+        const auto withErrors = [&] {
+            QStringList log;
+            return evaluateDataset1D(doc, QStringLiteral("y*g"), log);
+        };
+        QVERIFY(withErrors()->serr());
+        QVERIFY(std::abs(withErrors()->serr()->at(2) - 0.12) < 1e-9);
+        QStringList log;
+        ExpressionEvaluator* ev = expressionEvaluator();
+        QCOMPARE(ev->evaluateFunction(doc, QStringLiteral("m*x"), QStringLiteral("x"), {1, 2}, log),
+                 (Column{3, 6}));
+        // (x of a function is its own, whatever variable there is)
+        ci.SetVariable(QStringLiteral("x"), 100);
+        QCOMPARE(ev->evaluateFunction(doc, QStringLiteral("m*x"), QStringLiteral("x"), {1, 2}, log),
+                 (Column{3, 6}));
+        QCOMPARE(ev->evaluateFunction(doc, QStringLiteral("m*t"), QStringLiteral("t"), {1, 2}, log,
+                                      {{QStringLiteral("m"), 5.}}),
+                 (Column{5, 10}));
+        QCOMPARE(ev->evaluateText(doc, QStringLiteral("g")), text("g"));
+        QCOMPARE(ev->evaluateText(doc, QStringLiteral("m + 1")), QStringLiteral("4.0"));
+        ci.SetData2DXYFunc(QStringLiteral("z"), QVariantList{0, 1, 1}, QVariantList{0, 1, 1},
+                           QStringLiteral("m*x+y"), true);
+        QCOMPARE(dynamic_cast<const Dataset2D&>(*doc.evaluated(QStringLiteral("z"))).rows().at(1),
+                 (Column{1, 4}));
+        // what depends on a change follows it, and undo
+        ci.SetData(QStringLiteral("y"), QVariantList{2, 4, 12});
+        QCOMPARE(value("p").toDouble(), 25.62);
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")).at(0), 6.04);
+        doc.undo();
+        QCOMPARE(value("p").toDouble(), 22.62);
+
+        // a text with values in it, and dates
+        ci.SetVariable(QStringLiteral("note"), QStringLiteral("g is %{{ g }}%"), {},
+                       QStringLiteral("text"));
+        QCOMPARE(text("note"), QStringLiteral("g is ") + text("g"));
+        ci.SetVariable(QStringLiteral("start"), QStringLiteral("2026-12-25"), {},
+                       QStringLiteral("date"));
+        ci.SetVariable(QStringLiteral("stop"), QStringLiteral("start + 3600*12"), {},
+                       QStringLiteral("date"));
+        QCOMPARE(text("start"), QStringLiteral("2026-12-25"));
+        QCOMPARE(value("stop").toString(), QStringLiteral("2026-12-25T12:00:00"));
+        ci.SetVariable(QStringLiteral("stop"), QStringLiteral("start"), {}, QStringLiteral("date"),
+                       QStringLiteral("%VDY"));
+        QCOMPARE(text("stop"), QStringLiteral("2026"));
+        // the format given, and large and small numbers
+        ci.SetVariable(QStringLiteral("p"), QStringLiteral("2*g"), {}, QStringLiteral("number"),
+                       QStringLiteral("%.1f"));
+        QCOMPARE(text("p"), QStringLiteral("19.6 \u00b1 0.0"));
+        ci.SetVariable(QStringLiteral("big"), QStringLiteral("1.234e8"), 2e6);
+        QCOMPARE(text("big"), QStringLiteral("(1.234 \u00b1 0.020)\u00d710^{8}"));
+        ci.SetVariable(QStringLiteral("big"), QStringLiteral("1234.5"), 78);
+        QCOMPARE(text("big"), QStringLiteral("1230 \u00b1 80"));
+
+        // problems are told, and passed on; never old values
+        ci.SetVariable(QStringLiteral("bad"), QStringLiteral("y*2"));
+        QVERIFY2(problem("bad").contains(QLatin1String("3 values")), qPrintable(problem("bad")));
+        ci.SetVariable(QStringLiteral("worse"), QStringLiteral("bad + 1"));
+        QVERIFY2(problem("worse").contains(QLatin1String("Variable 'bad'")),
+                 qPrintable(problem("worse")));
+        QVERIFY_THROWS_EXCEPTION(Error, value("worse"));
+        ci.SetDataExpression(QStringLiteral("e"), QStringLiteral("y*bad"), {}, {}, {}, true);
+        QVERIFY(doc.evaluationLog(QStringLiteral("e")).join(QString())
+                    .contains(QLatin1String("Variable 'bad'")));
+        QVERIFY(ev->evaluateText(doc, QStringLiteral("bad")).contains(QLatin1String("error")));
+        ci.SetVariable(QStringLiteral("bad"), QStringLiteral("note"));
+        QVERIFY2(problem("bad").contains(QLatin1String("does not give a number")),
+                 qPrintable(problem("bad")));
+        // circles, also through datasets
+        ci.SetVariable(QStringLiteral("bad"), QStringLiteral("worse"));
+        QVERIFY2(problem("bad").contains(QLatin1String("depends on itself")),
+                 qPrintable(problem("bad")));
+        ci.SetVariable(QStringLiteral("bad"), QStringLiteral("sum(e)"));
+        QVERIFY2(problem("bad").contains(QLatin1String("depends on itself")) ||
+                     problem("bad").contains(QLatin1String("Variable 'bad'")),
+                 qPrintable(problem("bad")));
+        ci.SetVariable(QStringLiteral("bad"), 1);
+        QCOMPARE(value("worse").toDouble(), 2.);
+        QCOMPARE(valuesOf(doc, QStringLiteral("e")), (Column{1, 2, 6}));
+
+        // names: one part's
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetVariable(QStringLiteral("y"), 1));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetData(QStringLiteral("g"), QVariantList{1}));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetVariable(QStringLiteral("lambda"), 1));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetVariable(QStringLiteral("a_serr"), 1));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.SetVariable(QStringLiteral("a b"), 1));
+        QVERIFY_THROWS_EXCEPTION(Error, ci.AddCustom(QStringLiteral("constant"), QStringLiteral("g"),
+                                                     QStringLiteral("1"), QStringLiteral("append")));
+        QVERIFY_THROWS_EXCEPTION(Error, doc.applyOperation(datasetRenameOperation(
+                                            doc, QStringLiteral("y"), QStringLiteral("g"), true)));
+        // (a variable takes the place of an old definition of its name)
+        ci.AddCustom(QStringLiteral("constant"), QStringLiteral("k"), QStringLiteral("1"),
+                     QStringLiteral("append"));
+        ci.SetVariable(QStringLiteral("k"), 2);
+        QVERIFY(doc.customs(CustomKind::Definition).empty());
+        doc.undo();
+        QCOMPARE(doc.customs(CustomKind::Definition).size(), size_t(1));
+    }
+
+    // Variables in folders, in data scopes, renamed, saved and read
+    void variablesNamed() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("run/y"), QVariantList{1, 2});
+        ci.SetVariable(QStringLiteral("fit/a"), 3, 0.5);
+        ci.SetVariable(QStringLiteral("b"), QStringLiteral("fit.a*2"));
+        ci.SetDataExpression(QStringLiteral("d"), QStringLiteral("run.y*fit.a"), {}, {}, {}, true);
+        ci.SetVariable(QStringLiteral("t"), QStringLiteral("a = %{{ fit.a }}%"), {},
+                       QStringLiteral("text"));
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.To(QStringLiteral("graph1"));
+        ci.Set(QStringLiteral("dataScope"), QStringLiteral("run"));
+        ci.Add(QStringLiteral("xy"));
+        ci.Set(QStringLiteral("xy1/yData"), QStringLiteral("y*b"));
+        ci.Add(QStringLiteral("function"));
+        ci.Set(QStringLiteral("function1/function"), QStringLiteral("fit.a*x"));
+        ci.Add(QStringLiteral("label"));
+        ci.Set(QStringLiteral("label1/label"), QStringLiteral("%{{ fit.a }}% and %{{ b }}%"));
+        QCOMPARE(ci.GetVariable(QStringLiteral("b")).toDouble(), 6.);
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), (Column{3, 6}));
+        {
+            const ExpressionWidgetScope scope(*ci.currentWidget());
+            QStringList log;
+            QCOMPARE(evaluateDataset1D(doc, QStringLiteral("y*b"), log)->data(), (Column{6, 12}));
+        }
+        // where they are used
+        QStringList where;
+        for (const DatasetReference& r : datasetReferences(doc, QStringLiteral("fit/a")))
+            where << r.where;
+        where.sort();
+        QCOMPARE(where, (QStringList{QStringLiteral("/page1/graph1/function1/function"),
+                                     QStringLiteral("/page1/graph1/label1/label"),
+                                     QStringLiteral("dataset d"), QStringLiteral("variable b"),
+                                     QStringLiteral("variable t")}));
+        where.clear();
+        for (const DatasetReference& r : datasetReferences(doc, QStringLiteral("b")))
+            where << r.where;
+        where.sort();
+        QCOMPARE(where, (QStringList{QStringLiteral("/page1/graph1/label1/label"),
+                                     QStringLiteral("/page1/graph1/xy1/yData")}));
+
+        const auto check = [](Document& d, const QString& name, double b) {
+            CommandInterface c(d);
+            QCOMPARE(c.GetVariable(name).toDouble(), b);
+            QCOMPARE(valuesOf(d, QStringLiteral("d")), (Column{3, 6}));
+            QCOMPARE(c.GetVariable(QStringLiteral("t")).toString(),
+                     QStringLiteral("a = 3.0 \u00b1 0.5"));
+        };
+        // (Feusz' file, and Veusz' with the values for it)
+        const QString saved = documentSaveText(doc);
+        QVERIFY2(saved.contains(QLatin1String("SetVariable('fit/a', '3', error='0.5')")),
+                 qPrintable(saved));
+        for (const Dialect dialect : {Dialect::Feusz, Dialect::Veusz}) {
+            const QString text = documentSaveText(doc, {}, LinkedData::Linked, dialect);
+            Document again;
+            const LoadResult r = loadCommandScript(again, text, {}, true);
+            QVERIFY2(r.ok && r.warnings.isEmpty(), qPrintable(r.warnings.join(u'\n')));
+            QCOMPARE(documentSaveText(again).section(u'\n', 3), saved.section(u'\n', 3));
+            check(again, QStringLiteral("b"), 6);
+        }
+        QString veusz = documentSaveText(doc, {}, LinkedData::Linked, Dialect::Veusz);
+        veusz.remove(QRegularExpression(QStringLiteral("(?m)^#feusz.*\n")));
+        QVERIFY(!veusz.contains(QLatin1String("SetVariable")) &&
+                !veusz.contains(QLatin1String("fit.a")));
+        QVERIFY2(veusz.contains(QLatin1String("AddCustom('constant', 'fit_a', '3.0')")),
+                 qPrintable(veusz));
+        QVERIFY(veusz.contains(QLatin1String("Set('function', 'fit_a*x')")));
+        QVERIFY(veusz.contains(QStringLiteral("Set('label', '3.0 \u00b1 0.5 and 6.0 \u00b1 1.0')")));
+        QVERIFY(feuszOnlyFeatures(doc).contains(QStringLiteral("variable fit/a")));
+
+        // renamed with what refers to it, in one step
+        ci.RenamePart(QStringLiteral("fit/a"), QStringLiteral("slope"));
+        check(doc, QStringLiteral("b"), 6);
+        QCOMPARE(ci.Get(QStringLiteral("function1/function")).toString(), QStringLiteral("slope*x"));
+        QCOMPARE(ci.Get(QStringLiteral("label1/label")).toString(),
+                 QStringLiteral("%{{ slope }}% and %{{ b }}%"));
+        ci.RenamePart(QStringLiteral("b"), QStringLiteral("new/b"));
+        QCOMPARE(ci.Get(QStringLiteral("xy1/yData")).toString(), QStringLiteral("y*`new/b`"));
+        doc.undo();
+        doc.undo();
+        QCOMPARE(documentSaveText(doc).section(u'\n', 3), saved.section(u'\n', 3));
+        // (and a dataset, with the variables that use it)
+        ci.SetVariable(QStringLiteral("m"), QStringLiteral("mean(run.y)"));
+        doc.applyOperation(
+            datasetRenameOperation(doc, QStringLiteral("run/y"), QStringLiteral("v"), true));
+        QCOMPARE(doc.variable(QStringLiteral("m"))->value, QStringLiteral("mean(v)"));
+        ci.RemovePart(QStringLiteral("m"));
+        QCOMPARE(ci.GetParts(), (QStringList{QStringLiteral("b"), QStringLiteral("fit/a"),
+                                             QStringLiteral("t")}));
+        // the worker threads' copy has their values
+        const auto copy = doc.snapshot();
+        QCOMPARE(copy->variableValue(QStringLiteral("b"))->number, 6.);
+    }
+
+    // The limits of documents that are not trusted hold in variables
+    void variablesUntrusted() {
+        Document doc;
+        CommandInterface ci(doc);
+        for (const char* expr : {"__import__('os').getcwd()", "ones(10**9).sum()", "9**9**9",
+                                 "(1).__class__", "open('x')"}) {
+            ci.SetVariable(QStringLiteral("a"), QLatin1String(expr));
+            QVERIFY2(!doc.variableValue(QStringLiteral("a"))->ok, expr);
+            QVERIFY2(!doc.variableValue(QStringLiteral("a"))->log.isEmpty(), expr);
+        }
+        ci.SetVariable(QStringLiteral("a"), QStringLiteral("sqrt(4)*2"));
+        QCOMPARE(doc.variableValue(QStringLiteral("a"))->number, 4.);
+        // (a variable is a number of an expression, not a way around it)
+        ci.SetVariable(QStringLiteral("n"), QStringLiteral("5000"));
+        QStringList log;
+        QVERIFY_THROWS_EXCEPTION(Error, expressionEvaluator()->evaluateFunction(
+                                            doc, QStringLiteral("n**n**n*x"), QStringLiteral("x"),
+                                            {1}, log));
+        QCOMPARE(expressionEvaluator()->evaluateText(doc, QStringLiteral("a")), QStringLiteral("4"));
     }
 
     void pluginValuesOfDocuments() {

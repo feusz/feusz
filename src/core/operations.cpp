@@ -52,6 +52,12 @@ int widgetHeight(const Widget* w) {
     return height;
 }
 
+// (a name is one part's)
+void checkNotPart(const Document& doc, const QString& name) {
+    if (const Part* p = doc.part(name))
+        throw Error(QStringLiteral("There is a %1 named '%2' already").arg(partKind(*p), name));
+}
+
 // `below`: the levels below the widget put into `parent`
 void checkWidgetDepth(const Widget* parent, int below) {
     if (widgetDepth(parent) + 1 + below > maxWidgetDepth)
@@ -135,6 +141,71 @@ QVariant OperationCustomsSet::apply(Document& doc) {
 }
 
 void OperationCustomsSet::revert(Document& doc) { doc.replaceCustoms(m_kind, m_old); }
+
+// --------------------------------------------------------------------------
+// OperationPartsSet
+
+OperationPartsSet::OperationPartsSet(New parts, QString descr)
+    : m_new(std::move(parts)), m_descr(std::move(descr)) {
+    if (m_descr.isEmpty())
+        m_descr = !m_new.empty() && m_new.begin()->second
+                      ? QStringLiteral("set ") + partKind(*m_new.begin()->second)
+                      : QStringLiteral("delete");
+}
+
+std::unique_ptr<OperationPartsSet> OperationPartsSet::one(const QString& name,
+                                                          std::optional<Part> part,
+                                                          QString descr) {
+    New parts;
+    parts.emplace(name, std::move(part));
+    return std::make_unique<OperationPartsSet>(std::move(parts), std::move(descr));
+}
+
+QVariant OperationPartsSet::apply(Document& doc) {
+    New named;
+    for (auto& [name, part] : m_new) {
+        const QString key = datapath::canonical(name);
+        if (!part) {
+            if (!doc.part(key))
+                throw Error(QStringLiteral("There is no variable '%1'").arg(name));
+        } else {
+            if (const QString why = partNameProblem(name); !why.isEmpty())
+                throw Error(QStringLiteral("'%1' cannot be used as a name: %2").arg(name, why));
+            if (!doc.datasetKey(key).isEmpty())
+                throw Error(QStringLiteral("There is a dataset named '%1' already").arg(key));
+        }
+        named[key] = std::move(part);
+    }
+    m_new = std::move(named);
+    m_old.clear();
+    m_definitions.reset();
+    QStringList names;
+    for (const auto& [name, part] : m_new) {
+        const Part* old = doc.part(name);
+        m_old[name] = old ? std::optional<Part>(*old) : std::nullopt;
+        doc.replacePart(name, part);
+        names << name;
+    }
+    const CustomList& now = doc.customs(CustomKind::Definition);
+    CustomList kept;
+    for (const auto& d : now) {
+        const auto it = m_new.find(definitionName(d.first));
+        if (it == m_new.end() || !it->second)
+            kept.push_back(d);
+    }
+    if (kept.size() != now.size()) {
+        m_definitions = now;
+        doc.replaceCustoms(CustomKind::Definition, std::move(kept));
+    }
+    return names;
+}
+
+void OperationPartsSet::revert(Document& doc) {
+    for (const auto& [name, part] : m_old)
+        doc.replacePart(name, part);
+    if (m_definitions)
+        doc.replaceCustoms(CustomKind::Definition, *m_definitions);
+}
 
 // --------------------------------------------------------------------------
 // OperationWidgetDelete
@@ -428,6 +499,8 @@ QVariant OperationDatasetsSet::apply(Document& doc) {
                 throw Error(QStringLiteral("No dataset '%1'").arg(name));
             throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(name));
         }
+        if (ds)
+            checkNotPart(doc, key);
         named[key] = ds;
     }
     m_new = std::move(named);
@@ -465,6 +538,8 @@ QVariant OperationDatasetEntriesSet::apply(Document& doc) {
         QString key = entry ? datapath::canonical(name) : doc.datasetKey(name);
         if (key.isEmpty() && entry)
             throw Error(QStringLiteral("'%1' is not a valid dataset name").arg(name));
+        if (entry)
+            checkNotPart(doc, key);
         named[key.isEmpty() ? name : key] = entry;
     }
     m_new = std::move(named);

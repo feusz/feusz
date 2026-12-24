@@ -143,6 +143,22 @@ public:
     virtual Result1D evaluate1D(const Document& doc, const QString& expr, const QString& part,
                                 const QVariant& parametric, QStringList& log) = 0;
 
+    // (Feusz, plan §7.6) A variable: one value, and its error: that of
+    // expression `error`, or if it is empty those of what `expr` uses
+    // carried through it (NaN: none). Throws feusz::Error, also if `expr`
+    // gives several values.
+    struct Scalar {
+        double value = 0, error = 0;
+    };
+    virtual Scalar evaluateScalar(const Document& doc, const QString& expr, const QString& error,
+                                  QStringList& log) {
+        (void)doc;
+        (void)expr;
+        (void)error;
+        (void)log;
+        throw Error(QStringLiteral("Expressions need Python"));
+    }
+
     // Veusz FunctionPlotter: `expr` evaluated in the document's context
     // (imports and definitions, no datasets) and `constants` (Veusz
     // Fit.initEnviron(): the fit's parameters) with `variable` set to

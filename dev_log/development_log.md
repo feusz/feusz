@@ -1415,3 +1415,50 @@ Checked in a container like CI's (Ubuntu 26.04, GCC 15.2, Qt 6.13.0, Python
 corrected sources build and pass all tests (without the speed tests). Such a
 container needs `LC_ALL=C.UTF-8`, or `test_batch` fails on Qt's message about
 the locale.
+
+## 2026-12-25: Variables, functions and analysis: what depends on what (step 1)
+
+The first step of stage H (`project_plan.md` §7.6).
+
+- While the value of a derived dataset is computed, what it asks the document
+  for is noted: datasets, the list of names, a list of definitions, or
+  everything. A change forgets only the values that used what changed, and
+  those that used them. Before, any change of a dataset or definition forgot
+  every value. Snapshots drawn on worker threads carry the notes with them.
+- Trust, the file name and the compatibility level still forget everything.
+- A value computed in a circle does not know all it used, so what is forgotten
+  counts as changed too, until nothing more is.
+- `MainWindow::setMode()` chooses among several modes; `setDataMode()` stays.
+
+## 2026-12-25: Variables (step 2)
+
+- `core/parts`: the parts of a document beside its datasets. They share one
+  table of names with the datasets: a name is one part. A new variable takes
+  the place of an old definition of its name, in the same undo step.
+- Expressions name variables as they name datasets (`a`, `fit1.a`,
+  `` `fit1/a` ``, `a_serr`), by the same substitution in `driver.py`. So the
+  errors carried through expressions (#593) hold for variables as well.
+  Functions, labels, 2D functions and binding values can use variables, but no
+  datasets, as before. The variables a function runs over keep their meaning.
+- Precedence: a dataset, a part, then old definitions and numpy. A variable at
+  the top level can be used in every data scope.
+- A variable that fails says why, and what uses it fails with the reason. In a
+  circle through variables or datasets it says that it depends on itself.
+- Shown by default to the digits its error allows (two digits up to 3.5 of the
+  leading decade, else one), with a power of ten from 1e5 and below 1e-3.
+- Commands: `SetVariable`, `GetVariable`, `GetParts`, `RemovePart`,
+  `RenamePart`. A `.vsz` file gets constants with the present values, labels
+  with the present text, and the commands themselves as `#feusz:` lines. A
+  dataset whose expression names a variable in a folder is written as values.
+- Renaming a variable, or an old definition, changes the expressions, labels
+  and functions that name it. Renaming a dataset changes the variables too.
+- The Variables mode (Alt+3; Alt+1 Plot, Alt+2 Data), on a frame shared by the
+  modes to come: list, editor, preview, what a part uses and where it is used.
+  An old constant stays one while it can be written as one. If other
+  definitions use it and it is to become a variable, that is refused with the
+  reason, because definitions cannot use variables.
+- A hidden pane in the window's middle widened the page's place by its least
+  width; `zoomAndPages` found it.
+
+Errors that are not independent are still added as if they were: two variables
+of one fit, for example. This is noted in `future_plan.md`.

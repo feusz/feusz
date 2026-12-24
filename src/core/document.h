@@ -4,6 +4,7 @@
 #include "core/customs.h"
 #include "core/dataset.h"
 #include "core/operations.h"
+#include "core/parts.h"
 #include "core/spec.h"
 #include "core/widget.h"
 
@@ -201,6 +202,37 @@ public:
     // those in it
     QStringList scopedNames() const;
 
+    // (Feusz, plan §7.6) The parts beside the datasets, by name
+    const Parts& parts() const {
+        noteUse(kUsesNames);
+        return m_parts;
+    }
+    // Part `name` (any spelling of its name), or nullptr
+    const Part* part(const QString& name) const;
+    const Variable* variable(const QString& name) const {
+        const Part* p = part(name);
+        return p ? std::get_if<Variable>(p) : nullptr;
+    }
+    // Low-level replacement used by OperationPartsSet: set or (nullopt)
+    // remove
+    void replacePart(const QString& name, std::optional<Part> part);
+    // Whether a dataset or a part has the name
+    bool nameTaken(const QString& name) const;
+    // The key of the part that reference `ref` names in the data scope of
+    // this thread's expressions: one in it, else that of the name at the
+    // top level. Empty if none.
+    QString partKey(const QString& ref) const;
+    // The names expressions in that scope can use for parts
+    QStringList partNames() const;
+    // What a variable is worth, computed when first needed after a change;
+    // nullptr if there is no such variable. (For itself while it is being
+    // computed: a value that says so.)
+    std::shared_ptr<const VariableValue> variableValue(const QString& name) const;
+    // Why the values of dataset `name`, needed for a part, cannot be used:
+    // it depends on the part, or could not be computed. Empty outside the
+    // computation of a part (a dataset then has the values Veusz gives it)
+    QString inputProblem(const QString& name) const;
+
     // The document's own settings and its style sheet as those of a new
     // document (for loading a file over this one)
     void resetSettings();
@@ -275,12 +307,14 @@ private:
     int m_compatLevel = 0;
     QStringList m_preserved;
     std::map<QString, DatasetEntry> m_data;
+    Parts m_parts; // (no name is in both)
     CustomList m_customs[kCustomKinds];
     bool m_trusted = false;
     QString m_fileName;
     // (Feusz, plan §7.6) What calculations use. While the value of a
     // derived part is computed, what it asks the document for is noted: a
-    // dataset ("d/" and its name, whether it exists or not), the names
+    // dataset or another part ("d/" and its name, whether it exists or
+    // not: they share their names), the names
     // there are (kUsesNames), a list of definitions (customsUse()) or
     // everything (kUsesAll). A change forgets only the values that used
     // what changed, and those that used them (forgetUses()).
@@ -315,13 +349,19 @@ private:
         std::shared_ptr<const PluginValues> values;
         Uses uses;
     };
+    struct VariableEvaluation {
+        std::shared_ptr<const VariableValue> value; // nullptr while computing
+        Uses uses;
+    };
     mutable std::map<QString, Evaluation> m_evaluations;
+    mutable std::map<QString, VariableEvaluation> m_variableValues;
     mutable std::map<std::shared_ptr<const PluginCall>, KeptPluginValues> m_pluginValues;
     // (incremented as the evaluations are cleared: see adoptEvaluations())
     mutable quint64 m_evaluationEpoch = 0;
     const Document* m_snapshotOf = nullptr;
     void clearEvaluations() const {
         m_evaluations.clear();
+        m_variableValues.clear();
         m_pluginValues.clear();
         ++m_evaluationEpoch;
     }

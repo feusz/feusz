@@ -55,6 +55,7 @@
 #include "stylesheetdialog.h"
 #include "tutorial.h"
 #include "uicolors.h"
+#include "variablespane.h"
 #include "updatecheck.h"
 #include "widgettreemodel.h"
 #ifdef FEUSZ_WITH_PYTHON
@@ -108,6 +109,7 @@
 #include <algorithm>
 #include <map>
 #include <functional>
+#include <tuple>
 
 namespace feusz::app {
 
@@ -424,6 +426,9 @@ void MainWindow::createToolbars() {
             tr("The page, to plot (Ctrl+E switches)"));
     addMode(Mode::Data, "ModeData", "kde-edit-veuszedit", tr("Data"),
             tr("The datasets' values, to edit (Ctrl+E switches)"));
+    addMode(Mode::Variables, "ModeVariables", "feusz-mode-variables", tr("Variables"),
+            tr("Single values: constants, results of expressions, texts and dates (%1)")
+                .arg(QKeySequence(tr("Alt+3")).toString(QKeySequence::NativeText)));
     m_modeActions[size_t(m_mode)]->setChecked(true);
 
     setToolbarIconSize(Preferences::instance().value(QStringLiteral("toolbar_size")).toInt());
@@ -432,6 +437,8 @@ void MainWindow::createToolbars() {
 }
 
 DataEditor* MainWindow::dataEditor() const { return m_dataEditor; }
+
+VariablesPane* MainWindow::variablesPane() const { return m_variables; }
 
 void MainWindow::closeSession() {
     // Capture sessions can outlive the dialog that started them.
@@ -658,6 +665,12 @@ void MainWindow::createDocks() {
         m_summaryLabel->setVisible(dataMode() && !summary.isEmpty());
     });
     m_modes->addWidget(m_dataEditor);
+    // (plan §7.6) the modes of the document's other parts
+    m_variables = new VariablesPane(document());
+    m_modes->addWidget(m_variables);
+    connect(m_variables, &VariablesPane::customDefinitionsRequested, this,
+            [this] { findChild<QAction*>(QStringLiteral("EditCustom"))->trigger(); });
+    connectPane(m_variables);
     // (dataset_editor.md §4) under the Data pane, in both modes: where
     // the selected datasets are used, and the buttons to add datasets
     auto* dataPane = new QWidget;
@@ -944,6 +957,21 @@ void MainWindow::createActions() {
 
     // Veusz PlotWindow's view actions (and shortcuts)
     QMenu* view = menuBar()->addMenu(tr("&View"));
+    // (Feusz, plan §7.6: the modes of the bar on the left)
+    QMenu* modeMenu = view->addMenu(tr("&Mode"));
+    modeMenu->setObjectName(QStringLiteral("ViewMode"));
+    const std::tuple<Mode, const char*, QString, QKeySequence> modeEntries[] = {
+        {Mode::Plot, "ViewModePlot", tr("&Plot"), QKeySequence(tr("Alt+1"))},
+        {Mode::Data, "ViewModeData", tr("&Data"), QKeySequence(tr("Alt+2"))},
+        {Mode::Variables, "ViewModeVariables", tr("&Variables"), QKeySequence(tr("Alt+3"))},
+    };
+    for (const auto& entry : modeEntries) {
+        const Mode mode = std::get<0>(entry);
+        QAction* a = modeMenu->addAction(std::get<2>(entry), std::get<3>(entry), this,
+                                      [this, mode] { setMode(mode); });
+        a->setObjectName(QLatin1String(std::get<1>(entry)));
+    }
+    view->addSeparator();
     m_zoomActions = {
         view->addAction(tr("Zoom &In"), QKeySequence(tr("Ctrl++")), this,
                         [this] { m_pageView->zoomIn(); }),
@@ -1311,6 +1339,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     // (bound after the docks' contents, so deleted before them)
     m_session->bind(m_pageScroll.data());
     m_session->bind(m_dataEditor.data());
+    m_session->bind(m_variables.data());
     setMode(m_mode); // (the new panes as the mode wants them)
     m_tree->expandAll();
     m_treeNameFit->fit();
@@ -2058,10 +2087,32 @@ QWidget* MainWindow::modeWidget(Mode mode) const {
     switch (mode) {
     case Mode::Data:
         return m_dataEditor;
+    case Mode::Variables:
+        return m_variables;
     case Mode::Plot:
         break;
     }
     return m_pageScroll;
+}
+
+void MainWindow::connectPane(PartsPane* pane) {
+    connect(pane, &PartsPane::message, this,
+            [this](const QString& msg) { statusBar()->showMessage(msg, 8000); });
+    connect(pane, &PartsPane::widgetRequested, this, [this](const QString& path) {
+        setMode(Mode::Plot);
+        selectWidget(path, QStringLiteral("new"));
+    });
+    connect(pane, &PartsPane::nameRequested, this, &MainWindow::showPart);
+}
+
+void MainWindow::showPart(const QString& name) {
+    if (document()->dataset(name)) {
+        setMode(Mode::Data);
+        m_dataEditor->selectDatasets({name});
+        return;
+    }
+    if (m_variables->select(name))
+        setMode(Mode::Variables);
 }
 
 void MainWindow::setMode(Mode mode) {

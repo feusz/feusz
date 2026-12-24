@@ -8,6 +8,7 @@
 
 #include "core/customs.h"
 #include "core/dataset.h"
+#include "core/parts.h"
 #include "core/setting.h"
 
 #include <QList>
@@ -248,6 +249,25 @@ public:
 private:
     CustomKind m_kind;
     CustomList m_new, m_old;
+};
+
+// (Feusz, plan §7.6) Set, replace or (nullopt) delete parts. A new one
+// takes the place of an old definition of its name. Throws feusz::Error if
+// a name is not valid or is a dataset's.
+class OperationPartsSet final : public Operation {
+public:
+    using New = std::map<QString, std::optional<Part>>;
+    explicit OperationPartsSet(New parts, QString descr = {});
+    static std::unique_ptr<OperationPartsSet> one(const QString& name, std::optional<Part> part,
+                                                  QString descr = {});
+    QString description() const override { return m_descr; }
+    QVariant apply(Document& doc) override; // returns the names
+    void revert(Document& doc) override;
+
+private:
+    New m_new, m_old;
+    QString m_descr;
+    std::optional<CustomList> m_definitions; // before, if changed
 };
 
 // Several operations applied and undone as one (OperationMultiple).

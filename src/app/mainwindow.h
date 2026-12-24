@@ -45,6 +45,8 @@ namespace feusz::app {
 class ConsoleWindow;
 class DataBrowser;
 class DataEditor;
+class PartsPane;
+class VariablesPane;
 class FormattingTabs;
 class NameColumnFit;
 class PropertyEditor;
@@ -161,10 +163,13 @@ public:
     void setDataMode(bool toData) { setMode(toData ? Mode::Data : Mode::Plot); }
     // (plan §7.6) What the middle of the window shows: the page, or an
     // editor of one kind of the document's parts
-    enum class Mode { Plot, Data };
-    static constexpr int kModes = 2;
+    enum class Mode { Plot, Data, Variables };
+    static constexpr int kModes = 3;
     Mode mode() const { return m_mode; }
     void setMode(Mode mode);
+    VariablesPane* variablesPane() const;
+    // dataset or part `name` shown in the mode that edits it
+    void showPart(const QString& name);
     // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'
     // datasets, added to `menu` if they use any
     void addShowData(QMenu* menu);
@@ -284,8 +289,10 @@ private:
     QPointer<QScrollArea> m_pageScroll; // holds the page view
     QPointer<QStackedWidget> m_modes;   // the page or the dataset editor
     QPointer<DataEditor> m_dataEditor;
+    QPointer<VariablesPane> m_variables;
     Mode m_mode = Mode::Plot;
     QWidget* modeWidget(Mode mode) const; // (its page of m_modes)
+    void connectPane(PartsPane* pane);
     bool m_formattingLeft = false; // (followFormatting()) Properties shown for it
     bool m_raisingTab = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left

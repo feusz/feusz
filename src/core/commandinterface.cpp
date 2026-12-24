@@ -4,6 +4,7 @@
 #include "core/expression.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 
@@ -12,6 +13,7 @@
 #include "core/document.h"
 #include "core/datapath.h"
 #include "core/datasetrename.h"
+#include "core/dates.h"
 #include "core/error.h"
 #include "core/importplugins.h"
 #include "core/linkedfile.h"
@@ -716,6 +718,10 @@ void CommandInterface::AddCustom(const QString& ctype, const QString& name, cons
         kind = Kind::Palette; // (Feusz)
     else
         throw Error(QStringLiteral("Invalid type"));
+    if (kind == Kind::Definition)
+        if (const Part* p = m_doc.part(definitionName(name)))
+            throw Error(QStringLiteral("There is a %1 named '%2' already")
+                            .arg(partKind(*p), definitionName(name)));
     if (kind == Kind::Colormap)
         checkColormap(val);
     else if (kind == Kind::Palette) {
@@ -757,6 +763,69 @@ void CommandInterface::RemoveCustom(const QString& name) {
         }
     }
     throw Error(QStringLiteral("Custom variable not defined"));
+}
+
+namespace {
+
+// A number or the text of an expression, as its text
+QString expressionText(const QVariant& v, const char* what) {
+    if (v.isNull())
+        return {};
+    if (v.metaType().id() == QMetaType::QString)
+        return v.toString();
+    if (const int t = v.metaType().id();
+        t == QMetaType::LongLong || t == QMetaType::Int || t == QMetaType::Double)
+        return pyRepr(v);
+    throw Error(QStringLiteral("%1 must be a number or a text").arg(QLatin1String(what)));
+}
+
+} // namespace
+
+void CommandInterface::SetVariable(const QString& name, const QVariant& value,
+                                   const QVariant& error, const QString& kind,
+                                   const QString& format) {
+    Variable v;
+    v.kind = variableKind(kind);
+    v.value = expressionText(value, "The value");
+    v.error = expressionText(error, "The error");
+    v.format = format;
+    m_doc.applyOperation(OperationPartsSet::one(name, v));
+}
+
+QVariant CommandInterface::GetVariable(const QString& name, const QString& part) const {
+    const Variable* v = m_doc.variable(name);
+    if (!v)
+        throw Error(QStringLiteral("There is no variable '%1'").arg(name));
+    const auto value = m_doc.variableValue(name);
+    if (!value->ok)
+        throw Error(QStringLiteral("Variable '%1': %2").arg(name, value->problem()));
+    if (part == QLatin1String("text"))
+        return variableText(*value, v->kind, v->format);
+    if (part == QLatin1String("error"))
+        return std::isfinite(value->error) ? QVariant(value->error) : QVariant();
+    if (part != QLatin1String("value"))
+        throw Error(QStringLiteral("The part of a variable is \"value\", \"error\" or \"text\""));
+    if (v->kind == Variable::Kind::Text)
+        return value->text;
+    if (v->kind == Variable::Kind::Date)
+        return dateFloatToString(value->number);
+    return value->number;
+}
+
+QStringList CommandInterface::GetParts(const QString& kind) const {
+    QStringList out;
+    for (const auto& [name, part] : m_doc.parts())
+        if (kind.isEmpty() || partKind(part) == kind)
+            out << name;
+    return out;
+}
+
+void CommandInterface::RemovePart(const QString& name) {
+    m_doc.applyOperation(OperationPartsSet::one(name, std::nullopt));
+}
+
+void CommandInterface::RenamePart(const QString& oldname, const QString& newname) {
+    m_doc.applyOperation(partRenameOperation(m_doc, oldname, newname, true));
 }
 
 QStringList CommandInterface::ImportString(const QString& descriptor, const QString& dstring,

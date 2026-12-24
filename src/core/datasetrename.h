@@ -16,6 +16,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 #include <map>
 #include <memory>
@@ -25,8 +26,10 @@
 
 namespace feusz {
 
+class Dataset;
 class Document;
 class Operation;
+class Setting;
 
 // A place that refers to a dataset by name
 struct DatasetReference {
@@ -85,6 +88,28 @@ QString datasetRenameCaveat(const Document& doc, const QString& name);
 // dataset name (Veusz validateDatasetName(): not blank, no back-quote).
 std::unique_ptr<Operation> datasetRenameOperation(const Document& doc, const QString& from,
                                                   const QString& to, bool references);
+
+// (Feusz, plan §7.6) The same for a part (a variable) or an old
+// definition (AddCustom(); by the name expressions use, "f" for "f(x)"):
+// `from`, renamed `to`, and the expressions and labels that name it.
+std::unique_ptr<Operation> partRenameOperation(const Document& doc, const QString& from,
+                                               const QString& to, bool references);
+
+// The datasets and parts that part or definition `name` names in its
+// expressions, sorted; and those that expression `expr` names
+QStringList partInputs(const Document& doc, const QString& name);
+QStringList expressionInputs(const Document& doc, const QString& expr,
+                             const QStringList& own = {});
+// The old definitions that use definition `name`
+QStringList definitionUsers(const Document& doc, const QString& name);
+
+// The expressions of derived dataset `ds`
+QStringList datasetExpressions(const Dataset& ds);
+
+// A setting that is an expression using parts, but no datasets: that of a
+// function plotted. The names it has of its own (x, a fit's parameters).
+bool isFunctionSetting(const Setting& setting);
+QStringList functionSettingNames(const Setting& setting);
 
 // (Feusz, dataset hierarchy H2) Renames: (from, to) pairs of dataset
 // names, applied in order by applyRenames().
