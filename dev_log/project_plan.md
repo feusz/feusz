@@ -158,18 +158,15 @@ I/O: .vsz/.vszh5/.fsz/.fszh5, atomic saves
 ### 4.4 Python
 
 - The bundled CPython is the latest stable version. User packages go to
-  a writable area, not into the signed application *(target; not yet
-  wired into `sys.path` in `src/python/runtime.cpp`)*.
+  a writable area, not into the signed application
+  (`python::userPackagesDir()`, one folder for each Python version).
 - An outside Python environment is used only if the architecture, ABI,
   native libraries and Qt all fit. Two Python DLLs never mix in one
-  process *(target; `FEUSZ_PYTHONHOME` validation is not yet
-  implemented, and `FEUSZ_PYTHON_HOME` is still compiled into bundled
-  builds)*.
+  process. `FEUSZ_PYTHONHOME` is checked before Python starts.
 - A diagnostics window shows the interpreter, version, paths and import
   failures.
 - `import feusz` works beside PyQt6 in one Python (tested on Windows;
-  Qt infix enforcement and headless Linux/macOS wheel builds still need
-  correction — see `future_plan.md`).
+  Linux and macOS wheels are still to come, see `future_plan.md` §5).
 - `feusz.embed` provides Veusz' embedding interface, also under the name
   `veusz.embed`. A dropped feature that is called reports why and what
   to use instead.

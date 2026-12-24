@@ -3,7 +3,7 @@
 # tools/wheel/build_qt.py (with a library infix) and the vcpkg toolchain
 # in CMAKE_ARGS; Windows wheels bundle the libraries and Qt's plugins.
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+requires = ["scikit-build-core>=0.10", "nanobind>=3.1,<4"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -23,5 +23,6 @@ install.components = ["python"]
 build.targets = ["feusz_pymodule"]
 
 [tool.scikit-build.cmake.define]
+FEUSZ_BUILD_APP = "OFF"
 FEUSZ_BUILD_TESTS = "OFF"
 FEUSZ_BUILD_PYMODULE = "ON"

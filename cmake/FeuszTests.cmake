@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Register either a Qt Test executable or a Python test script.
 function(feusz_register_test name)
-    set(env "QT_QPA_PLATFORM=offscreen" "FEUSZ_PYTHONHOME=" "PYTHONHOME=")
+    set(env "QT_QPA_PLATFORM=offscreen" "PYTHONHOME=")
+    if(FEUSZ_BUNDLE_PYTHON)
+        # (such a build knows no Python but the one installed with it)
+        list(APPEND env "FEUSZ_PYTHONHOME=${FEUSZ_PYTHON_HOME}")
+    else()
+        list(APPEND env "FEUSZ_PYTHONHOME=")
+    endif()
     if(WIN32)
         # Keep tests and the applications they launch out of the user's profile.
         set(profile "${CMAKE_BINARY_DIR}/Testing/profiles/${name}")

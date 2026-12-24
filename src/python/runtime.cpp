@@ -19,7 +19,9 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QScopedValueRollback>
+#include <QStandardPaths>
 #include <QStringList>
+#include <QtEndian>
 
 #include <algorithm>
 #include <cmath>
@@ -432,6 +434,71 @@ QString bundledPythonHome(const QString& appDir) {
 
 namespace {
 
+#ifdef Q_OS_WIN
+// The processor a DLL or .pyd is for (IMAGE_FILE_MACHINE_*); 0 if unknown
+quint16 machineOf(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray dos = f.read(64);
+    if (dos.size() < 64 || !dos.startsWith("MZ") ||
+        !f.seek(qFromLittleEndian<quint32>(dos.constData() + 60)))
+        return 0;
+    const QByteArray pe = f.read(6);
+    return pe.size() == 6 && pe.startsWith(QByteArrayView("PE\0\0", 4))
+               ? qFromLittleEndian<quint16>(pe.constData() + 4)
+               : quint16(0);
+}
+
+#if defined(_M_ARM64)
+constexpr quint16 ownMachine = 0xAA64;
+#elif defined(_M_X64)
+constexpr quint16 ownMachine = 0x8664;
+#else
+constexpr quint16 ownMachine = 0x014C;
+#endif
+#endif
+
+} // namespace
+
+QString pythonHomeProblem(const QString& home) {
+    const QString version = QStringLiteral("%1.%2").arg(PY_MAJOR_VERSION).arg(PY_MINOR_VERSION);
+    const QDir dir(home);
+    if (!dir.exists())
+        return QStringLiteral("there is no such folder");
+#ifdef Q_OS_WIN
+    if (!QFileInfo::exists(dir.filePath(QStringLiteral("Lib/os.py"))))
+        return QStringLiteral("it has no Python standard library (Lib\\os.py)");
+    // (Lib does not say its version; Python's DLL beside it does)
+    const QString dll =
+        QStringLiteral("python%1%2.dll").arg(PY_MAJOR_VERSION).arg(PY_MINOR_VERSION);
+    const QStringList dlls = dir.entryList({QStringLiteral("python3?.dll"),
+                                            QStringLiteral("python3??.dll")}, QDir::Files);
+    if (!dlls.isEmpty() && !dlls.contains(dll, Qt::CaseInsensitive))
+        return QStringLiteral("it is not Python %1, which this Feusz needs (it has %2)")
+            .arg(version, dlls.join(QStringLiteral(", ")));
+    for (const QString& file : {dll, QStringLiteral("DLLs/_socket.pyd")})
+        if (const quint16 machine = machineOf(dir.filePath(file));
+            machine != 0 && machine != ownMachine)
+            return QStringLiteral("it is a Python for another kind of processor");
+#else
+    if (!QFileInfo::exists(dir.filePath(QStringLiteral("lib/python%1/os.py").arg(version))))
+        return QStringLiteral("it has no standard library of Python %1, which this Feusz needs "
+                              "(lib/python%1/os.py)")
+            .arg(version);
+#endif
+    return {};
+}
+
+QString userPackagesDir() {
+    return QStringLiteral("%1/Feusz/python%2.%3/site-packages")
+        .arg(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+        .arg(PY_MAJOR_VERSION)
+        .arg(PY_MINOR_VERSION);
+}
+
+namespace {
+
 void start(State& s) {
     if (Py_IsInitialized()) {
         s.error = QStringLiteral("Feusz cannot embed Python inside another Python process");
@@ -441,21 +508,44 @@ void start(State& s) {
         s.error = QStringLiteral("cannot register the _feusz module");
         return;
     }
+    QString home = qEnvironmentVariable("FEUSZ_PYTHONHOME");
+    if (!home.isEmpty()) {
+        if (const QString problem = pythonHomeProblem(home); !problem.isEmpty()) {
+            s.error = QStringLiteral("Python cannot be started from '%1' (FEUSZ_PYTHONHOME): %2")
+                          .arg(home, problem);
+            return;
+        }
+    }
+    if (home.isEmpty() && QCoreApplication::instance())
+        home = bundledPythonHome(QCoreApplication::applicationDirPath());
+    if (home.isEmpty()) {
+#ifdef FEUSZ_PYTHON_HOME
+        home = QStringLiteral(FEUSZ_PYTHON_HOME);
+        if (const QString problem = pythonHomeProblem(home); !problem.isEmpty()) {
+            s.error = QStringLiteral("Python cannot be started from '%1', where Feusz was built "
+                                     "to find it: %2. FEUSZ_PYTHONHOME can name another folder")
+                          .arg(home, problem);
+            return;
+        }
+#else
+        // (a package: not some other Python that happens to be found)
+        s.error = QStringLiteral("the Python that comes with Feusz is missing. Install Feusz "
+                                 "again");
+        return;
+#endif
+    }
     PyConfig config;
     // isolated: PYTHONPATH etc. and the user's site directory do not
     // affect Feusz' interpreter
     PyConfig_InitIsolatedConfig(&config);
-    QString home = qEnvironmentVariable("FEUSZ_PYTHONHOME");
-    if (home.isEmpty() && QCoreApplication::instance())
-        home = bundledPythonHome(QCoreApplication::applicationDirPath());
-#ifdef FEUSZ_PYTHON_HOME
-    if (home.isEmpty())
-        home = QStringLiteral(FEUSZ_PYTHON_HOME);
-#endif
-    PyStatus status = PyStatus_Ok();
-    if (!home.isEmpty()) {
-        const std::wstring w = home.toStdWString();
-        status = PyConfig_SetString(&config, &config.home, w.c_str());
+    const std::wstring w = home.toStdWString();
+    PyStatus status = PyConfig_SetString(&config, &config.home, w.c_str());
+    // (sys.executable. Else Python looks for python3 on the path, and if that
+    // is a virtual environment's, takes its packages instead of Feusz')
+    if (!PyStatus_Exception(status) && QCoreApplication::instance()) {
+        const std::wstring self =
+            QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
+        status = PyConfig_SetString(&config, &config.executable, self.c_str());
     }
     if (!PyStatus_Exception(status))
         status = Py_InitializeFromConfig(&config);
@@ -463,6 +553,14 @@ void start(State& s) {
     if (PyStatus_Exception(status)) {
         s.error = statusError(status);
         return;
+    }
+    // (last: its packages never replace Feusz' numpy or the standard library)
+    if (const QString own = userPackagesDir(); QFileInfo(own).isDir()) {
+        PyObject* path = PySys_GetObject("path"); // (borrowed)
+        PyObject* item = PyUnicode_FromString(QDir::toNativeSeparators(own).toUtf8().constData());
+        if (!path || !item || PyList_Append(path, item) != 0)
+            PyErr_Clear();
+        Py_XDECREF(item);
     }
     loadDriver(s);
     // other threads (and later calls) take the GIL when they need it
@@ -1102,7 +1200,11 @@ QString diagnostics() {
         return QStringLiteral("Python is not available: %1").arg(error);
     nb::gil_scoped_acquire gil;
     try {
-        return toQString(driverFunction("diagnostics")());
+        return toQString(driverFunction("diagnostics")()) +
+               QStringLiteral("\nyour own packages: %1%2")
+                   .arg(QDir::toNativeSeparators(userPackagesDir()),
+                        QFileInfo(userPackagesDir()).isDir() ? QString()
+                                                             : QStringLiteral(" (none yet)"));
     } catch (const nb::python_error& e) {
         return QString::fromUtf8(e.what());
     }

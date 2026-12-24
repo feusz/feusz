@@ -40,9 +40,18 @@ endif()
 if(SKBUILD)
     option(FEUSZ_WHEEL_REQUIRE_QT_INFIX "Refuse to build a wheel with a Qt without a library infix"
         OFF)
-    get_target_property(_qtcore Qt6::Core LOCATION)
-    get_filename_component(_qtcorename "${_qtcore}" NAME_WE)
-    if(_qtcorename MATCHES "^(lib)?Qt6Core$")
+    # (Qt6Core_feusz.dll, libQt6Core_feusz.so.6, or on macOS a framework's
+    # QtCore_feusz. What cannot be told has none.)
+    set(_qtcorename "")
+    foreach(property IMPORTED_LOCATION_RELEASE IMPORTED_LOCATION_RELWITHDEBINFO
+            IMPORTED_LOCATION)
+        get_target_property(_qtcore Qt6::Core ${property})
+        if(_qtcore)
+            get_filename_component(_qtcorename "${_qtcore}" NAME_WE)
+            break()
+        endif()
+    endforeach()
+    if(NOT _qtcorename MATCHES "^(lib)?Qt6?Core_[A-Za-z0-9_]+$")
         set(_msg "this Qt has no library infix: the wheel cannot be imported together with "
                  "PyQt or PySide (build Qt with -qtlibinfix, see tools/wheel)")
         if(FEUSZ_WHEEL_REQUIRE_QT_INFIX)

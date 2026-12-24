@@ -30,6 +30,17 @@ bool initialize(QString* error = nullptr);
 // builds use the Python they were built with.
 QString bundledPythonHome(const QString& appDir);
 
+// Why Python cannot be started with the folder `home` (FEUSZ_PYTHONHOME):
+// no standard library there, or one of another version or processor;
+// empty if nothing is wrong. (Python itself would end the program, or fail
+// later in ways hard to understand.)
+QString pythonHomeProblem(const QString& home);
+
+// The user's own folder of Python packages for Feusz (one for each Python
+// version, as compiled packages need), searched after Feusz' own. Install
+// into it with the same version of Python: pip install --target <folder>
+QString userPackagesDir();
+
 // Use the embedded Python to evaluate dataset expressions (call once at
 // start-up; Python itself starts when an expression is first evaluated).
 void installExpressionEvaluator();

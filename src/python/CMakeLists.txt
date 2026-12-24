@@ -19,11 +19,14 @@ qt_add_resources(feusz_python "feusz_python_driver"
           toolsplugin.py)
 
 # Development builds find the standard library of the Python they were
-# built with; FEUSZ_PYTHONHOME overrides it at run time.
+# built with; FEUSZ_PYTHONHOME overrides it at run time. Packages with their
+# own Python (FEUSZ_BUNDLE_PYTHON) do not have that folder's name in them: it
+# is the build machine's, where anyone might put something on another.
 execute_process(COMMAND "${Python_EXECUTABLE}" -I -X utf8 -c
     "import sys; print(sys.base_prefix, end='')"
     OUTPUT_VARIABLE FEUSZ_PYTHON_HOME ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
 file(TO_CMAKE_PATH "${FEUSZ_PYTHON_HOME}" FEUSZ_PYTHON_HOME)
+set(FEUSZ_PYTHON_HOME "${FEUSZ_PYTHON_HOME}" PARENT_SCOPE) # (cmake/FeuszTests.cmake)
 message(STATUS "Feusz embedded Python ${Python_VERSION}: ${FEUSZ_PYTHON_HOME}")
 # The extension can be built in an isolated wheel build without numpy.
 # Tests also use the embedded interpreter, which sees the base installation.
@@ -50,7 +53,9 @@ if sys.argv[1] == "tests" and sys.prefix != sys.base_prefix:
     endif()
     message(STATUS "Feusz numpy: ${numpy_version}")
 endif()
-target_compile_definitions(feusz_python PRIVATE FEUSZ_PYTHON_HOME="${FEUSZ_PYTHON_HOME}")
+if(NOT FEUSZ_BUNDLE_PYTHON)
+    target_compile_definitions(feusz_python PRIVATE FEUSZ_PYTHON_HOME="${FEUSZ_PYTHON_HOME}")
+endif()
 
 # (Python_RUNTIME_LIBRARY_DIRS may name several directories)
 function(feusz_find_python_dll result name)

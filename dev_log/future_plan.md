@@ -8,10 +8,8 @@ plan is `project_plan.md`; background is in `knowledge.md`.
 The first review read the code only. A second pass on 2026-12-23 ran the
 riskiest claims against the Release build and compared them with the
 Veusz 4.2.1 source (method and results in `development_log.md`). So:
-- §1.1 holds defects that were **reproduced**. Do these first;
-- §1.2 holds the other findings (those of §1.3 are done). Unless an item says otherwise,
-  it comes from reading the code and has **not been run**: reproduce it
-  with a failing test before changing anything;
+- the reproduced defects (§1.1) and the other findings (§1.2, §1.3) are
+  corrected;
 - §1.4 holds behaviour that is the same in Veusz 4.2.1. It is not a
   porting error; wrong numbers there are corrected one by one (D23);
 - §1.5 lists claims that were checked and dropped.
@@ -23,107 +21,8 @@ The defects found in the second pass are corrected (2026-12-23; see
 
 ### 1.2 Overall design and architecture corrections
 
-1. **Security and trust boundary (`project_plan.md` §5).**
-   - *Resource limits of built-in dataset plugins (`src/python/`):* the
-     arrays they make in untrusted documents are not checked against
-     `_MAX_ELEMENTS`. First look for a plugin that makes a large result
-     from small data.
-   - *Untrusted command & file-read boundary (`src/core/vszreader.cpp`,
-     `src/core/clipboard.cpp`, `src/core/importplugins.cpp`):* file reads by
-     untrusted documents (`AddImportPath`, `ImportFile*`,
-     `ImportFITSFile`, QDP `@` includes) **stay allowed for local files,
-     network paths and devices (D21)**, so add no path checks; the
-     readers themselves must be safe on any content; restrict
-     `pasteWidgets()`, `pasteDatasets()`, and `runCommandsOnDocument()`
-     to context-specific command allow-lists instead of
-     `ScriptRunner::Live`.
-   - *Trust UX & persistence (`src/app/mainwindow.cpp`,
-     `src/app/preferencesdialog.cpp`, `src/pymodule/`):* hide/disable
-     "Add to trusted locations" for PNG-embedded documents; mark
-     documents trusted on `saveFile()`; implement bounded, deduplicated
-     hash-based trust per §5.3 (or explicitly amend §5.3); check
-     `isUnsuitableTrustLocation()` in `Preferences > Security`; use
-     case-insensitive + symlink-resolved (`canonicalFilePath()`) checks
-     on macOS/Windows.
-2. **Concurrency, snapshots and object lifetime (`knowledge.md` §3.5, §4.1).**
-   - *Immutable snapshots:* remove shared mutable state from
-     `PluginCall` (`src/core/derived.h/.cpp`) by moving plugin
-     evaluation caching into per-document `Document::m_evaluations` and
-     storing `std::weak_ptr<const Dataset>` in `PluginCall::outputs`;
-     synchronize or isolate `Picture`'s `QSvgRenderer` cache
-     (`src/render/picture.cpp`, `shapes.cpp`) and `threed/scene.cpp`'s
-     `init_fragments_size`.
-   - *Python runtime & console concurrency:* synchronize lazy
-     `python::initialize()` / `initializeInProcess()` with a mutex or
-     `std::call_once` (`src/python/runtime.cpp`); scope `Console::run`
-     `sys.stdout`/`sys.stderr` redirection to the console thread (or
-     queue to GUI thread) so worker threads cannot touch `QTextEdit`;
-     avoid caching cancelled/timed-out `_contexts` in
-     `_add_definition` (`driver.py`).
-   - *GUI modal & window lifecycle:* rework `runInBackground()`
-     (`src/app/backgroundwork.cpp`) so cancelling keeps modality active
-     until the worker exits and never risks deleting a stack-allocated
-     `QProgressDialog` if `parent` closes during `QEventLoop::exec()`;
-     heap-allocate the initial `MainWindow` in `main.cpp` with
-     `Qt::WA_DeleteOnClose` (and guard `showing()`/`openInWindow()`
-     with `isVisible()`); eliminate raw `Widget*`/`QTableWidgetItem*`
-     held across modal dialogs (`mainwindow.cpp:2573`,
-     `exportdialog.cpp:466`, `palettedialog.cpp:329`); register
-     `qAddPostRoutine` to clear static `QIcon`/`QPixmap`/`QSvgRenderer`
-     caches before `QApplication` teardown.
-   - *COM STA re-entrancy & wire framing (`src/ole/`, `src/olelink/`):*
-     detach `editor` and hold local AddRef'd `site` / `QPointer<EditChannel>`
-     guards before outgoing STA COM calls (`SaveObject`, `ShowObject`,
-     `emit received`); do not call `readPendingEdits()` in
-     `Close(OLECLOSE_NOSAVE)`; serialize `EditMessage::text` as UTF-8
-     (or raise `maxEditMessageBytes` to cover UTF-16 64 MiB + 64 MiB
-     EMF); verify pipe client PID (`GetNamedPipeClientProcessId`),
-     avoid passing `--ole-key` on the command line, and bound pending
-     pipe connections and buffer reads.
-3. **Python runtime, wheels and build decoupling (`project_plan.md` §4.4, §10).**
-   - Validate `FEUSZ_PYTHONHOME` (version/ABI/architecture) before
-     `Py_InitializeFromConfig`, omit hardcoded build-host
-     `FEUSZ_PYTHON_HOME` when `FEUSZ_BUNDLE_PYTHON=ON`, and add a
-     versioned writable user `site-packages` directory to `sys.path`
-     (so packaged users can install `iminuit` and other libraries).
-   - Decouple `src/render` and `src/pymodule` from `FEUSZ_BUILD_APP`
-     in `CMakeLists.txt`, request `Python` `Development.Embed` only
-     when building the app or tests, check `find_package(nanobind)`
-     before `FetchContent` (pinning `FetchContent` to a commit SHA),
-     fix the `LOCATION`-based Qt infix check in
-     `src/pymodule/CMakeLists.txt` to fail closed on all platforms,
-     use `os.add_dll_directory` on Windows, and add Linux
-     (`auditwheel`) and macOS (`delocate`) wheel builds.
-4. **Format contracts, Veusz dialect and API parity (`project_plan.md` §6, §7.4).**
-   - Align `SetToReference` list round-trip and `ScriptRunner::finish()`
-     partial-load status.
-   - Align `feusz.Document.Export()` with `batch.cpp` (accept
-     positive `pdfdpi`/`svgdpi` and `DocColors` names; validate
-     `quality`); add an optional `mode=` to `Load`/`Save`, and clear
-     messages for dropped features (`.eps`/`.ps` and `Embedded` methods).
-5. **Release process, supply chain and licence compliance (`project_plan.md` §10, §11).**
-   - Synchronize versions in `CMakeLists.txt`, `pyproject.toml`, and
-     `vcpkg.json` (currently `0.0.2` despite tags `v0.0.3`–`v0.0.4`),
-     delete stray git tag `push`, and run `check_version.py` across all
-     three files on every CI run (not only on tags).
-   - Pin third-party GitHub Actions to commit SHAs, pin and SHA-256
-     verify `linuxdeploy` / `linuxdeploy-plugin-qt` / `appimagetool`
-     instead of mutable `continuous` URLs in `release.yml`, fix input
-     quoting and UBSan flags in `fuzz.yml`, and replace deprecated
-     `codesign --deep` with bottom-up signing before notarization.
-   - Fix legal/packaging omissions: ensure `bundle_python.py` copies
-     from `platlib` as well as `purelib` and check in a built Linux
-     and macOS package that CPython's `LICENSE.txt` is there (the script
-     copies the whole library folder, where python.org and setup-python
-     builds keep it); include `LICENSE` and
-     `THIRD_PARTY_LICENSES.md` in the wheel and `src/app/icons/LICENSE-icons`
-     in app packages; add `nodes.py`, `toolsplugin.py` and
-     `tests/data/selftests/*` to `THIRD_PARTY_LICENSES.md`; restore
-     Veusz copyright notices on `scene3d.cpp`, `axis3d.cpp`,
-     `plotters3d.cpp`, and `tutorial.cpp`; remove stale `kde_*.svg`
-     from the "may be adopted later" line; add missing SPDX headers to
-     `CMakeLists.txt` files and `extract_veusz_spec.py`; and include
-     Feusz' copyright and third-party license access in `AboutDialog`.
+All are corrected (2026-12-24; see `development_log.md`), but for what needs
+other systems: see §2 and §5 (Signing, Publishing).
 
 ### 1.3 Specific implementation corrections
 
@@ -223,9 +122,13 @@ Do not work on these again without new evidence.
      offscreen only.
    - Print on a real printer, and exercise the Release build in Office.
    - Check PowerPoint's in-place behaviour, which needs a slide view.
-   - Verify the installed macOS and Linux packages. Windows passed the
+   - Verify the installed macOS and Linux packages, and that Python's
+     licence is in them. Windows passed the
      installed SVG and bundled Python checks.
 2. **First runs of CI jobs that have not run yet.**
+   - The workflows changed on 2026-12-24: actions pinned to commits, the
+     AppImage tools by checksum, `check_version.py`, and the wheel built
+     without the application.
    - The weekly fuzz job (`.github/workflows/fuzz.yml`) has not had a
      scheduled run. `fuzz_data.py` has run on Windows only, without
      sanitizers, which may find more.
@@ -306,10 +209,11 @@ relevant). Every open issue is listed below.
 ## 5. Stages E–G (from the plan)
 
 - **Signing:** Authenticode, Developer ID and notarisation (#831).
-  Secrets in GitHub Environments.
-- **Publishing:** the `feusz` wheel on PyPI, tested beside PyQt and
-  PySide and without a Qt development setup. Linux: Flatpak, and an APT
-  repository or PPA.
+  Secrets in GitHub Environments. Sign the macOS bundle from the inside
+  out before notarisation, instead of with `codesign --deep`.
+- **Publishing:** wheels for Linux (`auditwheel`) and macOS (`delocate`);
+  the `feusz` wheel on PyPI, tested beside PyQt and PySide and without a
+  Qt development setup. Linux: Flatpak, and an APT repository or PPA.
 - **Release for migration (stage F):** a migration guide, the table of
   supported systems, the known differences from Veusz, distribution
   channels.

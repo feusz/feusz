@@ -14,9 +14,6 @@
 #            (.github/workflows/release.yml)
 # The wheel (component "python", pyproject.toml) is separate.
 
-option(FEUSZ_BUNDLE_PYTHON
-       "Install the Python standard library and numpy with Feusz (for releases)" OFF)
-
 include(GNUInstallDirs)
 
 install(TARGETS feusz COMPONENT app

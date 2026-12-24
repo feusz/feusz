@@ -195,6 +195,8 @@ private:
             return column == 0 ? tr("Name of colormap")
                                : tr("Definition of colormap, defined as lists of RGB tuples, e.g. "
                                     "\"((0,0,0),(255,255,255))\"");
+        case Kind::Palette: // (palettes have a dialog of their own)
+            break;
         }
         return {};
     }

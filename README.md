@@ -258,7 +258,16 @@ python -I tools/packaging/smoke_test.py <dir>/bin/feusz.exe <outdir>   # optiona
 The Python copied is the one Feusz was built with (with numpy installed
 in it); Feusz finds it beside its program (`bin/python` on Windows,
 `Contents/Resources/python` in the macOS bundle, `lib/feusz/python` on
-Linux), and `FEUSZ_PYTHONHOME` overrides it. The workflow
+Linux), and `FEUSZ_PYTHONHOME` overrides it (a Python of the same version).
+To use other Python packages in Feusz, such as iminuit, install them with
+the same version of Python into the folder of your own that Help > Python
+Diagnostics names:
+
+```sh
+python3.13 -m pip install --target "<folder>" iminuit
+```
+
+Feusz looks there last, when it starts. The workflow
 `.github/workflows/release.yml` makes the packages on GitHub Actions: a
 zip for Windows (x64), a disk image for macOS (Apple silicon) and an
 AppImage for Linux (x86_64), each checked by `smoke_test.py`; a tag `v*`

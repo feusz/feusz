@@ -1362,3 +1362,37 @@ workflows have not run on GitHub.
   (only style sheets are saved with all settings, and they have none). A
   document with statements Feusz cannot apply still opens; they are named in
   a warning and saved again.
+
+## 2026-12-24: Python at start, and building the package alone
+
+`future_plan.md` §1.2, group 3.
+
+- A `FEUSZ_PYTHONHOME` that is no Python for this Feusz (another version or
+  processor, or none) is refused with the reason. Tests: `homeProblems`.
+- Feusz with its own Python (`FEUSZ_BUNDLE_PYTHON`) no longer holds the name of
+  the build machine's Python folder. Without its own it says so, and does not
+  start another. Tests of such a build use `FEUSZ_PYTHONHOME`.
+- Linux and macOS: Feusz started where a Python virtual environment is active
+  took that environment's packages instead of its own numpy, so expressions
+  failed. Python looks for `python3` on the path; it is now told Feusz'
+  program. Test: `insideVirtualEnvironment`.
+- Packages of the user's own go into a folder for each version of Python
+  (`python::userPackagesDir()`, shown by Help > Python Diagnostics). It is
+  searched last, so they never replace Feusz' numpy. Test:
+  `usersPackagesFound`.
+- `src/render` and `src/pymodule` build without the application. Wheels are
+  built so: 105 files, without Qt Widgets, and without libpython, which wheel
+  build images do not have.
+- An installed nanobind (3.1 or later) is used; otherwise 3.1.0 is fetched by
+  its commit. The check for a Qt with a library infix also works for macOS
+  frameworks, and a Qt it cannot tell counts as one without.
+- `os.add_dll_directory()` was in use already.
+- GCC refused `customdialog.cpp` and `propertyeditor.cpp` with warnings as
+  errors, as CI builds.
+- Not done: wheels for Linux and macOS (now in §5, Publishing).
+
+All tests pass on Windows. On Ubuntu 24.04 (WSL; GCC 13, warnings as errors,
+without HDF5) all pass but the four that need HDF5; the package built alone
+passes its tests there too. An incremental build there, with files unpacked
+over older ones, kept an object file made with an old header and crashed:
+unpack with new times (`tar -m`) or build afresh.

@@ -18,6 +18,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QTest>
@@ -26,6 +29,8 @@
 #include <thread>
 
 #include <cmath>
+#include <cstdio>
+#include <patchlevel.h> // (Python's version)
 
 using namespace feusz;
 
@@ -72,6 +77,97 @@ private slots:
         QVERIFY2(python::initialize(&error), qPrintable(error));
         python::installExpressionEvaluator();
         QVERIFY(python::diagnostics().contains(QLatin1String("numpy")));
+        // (where to install packages, also before there are any)
+        QVERIFY(python::diagnostics().contains(QDir::toNativeSeparators(python::userPackagesDir())));
+    }
+
+    // The user's own packages (usersPackages(), in a program of its own:
+    // Python looks for them as it starts)
+    void usersPackagesFound() {
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--users-packages")});
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(child.readAllStandardOutput().trimmed(), QByteArray());
+        QCOMPARE(child.exitCode(), 0);
+    }
+
+    // Feusz started where a virtual environment is active (its python3 the
+    // first on the path): its own numpy is still found
+    void insideVirtualEnvironment() {
+#ifdef Q_OS_WIN
+        QSKIP("Python does not look on the path on Windows");
+#else
+        QTemporaryDir venv;
+        QVERIFY(QDir(venv.path()).mkdir(QStringLiteral("bin")));
+        QFile cfg(venv.filePath(QStringLiteral("pyvenv.cfg")));
+        QVERIFY(cfg.open(QIODevice::WriteOnly));
+        cfg.write("home = /usr/bin\ninclude-system-site-packages = false\n");
+        cfg.close();
+        QFile python(venv.filePath(QStringLiteral("bin/python3")));
+        QVERIFY(python.open(QIODevice::WriteOnly));
+        python.write("#!/bin/sh\n");
+        python.close();
+        QVERIFY(python.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QProcess child;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("PATH"), venv.filePath(QStringLiteral("bin")) + u':' +
+                                               env.value(QStringLiteral("PATH")));
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--numpy")});
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(child.readAllStandardOutput().trimmed(), QByteArray());
+        QCOMPARE(child.exitCode(), 0);
+#endif
+    }
+
+    // FEUSZ_PYTHONHOME: what is no Python for this Feusz is refused
+    void homeProblems() {
+        QTemporaryDir root;
+        QVERIFY(python::pythonHomeProblem(root.filePath(QStringLiteral("none")))
+                    .contains(QLatin1String("no such folder")));
+        QVERIFY(python::pythonHomeProblem(root.path()).contains(QLatin1String("standard library")));
+        const auto write = [&](const QString& name, const QByteArray& text) {
+            const QString path = root.filePath(name);
+            QFile f(path);
+            return QDir().mkpath(QFileInfo(path).path()) && f.open(QIODevice::WriteOnly) &&
+                   f.write(text) == text.size();
+        };
+#ifdef Q_OS_WIN
+        const QString dll =
+            QStringLiteral("python%1%2.dll").arg(PY_MAJOR_VERSION).arg(PY_MINOR_VERSION);
+        QVERIFY(write(QStringLiteral("Lib/os.py"), {}));
+        QCOMPARE(python::pythonHomeProblem(root.path()), QString()); // (as the one bundled)
+        QVERIFY(write(QStringLiteral("python3.dll"), {}));
+        QCOMPARE(python::pythonHomeProblem(root.path()), QString());
+        QVERIFY(write(QStringLiteral("python36.dll"), {}));
+        QVERIFY(python::pythonHomeProblem(root.path()).contains(QLatin1String("python36.dll")));
+        QVERIFY(write(dll, {}));
+        QCOMPARE(python::pythonHomeProblem(root.path()), QString());
+        // (a DLL for 32-bit ARM)
+        QByteArray pe(70, '\0');
+        pe.replace(0, 2, "MZ");
+        pe[60] = 64;
+        pe.replace(64, 6, QByteArray("PE\0\0\xc4\x01", 6));
+        QVERIFY(write(dll, pe));
+        QVERIFY(python::pythonHomeProblem(root.path()).contains(QLatin1String("processor")));
+#else
+        QVERIFY(write(QStringLiteral("lib/python3.6/os.py"), {}));
+        QVERIFY(python::pythonHomeProblem(root.path()).contains(QLatin1String("needs")));
+        QVERIFY(write(QStringLiteral("lib/python%1.%2/os.py")
+                          .arg(PY_MAJOR_VERSION)
+                          .arg(PY_MINOR_VERSION), {}));
+        QCOMPARE(python::pythonHomeProblem(root.path()), QString());
+#endif
+        // (a program started with it says so, and does not end by itself)
+        QProcess child;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("FEUSZ_PYTHONHOME"), root.filePath(QStringLiteral("none")));
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--start-python")});
+        QVERIFY(child.waitForFinished(20000));
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(child.exitCode(), 3);
+        QVERIFY(child.readAllStandardOutput().contains("FEUSZ_PYTHONHOME"));
     }
 
     // plan §11: the standard library shipped beside Feusz' program
@@ -1084,5 +1180,60 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(TestPython)
+// The user's own packages: a new one, and one Feusz has itself (its own is
+// used). Returns what is wrong.
+static QString usersPackages() {
+    QStandardPaths::setTestModeEnabled(true);
+    QDir own(python::userPackagesDir());
+    if (!own.absolutePath().contains(QLatin1String("test")) ||
+        !QDir().mkpath(own.absolutePath()))
+        return QStringLiteral("no folder for the test: ") + own.absolutePath();
+    const auto remove = qScopeGuard([&] {
+        own.removeRecursively();
+        QDir().rmdir(QFileInfo(own.absolutePath()).path());
+    });
+    for (const char* name : {"feusz_users_package", "numpy"}) {
+        QFile f(own.filePath(QLatin1String(name) + QStringLiteral(".py")));
+        if (!f.open(QIODevice::WriteOnly) || f.write("value = 42\n") < 0)
+            return f.errorString();
+    }
+    QString error;
+    if (!python::initialize(&error))
+        return error;
+    Document doc;
+    return python::runCommandScript(doc,
+                                    QStringLiteral("import feusz_users_package, numpy\n"
+                                                   "assert feusz_users_package.value == 42\n"
+                                                   "assert not hasattr(numpy, 'value')\n"
+                                                   "Add('page')\n"),
+                                    QStringLiteral("a.fsz"), {})
+        .error;
+}
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    // (homeProblems: start Python and say what is wrong)
+    if (app.arguments().value(1) == QLatin1String("--start-python")) {
+        QString error;
+        if (python::initialize(&error))
+            return 0;
+        std::puts(qPrintable(error));
+        return 3;
+    }
+    if (app.arguments().value(1) == QLatin1String("--numpy")) {
+        const QString found = python::diagnostics();
+        if (!found.contains(QLatin1String("cannot be imported")))
+            return 0;
+        std::puts(qPrintable(found));
+        return 1;
+    }
+    if (app.arguments().value(1) == QLatin1String("--users-packages")) {
+        const QString error = usersPackages();
+        std::puts(qPrintable(error));
+        return error.isEmpty() ? 0 : 1;
+    }
+    TestPython test;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&test, argc, argv);
+}
 #include "test_python.moc"

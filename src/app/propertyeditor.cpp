@@ -1820,9 +1820,8 @@ QWidget* PropertyEditor::seriesPaletteEditor(const QString& path, const QString&
     auto* layout = new QHBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    Setting* s = nullptr;
     try {
-        s = m_doc->resolveSetting(nullptr, path);
+        m_doc->resolveSetting(nullptr, path);
     } catch (const Error&) {
         return box;
     }
