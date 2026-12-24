@@ -312,7 +312,7 @@ nb::list datasetList() {
     if (!g_evalDoc)
         raiseValueError(QStringLiteral("no expression is being evaluated"));
     nb::list out;
-    for (const auto& [name, entry] : g_evalDoc->datasets())
+    for (const auto& [name, entry] : g_evalDoc->datasetsByName())
         out.append(nb::make_tuple(toPyStr(name), entry.dataset->dimensions(),
                                   toPyStr(entry.dataset->dataType()),
                                   toPyStr(entry.dataset->veuszClass())));

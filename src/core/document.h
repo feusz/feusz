@@ -8,6 +8,7 @@
 #include "core/widget.h"
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <deque>
@@ -155,7 +156,18 @@ public:
     void setCompatLevel(int level);
 
     // Datasets by name, sorted (Veusz Document.data).
-    const std::map<QString, DatasetEntry>& datasets() const { return m_data; }
+    // (Feusz) A calculation that asks for them depends on all of them:
+    // see datasetsByName() and "what calculations use" below.
+    const std::map<QString, DatasetEntry>& datasets() const {
+        noteUse(kUsesAll);
+        return m_data;
+    }
+    // (Feusz) The same, for a calculation that reads only the names and
+    // kinds of the datasets there, not their values
+    const std::map<QString, DatasetEntry>& datasetsByName() const {
+        noteUse(kUsesNames);
+        return m_data;
+    }
     // (Feusz, dataset hierarchy H1) `name` may be any spelling of a
     // canonical name ("/grp/x" for "grp/x"; datapath::canonical()).
     std::shared_ptr<const Dataset> dataset(const QString& name) const;
@@ -197,7 +209,10 @@ public:
     // def_colors, def_colormaps), in order: (name, value).
     using CustomKind = feusz::CustomKind;
     using CustomList = feusz::CustomList;
-    const CustomList& customs(CustomKind kind) const { return m_customs[int(kind)]; }
+    const CustomList& customs(CustomKind kind) const {
+        noteUse(customsUse(kind));
+        return m_customs[int(kind)];
+    }
     // Low-level replacement used by OperationCustomsSet.
     void replaceCustoms(CustomKind kind, CustomList list);
 
@@ -263,17 +278,45 @@ private:
     CustomList m_customs[kCustomKinds];
     bool m_trusted = false;
     QString m_fileName;
+    // (Feusz, plan §7.6) What calculations use. While the value of a
+    // derived part is computed, what it asks the document for is noted: a
+    // dataset ("d/" and its name, whether it exists or not), the names
+    // there are (kUsesNames), a list of definitions (customsUse()) or
+    // everything (kUsesAll). A change forgets only the values that used
+    // what changed, and those that used them (forgetUses()).
+    using Uses = QSet<QString>;
+    static const QString kUsesAll, kUsesNames;
+    static QString customsUse(CustomKind kind) {
+        return QStringLiteral("customs/%1").arg(int(kind));
+    }
+    static QString datasetUse(const QString& name) { return QStringLiteral("d/") + name; }
+    // (collects the uses of one computation on this thread, and gives them
+    // to the computation it is part of)
+    class UsesFrame;
+    void noteUse(const QString& use) const {
+        if (t_frame)
+            addUse(use);
+    }
+    void addUse(const QString& use) const;
+    void addUses(const Uses& uses) const;
+    void forgetUses(Uses changed) const;
+    static thread_local UsesFrame* t_frame;
+
     // Values of derived datasets. They depend only on the datasets, the
     // custom definitions, trust (and, to be safe, the compatibility level
-    // and file name), whose setters clear them: not on widgets, so that
-    // editing a widget does not recompute every derived dataset.
+    // and file name): not on widgets, so that editing a widget does not
+    // recompute every derived dataset.
     struct Evaluation {
         std::shared_ptr<const Dataset> values; // nullptr while computing
         QStringList log;
+        Uses uses;
+    };
+    struct KeptPluginValues {
+        std::shared_ptr<const PluginValues> values;
+        Uses uses;
     };
     mutable std::map<QString, Evaluation> m_evaluations;
-    mutable std::map<std::shared_ptr<const PluginCall>, std::shared_ptr<const PluginValues>>
-        m_pluginValues;
+    mutable std::map<std::shared_ptr<const PluginCall>, KeptPluginValues> m_pluginValues;
     // (incremented as the evaluations are cleared: see adoptEvaluations())
     mutable quint64 m_evaluationEpoch = 0;
     const Document* m_snapshotOf = nullptr;

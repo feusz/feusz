@@ -14,6 +14,60 @@
 
 namespace feusz {
 
+const QString Document::kUsesAll = QStringLiteral("*");
+const QString Document::kUsesNames = QStringLiteral("names");
+thread_local Document::UsesFrame* Document::t_frame = nullptr;
+
+class Document::UsesFrame {
+public:
+    explicit UsesFrame(const Document* doc) : m_doc(doc), m_outer(t_frame) { t_frame = this; }
+    ~UsesFrame() {
+        t_frame = m_outer;
+        // (what a part of a computation used, the whole used)
+        if (m_outer && m_outer->m_doc == m_doc)
+            m_outer->uses.unite(uses);
+    }
+    UsesFrame(const UsesFrame&) = delete;
+    UsesFrame& operator=(const UsesFrame&) = delete;
+
+    Uses uses;
+
+private:
+    friend class Document;
+    const Document* m_doc;
+    UsesFrame* m_outer;
+};
+
+void Document::addUse(const QString& use) const {
+    if (t_frame && t_frame->m_doc == this)
+        t_frame->uses.insert(use);
+}
+
+void Document::addUses(const Uses& uses) const {
+    if (t_frame && t_frame->m_doc == this)
+        t_frame->uses.unite(uses);
+}
+
+void Document::forgetUses(Uses changed) const {
+    ++m_evaluationEpoch;
+    changed.insert(kUsesAll);
+    // (the uses of a value include those of the values it used, but not in
+    // a circle, where one was not known yet: so those forgotten count too)
+    for (bool more = true; more;) {
+        more = false;
+        for (auto it = m_evaluations.begin(); it != m_evaluations.end();) {
+            if (!it->second.uses.intersects(changed)) {
+                ++it;
+                continue;
+            }
+            more = true;
+            changed.insert(datasetUse(it->first));
+            it = m_evaluations.erase(it);
+        }
+    }
+    std::erase_if(m_pluginValues, [&](const auto& e) { return e.second.uses.intersects(changed); });
+}
+
 Document::Document(std::shared_ptr<const Spec> spec, QObject* parent)
     : QObject(parent), m_spec(std::move(spec)) {
     const WidgetTypeSpec* rootType = m_spec->widgetType(QStringLiteral("document"));
@@ -183,12 +237,17 @@ void Document::adoptEvaluations(const Document& copy) {
 std::shared_ptr<const PluginValues> Document::pluginValues(
     const std::shared_ptr<const PluginCall>& call) const {
     const auto it = m_pluginValues.find(call);
-    return it == m_pluginValues.end() ? nullptr : it->second;
+    if (it == m_pluginValues.end())
+        return nullptr;
+    addUses(it->second.uses);
+    return it->second.values;
 }
 
 void Document::keepPluginValues(const std::shared_ptr<const PluginCall>& call,
                                 std::shared_ptr<const PluginValues> values) const {
-    m_pluginValues[call] = std::move(values);
+    // (made in the computation of one of its outputs)
+    m_pluginValues[call] = {std::move(values), t_frame && t_frame->m_doc == this ? t_frame->uses
+                                                                                 : Uses{kUsesAll}};
 }
 
 std::unique_ptr<Widget> Document::makeWidget(const QString& type, const QString& name) {
@@ -497,20 +556,26 @@ void Document::trimHistory() {
 
 std::shared_ptr<const Dataset> Document::dataset(const QString& name) const {
     auto it = m_data.find(name);
+    noteUse(datasetUse(name));
     if (it == m_data.end()) {
         const QString key = datapath::canonical(name);
         if (key == name)
             return nullptr;
+        noteUse(datasetUse(key));
         it = m_data.find(key);
     }
     return it == m_data.end() ? nullptr : it->second.dataset;
 }
 
 QString Document::datasetKey(const QString& name) const {
+    noteUse(datasetUse(name));
     if (m_data.count(name))
         return name;
     const QString key = datapath::canonical(name);
-    return key != name && m_data.count(key) ? key : QString();
+    if (key == name)
+        return {};
+    noteUse(datasetUse(key));
+    return m_data.count(key) ? key : QString();
 }
 
 void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry) {
@@ -519,11 +584,21 @@ void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEnt
     const auto old = dataset(name);
     if (old && (!entry || old != entry->dataset))
         m_historyBytes += datasetMemory(old.get());
+    const auto it = m_data.find(name);
+    const auto was = it == m_data.end() ? nullptr : it->second.dataset;
+    const auto now = entry ? entry->dataset : nullptr;
     if (entry)
         m_data[name] = std::move(*entry);
     else
         m_data.erase(name);
-    clearEvaluations();
+    if (was && was == now)
+        return; // (its tags or link)
+    Uses changed{datasetUse(name)};
+    if (!was || !now || was->dimensions() != now->dimensions() ||
+        was->dataType() != now->dataType() || was->veuszClass() != now->veuszClass())
+        changed.insert(kUsesNames);
+    m_evaluations.erase(name);
+    forgetUses(std::move(changed));
 }
 
 namespace {
@@ -557,6 +632,7 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
         return ds;
     if (auto it = m_evaluations.find(name); it != m_evaluations.end()) {
         if (it->second.values) {
+            addUses(it->second.uses);
             report(name, it->second.log);
             return it->second.values;
         }
@@ -573,7 +649,13 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
     // ((Feusz, dataset hierarchy H3) its names at the top level, as in
     // Veusz, whichever widget needs it)
     const DataScopeGuard top{QString()};
-    std::shared_ptr<const Dataset> values = derived->compute(*this, log);
+    std::shared_ptr<const Dataset> values;
+    Uses uses;
+    {
+        UsesFrame frame(this);
+        values = derived->compute(*this, log);
+        uses = frame.uses;
+    }
     forget.dismiss();
     Evaluation& e = m_evaluations[name];
     if (e.log.contains(QLatin1String("circular"))) {
@@ -581,6 +663,7 @@ std::shared_ptr<const Dataset> Document::evaluated(const QString& spelt) const {
     }
     e.values = values;
     e.log = log;
+    e.uses = std::move(uses);
     report(name, log);
     return values;
 }
@@ -624,6 +707,7 @@ QStringList Document::scopedEvaluationLog(const QString& ref) const {
 
 QStringList Document::scopedNames() const {
     const QString scope = expressionDataScope();
+    noteUse(kUsesNames);
     QStringList out;
     for (const auto& kv : m_data)
         if (datapath::isWithin(kv.first, scope))
@@ -632,8 +716,10 @@ QStringList Document::scopedNames() const {
 }
 
 void Document::replaceCustoms(CustomKind kind, CustomList list) {
+    if (m_customs[int(kind)] == list)
+        return;
     m_customs[int(kind)] = std::move(list);
-    clearEvaluations();
+    forgetUses({customsUse(kind)});
 }
 
 void Document::setTrusted(bool trusted) {

@@ -14,6 +14,7 @@
 #include <QSize>
 #include <QUrl>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -156,8 +157,14 @@ public:
     // dataset editor's table); the Data pane (with where the selected
     // datasets are used, and buttons to add them) and the history are in
     // both. Ctrl+E switches.
-    bool dataMode() const { return m_dataMode; }
-    void setDataMode(bool toData);
+    bool dataMode() const { return m_mode == Mode::Data; }
+    void setDataMode(bool toData) { setMode(toData ? Mode::Data : Mode::Plot); }
+    // (plan §7.6) What the middle of the window shows: the page, or an
+    // editor of one kind of the document's parts
+    enum class Mode { Plot, Data };
+    static constexpr int kModes = 2;
+    Mode mode() const { return m_mode; }
+    void setMode(Mode mode);
     // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'
     // datasets, added to `menu` if they use any
     void addShowData(QMenu* menu);
@@ -277,7 +284,8 @@ private:
     QPointer<QScrollArea> m_pageScroll; // holds the page view
     QPointer<QStackedWidget> m_modes;   // the page or the dataset editor
     QPointer<DataEditor> m_dataEditor;
-    bool m_dataMode = false;
+    Mode m_mode = Mode::Plot;
+    QWidget* modeWidget(Mode mode) const; // (its page of m_modes)
     bool m_formattingLeft = false; // (followFormatting()) Properties shown for it
     bool m_raisingTab = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
@@ -293,8 +301,7 @@ private:
     void watchFile(bool restamp);
     void fileChangedOnDisk(const QString& path);
     QByteArray m_defaultLayout; // (the docks and toolbars as first made)
-    QAction* m_modePlot = nullptr;
-    QAction* m_modeData = nullptr;
+    std::array<QAction*, kModes> m_modeActions{}; // by Mode
     QLabel* m_zoomLabel = nullptr;
     QLabel* m_axisValuesLabel = nullptr;
     // Feusz (dataset_editor.md §6.3): the selected cells' sum, ... in the Data mode

@@ -1081,6 +1081,74 @@ private slots:
         QCOMPARE(valuesOf(constants, QStringLiteral("e")), (Column{1048576, 1048577}));
     }
 
+    // (plan 7.6) only what depends on a change is computed again
+    void onlyDependentsComputed() {
+        Document doc;
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
+        ci.SetData(QStringLiteral("z"), QVariantList{7});
+        const auto expr = [&](const char* name, const char* e) {
+            ci.SetDataExpression(QString::fromLatin1(name), QString::fromLatin1(e), {}, {}, {}, true);
+        };
+        expr("a", "x*2");
+        expr("b", "a+1"); // (through a)
+        expr("c", "z*3");
+        ci.DatasetPlugin(QStringLiteral("Extremes"),
+                         {{QStringLiteral("ds_in"), QStringList{QStringLiteral("a")}},
+                          {QStringLiteral("ds_min"), QStringLiteral("lo")},
+                          {QStringLiteral("ds_max"), QStringLiteral("hi")}});
+        ci.FilterDatasets(QStringLiteral("z>1"), {QStringLiteral("z")}, QString(),
+                          QStringLiteral("_f"));
+        const QStringList names{QStringLiteral("a"),  QStringLiteral("b"),  QStringLiteral("c"),
+                                QStringLiteral("lo"), QStringLiteral("hi"), QStringLiteral("z_f")};
+        const auto values = [&] {
+            std::map<QString, std::shared_ptr<const Dataset>> out;
+            for (const QString& n : names)
+                out[n] = doc.evaluated(n);
+            return out;
+        };
+        const auto kept = [&](const std::map<QString, std::shared_ptr<const Dataset>>& before) {
+            QStringList out;
+            for (const auto& [n, ds] : values())
+                if (before.at(n) == ds)
+                    out << n;
+            return out;
+        };
+        auto before = values();
+        QCOMPARE(kept(before).size(), names.size());
+        ci.SetData(QStringLiteral("x"), QVariantList{3});
+        QCOMPARE(kept(before), (QStringList{QStringLiteral("c"), QStringLiteral("z_f")}));
+        QCOMPARE(valuesOf(doc, QStringLiteral("b")), Column{7});
+        QCOMPARE(valuesOf(doc, QStringLiteral("hi")), Column{6});
+        before = values();
+        ci.SetData(QStringLiteral("z"), QVariantList{8});
+        QCOMPARE(kept(before), (QStringList{QStringLiteral("a"), QStringLiteral("b"),
+                                            QStringLiteral("hi"), QStringLiteral("lo")}));
+        QCOMPARE(valuesOf(doc, QStringLiteral("z_f")), Column{8});
+        doc.undo();
+        QCOMPARE(valuesOf(doc, QStringLiteral("c")), Column{21});
+        // tags change no values
+        before = values();
+        ci.TagDatasets(QStringLiteral("t"), QStringList{QStringLiteral("x")});
+        QCOMPARE(kept(before).size(), names.size());
+        // a definition, and a name that comes to exist
+        expr("d", "k*x + later");
+        QVERIFY(!doc.evaluationProblem(QStringLiteral("d")).isEmpty());
+        ci.AddCustom(QStringLiteral("definition"), QStringLiteral("k"), QStringLiteral("10"));
+        QVERIFY(!doc.evaluationProblem(QStringLiteral("d")).isEmpty());
+        ci.SetData(QStringLiteral("later"), QVariantList{1});
+        QCOMPARE(valuesOf(doc, QStringLiteral("d")), Column{31});
+        doc.applyOperation(OperationDatasetsSet::remove(QStringLiteral("later")));
+        QVERIFY(!doc.evaluationProblem(QStringLiteral("d")).isEmpty());
+        // a dataset of another kind under the same name
+        ci.SetDataText(QStringLiteral("z"), QStringList{QStringLiteral("t")});
+        QVERIFY(!doc.evaluationProblem(QStringLiteral("c")).isEmpty());
+        // colours are not used by expressions
+        before = values();
+        ci.AddCustom(QStringLiteral("color"), QStringLiteral("mine"), QStringLiteral("#123456"));
+        QCOMPARE(kept(before).size(), names.size());
+    }
+
     void pluginValuesOfDocuments() {
         // the results of a plugin belong to each document, and are made
         // again when what they depend on changes
