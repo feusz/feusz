@@ -2,6 +2,7 @@
 // Offscreen smoke test of the main window. Set FEUSZ_SMOKE_SCREENSHOT to
 // a file path to save a rendering of the window for visual review.
 #include "backgroundwork.h"
+#include "core/analysis.h"
 #include "core/commandinterface.h"
 #include "core/dataset.h"
 #include "core/derived.h"
@@ -6332,6 +6333,46 @@ private slots:
         QVERIFY(!setting(max)->state().expression);
         doc.setModified(false);
 #endif
+    }
+
+    // the operations on curves: previewed, and drawn in the graph
+    void curveOperationsShown() {
+        MainWindow w;
+        w.resize(1300, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("t"), QVariantList{1, 2, 3, 4, 5, 6, 7});
+        ci.SetData(QStringLiteral("v"), QVariantList{0, 1, 5, 1, 0, 3, 0});
+        w.setMode(MainWindow::Mode::Analysis);
+        auto* pane = w.analysisPane();
+        auto* plot = w.findChild<QAction*>(QStringLiteral("AnalysisPlot"));
+        const QVariantMap xy{{QStringLiteral("x"), QStringLiteral("t")},
+                             {QStringLiteral("y"), QStringLiteral("v")}};
+        pane->addOperation(QStringLiteral("Statistics"), {{QStringLiteral("data"), QStringLiteral("v")}});
+        QTRY_VERIFY(!plot->isEnabled());
+        int drawn = 0;
+        for (const char* kind : {"Smooth", "Derivative", "Integral", "Peaks"}) {
+            const QString name = pane->addOperation(QLatin1String(kind), xy);
+            QCOMPARE(name, QString::fromLatin1(kind).toLower() + QLatin1Char('1'));
+            QVERIFY2(doc.analysisResult(name)->ok, qPrintable(doc.analysisResult(name)->problem()));
+            QVERIFY(!pane->preview().isNull());
+            QTRY_VERIFY(plot->isEnabled());
+            plot->trigger();
+            const QString path = QStringLiteral("/page1/graph1/xy%1").arg(++drawn);
+            QCOMPARE(ci.Get(path + QStringLiteral("/yData")).toString(), name + QStringLiteral("/y"));
+            const bool peaks = qstrcmp(kind, "Peaks") == 0;
+            QCOMPARE(ci.Get(path + QStringLiteral("/PlotLine/hide")).toBool(), peaks);
+            QCOMPARE(ci.Get(path + QStringLiteral("/marker")).toString() == QLatin1String("none"), !peaks);
+            QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+            pane->select(name);
+        }
+        QCOMPARE(doc.variableValue(QStringLiteral("peaks1/n"))->number, 2.);
+        QCOMPARE(doc.variableValue(QStringLiteral("integral1/area"))->number, 10.);
+        const auto page = feusz::render::renderPage(doc, *feusz::render::pages(doc).front());
+        QVERIFY2(page.warnings.isEmpty(), qPrintable(page.warnings.join(QLatin1Char('|'))));
+        doc.setModified(false);
     }
 
     void functionsMode() {

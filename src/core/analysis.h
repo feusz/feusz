@@ -61,6 +61,9 @@ struct AnalysisKind {
     std::vector<ExpressionEvaluator::PluginField> fields;
     bool manual = false; // unless told otherwise
     bool plugin = false;
+    // how its datasets "x" and "y" are drawn, if they are a curve
+    enum class Picture { None, Line, LineOverData, PointsOverData };
+    Picture picture = Picture::None;
     // both throw feusz::Error; `outputs` calculates nothing
     std::function<std::vector<AnalysisOutput>(const Document&, const QVariantMap& settings)> outputs;
     std::function<AnalysisResult(const Document&, const QVariantMap& settings)> run;

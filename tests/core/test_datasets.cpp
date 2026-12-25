@@ -4,6 +4,7 @@
 // The data_cases test replays edge cases recorded from Veusz itself
 // (tests/data/data_cases.txt, made by tools/spec_extract/make_data_cases.py).
 #include "core/expression.h"
+#include "core/analysis.h"
 #include "core/arrayimport.h"
 #include "core/arrayshape.h"
 #include "core/capture.h"
@@ -122,6 +123,224 @@ class TestDatasets : public QObject {
     Q_OBJECT
 
 private slots:
+    // (plan §7.6) Smooth, Derivative, Integral and Peaks. The numbers are
+    // those of SciPy 1.15 (savgol_filter, cumulative_trapezoid, find_peaks,
+    // peak_widths) and numpy.gradient
+    void curveOperations() {
+        Document doc;
+        CommandInterface ci(doc);
+        const auto s = [](const char* t) { return QString::fromLatin1(t); };
+        const auto values = [&](const char* name) {
+            const auto ds = doc.evaluated(s(name));
+            const auto* d = dynamic_cast<const Dataset1D*>(ds.get());
+            return d ? d->data() : Column{-999};
+        };
+        const auto errors = [&](const char* name) {
+            const auto ds = doc.evaluated(s(name));
+            const auto* d = dynamic_cast<const Dataset1D*>(ds.get());
+            return d && d->serr() ? *d->serr() : Column{-999};
+        };
+        const auto near = [](const Column& got, const Column& want, double within = 1e-9) {
+            bool ok = got.size() == want.size();
+            for (size_t i = 0; ok && i < got.size(); ++i)
+                ok = std::isnan(want[i]) ? std::isnan(got[i]) : std::abs(got[i] - want[i]) < within;
+            if (!ok)
+                for (double g : got)
+                    qWarning("%.12g", g);
+            return ok;
+        };
+        const auto run = [&](const char* kind, const QVariantMap& settings) {
+            try {
+                ci.AddOperation(s("o"), s(kind), settings);
+            } catch (const Error& e) {
+                return QStringLiteral("not added: ") + e.message();
+            }
+            return doc.analysisResult(s("o"))->problem();
+        };
+        const auto list = [](std::initializer_list<double> l) {
+            QVariantList out;
+            for (double v : l)
+                out << v;
+            return out;
+        };
+        const QVariantMap xy{{s("x"), s("x")}, {s("y"), s("y")}};
+        const auto with = [](QVariantMap a, const QVariantMap& b) {
+            a.insert(b);
+            return a;
+        };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        ci.SetData(s("a"), list({0, 1, 3, 2, 2.5, 7, 4, 3.5, 3.6, 1, 0.5, 5, 5, 2, 0, 1.5, 1, 6, 2, 0.3}));
+
+        QCOMPARE(run("Smooth", {{s("y"), s("a")}}), QString());
+        QVERIFY(near(values("o/y"),
+                     {-0.0714285714286, 1.38571428571, 2.27142857143, 2.17142857143, 3.7,
+                      5.15714285714, 5.02, 3.62, 2.90571428571, 1.16285714286, 1.56285714286,
+                      4.05714285714, 4.78571428571, 2.12857142857, 0.685714285714, 0.385714285714,
+                      2.88571428571, 3.78857142857, 2.83428571429, 0.251428571429}));
+        QCOMPARE(values("o/x").at(19), 20.);
+        QCOMPARE(run("Derivative", {{s("y"), s("a")}, {s("points"), 7}, {s("degree"), 3}}), QString());
+        QVERIFY(near({values("o/y").at(0), values("o/y").at(9), values("o/y").at(19)},
+                     {0.327380952381, -0.401984126984, -5.50555555556}));
+        QCOMPARE(run("Derivative",
+                     {{s("y"), s("a")}, {s("points"), 7}, {s("degree"), 3}, {s("order"), 2}}),
+                 QString());
+        QVERIFY(near({values("o/y").at(0), values("o/y").at(9), values("o/y").at(19)},
+                     {0.642857142857, 0.683333333333, -4.45714285714}));
+
+        // spaced unevenly; falling x gives the same
+        const auto load = [&](bool reversed, const Column& up = {}) {
+            QVariantList x = list({0, 1, 2.5, 3, 4.2, 5, 7}), y = list({1, 2, 0, 4, 3, 7, 1}),
+                         e = list({0.1, 0.2, 0.3, 0.1, 0.4, 0.2, 0.5});
+            for (size_t i = 0; i < up.size(); ++i)
+                y[qsizetype(i)] = y[qsizetype(i)].toDouble() + up[i];
+            if (reversed)
+                for (QVariantList* l : {&x, &y, &e})
+                    std::reverse(l->begin(), l->end());
+            ci.SetData(s("x"), x);
+            ci.SetData(s("y"), y, e);
+        };
+        const Column slope{1.93333333333, 0.0666666666667, 5.66666666667, 5.40196078431,
+                           2.66666666667, 2.71428571429, -8.71428571429};
+        const Column sums{0, 1.5, 3, 4, 8.2, 12.2, 20.2};
+        for (const bool reversed : {false, true}) {
+            load(reversed);
+            QCOMPARE(run("Derivative", xy), QString());
+            QVERIFY(near(values("o/y"), reversed ? Column(slope.rbegin(), slope.rend()) : slope));
+            QCOMPARE(run("Integral", xy), QString());
+            QVERIFY(near(values("o/y"), sums));
+            QVERIFY(near({doc.variableValue(s("o/area"))->number}, {20.2}));
+        }
+        // within a range, less the line through its ends: of 0.5 to 6 the
+        // values there are 1.5 and 4
+        load(false);
+        QCOMPARE(run("Integral", with(xy, {{s("min"), 0.5}, {s("max"), 6}})), QString());
+        const double part = 20.2 - 0.5 * (1 + 1.5) / 2 - 1 * (4 + 1) / 2.;
+        QVERIFY(near({doc.variableValue(s("o/area"))->number}, {part}));
+        QVERIFY(near(values("o/x"), {0.5, 1, 2.5, 3, 4.2, 5, 6}));
+        QCOMPARE(run("Integral", with(xy, {{s("min"), 0.5}, {s("max"), 6}, {s("baseline"), s("ends")}})),
+                 QString());
+        QVERIFY(near({doc.variableValue(s("o/area"))->number}, {part - 5.5 * (1.5 + 4) / 2}));
+        QVERIFY(near({values("o/y").front()}, {0}));
+        // (between two points only)
+        QCOMPARE(run("Integral", with(xy, {{s("min"), 1.5}, {s("max"), 2}, {s("baseline"), s("ends")}})),
+                 QString());
+        QVERIFY(near(values("o/y"), {0, 0}));
+
+        // the errors: each value moved by its own, in quadrature
+        const std::pair<const char*, QVariantMap> linear[] = {
+            {"Smooth", {}},
+            {"Smooth", {{s("degree"), 0}}},
+            {"Derivative", {}},
+            {"Integral", {}},
+            {"Integral", {{s("min"), 0.5}, {s("max"), 6}, {s("baseline"), s("ends")}}},
+            {"Integral", {{s("min"), 1.2}, {s("max"), 2.7}, {s("baseline"), s("ends")}}},
+            {"Integral", {{s("min"), 1.2}, {s("max"), 2.2}}}};
+        const Column own{0.1, 0.2, 0.3, 0.1, 0.4, 0.2, 0.5};
+        for (const auto& [kind, more] : linear) {
+            load(false);
+            QCOMPARE(run(kind, with(xy, more)), QString());
+            const Column plain = values("o/y"), given = errors("o/y");
+            Column squares(plain.size(), 0.);
+            for (size_t i = 0; i < own.size(); ++i) {
+                Column up(own.size(), 0.);
+                up[i] = own[i];
+                load(false, up);
+                const Column moved = values("o/y");
+                for (size_t j = 0; j < plain.size(); ++j)
+                    squares[j] += (moved[j] - plain[j]) * (moved[j] - plain[j]);
+            }
+            for (double& v : squares)
+                v = std::sqrt(v);
+            QVERIFY2(near(given, squares, 1e-7), kind);
+            if (const auto area = doc.variableValue(s("o/area")))
+                QVERIFY(near({area->error}, {given.back()}));
+        }
+
+        // peaks, by the number of the point
+        const auto peaks = [&](const QVariantMap& more) {
+            return run("Peaks", with({{s("y"), s("a")}, {s("refine"), false}}, more));
+        };
+        QCOMPARE(peaks({{s("prominence"), 1.5}}), QString());
+        QVERIFY(near(values("o/x"), {6, 12, 18}));
+        QVERIFY(near(values("o/y"), {7, 5, 6}));
+        QVERIFY(near(values("o/prominence"), {7, 4.5, 5.7}));
+        QVERIFY(near(values("o/width"), {2.77777777778, 2.25, 1.2825}));
+        QCOMPARE(doc.variableValue(s("o/n"))->number, 3.);
+        peaks({{s("prominence"), 2.5}, {s("kind"), s("minima")}});
+        QVERIFY(near(values("o/x"), {11, 15}));
+        QVERIFY(near(values("o/y"), {0.5, 0}));
+        QVERIFY(near(values("o/prominence"), {4.5, 6}));
+        QVERIFY(near(values("o/width"), {2.17307692308, 3.73333333333}));
+        peaks({{s("prominence"), 0}, {s("height"), 3}});
+        QVERIFY(near(values("o/x"), {3, 6, 9, 12, 18}));
+        peaks({{s("prominence"), 0}, {s("distance"), 4}});
+        QVERIFY(near(values("o/x"), {6, 12, 18}));
+        peaks({{s("most"), 2}});
+        QVERIFY(near(values("o/x"), {6, 18}));
+        QCOMPARE(peaks({{s("prominence"), 100}}), QString());
+        QCOMPARE(doc.variableValue(s("o/n"))->number, 0.);
+        QCOMPARE(values("o/x").size(), 0u);
+        // between the points: 5 - 2(x - 2.2)^2, falling x too
+        QVariantList px = list({0, 1, 2, 3.5, 4}), py;
+        for (const bool reversed : {false, true}) {
+            py.clear();
+            if (reversed)
+                std::reverse(px.begin(), px.end());
+            for (const QVariant& v : std::as_const(px))
+                py << 5 - 2 * std::pow(v.toDouble() - 2.2, 2);
+            ci.SetData(s("x"), px);
+            ci.SetData(s("y"), py);
+            QCOMPARE(run("Peaks", xy), QString());
+            QVERIFY(near(values("o/x"), {2.2}));
+            QVERIFY(near(values("o/y"), {5}));
+        }
+
+        // gaps are left out, and stay gaps
+        ci.SetData(s("x"), list({1, 2, 3, nan, 5, 6}));
+        ci.SetData(s("y"), list({2, 4, nan, 8, 10, 12}));
+        QCOMPARE(run("Derivative", xy), QString());
+        QVERIFY(near(values("o/y"), {2, 2, nan, nan, 2, 2}));
+        // not in order: told, or sorted, each value at its own place
+        ci.SetData(s("x"), list({3, 1, 2, 4}));
+        ci.SetData(s("y"), list({9, 1, 4, 16}));
+        QVERIFY(run("Derivative", xy).contains(s("Sort by x")));
+        QVERIFY(run("Peaks", xy).contains(s("Sort by x")));
+        QCOMPARE(run("Derivative", with(xy, {{s("sort"), true}})), QString());
+        QVERIFY(near(values("o/y"), {6, 2, 4, 8}));
+        // a closed loop has an area
+        ci.SetData(s("x"), list({0, 1, 1, 0, 0}));
+        ci.SetData(s("y"), list({0, 0, 1, 1, 0}));
+        QCOMPARE(run("Integral", xy), QString());
+        QCOMPARE(doc.variableValue(s("o/area"))->number, -1.);
+        QVERIFY(run("Integral", with(xy, {{s("min"), 0.5}})).contains(s("Sort by x")));
+        // the same x more than once
+        ci.SetData(s("x"), list({1, 1, 1, 2}));
+        ci.SetData(s("y"), list({1, 2, 3, 4}));
+        QCOMPARE(run("Derivative", with(xy, {{s("degree"), 1}})), QString());
+        QVERIFY(near(values("o/y"), {nan, nan, 1.5, 1.5}));
+        QVERIFY(run("Derivative", xy).contains(s("same x")));
+        ci.SetData(s("x"), list({1, 1, 1, 1}));
+        QVERIFY(run("Derivative", xy).contains(s("same x")));
+
+        // what cannot be
+        ci.SetData(s("x"), list({1, 2, 3}));
+        QVERIFY(run("Smooth", xy).contains(s("3 values and y has 4")));
+        ci.SetData(s("y"), list({1, 2, 3}));
+        QVERIFY(run("Smooth", xy).contains(s("too few")));
+        QVERIFY(run("Smooth", with(xy, {{s("points"), 4}})).contains(s("odd")));
+        QVERIFY(run("Smooth", with(xy, {{s("points"), 3}, {s("degree"), 3}})).contains(s("needs 4")));
+        QVERIFY(run("Integral", with(xy, {{s("max"), 9}})).contains(s("beyond the data")));
+        QVERIFY(run("Integral", with(xy, {{s("min"), 2}, {s("max"), 1}})).contains(s("empty")));
+        QVERIFY(!run("Smooth", {}).isEmpty());
+
+        // dates stay dates
+        ci.SetDataDateTime(s("x"), list({0, 60, 120}));
+        QCOMPARE(run("Derivative", xy), QString());
+        QCOMPARE(doc.dataset(s("o/x"))->dataType(), s("date"));
+        QCOMPARE(doc.evaluated(s("o/x"))->dataType(), s("date"));
+        QVERIFY(near(values("o/y"), {1 / 60., 1 / 60., 1 / 60.}));
+    }
+
     void dataCases_data() {
         QTest::addColumn<QString>("commands");
         QTest::addColumn<QString>("expected");

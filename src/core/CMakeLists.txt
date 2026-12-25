@@ -21,6 +21,7 @@ add_library(feusz_core STATIC
     numberformat.h numberformat.cpp
     parts.h parts.cpp
     analysis.h analysis.cpp
+    curves.h curves.cpp
     simpleread.h simpleread.cpp
     capture.h capture.cpp
     linkedfile.h linkedfile.cpp

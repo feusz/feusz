@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/analysis.h"
 
+#include "core/curves.h"
 #include "core/datapath.h"
 #include "core/derived.h"
 #include "core/document.h"
@@ -383,6 +384,8 @@ std::vector<std::shared_ptr<const AnalysisKind>>& registry() {
         };
         h.run = histogram;
         out.push_back(std::make_shared<AnalysisKind>(std::move(h)));
+        for (AnalysisKind& k : curveKinds())
+            out.push_back(std::make_shared<AnalysisKind>(std::move(k)));
         return out;
     }();
     return kinds;

@@ -185,7 +185,8 @@ present values, and Feusz lists what Veusz will not read.
 - **Variables**: a number with an error, a text or a date, also from data
   (`mean(y)`).
 - **Functions**: with parameters and a domain, for plots, expressions and fits.
-- **Analysis**: fits, filters, histograms, statistics and plugins. Results of
+- **Analysis**: fits, filters, histograms, statistics, smoothing,
+  derivatives, integrals, peaks and plugins. Results of
   a manual operation, as fits are by default, stay as they are until you
   calculate again, and are marked when they are out of date.
 - In labels: `%{{ fit1.a }}%` (a value with its error),

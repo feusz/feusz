@@ -378,8 +378,13 @@ void MainWindow::createToolbars() {
                          tr("Calculate every operation whose data or settings have changed"),
                          "feusz-calculate-all", [this] { calculateAll(); });
     m_plotCurve = add("AnalysisPlot", tr("Add curve"),
-                      tr("Draw the function it gives in the graph"), "feusz-curve",
-                      [this] { plotFunction(m_analysis->curve()); });
+                      tr("Draw the function or the curve it gives in the graph"), "feusz-curve",
+                      [this] {
+                          if (const auto plot = m_analysis->plotted())
+                              addShown(QStringLiteral("xy"), *plot, tr("plot curve"));
+                          else
+                              plotFunction(m_analysis->curve());
+                      });
     m_showResults = add("AnalysisSummary", tr("Add results"),
                         tr("Write what it gives in the graph; it follows the operation"),
                         "feusz-results", [this] { showSummary(m_analysis->current()); });
@@ -615,7 +620,7 @@ void MainWindow::updateBar() {
     m_calculate->setToolTip(a && !a->manual
                                 ? tr("It is calculated again whenever something it uses changes")
                                 : tr("Calculate the operation shown again"));
-    m_plotCurve->setEnabled(a && !m_analysis->curve().isEmpty());
+    m_plotCurve->setEnabled(a && (m_analysis->plotted() || !m_analysis->curve().isEmpty()));
     m_showResults->setEnabled(a);
 
     const QString path = targetGraph(targetType());

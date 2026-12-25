@@ -7,7 +7,11 @@
 
 #include "partspane.h"
 
+#include <QList>
 #include <QVariantMap>
+
+#include <optional>
+#include <utility>
 
 class QCheckBox;
 class QTableWidget;
@@ -33,6 +37,8 @@ public:
     void calculate();
     // the function it gives (empty: none)
     QString curve() const;
+    // the settings of an xy plot of the curve it gives, if it does
+    std::optional<QList<std::pair<QString, QVariant>>> plotted() const;
     // the picture of a fit, made when it is needed
     const QImage& preview();
 

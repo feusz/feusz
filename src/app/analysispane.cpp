@@ -235,7 +235,7 @@ void AnalysisPane::load(const QString& name) {
                 m_kind->setText(o.kind);
     const bool fit = kind && kind->field(QStringLiteral("start"));
     m_params->setVisible(fit);
-    m_picture->setVisible(fit);
+    m_picture->setVisible(fit || plotted());
     if (!a) {
         loadOutputs({});
         m_image = {};
@@ -357,6 +357,21 @@ QString AnalysisPane::curve() const {
             if (document()->function(n))
                 return n;
     return {};
+}
+
+std::optional<QList<std::pair<QString, QVariant>>> AnalysisPane::plotted() const {
+    const Analysis* a = document()->analysis(current());
+    const auto kind = a ? analysisKind(a->kind) : nullptr;
+    if (!kind || kind->picture == AnalysisKind::Picture::None)
+        return std::nullopt;
+    QList<std::pair<QString, QVariant>> out{
+        {QStringLiteral("xData"), current() + QStringLiteral("/x")},
+        {QStringLiteral("yData"), current() + QStringLiteral("/y")}};
+    if (kind->picture == AnalysisKind::Picture::PointsOverData)
+        out.emplace_back(QStringLiteral("PlotLine/hide"), true);
+    else
+        out.emplace_back(QStringLiteral("marker"), QStringLiteral("none"));
+    return out;
 }
 
 QVariantMap AnalysisPane::settingsShown() const {
@@ -528,11 +543,12 @@ const QImage& AnalysisPane::preview() {
 }
 
 void AnalysisPane::drawPreview() {
-    // the data and the fitted function, as the page would draw them
+    // the data and the fitted function or curve, as the page would draw them
     m_image = {};
     m_picture->clear();
     const Analysis* a = document()->analysis(current());
-    if (!a || !a->settings.contains(QStringLiteral("start")) ||
+    const auto curve = plotted();
+    if (!a || (!curve && !a->settings.contains(QStringLiteral("start"))) ||
         !document()->analysisResult(current())->ok)
         return;
     const std::unique_ptr<Document> doc = document()->snapshot();
@@ -548,12 +564,26 @@ void AnalysisPane::drawPreview() {
         ci.Set(QStringLiteral("height"), QStringLiteral("%1cm").arg(size.height() / 37.8));
         ci.Add(QStringLiteral("graph"), {{QStringLiteral("name"), QStringLiteral("g")}});
         ci.To(QStringLiteral("g"));
-        ci.Add(QStringLiteral("xy"),
-               {{QStringLiteral("xData"), a->settings.value(QStringLiteral("x"))},
-                {QStringLiteral("yData"), a->settings.value(QStringLiteral("y"))},
-                {QStringLiteral("PlotLine/hide"), true}});
-        const QString model = partReference(current()) + QStringLiteral(".model");
-        ci.Add(QStringLiteral("function"), {{QStringLiteral("function"), model}});
+        const auto kind = analysisKind(a->kind);
+        const bool peaks = kind && kind->picture == AnalysisKind::Picture::PointsOverData;
+        if (!curve || kind->picture != AnalysisKind::Picture::Line) {
+            KwArgs points{{QStringLiteral("xData"), a->settings.value(QStringLiteral("x"))},
+                          {QStringLiteral("yData"), a->settings.value(QStringLiteral("y"))}};
+            if (peaks)
+                points << qMakePair(QStringLiteral("marker"), QVariant(QStringLiteral("none")));
+            else
+                points << qMakePair(QStringLiteral("PlotLine/hide"), QVariant(true));
+            ci.Add(QStringLiteral("xy"), points);
+        }
+        if (curve) {
+            KwArgs args;
+            for (const auto& [key, value] : *curve)
+                args << qMakePair(key, value);
+            ci.Add(QStringLiteral("xy"), args);
+        } else {
+            const QString model = partReference(current()) + QStringLiteral(".model");
+            ci.Add(QStringLiteral("function"), {{QStringLiteral("function"), model}});
+        }
         const render::RenderResult r = render::renderPage(*doc, *render::pages(*doc).front());
         m_image = render::renderImage(r.list, 96 * devicePixelRatioF(), Qt::white);
         m_image.setDevicePixelRatio(devicePixelRatioF());

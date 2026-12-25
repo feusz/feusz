@@ -281,4 +281,5 @@ in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
 ### Later
 
 - Functions of three running variables, and 3D implicit functions.
-- More operations: derivatives, integrals, smoothing, peaks.
+- More of the operations on curves: fits of several peaks at once, and
+  baselines other than zero and the line through the ends.

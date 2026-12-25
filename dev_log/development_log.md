@@ -1687,3 +1687,32 @@ from a desktop. macOS, Linux and the CI have not run this yet.
   that begins with "=" stays the text it is.
 - The menu of a setting offers text variables for choices, and its dialog
   names the choices or gives an example for the kind.
+
+## 2026-12-26: Smooth, Derivative, Integral and Peaks
+
+Four operations of the Analysis mode on a curve y(x), in `core/curves`. They
+need no Python, and the points can be spaced unevenly.
+
+- **Smooth** and **Derivative** (orders 1 to 4) fit a polynomial to the points
+  about each point (Savitzky and Golay). At the ends the window stays within
+  the data. The derivative of 3 points and degree 2, the default, is that of
+  `numpy.gradient(edge_order=2)`. Gaps stay gaps, and each value keeps its
+  place in the data.
+- **Integral** is of the straight lines between the points: `area`, and its
+  growth along x. A range is cut between points; the baseline is zero or the
+  line through the ends of the range. Falling x is integrated from the lowest
+  to the highest. A closed loop has its area, with the sign of its direction.
+- **Peaks** gives positions, heights, prominences and widths at half
+  prominence, and `n`. The rules are those of `scipy.signal.find_peaks`, with
+  distances and widths in the units of x. The place and height are those of a
+  parabola through three points unless this is turned off. Auto prominence is
+  a tenth of the range of y.
+- The errors of y are carried, those of x are not. Neighbouring values of a
+  smoothed curve share points, so their errors are not independent, and
+  expressions that combine them do not know it. Peaks have no errors.
+- x that goes back and forth is told, with "Sort by x first" as the way out.
+  With dates, x stays dates and slopes and areas are per second.
+- "Add curve" draws what they give in the graph, and the preview shows it.
+
+Checked: the values against SciPy 1.15 and numpy, and the errors by moving
+each point by its own. With the default settings a million points took less than a second for each.
