@@ -16,6 +16,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
@@ -25,9 +26,15 @@
 #include <QtEndian>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <exception>
 #include <mutex>
+#include <thread>
 
 
 namespace nb = nanobind;
@@ -179,9 +186,8 @@ nb::object fromVariant(const QVariant& v) {
     return toPyStr(v.toString());
 }
 
-// a document command, by `runner`
-nb::object runCommand(ScriptRunner& runner, nb::str name, nb::tuple args, nb::dict kwargs,
-                      int line) {
+// a document command as a statement
+ScriptStatement commandStatement(nb::str name, nb::tuple args, nb::dict kwargs, int line) {
     ScriptStatement st;
     st.isLiteralCall = true;
     st.function = toQString(name);
@@ -203,12 +209,103 @@ nb::object runCommand(ScriptRunner& runner, nb::str name, nb::tuple args, nb::di
     // the source of a command Feusz keeps without applying it
     st.source = st.function + QLatin1Char('(') + source.join(QStringLiteral(", ")) +
                 QLatin1Char(')');
+    return st;
+}
+
+// a document command, by `runner`
+nb::object runCommand(ScriptRunner& runner, nb::str name, nb::tuple args, nb::dict kwargs,
+                      int line) {
+    const ScriptStatement st = commandStatement(name, args, kwargs, line);
     // feusz::Error is a std::runtime_error: Python sees a RuntimeError
     return fromVariant(runner.run(st));
 }
 
+// What a console runs on its thread, shared with the thread of the document:
+// what it asks of that, in order
+struct ConsoleRun {
+    struct Item {
+        // text written, or (null) ...
+        QString text;
+        bool error = false;
+        // ... a command, answered by its result or exception
+        const ScriptStatement* command = nullptr;
+        QVariant* result = nullptr;
+        std::exception_ptr* failure = nullptr;
+        bool* answered = nullptr;
+    };
+    std::mutex mutex;
+    std::condition_variable asked;    // (for the document's thread)
+    std::condition_variable answered; // (for the console's)
+    std::deque<Item> items;
+    std::function<void()> wake; // the document's thread told of items
+    bool stopping = false;
+    bool waiting = false; // for the answer to a command
+    bool woken = false;   // (told already: once for all there is)
+    bool finished = false;
+    bool done = false; // without an error
+    // (with the GIL held)
+    unsigned long thread = 0;
+    bool interruptible = false; // (its own code runs)
+
+    void ask(Item item, std::unique_lock<std::mutex>& lock) {
+        items.push_back(std::move(item));
+        asked.notify_all();
+        if (std::exchange(woken, true))
+            return;
+        lock.unlock();
+        wake();
+        lock.lock();
+    }
+};
+thread_local ConsoleRun* g_console = nullptr;
+
+// `st` carried out by the document's thread
+QVariant askCommand(ConsoleRun& run, const ScriptStatement& st) {
+    QVariant result;
+    std::exception_ptr failure;
+    bool answered = false, stopped = false;
+    {
+        nb::gil_scoped_release other; // (the command may need Python)
+        std::unique_lock lock(run.mutex);
+        if (!run.stopping) {
+            ConsoleRun::Item item;
+            item.command = &st;
+            item.result = &result;
+            item.failure = &failure;
+            item.answered = &answered;
+            run.waiting = true;
+            run.ask(item, lock);
+            // (one being carried out is waited for: it writes to these)
+            run.answered.wait(lock, [&] {
+                if (answered)
+                    return true;
+                if (!run.stopping)
+                    return false;
+                const auto it = std::find_if(run.items.begin(), run.items.end(),
+                                             [&](const auto& i) { return i.command == &st; });
+                if (it == run.items.end())
+                    return false;
+                run.items.erase(it);
+                return true;
+            });
+            run.waiting = false;
+        }
+        // (stop() leaves it to this, while it waits)
+        stopped = run.stopping;
+    }
+    if (stopped) {
+        PyErr_SetNone(PyExc_KeyboardInterrupt);
+        throw nb::python_error();
+    }
+    if (failure)
+        std::rethrow_exception(failure);
+    return result;
+}
+
 // _feusz.call(name, args, kwargs, line): a document command
 nb::object callCommand(nb::str name, nb::tuple args, nb::dict kwargs, int line) {
+    if (g_console)
+        return fromVariant(askCommand(*g_console, commandStatement(name, args, kwargs, line)));
     if (!g_runner)
         throw nb::value_error("document commands can only be used while a document is loaded");
     return runCommand(*g_runner, name, args, kwargs, line);
@@ -1526,12 +1623,35 @@ LoadResult runCommandScript(Document& doc, const QString& text, const QString& f
 #endif
 
 struct FEUSZ_HIDDEN Console::Impl {
+    // (Python objects: made and released with the GIL held; kept by what
+    // runs, which may outlive the console)
+    struct Python {
+        nb::object env, commands;
+        ~Python() {
+            nb::gil_scoped_acquire gil;
+            env.reset();
+            commands.reset();
+        }
+    };
     Document* doc;
     std::unique_ptr<ScriptRunner> runner;
-    // (Python objects: made and released with the GIL held)
-    nb::object env, commands;
+    std::shared_ptr<Python> python; // (null: `error`)
     QString error;
+    // what runs
+    std::shared_ptr<ConsoleRun> run;
+    bool foreign = false; // (it was begun for a document there is no more)
+    std::optional<Document::StepGroup> step;
+    Output output;
+    std::function<void(bool)> finished;
+    // (gone with the console: what is still to be called on its thread
+    // then does nothing)
+    std::shared_ptr<char> there = std::make_shared<char>();
+
+    void serve(const std::shared_ptr<ConsoleRun>& r, int ms);
 };
+
+// a console runs in the program
+static std::atomic<bool> g_consoleRuns{false};
 
 Console::Console(Document& doc) : d(std::make_unique<Impl>()) {
     d->doc = &doc;
@@ -1541,36 +1661,46 @@ Console::Console(Document& doc) : d(std::make_unique<Impl>()) {
         return;
     }
     nb::gil_scoped_acquire gil;
+    auto python = std::make_shared<Impl::Python>();
     nb::list commands;
     for (const QString& c : ScriptRunner::knownCommands())
         commands.append(toPyStr(c));
-    d->commands = commands;
+    python->commands = commands;
     try {
-        d->env = driverFunction("console_new")(d->commands);
+        python->env = driverFunction("console_new")(python->commands);
+        d->python = python;
     } catch (const nb::python_error& e) {
         d->error = QString::fromUtf8(e.what());
     }
 }
 
 Console::~Console() {
-    if (!d->env.is_valid() && !d->commands.is_valid())
+    if (!d->run)
         return;
-    nb::gil_scoped_acquire gil;
-    d->env = nb::object();
-    d->commands = nb::object();
+    // (what it asks for from now on is refused; if it does not end, its
+    // thread keeps what it needs)
+    d->foreign = true;
+    d->output = nullptr;
+    d->finished = nullptr;
+    stop();
+    wait(2000);
 }
 
 void Console::setDocument(Document& doc) {
+    if (d->run) {
+        d->foreign = true;
+        stop();
+    }
     d->doc = &doc;
     d->runner = std::make_unique<ScriptRunner>(doc, ScriptRunner::Live{});
 }
 
 QString Console::startError() const {
-    return d->env.is_valid() ? QString() : d->error;
+    return d->python ? QString() : d->error;
 }
 
 bool Console::isComplete(const QString& text) const {
-    if (!d->env.is_valid())
+    if (!d->python)
         return true;
     nb::gil_scoped_acquire gil;
     try {
@@ -1581,12 +1711,12 @@ bool Console::isComplete(const QString& text) const {
 }
 
 QStringList Console::names(const QString& word) const {
-    if (!d->env.is_valid())
+    if (!d->python)
         return {};
     nb::gil_scoped_acquire gil;
     QStringList out;
     try {
-        for (nb::handle n : nb::list(driverFunction("console_names")(d->env, toPyStr(word))))
+        for (nb::handle n : nb::list(driverFunction("console_names")(d->python->env, toPyStr(word))))
             out << toQString(nb::cast<nb::str>(n));
     } catch (const nb::python_error&) {
     }
@@ -1594,12 +1724,12 @@ QStringList Console::names(const QString& word) const {
 }
 
 QString Console::source(const QString& text) const {
-    if (!d->env.is_valid())
+    if (!d->python)
         return text;
     nb::gil_scoped_acquire gil;
     try {
         return toQString(nb::cast<nb::str>(
-            driverFunction("console_source")(toPyStr(text), d->commands)));
+            driverFunction("console_source")(toPyStr(text), d->python->commands)));
     } catch (const nb::python_error&) {
         return text;
     }
@@ -1616,27 +1746,197 @@ QString Console::currentPath() const {
     }
 }
 
-bool Console::run(const QString& text, const Output& output) {
-    if (!d->env.is_valid()) {
-        output(startError() + QLatin1Char('\n'), true);
-        return false;
+bool Console::isRunning() const { return d->run != nullptr; }
+
+void Console::start(const QString& text, Output output, std::function<void(bool)> finished,
+                    const QString& filename) {
+    const auto refuse = [&](const QString& why) {
+        output(why + QLatin1Char('\n'), true);
+        finished(false);
+    };
+    if (!d->python)
+        return refuse(startError());
+    if (d->run || g_consoleRuns.exchange(true))
+        return refuse(QStringLiteral("Something is still running in a console"));
+    d->output = std::move(output);
+    d->finished = std::move(finished);
+    d->foreign = false;
+    d->step.emplace(QStringLiteral("console: %1")
+                        .arg(filename.isEmpty()
+                                 ? text.trimmed().section(QLatin1Char('\n'), 0, 0).left(60)
+                                 : QFileInfo(filename).fileName()));
+    auto run = std::make_shared<ConsoleRun>();
+    d->run = run;
+    run->wake = [this, there = std::weak_ptr(d->there), w = std::weak_ptr(run)] {
+        if (auto* app = QCoreApplication::instance())
+            QMetaObject::invokeMethod(
+                app,
+                [this, there, w] {
+                    if (there.expired())
+                        return;
+                    if (const auto r = w.lock(); r && r == d->run)
+                        d->serve(r, 20);
+                },
+                Qt::QueuedConnection);
+    };
+    std::thread([run, python = d->python, text, filename]() mutable {
+        bool done = false;
+        {
+            nb::gil_scoped_acquire gil;
+            g_console = run.get();
+            run->thread = PyThread_get_thread_ident();
+            const auto write = [&run](const QString& t, bool error) {
+                nb::gil_scoped_release other;
+                std::unique_lock lock(run->mutex);
+                // (not faster than it is shown)
+                run->answered.wait(lock, [&] { return run->items.size() < 1000 || run->stopping; });
+                if (run->stopping && run->items.size() >= 1000)
+                    return;
+                ConsoleRun::Item item;
+                item.text = t;
+                item.error = error;
+                run->ask(item, lock);
+            };
+            try {
+                nb::object writer = nb::cpp_function(
+                    [&write](nb::str s, bool error) { write(toQString(s), error); });
+                nb::object running =
+                    nb::cpp_function([&run](bool on) { run->interruptible = on; });
+                done = nb::cast<bool>(driverFunction("console_run")(
+                    python->env, toPyStr(text), python->commands, writer, running,
+                    toPyStr(filename)));
+            } catch (const nb::python_error& e) {
+                run->interruptible = false;
+                write(QString::fromUtf8(e.what()) + QLatin1Char('\n'), true);
+            }
+            g_console = nullptr;
+            python.reset();
+        }
+        g_consoleRuns = false;
+        std::unique_lock lock(run->mutex);
+        run->finished = true;
+        run->done = done;
+        run->asked.notify_all();
+        lock.unlock();
+        run->wake();
+    }).detach();
+}
+
+void Console::Impl::serve(const std::shared_ptr<ConsoleRun>& r, int ms) {
+    // (served while its own calls run events: the outer one goes on)
+    QElapsedTimer time;
+    time.start();
+    std::unique_lock lock(r->mutex);
+    r->woken = false;
+    for (;;) {
+        if (r->items.empty()) {
+            if (r->finished) {
+                lock.unlock();
+                if (r != run)
+                    return;
+                const bool done = r->done;
+                const QStringList warnings = foreign ? QStringList() : runner->takeWarnings();
+                if (output)
+                    for (const QString& w : warnings)
+                        output(w + QLatin1Char('\n'), true);
+                run.reset();
+                step.reset();
+                const auto told = std::exchange(finished, nullptr);
+                output = nullptr;
+                if (told)
+                    told(done);
+            }
+            return;
+        }
+        if (ms >= 0 && time.elapsed() > ms) {
+            const bool told = std::exchange(r->woken, true);
+            lock.unlock();
+            if (!told)
+                r->wake(); // (the window's own events between)
+            return;
+        }
+        ConsoleRun::Item item = std::move(r->items.front());
+        r->items.pop_front();
+        if (!item.command) {
+            // (what was written together, shown together)
+            while (!r->items.empty() && !r->items.front().command &&
+                   r->items.front().error == item.error && item.text.size() < 20000) {
+                item.text += r->items.front().text;
+                r->items.pop_front();
+            }
+            r->answered.notify_all();
+            lock.unlock();
+            if (output)
+                output(item.text, item.error);
+            lock.lock();
+            continue;
+        }
+        lock.unlock();
+        QVariant result;
+        std::exception_ptr failure;
+        try {
+            if (foreign)
+                throw Error(QStringLiteral("The document was closed"));
+            const Document::StepGroup::Scope scope(*doc, *step);
+            QScopedValueRollback<ScriptRunner*> context(g_runner, runner.get());
+            result = runner->run(*item.command);
+        } catch (const nb::python_error& e) {
+            nb::gil_scoped_acquire gil;
+            failure = std::make_exception_ptr(Error(QString::fromUtf8(e.what())));
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        lock.lock();
+        *item.result = std::move(result);
+        *item.failure = failure;
+        *item.answered = true;
+        r->answered.notify_all();
     }
-    bool done = false;
-    const Document::StepGroup step(
-        QStringLiteral("console: %1").arg(text.trimmed().section(QLatin1Char('\n'), 0, 0).left(60)));
-    const Document::StepGroup::Scope scope(*d->doc, step);
+}
+
+void Console::stop() {
+    if (!d->run)
+        return;
+    const std::shared_ptr<ConsoleRun> run = d->run;
+    // (one waiting for the document hears of it; else at its next step)
     nb::gil_scoped_acquire gil;
-    QScopedValueRollback<ScriptRunner*> context(g_runner, d->runner.get());
-    nb::object write = nb::cpp_function(
-        [&output](nb::str s, bool error) { output(toQString(s), error); });
-    try {
-        done = nb::cast<bool>(
-            driverFunction("console_run")(d->env, toPyStr(text), d->commands, write));
-    } catch (const nb::python_error& e) {
-        output(QString::fromUtf8(e.what()) + QLatin1Char('\n'), true);
+    bool waiting = false;
+    {
+        std::lock_guard lock(run->mutex);
+        run->stopping = true;
+        waiting = run->waiting;
     }
-    for (const QString& w : d->runner->takeWarnings())
-        output(w + QLatin1Char('\n'), true);
+    run->answered.notify_all();
+    if (run->interruptible && !waiting)
+        PyThreadState_SetAsyncExc(run->thread, PyExc_KeyboardInterrupt);
+}
+
+bool Console::wait(int ms) {
+    QElapsedTimer time;
+    time.start();
+    while (const std::shared_ptr<ConsoleRun> run = d->run) {
+        // (it may ask for more without end)
+        d->serve(run, ms < 0 ? -1 : int(std::max<qint64>(ms - time.elapsed(), 0)));
+        if (d->run != run)
+            break;
+        const auto there = [&] { return !run->items.empty() || run->finished; };
+        std::unique_lock lock(run->mutex);
+        if (ms < 0) {
+            run->asked.wait(lock, there);
+        } else {
+            const qint64 left = ms - time.elapsed();
+            if (left <= 0)
+                return false;
+            run->asked.wait_for(lock, std::chrono::milliseconds(left), there);
+        }
+    }
+    return true;
+}
+
+bool Console::run(const QString& text, const Output& output) {
+    bool done = false;
+    start(text, output, [&done](bool ok) { done = ok; });
+    wait();
     return done;
 }
 

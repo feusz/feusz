@@ -9,6 +9,8 @@
 #include "core/pyrepr.h"
 #include "core/widget.h"
 
+#include <QRegularExpression>
+#include <array>
 #include <algorithm>
 #include <functional>
 
@@ -849,6 +851,178 @@ void OperationMultiple::revert(Document& doc) {
     for (size_t i = m_ops.size(); i-- > 0;)
         m_ops[i]->revert(doc);
     m_applied = 0;
+}
+
+// --- as commands (UI_plan.md §2.3) ---
+
+namespace {
+
+// (in one line, whatever is in it)
+QString comment(const QString& text) { return QStringLiteral("# ") + text.simplified(); }
+
+// whether a value is written as it is (pyRepr() writes others as a string)
+bool written(const QVariant& v) {
+    if (v.metaType() == QMetaType::fromType<PyTuple>()) {
+        const QVariantList items = v.value<PyTuple>().items;
+        return std::all_of(items.begin(), items.end(), written);
+    }
+    if (v.metaType() == QMetaType::fromType<PySet>()) {
+        const QVariantList items = v.value<PySet>().items;
+        return std::all_of(items.begin(), items.end(), written);
+    }
+    switch (v.metaType().id()) {
+    case QMetaType::UnknownType:
+    case QMetaType::Nullptr:
+    case QMetaType::Bool:
+    case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+    case QMetaType::Long:
+    case QMetaType::ULong:
+    case QMetaType::Double:
+    case QMetaType::Float:
+    case QMetaType::QString:
+    case QMetaType::QStringList:
+        return true;
+    case QMetaType::QVariantList: {
+        const QVariantList items = v.toList();
+        return std::all_of(items.begin(), items.end(), written);
+    }
+    case QMetaType::QVariantMap: {
+        const QVariantMap m = v.toMap();
+        return std::all_of(m.begin(), m.end(), written);
+    }
+    default:
+        return false;
+    }
+}
+
+QString call(const char* command, const QStringList& args) {
+    return QStringLiteral("%1(%2)").arg(QLatin1String(command), args.join(QStringLiteral(", ")));
+}
+
+} // namespace
+
+QStringList Operation::commands() const { return {comment(description())}; }
+
+QStringList OperationWidgetAdd::commands() const {
+    QStringList args{pyReprString(m_type), QStringLiteral("widget=") + pyReprString(m_parentPath),
+                     QStringLiteral("name=") + pyReprString(m_createdName)};
+    if (!m_autoadd)
+        args << QStringLiteral("autoadd=False");
+    if (m_index >= 0)
+        args << QStringLiteral("index=%1").arg(m_index);
+    static const QRegularExpression name(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*$"));
+    for (const auto& [key, value] : m_settings) {
+        QString k = key;
+        k.replace(QLatin1Char('/'), QStringLiteral("__"));
+        if (!name.match(k).hasMatch() || !written(value))
+            return {comment(QStringLiteral("add %1 to %2").arg(m_type, m_parentPath))};
+        args << k + QLatin1Char('=') + pyRepr(value);
+    }
+    return {call("Add", args)};
+}
+
+QStringList OperationWidgetDelete::commands() const {
+    return {call("Remove", {pyReprString(m_path)})};
+}
+
+QStringList OperationWidgetRename::commands() const {
+    return {call("Rename", {pyReprString(m_path), pyReprString(m_newName)})};
+}
+
+QStringList OperationWidgetMove::commands() const {
+    if (!m_newName.isEmpty() && m_newName != m_oldName)
+        return {comment(QStringLiteral("move %1 to %2").arg(m_path, m_movedPath))};
+    return {call("MoveWidget", {pyReprString(m_path), pyReprString(m_newParentPath),
+                                QString::number(m_newIndex)})};
+}
+
+QStringList OperationFollowLinks::commands() const {
+    QStringList out = m_inner->commands();
+    for (const Changed& c : m_changed)
+        out << call("SetToReference", {pyReprString(c.path), pyReprString(c.newRef)});
+    for (const Retargeted& r : m_retargeted)
+        out << comment(QStringLiteral("the targets of %1 follow").arg(r.path));
+    return out;
+}
+
+QStringList OperationSettingSet::commands() const {
+    if (m_ignored)
+        return {};
+    if (m_new.value && written(*m_new.value))
+        return {call("Set", {pyReprString(m_path), pyRepr(*m_new.value)})};
+    if (m_new.reference)
+        return {call("SetToReference", {pyReprString(m_path), pyReprString(*m_new.reference)})};
+    if (m_new.expression)
+        return {call("SetToExpression", {pyReprString(m_path), pyReprString(*m_new.expression)})};
+    return {comment(QStringLiteral("%1: %2").arg(
+        m_path, m_new.value ? QStringLiteral("changed") : QStringLiteral("back to its default")))};
+}
+
+QStringList OperationDatasetsSet::commands() const {
+    // (what is saved as commands, if it is short to look at)
+    constexpr qsizetype kMostValues = 100;
+    QStringList out;
+    for (const auto& [name, ds] : m_new) {
+        const QString text = ds && !m_link && m_tags.isEmpty() && ds->size() <= kMostValues
+                                 ? ds->saveText(name).trimmed()
+                                 : QString();
+        if (!text.isEmpty() && !text.contains(QLatin1Char('#')))
+            out << text;
+        else
+            out << comment(QStringLiteral("%1: %2").arg(m_descr, name));
+    }
+    return out;
+}
+
+QStringList OperationDataTag::commands() const {
+    return {call("TagDatasets", {pyReprString(m_tag), pyRepr(m_names)})};
+}
+
+QStringList OperationPartsSet::commands() const {
+    // (those another uses before it)
+    std::array<QStringList, 4> out;
+    for (const auto& [name, part] : m_new) {
+        if (!part) {
+            out[0] << call("RemovePart", {pyReprString(name)});
+            continue;
+        }
+        if (const auto* now = std::get_if<Analysis>(&*part)) {
+            // (calculated, nothing else about it changed: the numbers are
+            // the command's to find)
+            const auto it = m_old.find(name);
+            const Analysis* old =
+                it != m_old.end() && it->second ? std::get_if<Analysis>(&*it->second) : nullptr;
+            Analysis same = *now;
+            if (old) {
+                same.results = old->results;
+                same.inputs = old->inputs;
+            }
+            if (old && now->manual && now->results && now->results != old->results &&
+                partSaveText(name, same) == partSaveText(name, *old)) {
+                out[3] << call("RunOperation", {pyReprString(name)});
+                continue;
+            }
+        }
+        out[part->index() == Part(Analysis{}).index()   ? 3
+            : part->index() == Part(Function{}).index() ? 2
+                                                        : 1]
+            << partSaveText(name, *part).trimmed();
+    }
+    return out[0] + out[1] + out[2] + out[3];
+}
+
+QStringList OperationMultiple::commands() const {
+    QStringList out;
+    for (const auto& op : m_ops)
+        out += op->commands();
+    const auto is = [](const QString& line) { return line.startsWith(QLatin1Char('#')); };
+    // (nothing but comments: what it was as a whole says more)
+    if (!out.isEmpty() && std::all_of(out.begin(), out.end(), is))
+        return {comment(m_descr)};
+    return out;
 }
 
 } // namespace feusz

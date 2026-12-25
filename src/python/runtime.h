@@ -59,6 +59,10 @@ LoadResult runCommandScript(Document& doc, const QString& text, const QString& f
 // statements are run with numpy's functions and the document commands in
 // scope, keeping their variables from one to the next. The user types
 // them, so they can do anything.
+// It runs on a thread of its own, so that the program goes on and it can be
+// stopped; the document is only touched on the thread of the Console, which
+// carries out the commands the other asks for. One runs at a time in the
+// program (it has one standard output).
 class Console {
 public:
     // text written to stdout, or (`error`) stderr
@@ -77,9 +81,22 @@ public:
     // is not finished yet (e.g. "for i in x:"), or the last line is one of a
     // block, which may go on (an empty line ends it)
     bool isComplete(const QString& text) const;
-    // Run `text`; errors are written to stderr as Python tracebacks. What it
-    // changes in the document is one undoable step, also what it changed
-    // before an error. Whether there was none.
+    // Begin to run `text`; errors are written to stderr as Python
+    // tracebacks. What it changes in the document is one undoable step, also
+    // what it changed before an error; edits made meanwhile by others are
+    // steps of their own. `output` and at the end `finished` (whether there
+    // was no error) are called on this thread, from its event loop or
+    // wait(). `filename`: of a script, for its tracebacks and __file__.
+    void start(const QString& text, Output output, std::function<void(bool)> finished,
+               const QString& filename = {});
+    bool isRunning() const;
+    // KeyboardInterrupt in what runs: at its next step of Python (a call
+    // that waits or calculates in C ends first)
+    void stop();
+    // Waits for the end, carrying out its commands, at most `ms` (-1: until
+    // it is there); whether it is
+    bool wait(int ms = -1);
+    // start() and wait(): whether there was no error
     bool run(const QString& text, const Output& output);
     // The names and attributes there are that begin as `word` does
     // ("lin", "random.no"), sorted

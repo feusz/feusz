@@ -14,6 +14,7 @@
 #include "core/pyrepr.h"
 #include "core/readhdf5.h"
 #include "core/vszreader.h"
+#include "core/vszwriter.h"
 #include "databrowser.h"
 #include "datasetpicker.h"
 #include "tabletext.h"
@@ -236,6 +237,10 @@ private slots:
         // (pages drawn before a test looks at them, however slow the build:
         // asyncPageDrawing() tests the other way)
         PageView::setRenderWait(-1);
+#ifdef FEUSZ_WITH_PYTHON
+        // (and the console's commands done: consoleStop() tests the other way)
+        feusz::app::ConsoleWindow::setWait(-1);
+#endif
     }
 
     // (each test with the preferences initTestCase() sets: dialogs keep
@@ -7040,6 +7045,227 @@ private slots:
 #endif
     }
 
+    // (UI_plan.md §2.3) what the console runs goes on by itself and can be
+    // stopped; the document meanwhile is the user's to change too
+    void consoleStop() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        using feusz::app::ConsoleWindow;
+        ConsoleWindow::setWait(20);
+        const auto restore = qScopeGuard([] { ConsoleWindow::setWait(-1); });
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        auto* c = w.findChild<ConsoleWindow*>();
+        w.showConsole(true);
+        auto* stop = c->findChild<QToolButton*>(QStringLiteral("ConsoleStop"));
+        const auto text = [&] { return c->output()->toPlainText(); };
+        // one that never ends, without a command
+        c->enter(QStringLiteral("while True:\n    pass"));
+        QVERIFY(c->isRunning());
+        QVERIFY(stop->isVisible());
+        QTRY_VERIFY(w.findChild<QToolButton*>(QStringLiteral("PythonRunning"))->isVisible());
+        // (the window works: the document, and Python for its expressions)
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("mine"), QVariantList{1.0});
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("sqrt(16)"));
+        QCOMPARE(doc.variableValue(QStringLiteral("v"))->number, 4.0);
+        // (another is not begun)
+        c->enter(QStringLiteral("SetData('no', [1])"));
+        QVERIFY(!doc.dataset(QStringLiteral("no")));
+        QVERIFY(c->isRunning());
+        stop->click();
+        QVERIFY(c->waitDone(5000));
+        QVERIFY(text().contains(QStringLiteral("KeyboardInterrupt")));
+        QVERIFY(!stop->isVisible());
+        QVERIFY(!c->input()->isReadOnly());
+        // one always at commands; what it did stays, and is undone apart
+        // from what the user did meanwhile
+        const auto steps = doc.undoDescriptions().size();
+        c->enter(QStringLiteral("i = 0\nwhile True:\n    i += 1\n    SetData('n', [i])"));
+        QTRY_VERIFY(doc.dataset(QStringLiteral("n")));
+        ci.SetData(QStringLiteral("between"), QVariantList{1.0});
+        const quint64 then = doc.changeset();
+        QTRY_VERIFY(doc.changeset() > then + 5);
+        QTest::keyClick(c->input(), Qt::Key_Escape);
+        QVERIFY(c->waitDone(5000));
+        QCOMPARE(doc.undoDescriptions().size(), steps + 3);
+        doc.undo();
+        QVERIFY(doc.dataset(QStringLiteral("n")) && doc.dataset(QStringLiteral("between")));
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("between")));
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("n")));
+        // one always writing: shown as it goes, and stopped
+        c->enter(QStringLiteral("while True: print('x' * 50)"));
+        c->input()->clear();
+        QTest::qWait(100);
+        stop->click();
+        QVERIFY(c->waitDone(5000));
+        // the console is as before
+        c->enter(QStringLiteral("i > 5"));
+        QVERIFY(c->waitDone(5000));
+        QVERIFY(text().endsWith(QStringLiteral("True\n")));
+        // another document opened meanwhile: not touched by it
+        c->enter(QStringLiteral("while True: SetData('late', [1])"));
+        w.document()->setModified(false);
+        QVERIFY(w.openFile(QStringLiteral(FEUSZ_SELFTEST_DIR "/hdf5_doc.vszh5"), false));
+        QVERIFY(c->waitDone(5000));
+        QTest::qWait(20);
+        QVERIFY(!w.document()->dataset(QStringLiteral("late")));
+        c->enter(QStringLiteral("SetData('ok', [1])"));
+        QVERIFY(c->waitDone(5000));
+        QVERIFY(w.document()->dataset(QStringLiteral("ok")));
+        // the window closed meanwhile
+        {
+            MainWindow other;
+            auto* oc = other.findChild<ConsoleWindow*>();
+            oc->enter(QStringLiteral("while True: SetData('a', [1])"));
+            QVERIFY(oc->isRunning());
+            // (one at a time in the program)
+            c->enter(QStringLiteral("1+1"));
+            QVERIFY(text().contains(QStringLiteral("still running")));
+        }
+        c->enter(QStringLiteral("40+2"));
+        QVERIFY(c->waitDone(5000));
+        QVERIFY(text().endsWith(QStringLiteral("42\n")));
+        w.document()->setModified(false);
+#endif
+    }
+
+    // (UI_plan.md §2.3) what is done in the window is told as commands; run
+    // on another document they make the same one
+    void consoleTells() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        using feusz::app::ConsoleWindow;
+        QString script, made;
+        {
+            MainWindow w;
+            w.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&w));
+            feusz::Document& doc = *w.document();
+            auto* c = w.findChild<ConsoleWindow*>();
+            const auto action = [&](const char* n) { return w.findChild<QAction*>(QLatin1String(n)); };
+            feusz::CommandInterface gui(doc); // (as the panes do)
+            // not told unless it is asked for
+            gui.SetVariable(QStringLiteral("quiet"), QStringLiteral("1"));
+            QVERIFY(!c->script().contains(QStringLiteral("quiet")));
+            doc.undo();
+            action("ConsoleTells")->setChecked(true);
+            gui.SetData(QStringLiteral("t"), QVariantList{1.0, 2.0, 3.0, 4.0});
+            gui.SetData(QStringLiteral("v"), QVariantList{2.1, 3.9, 6.2, 7.8},
+                        QVariantList{0.1, 0.1, 0.1, 0.1});
+            w.plotDatasets(QStringLiteral("t"), {QStringLiteral("v")},
+                           QStringLiteral("/page1/graph1"));
+            QVERIFY(c->output()->toPlainText().contains(
+                QStringLiteral("Add('xy', widget='/page1/graph1', name='xy1'")));
+            // (typed between: it goes on from its own place)
+            c->enter(QStringLiteral("To('/page1/graph1/x')"));
+            w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+            emit action("InsertGraphMenu")->menu()->aboutToShow();
+            for (QAction* a : action("InsertGraphMenu")->menu()->actions())
+                if (a->data().toString() == QLatin1String("graph"))
+                    a->trigger();
+            c->enter(QStringLiteral("Set('label', 'time')"));
+            // variables, functions, settings that follow them, a fit
+            gui.SetVariable(QStringLiteral("limit"), QStringLiteral("5"));
+            gui.SetToExpression(QStringLiteral("/page1/graph1/x/max"), QStringLiteral("limit"));
+            gui.SetFunction(QStringLiteral("line"), QStringLiteral("a*x+b"), {QStringLiteral("x")},
+                            {{QStringLiteral("a"), QStringLiteral("1")},
+                             {QStringLiteral("b"), QStringLiteral("0")}});
+            w.addOperation(QStringLiteral("Fit"),
+                           {{QStringLiteral("x"), QStringLiteral("t")},
+                            {QStringLiteral("y"), QStringLiteral("v")},
+                            {QStringLiteral("model"), QStringLiteral("line")}});
+            action("AnalysisRun")->trigger();
+            QVERIFY(c->script().contains(QStringLiteral("RunOperation('fit1')")));
+            action("AnalysisPlot")->trigger();
+            action("AnalysisSummary")->trigger();
+            // a link followed as the widget it reaches is given another name
+            gui.SetToReference(QStringLiteral("/page1/graph1/y/label"),
+                               QStringLiteral("../x/label"));
+            c->enter(QStringLiteral("SetVariable('late', '7')"));
+            w.setMode(MainWindow::Mode::Plot);
+            // undone: not in the script; undone and done again: in it
+            gui.Set(QStringLiteral("/page1/graph1/y/max"), 99.0);
+            doc.undo();
+            gui.Set(QStringLiteral("/page1/graph1/y/min"), -1.0);
+            doc.undo();
+            doc.redo();
+            c->enter(QStringLiteral("Set('/page1/graph1/y/log', True)"));
+            doc.undo();
+            gui.Remove(QStringLiteral("/page1/graph2/x"));
+            script = c->script();
+            made = feusz::documentSaveText(doc).section(u'\n', 2);
+            QVERIFY(!script.contains(QStringLiteral("\nSet('/page1/graph1/y/max', 99")));
+            QVERIFY(script.contains(QStringLiteral("\nSet('/page1/graph1/y/min', -1")));
+            QVERIFY(!script.contains(QStringLiteral("\nSet('/page1/graph1/y/log'")));
+            // what has no command is a comment
+            gui.AddCustom(QStringLiteral("constant"), QStringLiteral("zz"), QStringLiteral("3"));
+            QVERIFY(c->script().endsWith(QStringLiteral("# set a custom definition\n")));
+            action("ConsoleTells")->setChecked(false);
+            doc.setModified(false);
+        }
+        MainWindow other;
+        auto* c = other.findChild<ConsoleWindow*>();
+        c->enter(script);
+        QVERIFY2(!c->output()->toPlainText().contains(QStringLiteral("Traceback")),
+                 qPrintable(c->output()->toPlainText()));
+        const QStringList a = feusz::documentSaveText(*other.document()).section(u'\n', 2).split(u'\n');
+        QCOMPARE(a, made.split(QLatin1Char('\n')));
+        other.document()->setModified(false);
+#endif
+    }
+
+    // (UI_plan.md §2.3) a Python file run on the document shown, and again
+    void consoleRunFile() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        auto* c = w.findChild<feusz::app::ConsoleWindow*>();
+        auto* again = w.findChild<QAction*>(QStringLiteral("ToolsRunAgain"));
+        QVERIFY(!again->isEnabled());
+        QTemporaryDir tmp;
+        const auto write = [&](const char* name, const char* text) {
+            QFile f(tmp.filePath(QLatin1String(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        write("helper_feusz.py", "value = 7\n");
+        write("s.py", "import helper_feusz\r\nif __name__ == '__main__':\r\n"
+                      "    SetData('a', [helper_feusz.value])\r\nTo('/page1')\r\nAdd('graph')\r\n");
+        const auto steps = doc.undoDescriptions().size();
+        c->runFile(tmp.filePath(QStringLiteral("s.py")));
+        QVERIFY(doc.dataset(QStringLiteral("a")));
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph2")));
+        QCOMPARE(doc.undoDescriptions().size(), steps + 1);
+        QVERIFY(doc.undoDescription().contains(QStringLiteral("s.py")));
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("a")));
+        QVERIFY(again->isEnabled() && again->text().contains(QStringLiteral("s.py")));
+        // changed outside, run again; an error is told with the console
+        // hidden, which does not come by itself
+        write("s.py", "SetData('b', [1])\n1/0\n");
+        again->trigger();
+        QVERIFY(doc.dataset(QStringLiteral("b")));
+        QVERIFY(c->isHidden());
+        auto* badge = w.findChild<QLabel*>(QStringLiteral("ConsoleBadge"));
+        QVERIFY(badge->isVisible());
+        QVERIFY(c->output()->toPlainText().contains(QStringLiteral("s.py\", line 2")));
+        w.showConsole(true);
+        QVERIFY(!badge->isVisible());
+        doc.setModified(false);
+#endif
+    }
+
     // (UI_plan.md §4.3) commands, widgets and data found by their names
     void commandSearch() {
         MainWindow w;
@@ -9040,7 +9266,7 @@ private slots:
             QVERIFY(conflict->text().contains(QStringLiteral("Rename")));
             // Hide back to its default: no clash
             d.findChild<QPushButton*>(QStringLiteral("ShortcutDefault"))->click();
-            QVERIFY(conflict->text().isEmpty());
+            QCOMPARE(conflict->text(), QString());
             d.accept();
         }
         QCOMPARE(prefs.value(QStringLiteral("shortcuts")).toStringList(),

@@ -250,6 +250,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void changeEvent(QEvent* event) override;
+    bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
     void setDocument(std::unique_ptr<Document> doc);
@@ -379,7 +380,10 @@ private:
     bool m_dataMoved = false, m_dataTabbed = false; // (to the left, in the Data mode)
     Qt::DockWidgetArea m_dataArea = Qt::RightDockWidgetArea;
     int m_dataWidth = 0;
-    QAction* m_consoleAction = nullptr;
+    QAction *m_consoleAction = nullptr, *m_runFile = nullptr, *m_runAgain = nullptr;
+    QLabel* m_consoleBadge = nullptr;
+    QToolButton* m_runningButton = nullptr;
+    QTimer* m_runningTimer = nullptr;
     QPointer<QWidget> m_beforeConsole; // (it had the focus)
     void watchFile(bool restamp);
     void fileChangedOnDisk(const QString& path);

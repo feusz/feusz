@@ -442,11 +442,17 @@ void MainWindow::createToolbars() {
     addMode(Mode::Analysis, "ModeAnalysis", "feusz-mode-analysis", tr("Analysis"),
             tr("Fits, statistics and other calculations"), "ViewModeAnalysis");
     m_modeActions[size_t(m_mode)]->setChecked(true);
-    m_staleBadge = new QLabel(QStringLiteral("!"),
-                              m_modeBar->widgetForAction(m_modeActions[size_t(Mode::Analysis)]));
-    m_staleBadge->setObjectName(QStringLiteral("AnalysisBadge"));
-    m_staleBadge->setAlignment(Qt::AlignCenter);
-    m_staleBadge->hide();
+    // (marks at the corners of the buttons, by shape and not only colour)
+    const auto badge = [this](QAction* a, const char* name) {
+        auto* b = new QLabel(QStringLiteral("!"), m_modeBar->widgetForAction(a));
+        b->setObjectName(QLatin1String(name));
+        b->setProperty("feuszBadge", true);
+        b->setAlignment(Qt::AlignCenter);
+        b->hide();
+        b->parentWidget()->installEventFilter(this);
+        return b;
+    };
+    m_staleBadge = badge(m_modeActions[size_t(Mode::Analysis)], "AnalysisBadge");
     auto* below = new QWidget(m_modeBar);
     below->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     m_modeBar->addWidget(below);
@@ -454,6 +460,7 @@ void MainWindow::createToolbars() {
         console->setIcon(icon(QStringLiteral("feusz-console")));
         m_modeBar->addSeparator();
         m_modeBar->addAction(console);
+        m_consoleBadge = badge(console, "ConsoleBadge");
     }
 
     styleBars();
@@ -486,7 +493,7 @@ void MainWindow::styleBars() {
                        "QToolBar#ModeToolbar QToolButton:focus{border:1px dotted %1}"
                        "QToolBar#ModeToolbar QToolButton:checked{border-left:3px solid %1;"
                        "background:%2;color:%1}"
-                       "QLabel#AnalysisBadge{background:#b45309;color:white;border-radius:3px;"
+                       "QLabel[feuszBadge=\"true\"]{background:#b45309;color:white;border-radius:3px;"
                        "font-weight:bold}")
             .arg(accent, back));
     QFont f = font();
@@ -494,7 +501,9 @@ void MainWindow::styleBars() {
     m_modeBar->setFont(f);
     for (QToolButton* b : m_modeBar->findChildren<QToolButton*>())
         b->setFont(f);
-    m_staleBadge->setFont(f);
+    for (QLabel* b : m_modeBar->findChildren<QLabel*>())
+        if (b->property("feuszBadge").toBool())
+            b->setFont(f);
     m_targetButton->setStyleSheet(
         QStringLiteral("QToolButton{border:1px solid %1;border-radius:4px;color:%1;"
                        "padding:3px 18px 3px 6px;margin-left:4px}"
@@ -549,6 +558,16 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
     if (event->size().width() != event->oldSize().width())
         fitBar();
+}
+
+bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+    if (e->type() == QEvent::Resize && o->parent() == m_modeBar)
+        for (QLabel* b : o->findChildren<QLabel*>())
+            if (b->property("feuszBadge").toBool()) {
+                const int side = b->fontMetrics().height();
+                b->setGeometry(static_cast<QWidget*>(o)->width() - side - 5, 3, side, side);
+            }
+    return QMainWindow::eventFilter(o, e);
 }
 
 void MainWindow::changeEvent(QEvent* event) {
@@ -868,10 +887,6 @@ void MainWindow::updateStale() {
     m_staleButton->setText(tr("%n operation(s) to calculate again", nullptr, n));
     m_staleButton->setVisible(n > 0);
     m_staleBadge->setVisible(n > 0);
-    if (QWidget* b = m_staleBadge->parentWidget()) {
-        const int side = m_staleBadge->fontMetrics().height();
-        m_staleBadge->setGeometry(b->width() - side - 5, 3, side, side);
-    }
     m_calculateAll->setEnabled(n > 0);
 }
 

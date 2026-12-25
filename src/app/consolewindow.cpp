@@ -2,8 +2,12 @@
 #include "consolewindow.h"
 
 #include "core/document.h"
+#include "core/operations.h"
+#include "core/preferences.h"
+#include "core/pyrepr.h"
 #include "core/setting.h"
 #include "core/widget.h"
+#include "icons.h"
 #include "python/runtime.h"
 #include "uicolors.h"
 
@@ -12,7 +16,10 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCompleter>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -21,6 +28,7 @@
 #include <QMessageBox>
 #include <QSaveFile>
 #include <QScrollBar>
+#include <QStringDecoder>
 #include <QStringListModel>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -187,6 +195,13 @@ void CommandEdit::keyPressEvent(QKeyEvent* event) {
         }
         m_completer->popup()->hide();
     }
+    if ((mods == Qt::NoModifier && key == Qt::Key_Escape) ||
+        (mods == Qt::ControlModifier && key == Qt::Key_C && !textCursor().hasSelection())) {
+        emit stopRequested();
+        return;
+    }
+    if (isReadOnly()) // (something runs)
+        return QPlainTextEdit::keyPressEvent(event);
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         if (mods == Qt::ShiftModifier) {
             newLine();
@@ -273,6 +288,15 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
     menuButton->setPopupMode(QToolButton::InstantPopup);
     row->addWidget(m_prompt, 0, Qt::AlignTop);
     row->addWidget(m_input, 1);
+    m_stop = new QToolButton(box);
+    m_stop->setObjectName(QStringLiteral("ConsoleStop"));
+    m_stop->setIcon(icon(QStringLiteral("feusz-stop")));
+    m_stop->setText(tr("Stop"));
+    m_stop->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_stop->setToolTip(tr("Stop what runs, at its next step (Esc)"));
+    connect(m_stop, &QToolButton::clicked, this, &ConsoleWindow::stop);
+    row->addWidget(m_stop, 0, Qt::AlignTop);
+    m_stop->hide();
     row->addWidget(menuButton, 0, Qt::AlignTop);
     layout->addLayout(row);
 
@@ -282,10 +306,22 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
         a->setObjectName(QLatin1String(name));
         return a;
     };
+    add("ConsoleRunFile", tr("&Run a Python file…"), [this] { runFileDialog(); });
+    m_again = add("ConsoleRunAgain", tr("Run it a&gain"), [this] { runFileAgain(); });
+    m_again->setEnabled(false);
+    menu->addSeparator();
     add("ConsoleClear", tr("&Clear the output"), [this] { m_output->clear(); });
     add("ConsoleCopy", tr("Copy the &output"),
         [this] { QApplication::clipboard()->setText(m_output->toPlainText()); });
     add("ConsoleSave", tr("&Save what was entered as a script…"), [this] { saveScript(); });
+    menu->addSeparator();
+    QAction* tell = add("ConsoleTells", tr("Show what is done in the &window as commands"), [] {});
+    tell->setCheckable(true);
+    tell->setToolTip(tr("To learn them and to make a script of them. What has no command is a "
+                        "comment."));
+    m_tells = Preferences::instance().value(QStringLiteral("console_tells")).toBool();
+    tell->setChecked(m_tells);
+    connect(tell, &QAction::toggled, this, &ConsoleWindow::setTells);
     menu->addSeparator();
     m_detach = add("ConsoleDetach", tr("&Detach as a window"), [this] { setDetached(!isFloating()); });
     menuButton->setMenu(menu);
@@ -294,8 +330,12 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
     m_input->completions = [this](const QString& before) { return completions(before); };
     setFocusProxy(m_input);
     connect(m_input, &CommandEdit::entered, this, &ConsoleWindow::enter);
+    connect(m_input, &CommandEdit::stopRequested, this, &ConsoleWindow::stop);
+    // (not without end)
+    m_output->document()->setMaximumBlockCount(20000);
     connect(this, &QDockWidget::topLevelChanged, this, [this] { updateTitle(); });
 
+    follow();
     if (const QString e = m_console->startError(); !e.isEmpty())
         append(e + QLatin1Char('\n'), Style::Error);
 }
@@ -305,6 +345,66 @@ ConsoleWindow::~ConsoleWindow() = default;
 void ConsoleWindow::setDocument(Document* doc) {
     m_doc = doc;
     m_console->setDocument(*doc);
+    if (!m_entered.isEmpty())
+        m_entered << Entered{QStringLiteral("# (another document)"), true, true};
+    follow();
+}
+
+void ConsoleWindow::setTells(bool on) {
+    m_tells = on;
+    Preferences::instance().setValue(QStringLiteral("console_tells"), on);
+}
+
+void ConsoleWindow::follow() {
+    m_steps.clear();
+    m_undone.clear();
+    connect(m_doc, &Document::stepRecorded, this, [this](const Operation& op, bool joined) {
+        m_undone.clear();
+        qsizetype whose = -1;
+        if (m_doc->inStepGroup()) {
+            if (joined)
+                return;
+            whose = m_running;
+        } else if (m_tells) {
+            const QString text = op.commands().join(QLatin1Char('\n'));
+            if (!text.isEmpty()) {
+                append((text.size() > 1000 ? text.left(1000) + QStringLiteral("…") : text) +
+                           QLatin1Char('\n'),
+                       Style::Told);
+                if (joined && !m_steps.isEmpty() && m_steps.last() >= 0 &&
+                    m_entered[m_steps.last()].window) {
+                    m_entered[m_steps.last()].text += QLatin1Char('\n') + text;
+                    return;
+                }
+                m_entered << Entered{text, true, true};
+                whose = m_entered.size() - 1;
+            }
+        }
+        if (joined)
+            return;
+        m_steps << whose;
+        if (whose >= 0)
+            ++m_entered[whose].steps;
+    });
+    const auto moved = [this](QList<qsizetype>& from, QList<qsizetype>& to, int by,
+                              const QString& what) {
+        if (from.isEmpty())
+            return; // (a step of before)
+        const qsizetype whose = from.takeLast();
+        to << whose;
+        if (whose < 0)
+            return;
+        Entered& e = m_entered[whose];
+        e.undone += by;
+        if (m_tells)
+            append(QStringLiteral("# %1: %2\n")
+                       .arg(what, e.text.trimmed().section(QLatin1Char('\n'), 0, 0).left(60)),
+                   Style::Told);
+    };
+    connect(m_doc, &Document::stepUndone, this,
+            [this, moved] { moved(m_steps, m_undone, 1, tr("undone")); });
+    connect(m_doc, &Document::stepRedone, this,
+            [this, moved] { moved(m_undone, m_steps, -1, tr("done again")); });
 }
 
 void ConsoleWindow::setDocumentName(const QString& name) {
@@ -349,6 +449,8 @@ void ConsoleWindow::append(const QString& text, Style style) {
         fmt.setForeground(uiColor(QStringLiteral("error")));
     else if (style == Style::Command)
         fmt.setForeground(uiColor(QStringLiteral("command")));
+    else if (style == Style::Told)
+        fmt.setForeground(palette().brush(QPalette::PlaceholderText));
     else
         fmt.clearForeground();
     cursor.insertText(text, fmt);
@@ -364,21 +466,112 @@ void ConsoleWindow::enter(const QString& command) {
     append(QStringLiteral(">>> %1\n")
                .arg(shown.replace(QLatin1Char('\n'), QLatin1String("\n... "))),
            Style::Command);
-    const bool done = m_console->run(command, [this](const QString& out, bool error) {
-        append(out, error ? Style::Error : Style::Normal);
-    });
-    if (!command.trimmed().isEmpty())
-        m_entered << Entered{m_console->source(command), done};
+    begin(command, {}, {});
+}
+
+namespace {
+int g_consoleWait = 100;
+}
+
+void ConsoleWindow::setWait(int ms) { g_consoleWait = ms; }
+
+bool ConsoleWindow::isRunning() const { return m_console->isRunning(); }
+
+void ConsoleWindow::stop() { m_console->stop(); }
+
+bool ConsoleWindow::waitDone(int ms) { return m_console->wait(ms); }
+
+void ConsoleWindow::begin(const QString& text, const QString& filename,
+                          std::function<void(bool)> finished) {
+    const bool refused = isRunning(); // (it says so itself)
+    if (!refused) {
+        const QString file = pyReprString(filename);
+        m_entered << Entered{
+            filename.isEmpty() ? m_console->source(text)
+                               : QStringLiteral("exec(compile(open(%1, encoding='utf-8').read(), "
+                                                "%1, 'exec'))")
+                                     .arg(file)};
+        m_running = m_entered.size() - 1;
+        emit runningChanged(true);
+    }
+    m_console->start(
+        text,
+        [this](const QString& out, bool error) {
+            append(out, error ? Style::Error : Style::Normal);
+        },
+        [this, finished = std::move(finished), refused](bool done) {
+            if (finished)
+                finished(done);
+            if (!refused) {
+                m_entered[m_running].done = done;
+                m_running = -1;
+                m_input->setReadOnly(false);
+                m_stop->hide();
+                m_prompt->setText(QStringLiteral(">>>"));
+                emit runningChanged(false);
+            }
+            if (!done)
+                emit failed();
+        },
+        filename);
+    if (refused || m_console->wait(g_consoleWait))
+        return;
+    // (it goes on by itself)
+    m_input->setReadOnly(true);
+    m_stop->show();
+    m_prompt->setText(QStringLiteral("···"));
+}
+
+void ConsoleWindow::runFileDialog() {
+    const QString name = QFileDialog::getOpenFileName(
+        this, tr("Run Python File"), m_file.isEmpty() ? QString() : m_file,
+        tr("Python scripts (*.py)") + QStringLiteral(";;") + tr("All files (*)"));
+    if (!name.isEmpty())
+        runFile(name);
+}
+
+void ConsoleWindow::runFileAgain() {
+    if (!m_file.isEmpty())
+        runFile(m_file);
+}
+
+void ConsoleWindow::runFile(const QString& filename) {
+    m_file = QFileInfo(filename).absoluteFilePath();
+    m_again->setEnabled(true);
+    m_again->setText(tr("Run %1 a&gain").arg(QFileInfo(m_file).fileName()));
+    emit fileChanged(m_file);
+    append(tr("Running %1").arg(QDir::toNativeSeparators(m_file)) + QLatin1Char('\n'),
+           Style::Command);
+    QFile f(m_file);
+    if (!f.open(QIODevice::ReadOnly)) {
+        append(f.errorString() + QLatin1Char('\n'), Style::Error);
+        emit failed();
+        return;
+    }
+    QStringDecoder decode(QStringDecoder::Utf8);
+    QString text = decode(f.readAll());
+    if (decode.hasError()) {
+        append(tr("The file is not UTF-8 text") + QLatin1Char('\n'), Style::Error);
+        emit failed();
+        return;
+    }
+    text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+    begin(text, m_file, {});
 }
 
 QString ConsoleWindow::script() const {
     QString out = QStringLiteral("# Feusz console\n");
     for (const Entered& e : m_entered) {
-        if (e.done) {
+        if (e.text.trimmed().isEmpty())
+            continue;
+        const bool undone = e.steps > 0 && e.undone >= e.steps;
+        if (e.done && !undone) {
             out += e.text + QLatin1Char('\n');
             continue;
         }
-        out += QStringLiteral("# (failed)\n");
+        out += undone        ? QStringLiteral("# (undone)\n")
+               : e.steps > 0 ? QStringLiteral("# (failed, after it had changed the document)\n")
+                             : QStringLiteral("# (failed)\n");
         for (const QString& line : e.text.split(QLatin1Char('\n')))
             out += QStringLiteral("# ") + line + QLatin1Char('\n');
     }

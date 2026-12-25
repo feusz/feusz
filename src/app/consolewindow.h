@@ -56,6 +56,7 @@ public:
 
 signals:
     void entered(const QString& command);
+    void stopRequested(); // (Escape, or Ctrl+C with nothing selected)
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -94,6 +95,19 @@ public:
 
     QTextEdit* output() const { return m_output; }
     CommandEdit* input() const { return m_input; }
+    // (UI_plan.md §2.3) what is entered runs on a thread of its own: enter()
+    // waits this long (ms; -1: until the end) before it goes on by itself.
+    // Default 100
+    static void setWait(int ms);
+    bool isRunning() const;
+    void stop();
+    bool waitDone(int ms = -1);
+    // a Python file run on the document shown, as one step; again the last
+    void runFile(const QString& filename);
+    void runFileDialog();
+    void runFileAgain();
+    const QString& lastFile() const { return m_file; }
+
     // text added to the output (the data picker's points)
     void appendText(const QString& text) { append(text, Style::Normal); }
     void focusInput();
@@ -101,15 +115,28 @@ public:
     // what may follow the text before the cursor: in a string the paths of
     // widgets and settings and the names of data, else Python's names
     CommandEdit::Completions completions(const QString& before) const;
-    // what was entered, as a Python file; what failed as comments
+    // (UI_plan.md §2.3) what is done in the window told as commands too, as
+    // it is done; what cannot be written as one as a comment
+    void setTells(bool on);
+    bool tells() const { return m_tells; }
+    // what was entered, and told, as a Python file; what failed or was
+    // undone since as comments
     QString script() const;
     // a window like the main one, which may be behind it, or in it again
     void setDetached(bool on);
 
+signals:
+    void runningChanged(bool running);
+    // something failed (told on the console's button while it is hidden)
+    void failed();
+    void fileChanged(const QString& filename); // (lastFile())
+
 private:
-    enum class Style { Normal, Error, Command };
+    enum class Style { Normal, Error, Command, Told };
     void append(const QString& text, Style style);
     void saveScript();
+    void follow(); // the document's steps
+    void begin(const QString& text, const QString& filename, std::function<void(bool)> finished);
     void updateTitle();
 
     Document* m_doc;
@@ -117,13 +144,21 @@ private:
     QTextEdit* m_output;
     CommandEdit* m_input;
     QLabel* m_prompt;
-    QAction* m_detach;
+    QAction *m_detach, *m_again;
+    QToolButton* m_stop;
+    QString m_file;
     QString m_documentName;
     struct Entered {
         QString text;
         bool done = false;
+        bool window = false; // (told, not entered)
+        int steps = 0, undone = 0; // (of the document's history)
     };
     QList<Entered> m_entered;
+    qsizetype m_running = -1; // (of m_entered)
+    // whose steps the document's are, those to undo and to redo; -1: none's
+    QList<qsizetype> m_steps, m_undone;
+    bool m_tells = false;
 };
 
 } // namespace feusz::app

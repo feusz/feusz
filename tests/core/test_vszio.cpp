@@ -8,11 +8,13 @@
 #include "core/vszreader.h"
 #include "core/vszwriter.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace feusz;
@@ -536,6 +538,65 @@ private slots:
         Document fresh;
         QVERIFY(loadDocumentFile(fresh, good).ok);
         QCOMPARE(documentSaveText(doc).section(u'\n', 2), documentSaveText(fresh).section(u'\n', 2));
+    }
+
+    // (UI_plan.md §2.3) the commands told for what is done make the same
+    // document: those of all the self test documents, done one by one
+    void operationsAsCommands() {
+        int same = 0, partly = 0;
+        const QDir dir(QStringLiteral(FEUSZ_TEST_DATA_DIR "/selftests"));
+        for (const QString& name : dir.entryList({QStringLiteral("*.vsz")})) {
+            QFile f(dir.filePath(name));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QString text = restoreFeuszStatements(QString::fromUtf8(f.readAll()));
+            std::vector<ScriptStatement> statements;
+            try {
+                statements = parseCommandScript(text);
+            } catch (const ScriptSyntaxError&) {
+                continue; // (Python: not only commands)
+            }
+            Document doc;
+            QStringList told;
+            connect(&doc, &Document::stepRecorded, &doc,
+                    [&told](const Operation& op, bool) { told += op.commands(); });
+            {
+                ScriptRunner runner(doc, ScriptRunner::Live{});
+                for (const ScriptStatement& st : statements)
+                    if (st.isLiteralCall)
+                        try {
+                            runner.run(st);
+                        } catch (const Error&) {
+                            // (a file that is not there, or no Python)
+                        }
+            }
+            Document again;
+            ScriptRunner runner(again, ScriptRunner::Live{});
+            for (const ScriptStatement& st :
+                 parseCommandScript(told.join(QLatin1Char('\n')) + QLatin1Char('\n'))) {
+                QVERIFY2(st.isLiteralCall, qPrintable(name + u": " + st.source.left(200)));
+                try {
+                    runner.run(st);
+                } catch (const Error& e) {
+                    QFAIL(qPrintable(QStringLiteral("%1: %2: %3")
+                                         .arg(name, st.source.left(200), e.message())));
+                }
+            }
+            if (std::any_of(told.begin(), told.end(),
+                            [](const QString& l) { return l.startsWith(QLatin1Char('#')); })) {
+                ++partly; // (told that it is not all)
+                continue;
+            }
+            const QStringList a = documentSaveText(doc).section(u'\n', 2).split(QLatin1Char('\n'));
+            const QStringList b = documentSaveText(again).section(u'\n', 2).split(QLatin1Char('\n'));
+            for (qsizetype i = 0; i < std::min(a.size(), b.size()); ++i)
+                QVERIFY2(a[i] == b[i], qPrintable(QStringLiteral("%1:%2: %3 / %4")
+                                                      .arg(name).arg(i + 1)
+                                                      .arg(a[i].left(200), b[i].left(200))));
+            QCOMPARE(a.size(), b.size());
+            ++same;
+        }
+        qInfo("%d the same, %d with something that has no command", same, partly);
+        QVERIFY(same > 20);
     }
 };
 

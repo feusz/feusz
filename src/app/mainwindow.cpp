@@ -514,6 +514,28 @@ void MainWindow::createDocks() {
         connect(m_console, &QDockWidget::visibilityChanged, this, [this] {
             if (m_consoleAction)
                 m_consoleAction->setChecked(!m_console->isHidden());
+            if (m_consoleBadge && !m_console->isHidden())
+                m_consoleBadge->hide();
+        });
+        // (told, not opened by itself)
+        connect(m_console, &ConsoleWindow::failed, this, [this] {
+            if (!m_console->isHidden() || !m_consoleBadge)
+                return;
+            m_consoleBadge->show();
+            statusBar()->showMessage(tr("Python stopped with an error: see the console"), 8000);
+        });
+        connect(m_console, &ConsoleWindow::runningChanged, this, [this](bool on) {
+            m_pageView->setBusy(on);
+            if (on)
+                m_runningTimer->start();
+            else
+                m_runningTimer->stop();
+            m_runningButton->hide();
+            m_runFile->setEnabled(!on);
+            m_runAgain->setEnabled(!on && !m_console->lastFile().isEmpty());
+        });
+        connect(m_console, &ConsoleWindow::fileChanged, this, [this](const QString& name) {
+            m_runAgain->setText(tr("Run %1 a&gain").arg(QFileInfo(name).fileName()));
         });
     } else {
         m_console->setDocument(document());
@@ -953,6 +975,22 @@ void MainWindow::createActions() {
         if (!names.isEmpty())
             m_analysis->select(names.first());
     });
+#ifdef FEUSZ_WITH_PYTHON
+    // (what runs for long is told in every mode)
+    m_runningButton = new QToolButton(this);
+    m_runningButton->setObjectName(QStringLiteral("PythonRunning"));
+    m_runningButton->setAutoRaise(true);
+    m_runningButton->setIcon(icon(QStringLiteral("feusz-stop")));
+    m_runningButton->setText(tr("Python is running: stop"));
+    m_runningButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(m_runningButton, &QToolButton::clicked, this, [this] { m_console->stop(); });
+    statusBar()->addPermanentWidget(m_runningButton);
+    m_runningButton->hide();
+    m_runningTimer = new QTimer(this);
+    m_runningTimer->setSingleShot(true);
+    m_runningTimer->setInterval(500);
+    connect(m_runningTimer, &QTimer::timeout, m_runningButton, &QWidget::show);
+#endif
     statusBar()->addPermanentWidget(m_staleButton);
     m_staleButton->hide();
     m_staleTimer = new QTimer(this);
@@ -1078,8 +1116,38 @@ void MainWindow::createActions() {
     // Veusz tools menu: the tools plugins (read when first shown)
     QMenu* toolsMenu = menuBar()->addMenu(tr("&Tools"));
     toolsMenu->setObjectName(QStringLiteral("ToolsMenu"));
+#ifdef FEUSZ_WITH_PYTHON
+    // (Feusz, UI_plan.md §2.3) a script on the document shown, only when
+    // asked; under the plugins
+    m_runFile = new QAction(tr("&Run a Python file…"), this);
+    m_runFile->setObjectName(QStringLiteral("ToolsRunFile"));
+    m_runFile->setStatusTip(tr("Run a Python file on this document; one step to undo"));
+    connect(m_runFile, &QAction::triggered, this, [this] { m_console->runFileDialog(); });
+    m_runAgain = new QAction(tr("Run it a&gain"), this);
+    m_runAgain->setObjectName(QStringLiteral("ToolsRunAgain"));
+    m_runAgain->setShortcut(QKeySequence(tr("Ctrl+F5")));
+    m_runAgain->setStatusTip(tr("Run the Python file run last once more"));
+    m_runAgain->setEnabled(false);
+    connect(m_runAgain, &QAction::triggered, this, [this] { m_console->runFileAgain(); });
+    addActions({m_runFile, m_runAgain});
+    const auto addRuns = [this, toolsMenu] {
+        toolsMenu->addSeparator();
+        toolsMenu->addActions({m_runFile, m_runAgain});
+    };
+    addRuns();
+    connect(toolsMenu, &QMenu::aboutToShow, this, [this, toolsMenu, addRuns] {
+        // (the plugins, over these, when first shown)
+        if (toolsMenu->property("feuszFilled").toBool())
+            return;
+        toolsMenu->setProperty("feuszFilled", true);
+        toolsMenu->clear();
+        fillPluginMenu(toolsMenu, PluginDialog::Kind::Tools);
+        addRuns();
+    });
+#else
     connect(toolsMenu, &QMenu::aboutToShow, this,
             [this, toolsMenu] { fillPluginMenu(toolsMenu, PluginDialog::Kind::Tools); });
+#endif
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     // Veusz help.home and help.bug (the project's pages)

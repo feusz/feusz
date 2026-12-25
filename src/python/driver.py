@@ -2907,11 +2907,19 @@ class _Reader:
     def readline(self, *args):
         raise IOError('Interactive input not supported')
 
-def console_run(env, text, commands, write):
+def console_run(env, text, commands, write, running=lambda on: None, filename=''):
     """Veusz CommandInterpreter.run(): commands typed as 'Cmd a b' are
     called; the value of the last statement is printed. Returns whether
     there was no error."""
     import ast
+    # (a script file's own name in its tracebacks, and as __file__)
+    name = filename or '<string>'
+    before = env.get('__name__')
+    if filename:
+        import os
+        env['__file__'] = filename
+        env['__name__'] = '__main__'
+        sys.path.insert(0, os.path.dirname(filename)) # (as python FILE)
     out = console_source(text, commands) + '\n'
     if not out.strip():
         return True
@@ -2922,25 +2930,35 @@ def console_run(env, text, commands, write):
     sys.stdin = _Reader()
     try:
         try:
-            tree = ast.parse(out, '<string>')
+            tree = ast.parse(out, name)
             last = [tree.body.pop()] if tree.body and isinstance(tree.body[-1], ast.Expr) else []
-            code = [compile(tree, '<string>', 'exec'),
-                    compile(ast.Interactive(last), '<string>', 'single')]
+            if filename: # (its values are not shown)
+                tree.body, last = tree.body + last, []
+            code = [compile(tree, name, 'exec'),
+                    compile(ast.Interactive(last), name, 'single')]
         except (OverflowError, ValueError, SyntaxError, RecursionError, MemoryError):
             for line in traceback.format_exception(*sys.exc_info()):
                 sys.stderr.write(line)
         else:
             try:
+                running(True)
                 for c in code:
                     exec(c, env)
                 done = True
+                # (Stop may still come here, not after it)
+                running(False)
             except BaseException:
+                running(False)
                 for line in traceback.format_exception(*sys.exc_info()):
                     sys.stderr.write(line)
     finally:
         for w in writers:
             w.end()
         sys.stdout, sys.stderr, sys.stdin = saved
+        if filename:
+            env['__name__'] = before
+            if os.path.dirname(filename) in sys.path:
+                sys.path.remove(os.path.dirname(filename))
     return done
 
 

@@ -345,7 +345,8 @@ QVariant Document::applyOperation(std::unique_ptr<Operation> op) {
         emit changeAborted();
         throw;
     }
-    recordStep(withBindings(*this, std::move(op)));
+    const Operation* told = op.get();
+    recordStep(withBindings(*this, std::move(op)), told);
     return result;
 }
 
@@ -354,8 +355,10 @@ Document::StepGroup::StepGroup(QString descr) : m_descr(std::move(descr)) {
     m_id = ++last;
 }
 
-void Document::recordStep(std::unique_ptr<Operation> op) {
+void Document::recordStep(std::unique_ptr<Operation> op, const Operation* told) {
     bool joined = false;
+    if (!told)
+        told = op.get();
     if (m_group) {
         auto* step = m_undo.empty() ? nullptr : dynamic_cast<OperationMultiple*>(m_undo.back().get());
         joined = step && step->group() == m_group->m_id;
@@ -370,6 +373,8 @@ void Document::recordStep(std::unique_ptr<Operation> op) {
     if (!joined)
         m_undo.push_back(std::move(op));
     m_redo.clear();
+    // (before the history may forget it)
+    emit stepRecorded(*told, joined);
     trimHistory();
     recordEdit(joined);
     emit historyChanged();
@@ -390,9 +395,11 @@ QVariant Document::applyOperationJoined(std::unique_ptr<Operation> op) {
     m_undo.pop_back();
     auto joined = std::make_unique<OperationMultiple>(last->description());
     joined->addApplied(std::move(last));
+    const Operation* told = op.get();
     joined->addApplied(withBindings(*this, std::move(op)));
     m_undo.push_back(std::move(joined));
     m_redo.clear();
+    emit stepRecorded(*told, true);
     trimHistory();
     recordEdit(true);
     emit historyChanged();
@@ -473,6 +480,7 @@ void Document::undo() {
     if (m_savedOffset)
         --*m_savedOffset;
     markChanged();
+    emit stepUndone();
     emit historyChanged();
 }
 
@@ -494,6 +502,7 @@ void Document::redo() {
     if (m_savedOffset)
         ++*m_savedOffset;
     markChanged();
+    emit stepRedone();
     emit historyChanged();
 }
 

@@ -146,6 +146,8 @@ public:
     // (the next first)
     QStringList undoDescriptions() const;
     QStringList redoDescriptions() const;
+    // (whether an edit is being made in a StepGroup)
+    bool inStepGroup() const { return m_group != nullptr; }
     // (these throw feusz::Error in a batch)
     void undo();
     void redo();
@@ -331,6 +333,11 @@ public:
     void setModified(bool modified);
 
 signals:
+    // (Feusz) an operation was recorded, as a step or (`joined`) in the last
+    // one; steps were undone and redone
+    void stepRecorded(const feusz::Operation& op, bool joined);
+    void stepUndone();
+    void stepRedone();
     // Emitted before the document is modified; always followed by
     // changed() or, if the modification failed, changeAborted().
     // Item models use this pair to bracket model resets.
@@ -357,7 +364,8 @@ private:
     const StepGroup* m_group = nullptr;
     // an operation just applied put on the history, as a step or in that of
     // the group there is, and told
-    void recordStep(std::unique_ptr<Operation> op);
+    // (`told`: what was asked for, of what `op` holds; null: `op`)
+    void recordStep(std::unique_ptr<Operation> op, const Operation* told = nullptr);
     // Veusz kept only 10 operations; the default here is provisional
     // until memory-based limits are measured (docs/plan §5.1).
     int m_undoLimit = 1000;

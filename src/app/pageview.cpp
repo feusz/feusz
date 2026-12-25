@@ -64,8 +64,17 @@ PageView::PageView(Document* doc, QWidget* parent) : QWidget(parent), m_doc(doc)
     });
     connect(doc, &Document::changed, this, [this] {
         m_stale = true;
-        if (m_updateInterval == -1 && !isCovered())
+        if (m_busy)
+            m_busyTimer->isActive() ? void() : m_busyTimer->start();
+        else if (m_updateInterval == -1 && !isCovered())
             refresh(); // (the page size may have changed too)
+    });
+    m_busyTimer = new QTimer(this);
+    m_busyTimer->setSingleShot(true);
+    m_busyTimer->setInterval(250);
+    connect(m_busyTimer, &QTimer::timeout, this, [this] {
+        if (m_stale && m_updateInterval == -1 && !isCovered())
+            refresh();
     });
     setUpdateInterval(Preferences::instance().value(QStringLiteral("plot_updatepolicy")).toInt());
 }
@@ -282,6 +291,12 @@ void PageView::rebuild() {
     } else {
         update();
     }
+}
+
+void PageView::setBusy(bool busy) {
+    m_busy = busy;
+    if (!busy && m_stale && m_updateInterval == -1 && !isCovered())
+        refresh();
 }
 
 bool PageView::isCovered() const { return !isVisible() && window()->isVisible(); }

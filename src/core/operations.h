@@ -39,6 +39,11 @@ public:
     virtual QVariant apply(Document& doc) = 0;
     // Exactly reverse a successful apply().
     virtual void revert(Document& doc) = 0;
+    // (Feusz, UI_plan.md §2.3) What was applied, as the lines of a script
+    // that do the same to the document as it was before, wherever its
+    // current widget is. What cannot be written so is told by a comment,
+    // "# description": never by a command that does something else.
+    virtual QStringList commands() const;
     // The datasets the operation keeps (for undo or redo), to measure the
     // memory the history uses
     virtual void heldDatasets(std::vector<const Dataset*>& out) const { (void)out; }
@@ -50,6 +55,7 @@ public:
     OperationWidgetAdd(QString parentPath, QString type, QString name = {},
                        bool autoadd = true, int index = -1, KwArgs settings = {});
     QString description() const override;
+    QStringList commands() const override;
     QVariant apply(Document& doc) override; // returns new widget name
     void revert(Document& doc) override;
 
@@ -68,6 +74,7 @@ class OperationWidgetDelete final : public Operation {
 public:
     explicit OperationWidgetDelete(QString path);
     QString description() const override;
+    QStringList commands() const override;
     QVariant apply(Document& doc) override;
     void revert(Document& doc) override;
 
@@ -83,6 +90,7 @@ class OperationWidgetRename final : public Operation {
 public:
     OperationWidgetRename(QString path, QString newName);
     QString description() const override;
+    QStringList commands() const override;
     QVariant apply(Document& doc) override; // returns new path
     void revert(Document& doc) override;
 
@@ -101,6 +109,7 @@ class OperationFollowLinks final : public Operation {
 public:
     explicit OperationFollowLinks(std::unique_ptr<Operation> inner);
     QString description() const override { return m_inner->description(); }
+    QStringList commands() const override;
     QVariant apply(Document& doc) override;
     void revert(Document& doc) override;
 
@@ -130,6 +139,7 @@ public:
     // name clash), if not empty
     OperationWidgetMove(QString path, QString newParentPath, int newIndex, QString newName = {});
     QString description() const override;
+    QStringList commands() const override;
     QVariant apply(Document& doc) override; // returns new path
     void revert(Document& doc) override;
 
@@ -156,6 +166,7 @@ public:
     static std::unique_ptr<OperationSettingSet> reset(QString path);
 
     QString description() const override;
+    QStringList commands() const override;
     QVariant apply(Document& doc) override;
     void revert(Document& doc) override;
 
@@ -182,6 +193,7 @@ public:
     static std::unique_ptr<OperationDatasetsSet> remove(const QString& name);
 
     QString description() const override { return m_descr; }
+    QStringList commands() const override;
     QVariant apply(Document& doc) override; // returns the sorted names
     void revert(Document& doc) override;
     void heldDatasets(std::vector<const Dataset*>& out) const override;
@@ -217,6 +229,7 @@ class OperationDataTag final : public Operation {
 public:
     OperationDataTag(QString tag, QStringList names) : m_tag(std::move(tag)), m_names(std::move(names)) {}
     QString description() const override { return QStringLiteral("add dataset tags"); }
+    QStringList commands() const override;
     QVariant apply(Document& doc) override;
     void revert(Document& doc) override;
 
@@ -268,6 +281,7 @@ public:
     static std::unique_ptr<OperationPartsSet> one(const QString& name, std::optional<Part> part,
                                                   QString descr = {});
     QString description() const override { return m_descr; }
+    QStringList commands() const override;
     QVariant apply(Document& doc) override; // returns the names
     void revert(Document& doc) override;
     void heldDatasets(std::vector<const Dataset*>& out) const override;
@@ -316,6 +330,7 @@ public:
     bool isEmpty() const { return m_ops.empty(); }
     std::vector<std::unique_ptr<Operation>> takeAll() { return std::move(m_ops); }
     QString description() const override { return m_descr; }
+    QStringList commands() const override;
     QVariant apply(Document& doc) override;
     void revert(Document& doc) override;
     void heldDatasets(std::vector<const Dataset*>& out) const override {
