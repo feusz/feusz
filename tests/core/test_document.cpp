@@ -151,6 +151,43 @@ private slots:
     }
 
     // a batch is one change to listeners, and one undo step
+    // (UI_plan.md §2.3) edits of a group are one step; others that come
+    // between are their own
+    void stepGroups() {
+        Document doc;
+        CommandInterface ci(doc);
+        const auto set = [&](const char* name) {
+            ci.SetData(QLatin1String(name), QVariantList{1.0});
+        };
+        set("before");
+        doc.setModified(false);
+        const Document::StepGroup group(QStringLiteral("typed"));
+        {
+            const Document::StepGroup::Scope scope(doc, group);
+            set("a");
+            doc.applyBatch(QStringLiteral("inner"), [&] { set("b"); });
+        }
+        {
+            const Document::StepGroup::Scope scope(doc, group);
+            set("c");
+        }
+        QCOMPARE(doc.undoDescriptions().size(), 2);
+        QCOMPARE(doc.undoDescription(), QStringLiteral("typed"));
+        doc.undo();
+        QCOMPARE(doc.datasets().size(), size_t(1));
+        QVERIFY(!doc.isModified());
+        doc.redo();
+        QCOMPARE(doc.datasets().size(), size_t(4));
+        set("other");
+        {
+            const Document::StepGroup::Scope scope(doc, group);
+            set("d");
+        }
+        QCOMPARE(doc.undoDescriptions().size(), 4);
+        doc.undo();
+        QVERIFY(doc.dataset(QStringLiteral("other")) && !doc.dataset(QStringLiteral("d")));
+    }
+
     void batchSignals() {
         Document doc;
         CommandInterface ci(doc);

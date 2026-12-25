@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <set>
 
@@ -344,16 +345,38 @@ QVariant Document::applyOperation(std::unique_ptr<Operation> op) {
         emit changeAborted();
         throw;
     }
-    m_undo.push_back(withBindings(*this, std::move(op)));
-    m_redo.clear();
-    trimHistory();
-    recordEdit();
-    emit historyChanged();
+    recordStep(withBindings(*this, std::move(op)));
     return result;
 }
 
+Document::StepGroup::StepGroup(QString descr) : m_descr(std::move(descr)) {
+    static std::atomic<quint64> last{0};
+    m_id = ++last;
+}
+
+void Document::recordStep(std::unique_ptr<Operation> op) {
+    bool joined = false;
+    if (m_group) {
+        auto* step = m_undo.empty() ? nullptr : dynamic_cast<OperationMultiple*>(m_undo.back().get());
+        joined = step && step->group() == m_group->m_id;
+        if (joined) {
+            step->addApplied(std::move(op));
+        } else {
+            auto first = std::make_unique<OperationMultiple>(m_group->m_descr, m_group->m_id);
+            first->addApplied(std::move(op));
+            op = std::move(first);
+        }
+    }
+    if (!joined)
+        m_undo.push_back(std::move(op));
+    m_redo.clear();
+    trimHistory();
+    recordEdit(joined);
+    emit historyChanged();
+}
+
 QVariant Document::applyOperationJoined(std::unique_ptr<Operation> op) {
-    if (m_batch || m_undo.empty())
+    if (m_batch || m_group || m_undo.empty())
         return applyOperation(std::move(op));
     emit aboutToChange();
     QVariant result;
@@ -396,11 +419,7 @@ void Document::endBatch() {
             batch->addApplied(std::move(synced));
     } catch (const Error&) {
     }
-    m_undo.push_back(std::move(batch));
-    m_redo.clear();
-    trimHistory();
-    recordEdit();
-    emit historyChanged();
+    recordStep(std::move(batch));
 }
 
 void Document::abortBatch() {

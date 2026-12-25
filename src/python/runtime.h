@@ -73,11 +73,21 @@ public:
     void setDocument(Document& doc);
     // Why Python cannot be used, or empty
     QString startError() const;
-    // Veusz codeop.compile_command(): false if `text` is a statement that
-    // is not finished yet (e.g. "for i in x:")
+    // Whether `text` is to be run by the Return key: false if a statement
+    // is not finished yet (e.g. "for i in x:"), or the last line is one of a
+    // block, which may go on (an empty line ends it)
     bool isComplete(const QString& text) const;
-    // Run `text`; errors are written to stderr as Python tracebacks.
-    void run(const QString& text, const Output& output);
+    // Run `text`; errors are written to stderr as Python tracebacks. What it
+    // changes in the document is one undoable step, also what it changed
+    // before an error. Whether there was none.
+    bool run(const QString& text, const Output& output);
+    // The names and attributes there are that begin as `word` does
+    // ("lin", "random.no"), sorted
+    QStringList names(const QString& word) const;
+    // `text` as Python: the commands typed as "Set 'x' 1" as calls
+    QString source(const QString& text) const;
+    // The widget commands are relative to
+    QString currentPath() const;
 
 private:
     struct Impl;

@@ -1295,6 +1295,10 @@ void MainWindow::updateTitle() {
     if (m_watchedFile != m_filename)
         watchFile(false);
     setWindowModified(document()->isModified());
+#ifdef FEUSZ_WITH_PYTHON
+    if (m_console)
+        m_console->setDocumentName(name);
+#endif
     // Veusz slotModifiedDoc(): a saved document with changes to lose
     if (m_fileReload)
         m_fileReload->setEnabled(!m_filename.isEmpty() && document()->isModified());

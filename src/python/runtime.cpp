@@ -1580,22 +1580,64 @@ bool Console::isComplete(const QString& text) const {
     }
 }
 
-void Console::run(const QString& text, const Output& output) {
+QStringList Console::names(const QString& word) const {
+    if (!d->env.is_valid())
+        return {};
+    nb::gil_scoped_acquire gil;
+    QStringList out;
+    try {
+        for (nb::handle n : nb::list(driverFunction("console_names")(d->env, toPyStr(word))))
+            out << toQString(nb::cast<nb::str>(n));
+    } catch (const nb::python_error&) {
+    }
+    return out;
+}
+
+QString Console::source(const QString& text) const {
+    if (!d->env.is_valid())
+        return text;
+    nb::gil_scoped_acquire gil;
+    try {
+        return toQString(nb::cast<nb::str>(
+            driverFunction("console_source")(toPyStr(text), d->commands)));
+    } catch (const nb::python_error&) {
+        return text;
+    }
+}
+
+QString Console::currentPath() const {
+    ScriptStatement s;
+    s.isLiteralCall = true;
+    s.function = QStringLiteral("CurrentPath");
+    try {
+        return d->runner->run(s).toString();
+    } catch (const Error&) {
+        return QStringLiteral("/");
+    }
+}
+
+bool Console::run(const QString& text, const Output& output) {
     if (!d->env.is_valid()) {
         output(startError() + QLatin1Char('\n'), true);
-        return;
+        return false;
     }
+    bool done = false;
+    const Document::StepGroup step(
+        QStringLiteral("console: %1").arg(text.trimmed().section(QLatin1Char('\n'), 0, 0).left(60)));
+    const Document::StepGroup::Scope scope(*d->doc, step);
     nb::gil_scoped_acquire gil;
     QScopedValueRollback<ScriptRunner*> context(g_runner, d->runner.get());
     nb::object write = nb::cpp_function(
         [&output](nb::str s, bool error) { output(toQString(s), error); });
     try {
-        driverFunction("console_run")(d->env, toPyStr(text), d->commands, write);
+        done = nb::cast<bool>(
+            driverFunction("console_run")(d->env, toPyStr(text), d->commands, write));
     } catch (const nb::python_error& e) {
         output(QString::fromUtf8(e.what()) + QLatin1Char('\n'), true);
     }
     for (const QString& w : d->runner->takeWarnings())
         output(w + QLatin1Char('\n'), true);
+    return done;
 }
 
 } // namespace feusz::python

@@ -16,6 +16,7 @@
 #include <map>
 #include <optional>
 #include <memory>
+#include <utility>
 
 namespace feusz {
 
@@ -108,6 +109,34 @@ public:
         endBatch();
     }
     bool isBatching() const { return m_batch != nullptr; }
+
+    // (Feusz, UI_plan.md §2.3) Edits made one after another, recorded as one
+    // undoable step (a command of the console). Unlike a batch each is told
+    // to the listeners, batches may be among them, what was done before a
+    // failure is kept, and other edits may come between: those made while no
+    // Scope of the group is there are steps of their own, after which the
+    // group goes on in a new step.
+    class StepGroup {
+    public:
+        explicit StepGroup(QString descr);
+        class Scope {
+        public:
+            Scope(Document& doc, const StepGroup& group)
+                : m_doc(doc), m_before(std::exchange(doc.m_group, &group)) {}
+            ~Scope() { m_doc.m_group = m_before; }
+            Scope(const Scope&) = delete;
+            Scope& operator=(const Scope&) = delete;
+
+        private:
+            Document& m_doc;
+            const StepGroup* m_before;
+        };
+
+    private:
+        friend class Document;
+        QString m_descr;
+        quint64 m_id;
+    };
 
     bool canUndo() const { return !m_undo.empty(); }
     bool canRedo() const { return !m_redo.empty(); }
@@ -325,6 +354,10 @@ private:
     std::deque<std::unique_ptr<Operation>> m_undo;
     std::deque<std::unique_ptr<Operation>> m_redo;
     std::unique_ptr<OperationMultiple> m_batch;
+    const StepGroup* m_group = nullptr;
+    // an operation just applied put on the history, as a step or in that of
+    // the group there is, and told
+    void recordStep(std::unique_ptr<Operation> op);
     // Veusz kept only 10 operations; the default here is provisional
     // until memory-based limits are measured (docs/plan §5.1).
     int m_undoLimit = 1000;

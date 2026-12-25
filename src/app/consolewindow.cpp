@@ -1,69 +1,233 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "consolewindow.h"
 
+#include "core/document.h"
+#include "core/setting.h"
+#include "core/widget.h"
 #include "python/runtime.h"
 #include "uicolors.h"
 
+#include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
+#include <QClipboard>
+#include <QCompleter>
+#include <QFileDialog>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QSaveFile>
+#include <QScrollBar>
+#include <QStringListModel>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
+
+#include <algorithm>
+#include <cmath>
 
 namespace feusz::app {
 
-CommandEdit::CommandEdit(QWidget* parent) : QLineEdit(parent) {
-    setToolTip(tr("Input a python expression here and press enter"));
-    connect(this, &QLineEdit::returnPressed, this, [this] {
-        // Veusz slotReturnPressed()
-        const QString command = text();
-        setText(QString());
-        m_history << command;
-        m_position = m_history.size();
-        m_entered.clear();
-        emit entered(command);
+namespace {
+
+constexpr int kMostLines = 8; // (the input's; more are scrolled)
+
+QFont fixedFont() { return QFontDatabase::systemFont(QFontDatabase::FixedFont); }
+
+} // namespace
+
+CommandEdit::CommandEdit(QWidget* parent) : QPlainTextEdit(parent) {
+    setToolTip(tr("Python or a command. Return runs it, or begins a new line if it is not whole; "
+                  "Shift+Return is a new line, Ctrl+Return runs. Tab completes; Up and Down "
+                  "bring back what was entered."));
+    setFont(fixedFont());
+    setLineWrapMode(QPlainTextEdit::NoWrap);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    m_names = new QStringListModel(this);
+    m_completer = new QCompleter(m_names, this);
+    m_completer->setWidget(this);
+    m_completer->setCompletionMode(QCompleter::PopupCompletion);
+    connect(m_completer, qOverload<const QString&>(&QCompleter::activated), this,
+            &CommandEdit::insertCompletion);
+    connect(this, &QPlainTextEdit::textChanged, this, [this] {
+        m_recalled = false;
+        fitHeight();
     });
+    fitHeight();
+}
+
+void CommandEdit::changeEvent(QEvent* event) {
+    QPlainTextEdit::changeEvent(event);
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+        fitHeight();
+}
+
+void CommandEdit::fitHeight() {
+    const int lines = std::clamp(document()->blockCount(), 1, kMostLines);
+    setFixedHeight(int(std::ceil(lines * QFontMetricsF(font()).lineSpacing() +
+                                 2 * document()->documentMargin() + 2 * frameWidth())));
+}
+
+void CommandEdit::setText(const QString& text) {
+    QTextCursor c(document());
+    c.select(QTextCursor::Document);
+    c.insertText(text);
+    setTextCursor(c);
+}
+
+void CommandEdit::enter() {
+    // Veusz slotReturnPressed()
+    const QString command = text();
+    clear();
+    if (!command.trimmed().isEmpty() && (m_history.isEmpty() || m_history.last() != command))
+        m_history << command;
+    m_position = m_history.size();
+    m_entered.clear();
+    emit entered(command);
+}
+
+void CommandEdit::newLine() {
+    // (as far in as the line before, further after a colon)
+    QTextCursor c = textCursor();
+    const QString line = c.block().text().left(c.positionInBlock());
+    qsizetype in = 0;
+    while (in < line.size() && line[in].isSpace())
+        ++in;
+    QString indent = line.left(in);
+    if (line.trimmed().endsWith(QLatin1Char(':')))
+        indent += QStringLiteral("    ");
+    c.insertText(QLatin1Char('\n') + indent);
+    setTextCursor(c);
+    ensureCursorVisible();
+}
+
+bool CommandEdit::recall(int step) {
+    // Veusz keyPressEvent(): the previous or next command starting with
+    // what was typed
+    const QTextCursor c = textCursor();
+    if (step < 0 ? c.blockNumber() > 0 : c.blockNumber() < blockCount() - 1)
+        return false; // (within the lines)
+    if (!m_recalled) {
+        m_entered = text();
+        m_position = m_history.size();
+    }
+    qsizetype pos = m_position + step;
+    while (pos >= 0 && pos < m_history.size() && !m_history[pos].startsWith(m_entered))
+        pos += step;
+    if (pos < 0)
+        return true;
+    // (at the end: back to what was typed)
+    m_position = std::min(pos, m_history.size());
+    setText(m_position < m_history.size() ? m_history[m_position] : m_entered);
+    if (step < 0 && blockCount() > 1) {
+        // (the key again goes on back)
+        QTextCursor first = textCursor();
+        first.movePosition(QTextCursor::Start);
+        first.movePosition(QTextCursor::EndOfBlock);
+        setTextCursor(first);
+    }
+    m_recalled = true;
+    return true;
+}
+
+void CommandEdit::complete() {
+    if (!completions)
+        return;
+    const QTextCursor c = textCursor();
+    const Completions found = completions(text().left(c.position()));
+    if (found.names.isEmpty())
+        return;
+    m_typed = found.typed;
+    // as far as they are the same
+    QString common = found.names.first();
+    for (const QString& n : found.names) {
+        qsizetype same = 0;
+        while (same < std::min(n.size(), common.size()) && n[same] == common[same])
+            ++same;
+        common.truncate(same);
+    }
+    if (common.size() > m_typed || found.names.size() == 1) {
+        insertCompletion(common);
+        m_typed = common.size();
+    }
+    if (found.names.size() == 1)
+        return;
+    m_names->setStringList(found.names);
+    m_completer->setCompletionPrefix(common);
+    QAbstractItemView* list = m_completer->popup();
+    list->setCurrentIndex(m_completer->completionModel()->index(0, 0));
+    QRect r = cursorRect();
+    r.setWidth(list->sizeHintForColumn(0) + list->verticalScrollBar()->sizeHint().width() + 8);
+    m_completer->complete(r);
+}
+
+void CommandEdit::insertCompletion(const QString& name) {
+    QTextCursor c = textCursor();
+    c.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, int(m_typed));
+    c.insertText(name);
+    setTextCursor(c);
 }
 
 void CommandEdit::keyPressEvent(QKeyEvent* event) {
-    // Veusz keyPressEvent(): the previous or next command starting with
-    // what was typed
-    QLineEdit::keyPressEvent(event);
     const int key = event->key();
-    if (key != Qt::Key_Up && key != Qt::Key_Down)
-        return;
-    QString prefix;
-    if (isModified()) {
-        prefix = text();
-        m_position = m_history.size();
-    } else {
-        prefix = m_entered;
-    }
-    const qsizetype step = key == Qt::Key_Up ? -1 : 1;
-    qsizetype pos = m_position + step;
-    while (pos < m_history.size()) {
-        if (pos < 0)
+    const auto mods = event->modifiers() & ~Qt::KeypadModifier;
+    if (m_completer->popup()->isVisible()) {
+        // (the list's own; anything else is typed, and it goes)
+        if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Escape ||
+            key == Qt::Key_Tab || key == Qt::Key_Backtab) {
+            event->ignore();
             return;
-        if (m_history[pos].startsWith(prefix))
-            break;
-        pos += step;
+        }
+        m_completer->popup()->hide();
     }
-    if (pos >= m_history.size()) {
-        // back to what was typed
-        m_position = m_history.size();
-        setText(m_entered);
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        if (mods == Qt::ShiftModifier) {
+            newLine();
+        } else if (mods == Qt::ControlModifier) {
+            enter();
+        } else {
+            // (among several lines, a new one; at their end, if whole)
+            const QString all = text();
+            const bool atEnd = blockCount() == 1 ||
+                               QStringView(all).mid(textCursor().position()).trimmed().isEmpty();
+            if (atEnd && (!isWhole || isWhole(all)))
+                enter();
+            else
+                newLine();
+        }
         return;
     }
-    m_position = pos;
-    if (isModified())
-        m_entered = prefix;
-    setText(m_history[pos]);
+    if (mods == Qt::NoModifier && (key == Qt::Key_Up || key == Qt::Key_Down) &&
+        recall(key == Qt::Key_Up ? -1 : 1))
+        return;
+    if (mods == Qt::ControlModifier && key == Qt::Key_Space) {
+        complete();
+        return;
+    }
+    if (mods == Qt::NoModifier && key == Qt::Key_Tab) {
+        // at the beginning of a line: further in
+        const QTextCursor c = textCursor();
+        if (!c.block().text().left(c.positionInBlock()).trimmed().isEmpty())
+            complete();
+        else if (text().isEmpty())
+            QPlainTextEdit::focusNextPrevChild(true); // (out of it, by the key)
+        else
+            insertPlainText(QStringLiteral("    "));
+        return;
+    }
+    QPlainTextEdit::keyPressEvent(event);
 }
 
 ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
-    : QDockWidget(tr("Console"), parent), m_console(std::make_unique<python::Console>(*doc)) {
+    : QDockWidget(tr("Console"), parent), m_doc(doc),
+      m_console(std::make_unique<python::Console>(*doc)) {
     setObjectName(QStringLiteral("ConsoleDock"));
     auto* box = new QWidget(this);
     setWidget(box);
@@ -75,6 +239,7 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
     m_output = new QTextEdit(box);
     m_output->setObjectName(QStringLiteral("ConsoleOutput"));
     m_output->setReadOnly(true);
+    m_output->setFont(fixedFont());
     // Veusz introtext
     QString intro =
         tr("Welcome to <b><font color=\"#a000a0\">Feusz %1</font></b> --- a scientific "
@@ -87,19 +252,49 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
     if (darkScheme()) // (Feusz: a lighter colour, not part of the translations)
         intro.replace(QLatin1String("#a000a0"), QLatin1String("#d58fe0"));
     m_output->insertHtml(intro);
+    append(tr("Undo reverts what one entry did to the document (not Python's variables or files "
+              "written).") +
+               QLatin1Char('\n'),
+           Style::Normal);
     layout->addWidget(m_output, 1);
 
     auto* row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     m_prompt = new QLabel(QStringLiteral(">>>"), box);
     m_prompt->setObjectName(QStringLiteral("ConsolePrompt"));
+    m_prompt->setFont(fixedFont());
     m_input = new CommandEdit(box);
     m_input->setObjectName(QStringLiteral("ConsoleInput"));
-    row->addWidget(m_prompt);
+    auto* menuButton = new QToolButton(box);
+    menuButton->setObjectName(QStringLiteral("ConsoleMenu"));
+    menuButton->setText(QStringLiteral("⋯"));
+    menuButton->setToolTip(tr("The console's commands"));
+    menuButton->setAutoRaise(true);
+    menuButton->setPopupMode(QToolButton::InstantPopup);
+    row->addWidget(m_prompt, 0, Qt::AlignTop);
     row->addWidget(m_input, 1);
+    row->addWidget(menuButton, 0, Qt::AlignTop);
     layout->addLayout(row);
-    m_input->setFocus();
+
+    auto* menu = new QMenu(menuButton);
+    const auto add = [&](const char* name, const QString& text, auto&& slot) {
+        QAction* a = menu->addAction(text, this, slot);
+        a->setObjectName(QLatin1String(name));
+        return a;
+    };
+    add("ConsoleClear", tr("&Clear the output"), [this] { m_output->clear(); });
+    add("ConsoleCopy", tr("Copy the &output"),
+        [this] { QApplication::clipboard()->setText(m_output->toPlainText()); });
+    add("ConsoleSave", tr("&Save what was entered as a script…"), [this] { saveScript(); });
+    menu->addSeparator();
+    m_detach = add("ConsoleDetach", tr("&Detach as a window"), [this] { setDetached(!isFloating()); });
+    menuButton->setMenu(menu);
+
+    m_input->isWhole = [this](const QString& text) { return m_console->isComplete(text); };
+    m_input->completions = [this](const QString& before) { return completions(before); };
+    setFocusProxy(m_input);
     connect(m_input, &CommandEdit::entered, this, &ConsoleWindow::enter);
+    connect(this, &QDockWidget::topLevelChanged, this, [this] { updateTitle(); });
 
     if (const QString e = m_console->startError(); !e.isEmpty())
         append(e + QLatin1Char('\n'), Style::Error);
@@ -108,7 +303,40 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
 ConsoleWindow::~ConsoleWindow() = default;
 
 void ConsoleWindow::setDocument(Document* doc) {
+    m_doc = doc;
     m_console->setDocument(*doc);
+}
+
+void ConsoleWindow::setDocumentName(const QString& name) {
+    m_documentName = name;
+    updateTitle();
+}
+
+void ConsoleWindow::updateTitle() {
+    setWindowTitle(isFloating() && !m_documentName.isEmpty()
+                       ? tr("Console — %1").arg(m_documentName)
+                       : tr("Console"));
+    m_detach->setText(isFloating() ? tr("Put back in the main &window")
+                                   : tr("&Detach as a window"));
+}
+
+void ConsoleWindow::setDetached(bool on) {
+    setFloating(on);
+    if (on) {
+        // (Qt's floating docks are always above the main window; one worked
+        // in for long is a window like others)
+        setWindowFlags(Qt::Window | Qt::CustomizeWindowHint | Qt::WindowTitleHint |
+                       Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
+                       Qt::WindowCloseButtonHint);
+        winId();
+        if (QWindow* w = windowHandle())
+            w->setTransientParent(nullptr);
+    }
+    show();
+    if (on && windowHandle())
+        windowHandle()->setTransientParent(nullptr);
+    updateTitle();
+    focusInput();
 }
 
 void ConsoleWindow::append(const QString& text, Style style) {
@@ -132,22 +360,112 @@ void ConsoleWindow::focusInput() { m_input->setFocus(); }
 
 void ConsoleWindow::enter(const QString& command) {
     // Veusz slotEnter()
-    const QString text = m_building + QLatin1Char('\n') + command;
-    const bool complete = m_console->isComplete(text);
-    const QString prompt = m_building.isEmpty() ? QStringLiteral(">>>") : QStringLiteral("...");
-    append(QStringLiteral("%1 %2\n").arg(prompt, command), Style::Command);
-    const bool indented = !command.isEmpty() && !m_building.isEmpty() &&
-                          (command[0] == QLatin1Char(' ') || command[0] == QLatin1Char('\t'));
-    if (!complete || indented) {
-        m_building = text;
-        m_prompt->setText(QStringLiteral("..."));
-        return;
-    }
-    m_building.clear();
-    m_prompt->setText(QStringLiteral(">>>"));
-    m_console->run(text, [this](const QString& out, bool error) {
+    QString shown = command;
+    append(QStringLiteral(">>> %1\n")
+               .arg(shown.replace(QLatin1Char('\n'), QLatin1String("\n... "))),
+           Style::Command);
+    const bool done = m_console->run(command, [this](const QString& out, bool error) {
         append(out, error ? Style::Error : Style::Normal);
     });
+    if (!command.trimmed().isEmpty())
+        m_entered << Entered{m_console->source(command), done};
+}
+
+QString ConsoleWindow::script() const {
+    QString out = QStringLiteral("# Feusz console\n");
+    for (const Entered& e : m_entered) {
+        if (e.done) {
+            out += e.text + QLatin1Char('\n');
+            continue;
+        }
+        out += QStringLiteral("# (failed)\n");
+        for (const QString& line : e.text.split(QLatin1Char('\n')))
+            out += QStringLiteral("# ") + line + QLatin1Char('\n');
+    }
+    return out;
+}
+
+void ConsoleWindow::saveScript() {
+    const QString name = QFileDialog::getSaveFileName(this, tr("Save as Script"), {},
+                                                      tr("Python scripts (*.py)"));
+    if (name.isEmpty())
+        return;
+    QSaveFile f(name);
+    if (!f.open(QIODevice::WriteOnly) || f.write(script().toUtf8()) < 0 || !f.commit())
+        QMessageBox::warning(this, tr("Error - Feusz"),
+                             tr("Cannot save %1: %2").arg(name, f.errorString()));
+}
+
+CommandEdit::Completions ConsoleWindow::completions(const QString& before) const {
+    // whether the cursor is in a string: its line looked through
+    const QString line = before.mid(before.lastIndexOf(QLatin1Char('\n')) + 1);
+    QChar quote;
+    qsizetype from = 0;
+    for (qsizetype i = 0; i < line.size(); ++i) {
+        const QChar c = line[i];
+        if (!quote.isNull()) {
+            if (c == QLatin1Char('\\'))
+                ++i;
+            else if (c == quote)
+                quote = QChar();
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+            from = i + 1;
+        } else if (c == QLatin1Char('#')) {
+            return {};
+        }
+    }
+    CommandEdit::Completions out;
+    if (quote.isNull()) {
+        qsizetype i = line.size();
+        while (i > 0 && (line[i - 1].isLetterOrNumber() || line[i - 1] == QLatin1Char('_') ||
+                         line[i - 1] == QLatin1Char('.')))
+            --i;
+        const QString word = line.mid(i);
+        out.typed = word.size();
+        if (!word.isEmpty())
+            out.names = m_console->names(word);
+        return out;
+    }
+    const QString typed = line.mid(from);
+    out.typed = typed.size();
+    // the widgets and settings of what the path so far is
+    const qsizetype slash = typed.lastIndexOf(QLatin1Char('/'));
+    const QString base = typed.left(slash + 1); // (with its slash)
+    const QString here = m_console->currentPath();
+    const QString path = base.startsWith(QLatin1Char('/')) ? base
+                         : here == QLatin1String("/")      ? here + base
+                                                           : here + QLatin1Char('/') + base;
+    const Widget* w = m_doc->root();
+    const SettingsGroup* group = &w->settings();
+    for (const QString& part : path.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        const Widget* child = nullptr;
+        if (w)
+            for (const auto& c : w->children())
+                if (c->name() == part)
+                    child = c.get();
+        const SettingsGroup* inner = nullptr;
+        if (!child && group)
+            for (const auto& n : group->children())
+                if (n->name() == part)
+                    inner = dynamic_cast<const SettingsGroup*>(n.get());
+        w = child;
+        group = child ? &child->settings() : inner;
+    }
+    if (w)
+        for (const auto& c : w->children())
+            out.names << base + c->name();
+    if (group)
+        for (const auto& n : group->children())
+            out.names << base + n->name();
+    // the names of data, which may have slashes too
+    for (const auto& [name, entry] : m_doc->datasets())
+        out.names << name;
+    out.names += m_doc->partNames();
+    out.names.removeIf([&](const QString& n) { return !n.startsWith(typed); });
+    out.names.sort();
+    out.names.removeDuplicates();
+    return out;
 }
 
 } // namespace feusz::app

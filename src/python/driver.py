@@ -2785,9 +2785,16 @@ def console_new(commands):
     return env
 
 def console_complete(text):
-    """False if text is an incomplete statement (Veusz slotEnter())."""
+    """False if text is an incomplete statement (Veusz slotEnter()), or
+    ends in a line of a block, which may go on."""
+    text = text.rstrip(' \t')
+    lines = text.split('\n')
     try:
-        return codeop.compile_command(text) is not None
+        if len(lines) == 1:
+            return codeop.compile_command(text) is not None
+        if codeop.compile_command(text, symbol='exec') is None:
+            return False
+        return not lines[-1][:1].isspace()
     except Exception:
         # (errors are reported when the text is run)
         return True
@@ -2828,6 +2835,43 @@ def _pythonise(text):
         out += ')'
     return out
 
+def console_source(text, commands):
+    """The text as Python: commands typed as 'Cmd a b' as calls. One of
+    several lines is only looked at if it is no Python as it is (its lines
+    may be of a text)."""
+    if '\n' in text.strip():
+        try:
+            compile(text, '<string>', 'exec')
+            return text
+        except (OverflowError, ValueError, SyntaxError):
+            pass
+    out = []
+    for line in text.split('\n'):
+        parts = line.split()
+        if parts and parts[0] in commands:
+            line = _pythonise(line)
+        out.append(line)
+    return '\n'.join(out)
+
+def console_names(env, word):
+    """The names, or the attributes of a dotted name, beginning as word."""
+    import builtins, keyword
+    base, dot, start = word.rpartition('.')
+    if dot:
+        if not all(p.isidentifier() for p in base.split('.')):
+            return []
+        # (looked up, never called)
+        parts = base.split('.')
+        obj = env[parts[0]] if parts[0] in env else getattr(builtins, parts[0])
+        for p in parts[1:]:
+            obj = getattr(obj, p)
+        found = [base + '.' + n for n in dir(obj)]
+    else:
+        found = list(env) + dir(builtins) + keyword.kwlist
+    hidden = not start.startswith('_')
+    return sorted({n for n in found if n.startswith(word) and
+                   not (hidden and n[len(base) + len(dot):].startswith('_'))})
+
 class _Writer:
     """Veusz consolewindow._Writer: an output stream for the console, while
     it runs a command and for its thread. What other threads write goes to
@@ -2865,29 +2909,31 @@ class _Reader:
 
 def console_run(env, text, commands, write):
     """Veusz CommandInterpreter.run(): commands typed as 'Cmd a b' are
-    called; a single statement has its value printed."""
-    out = ''
-    for line in text.split('\n'):
-        parts = line.split()
-        if parts and parts[0] in commands:
-            line = _pythonise(line)
-        out += line + '\n'
+    called; the value of the last statement is printed. Returns whether
+    there was no error."""
+    import ast
+    out = console_source(text, commands) + '\n'
     if not out.strip():
-        return
+        return True
+    done = False
     saved = sys.stdout, sys.stderr, sys.stdin
     writers = _Writer(write, False, sys.stdout), _Writer(write, True, sys.stderr)
     sys.stdout, sys.stderr = writers
     sys.stdin = _Reader()
     try:
-        stattype = 'single' if out.count('\n') == 2 else 'exec'
         try:
-            code = compile(out, '<string>', stattype)
-        except (OverflowError, ValueError, SyntaxError):
+            tree = ast.parse(out, '<string>')
+            last = [tree.body.pop()] if tree.body and isinstance(tree.body[-1], ast.Expr) else []
+            code = [compile(tree, '<string>', 'exec'),
+                    compile(ast.Interactive(last), '<string>', 'single')]
+        except (OverflowError, ValueError, SyntaxError, RecursionError, MemoryError):
             for line in traceback.format_exception(*sys.exc_info()):
                 sys.stderr.write(line)
         else:
             try:
-                exec(code, env)
+                for c in code:
+                    exec(c, env)
+                done = True
             except BaseException:
                 for line in traceback.format_exception(*sys.exc_info()):
                     sys.stderr.write(line)
@@ -2895,6 +2941,7 @@ def console_run(env, text, commands, write):
         for w in writers:
             w.end()
         sys.stdout, sys.stderr, sys.stdin = saved
+    return done
 
 
 # (Feusz) Each evaluation of an untrusted document has a deadline (see

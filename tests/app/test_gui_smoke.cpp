@@ -3995,13 +3995,9 @@ private slots:
         QVERIFY(found);
 
         // a statement of several lines
-        c->enter(QStringLiteral("for i in range(2):"));
-        QCOMPARE(c->prompt()->text(), QStringLiteral("..."));
-        c->enter(QStringLiteral("    print(i)"));
-        c->enter(QString());
-        QCOMPARE(c->prompt()->text(), QStringLiteral(">>>"));
-        QCOMPARE(newOutput(),
-                 QStringLiteral(">>> for i in range(2):\n...     print(i)\n... \n0\n1\n"));
+        c->enter(QStringLiteral("for i in range(2):\n    print(i)\ni*3"));
+        QCOMPARE(newOutput(), QStringLiteral(">>> for i in range(2):\n...     print(i)\n... i*3\n"
+                                             "0\n1\n3\n"));
 
         // a stream kept from an earlier command, and output of other threads
         // (which goes where it would without the console)
@@ -6786,6 +6782,125 @@ private slots:
         QCOMPARE(w.outOfDateOperations(), QStringList{QStringLiteral("a")});
         QCOMPARE(w.analysisPane()->current(), QStringLiteral("a"));
         QVERIFY(!w.analysisPane()->problem().isEmpty());
+        doc.setModified(false);
+#endif
+    }
+
+    // (UI_plan.md §2.3) what is entered in the console has several lines,
+    // is one step to undo, and is completed
+    void consoleBlocks() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        auto* c = w.findChild<feusz::app::ConsoleWindow*>();
+        w.showConsole(true);
+        auto* in = c->input();
+        const auto key = [&](int k, Qt::KeyboardModifiers m = Qt::NoModifier) {
+            QTest::keyClick(in, Qt::Key(k), m);
+        };
+        const int one = in->height();
+        // typed: a new line until it is whole, as far in as it should be
+        QTest::keyClicks(in, QStringLiteral("for i in range(3):"));
+        key(Qt::Key_Return);
+        QCOMPARE(in->text(), QStringLiteral("for i in range(3):\n    "));
+        QVERIFY(in->height() > one);
+        QTest::keyClicks(in, QStringLiteral("SetData('d%i' % i, [i])"));
+        key(Qt::Key_Return);
+        QVERIFY(!in->text().isEmpty()); // (the block may go on)
+        QVERIFY(doc.datasets().empty());
+        key(Qt::Key_Return);
+        QVERIFY(in->text().isEmpty());
+        QCOMPARE(in->height(), one);
+        QCOMPARE(doc.datasets().size(), size_t(3));
+        // one step
+        QCOMPARE(doc.undoDescriptions().size(), 1);
+        QVERIFY(doc.undoDescription().contains(QStringLiteral("for i in range(3):")));
+        doc.undo();
+        QVERIFY(doc.datasets().empty());
+        doc.redo();
+        QCOMPARE(doc.datasets().size(), size_t(3));
+        // pasted: not run; brought back whole, changed and run again
+        const QString block = QStringLiteral("a = 1\nfor i in range(2):\n    a += 1\n"
+                                             "    SetData('p%i' % i, [a])\n");
+        QApplication::clipboard()->setText(block);
+        in->paste();
+        QCOMPARE(in->text(), block);
+        QCOMPARE(doc.datasets().size(), size_t(3));
+        key(Qt::Key_Return);
+        QCOMPARE(doc.datasets().size(), size_t(5));
+        QTest::keyClicks(in, QStringLiteral("a"));
+        key(Qt::Key_Up);
+        QCOMPARE(in->text(), block);
+        key(Qt::Key_Up); // (nothing older begins so)
+        QCOMPARE(in->text(), block);
+        in->clear();
+        key(Qt::Key_Up);
+        key(Qt::Key_Up);
+        QVERIFY(in->text().startsWith(QStringLiteral("for i in range(3)")));
+        // Shift+Return and Ctrl+Return
+        in->clear();
+        QTest::keyClicks(in, QStringLiteral("x = 1"));
+        key(Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(in->text(), QStringLiteral("x = 1\n"));
+        QTest::keyClicks(in, QStringLiteral("x"));
+        key(Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(c->output()->toPlainText().endsWith(QStringLiteral("\n1\n")));
+        // an error: what was done before it stays, in one step
+        const auto steps = doc.undoDescriptions().size();
+        c->enter(QStringLiteral("SetData('e', [1])\nSetData('f', [2])\n1/0\nSetData('g', [3])"));
+        QVERIFY(doc.dataset(QStringLiteral("e")) && doc.dataset(QStringLiteral("f")) &&
+                !doc.dataset(QStringLiteral("g")));
+        QCOMPARE(doc.undoDescriptions().size(), steps + 1);
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("e")) && !doc.dataset(QStringLiteral("f")));
+        // commands that are batches of their own
+        c->enter(QStringLiteral("SetData('run/a', [1])\nRenameFolder('run', 'day')\n"
+                                "To('/page1')\nAdd('graph')"));
+        QVERIFY(doc.dataset(QStringLiteral("day/a")));
+        QCOMPARE(doc.undoDescriptions().size(), steps + 1);
+        doc.undo();
+        QVERIFY(!doc.dataset(QStringLiteral("day/a")));
+        QVERIFY(!doc.findWidget(QStringLiteral("/page1/graph2")));
+        // nothing changed: no step
+        c->enter(QStringLiteral("1+1"));
+        QCOMPARE(doc.undoDescriptions().size(), steps);
+        // completed
+        const auto names = [&](const char* before) {
+            return c->completions(QLatin1String(before)).names;
+        };
+        QVERIFY(names("SetDa").contains(QStringLiteral("SetDataText")));
+        QVERIFY(names("y = random.nor").contains(QStringLiteral("random.normal")));
+        QCOMPARE(names("To('/pa"), QStringList{QStringLiteral("/page1")});
+        QVERIFY(names("Set('/page1/graph1/").contains(QStringLiteral("/page1/graph1/x")));
+        QCOMPARE(names("Set('/page1/graph1/x/mat"), QStringList{QStringLiteral("/page1/graph1/x/match")});
+        QVERIFY(names("GetData('d").contains(QStringLiteral("d1")));
+        c->enter(QStringLiteral("To('/page1/graph1')"));
+        QCOMPARE(names("Set('x/MajorTicks/wi"), QStringList{QStringLiteral("x/MajorTicks/width")});
+        QVERIFY(names("# SetDa").isEmpty());
+        QVERIFY(names("nosuch.a").isEmpty());
+        in->clear();
+        QTest::keyClicks(in, QStringLiteral("Set('x/mat"));
+        key(Qt::Key_Tab);
+        QCOMPARE(in->text(), QStringLiteral("Set('x/match"));
+        // kept as a script
+        c->enter(QStringLiteral("SetData 's' [1,2]"));
+        const QString script = c->script();
+        QVERIFY(script.contains(QStringLiteral("\nSetData('s',[1,2])\n")));
+        QVERIFY(script.contains(QStringLiteral("\n# 1/0\n")));
+        // a window of its own, not above the main one, with the document's name
+        c->setDetached(true);
+        QVERIFY(c->isFloating() && c->isVisible());
+        QCOMPARE(c->windowFlags() & Qt::WindowType_Mask, Qt::WindowFlags(Qt::Window));
+        QVERIFY(!c->windowHandle()->transientParent());
+        QVERIFY(c->windowTitle().contains(QStringLiteral("Untitled")));
+        c->setDetached(false);
+        QVERIFY(!c->isFloating() && c->isVisible());
+        QCOMPARE(c->windowTitle(), QStringLiteral("Console"));
         doc.setModified(false);
 #endif
     }

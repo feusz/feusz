@@ -301,6 +301,12 @@ private:
 class OperationMultiple final : public Operation {
 public:
     explicit OperationMultiple(QString descr);
+    // (Feusz) the group (Document::StepGroup) whose edits it holds; 0: none
+    OperationMultiple(QString descr, quint64 group)
+        : OperationMultiple(std::move(descr)) {
+        m_group = group;
+    }
+    quint64 group() const { return m_group; }
     void add(std::unique_ptr<Operation> op) { m_ops.push_back(std::move(op)); }
     // an operation already applied to the document (Document batches)
     void addApplied(std::unique_ptr<Operation> op) {
@@ -321,6 +327,7 @@ private:
     QString m_descr;
     std::vector<std::unique_ptr<Operation>> m_ops;
     size_t m_applied = 0;
+    quint64 m_group = 0;
 };
 
 } // namespace feusz
