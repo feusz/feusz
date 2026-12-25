@@ -189,19 +189,37 @@ The plan is `project_plan.md`; what was built when is in
 |---|---|
 | E1 | The dataset editor is part of the main window, not a separate window, and is never shown with the plot |
 | E2 | A vertical bar on the far left switches between Plot and Data modes |
-| E3 | The Data pane, History and Console are shared by both modes and stay in place |
+| E3 | The Data pane, History and Console are shared by the modes. Changed 2026-12-26: the Data pane is on the left in Data mode and hidden at first in Variables, Functions and Analysis, and the Console is a dock along the bottom |
 | E4 | Dataset kinds are shown by an icon plus small marks for origin and state |
 | E5 | Copy and paste with Excel and CSV editors; Veusz' `{clipboard}` import |
 | E6 | Editing a dataset linked to a file first asks to unlink it |
 | E7 | Sheets: folders by default, or tags (a dataset with several tags is on several sheets) |
 | E8 | Sorting by one column sorts the shown columns together, in one undo step |
 | E9 | Renaming a dataset finds what refers to it and offers to update it |
-| E10 | Ctrl+E switches modes. In Data mode, Ctrl+D fills down |
+| E10 | Ctrl+E switches between Plot and the mode used last (changed 2026-12-26). In Data mode, Ctrl+D fills down |
 | E11 | References that a rename connects to an existing name are only reported |
 | E12 | Copied tables also carry an HTML table |
 
 New in the Data pane switches to Data mode and puts the new dataset's
 name into editing in the table header.
+
+**The window (2026-12-26, `UI_plan.md`):**
+- One toolbar, always as high, refilled for each mode by `fillBar()`
+  (`mainwindow_bars.cpp`). An action exists once; the bar, the menus and
+  the command search (Ctrl+Shift+P) show the same one.
+- "Into: page / graph" says where curves, equations and results go
+  (`targetGraph()`). It is the graph chosen in Plot mode, and stays when
+  the mode changes.
+- The three modes show the real page (`PartsPane::setPage()`,
+  `PageView::setPreview()`). A page view that is covered is not drawn; it
+  catches up when it is shown.
+- `PageView` sets its own minimum size from the page. A least height for
+  it belongs to the widget around it.
+- `Operation::commands()` gives what an operation did as script lines.
+  What has no exact command is a comment, never a command that does
+  something else. A new operation without it is a comment by default.
+- The layout saved in the settings has a version (`kLayoutVersion`). Raise
+  it when docks or toolbars change, or the old state hides new ones.
 
 ### 3.2 Dataset folders and data scopes (H1–H5, 2026-12-22)
 
@@ -341,6 +359,11 @@ The owner reshaped this design several times. The final model:
   Python.
 - A worker evaluating Python holds the GIL during each evaluation, so a
   console command waits.
+- **The console** runs Python on its own thread, one entry at a time in the
+  program. It reaches the document only by `_feusz.call`, which the UI
+  thread serves; the document is never touched from the console's thread.
+  Stop raises `KeyboardInterrupt` there, or refuses the command that waits.
+  It acts at the next Python step, so a long call into C ends first.
 - **`import feusz` and threads:** Qt needs its `QGuiApplication` made on
   the main thread. Made on a worker, the process crashed in the first
   drawing (Windows platform) or at exit (offscreen). `ensureGui()`

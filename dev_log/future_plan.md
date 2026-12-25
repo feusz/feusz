@@ -268,8 +268,17 @@ in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
   that there is no such kind; the reason is shown in the menu only.
 - Only numbers, distances and colours can follow an expression. Choices,
   switches, lists and texts cannot (labels have `%{{ ... }}%`).
-- The new modes have been tried by automatic tests and pictures only, and
-  not yet in daily use.
+- The new modes, and the window as arranged on 2026-12-26 (`UI_plan.md`),
+  have been tried by automatic tests and pictures only, and not yet in daily
+  use. To watch for: results added to the wrong graph, and commands looked
+  for in vain.
+- The names and settings of operations come from their definitions in the
+  core and are not translated. In Japanese the main window, panes, Data mode
+  and console are; most names of settings, the dialogs and the tutorial are
+  not. Other languages have what Veusz had.
+- The script pane of `UI_plan.md` §2.4 is on hold until its condition is met.
+- Showing operations as commands: customs, imports, tags removed, data of
+  more than 100 values and going back to a default are comments.
 
 ### Later
 

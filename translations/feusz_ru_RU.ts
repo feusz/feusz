@@ -2,57 +2,6 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru_RU" sourcelanguage="en">
 <context>
-    <name>DeltaInput</name>
-    <message>
-        <source>No change given</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&apos;%1&apos; is not a number to scale by</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Cannot divide by zero</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&apos;%1&apos; is not a number</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&apos;%1&apos; is not a distance</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Give a relative change (such as 5%) to a relative distance</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Give a physical change (such as 2mm) to a physical distance</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>A distance cannot be negative</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This setting cannot be changed by an amount</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The value is Auto: there is no number to change</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>There are no numbers to change</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&apos;%1&apos; is not a list of numbers</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
     <name>ExportDialog</name>
     <message>
         <source>PDF</source>
@@ -92,6 +41,14 @@
     </message>
     <message>
         <source>&amp;TIFF</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>WebP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AVIF</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -155,10 +112,6 @@
 <context>
     <name>QObject</name>
     <message>
-        <source>Feusz and Veusz documents (*.fsz *.vsz *.vszh5);;All files (*)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Remote socket closed</source>
         <translation type="unfinished"></translation>
     </message>
@@ -212,6 +165,499 @@
     </message>
     <message>
         <source>ND (%1), numeric</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting for the document host…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drag to move this item</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pipe closed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connection timed out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Command startup timed out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New dataset beside those shown</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Numerical format of numbers in file:
+ System - what this computer is set to use
+ English - format 123,456.78
+ European - format 123.456,78</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Import data help</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;Feusz assumes that data are stored as columns in a text file separated by tabs or spaces. Names should be entered for the datasets read from each column, separated by spaces or commas (in the dataset names or descriptor box). If you leave the descriptor blank, automatic dataset names will be used (prefix + column + suffix, or &quot;colX&quot; if the prefix and suffix are blank).&lt;/p&gt;&lt;p&gt;If you want to supply errors or uncertainties on the data, these can be given in the columns following the dataset column (one column for symmetric errors or two for asymmetric errors). To tell Feusz that a dataset has errors, add &quot;&lt;b&gt;+-&lt;/b&gt;&quot; or &quot;&lt;b&gt;+,-&lt;/b&gt;&quot; to the dataset name to specify symmetric or asymmetric errors, respectively.&lt;/p&gt;&lt;p&gt;Commas or spaces separate the dataset name and the error bars. They are interchangeable, except multiple commas will skip an input column.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Examples&lt;/b&gt;&lt;/p&gt;&lt;table&gt;&lt;tr&gt;&lt;td&gt;&lt;tt&gt;x y&lt;/tt&gt;&lt;/td&gt;&lt;td&gt;x and y with no errors (2 columns for 2 datasets)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;tt&gt;x,+-&lt;/tt&gt;&lt;/td&gt;&lt;td&gt;x with symmetric errors (2 columns for a single dataset)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;tt&gt;y + -&lt;/tt&gt;&lt;/td&gt;&lt;td&gt;y with asymmetric errors (3 columns for the dataset)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;tt&gt;x[1:5]+,-&lt;/tt&gt;&lt;/td&gt;&lt;td&gt;x_1 to x_5, each with asymmetric errors (15 columns in total)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;tt&gt;x y +-&lt;/tt&gt;&lt;/td&gt;&lt;td&gt;x with no errors, y with symmetric errors (3 columns in total)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;tt&gt;,x,y,-,+&lt;/tt&gt;&lt;/td&gt;&lt;td&gt;skip the first column, x with no errors, y followed by negative then positive error bars&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;p&gt;&lt;b&gt;Data types&lt;/b&gt;&lt;/p&gt;&lt;p&gt;A file can contain different types of data. This type is specified immediately after the dataset name in round brackets, e.g. &quot;x(float)&quot;, &quot;labels(text)&quot; or &quot;y(float),+-&quot;.&lt;/p&gt;&lt;p&gt;Only numerical (use float, number or numeric) and text (using text or string) data are supported. If a text column has spaces it should be surrounded by quotation marks.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Comments&lt;/b&gt;&lt;/p&gt;&lt;p&gt;If any of the &quot;&lt;b&gt;#&lt;/b&gt;&quot;, &quot;&lt;b&gt;!&lt;/b&gt;&quot;, &quot;&lt;b&gt;;&lt;/b&gt;&quot; or &quot;&lt;b&gt;%&lt;/b&gt;&quot; characters are found without being inside quotation marks, the rest of a line is ignored. Use these characters to add comments to a file.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Further notes&lt;/b&gt;&lt;/p&gt;&lt;ol&gt;&lt;li&gt;Extra tabs or spaces between columns are ignored.&lt;/li&gt;&lt;li&gt;Extra data at the end of a line are ignored.&lt;/li&gt;&lt;li&gt;The text &lt;b&gt;nan&lt;/b&gt; or &lt;b&gt;inf&lt;/b&gt; translates to the usual numerical values. These values aren&apos;t plotted in a plot, giving a break in the line.&lt;/li&gt;&lt;li&gt;You can encode the descriptor describing the data in the file itself with a line &lt;b&gt;descriptor XXX&lt;/b&gt; before the data. Leave the descriptor blank in the import dialog if you do this. Multiple descriptors can be placed in the file to store multiple sets of data.&lt;/li&gt;&lt;/ol&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>CSV import help</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;&lt;b&gt;CSV (Comma Separated Value)&lt;/b&gt;&lt;/p&gt;&lt;p&gt;CSV files are often used to export data from applications such as Excel and LibreOffice.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Headers&lt;/b&gt;&lt;/p&gt;&lt;p&gt;Place a dataset name at the top of each column. To import error bars, columns with the names &quot;+&quot;, &quot;-&quot; or &quot;+-&quot; should be given in columns immediately to the right of the dataset, for positive, negative or symmetric errors, respectively.&lt;/p&gt;&lt;p&gt;In the standard Multiple header mode, multiple datasets can be placed below each other if new names are given. If your data only consist of a single header, you can choose the 1st row header mode, which will prevent Feusz from starting new datasets if it sees text. If your data have no header, choose None and your columns will be named automatically.&lt;/p&gt;&lt;p&gt;Feusz can also read data organised in rows rather than columns (choose Rows as the direction). Feusz can also ignore the specified number of lines in columns which follow header items.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Data types&lt;/b&gt;&lt;/p&gt;&lt;p&gt;Feusz will try to guess the data type (numeric, text or date) depending on what values it sees. You can override this by putting the datatype name in brackets in the column header. If you want to read in text use (text) after the name of the dataset in the top column, e.g. &quot;name (text)&quot;. Date-times can have &quot; (date)&quot; after the column name. Feusz uses ISO dates by default YYYY-MM-DDThh:mm:ss, but this can be changed.&lt;/p&gt;&lt;p&gt;Values written None or null are missing values: NaN in numeric and date columns.&lt;/p&gt;&lt;p&gt;&lt;b&gt;Options&lt;/b&gt;&lt;/p&gt;&lt;p&gt;There are several variants of CSV files used. You may wish to change the delimiter to be a tab (TSV) or space. Your file may also use European or English numerical values e.g. (1,23 or 1.23), so you may wish to override your computer&apos;s default format.&lt;/p&gt;&lt;p&gt;There are many different date and time formats. You can enter your own format in the box given [a combination of YYYY (or YY), MM (or M), DD (or D), hh (or h), mm (or m) and ss (or s), with parts separated by |].&lt;/p&gt;&lt;p&gt;The &quot;Treat blanks as data values&quot; option will insert NaN values or empty strings into datasets, if blank data values are encountered.&lt;/p&gt;&lt;p&gt;If you are using non-ASCII characters in your text you need to encode the text in your file with a Unicode encoding (e.g. UTF-8) and choose the correct encoding in the encoding drop down box.&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QProgressDialog</name>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>Tutorial</name>
+    <message>
+        <source>
+&lt;h1&gt;Welcome to Feusz!&lt;/h1&gt;
+
+&lt;p&gt;This tutorial aims to get you working with Feusz as quickly as
+possible.&lt;/p&gt;
+
+&lt;p&gt;You can close this tutorial at any time using the close button to
+the top-right of this panel. The tutorial can be replayed in the help
+menu.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Press Next to go to the next step&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Widgets&lt;/h1&gt;
+
+&lt;p&gt;Plots in Feusz are constructed from &lt;i&gt;widgets&lt;/i&gt;.  Different
+types of widgets are used to make different parts of a plot. For
+example, there are widgets for axes, for a graph, for plotting data
+and for plotting functions.&lt;/p&gt;
+
+&lt;p&gt;There are also special widgets. The grid widget arranges graphs
+inside it in a grid arrangement.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Widgets can often be placed inside each other. For instance, a graph
+widget is placed in a page widget or a grid widget. Plotting widgets
+are placed in graph widget.&lt;/p&gt;
+
+&lt;p&gt;You can have multiple widgets of different types. For example, you
+can have several graphs on the page, optionally arranged in a
+grid. Several plotting widgets and axis widgets can be put in a
+graph.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Widget editing&lt;/h1&gt;
+
+&lt;p&gt;The flashing window is the Editing window, which shows the widgets
+currently in the plot in a hierarchical tree. Each widget has a name
+(the left column) and a type (the right column).&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Press Next to continue.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;The graph widget is the currently selected widget.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Expand the graph widget - click the arrow or plus
+to its left in the editing window - and select the x axis widget.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Widget properties&lt;/h1&gt;
+
+&lt;p&gt;This window shows the properties of the currently selected widget,
+the x axis widget of the graph.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Enter a new label for the widget, by clicking in the
+text edit box to the right of &quot;Label&quot;, typing some text and press the
+Enter key.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Notice that the x axis label of your plot has now been updated.
+Feusz supports LaTeX style formatting for labels, so you could include
+superscripts, subscripts and fractions.&lt;/p&gt;
+
+&lt;p&gt;Other important axis properties include the minimum, maximum values
+of the axis and whether the axis is logarithmic.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click Next to continue.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Adding widgets&lt;/h1&gt;
+
+&lt;p&gt;The flashing Plot button and those beside it, and the Insert menu, add widgets to
+the document. New widgets are inserted in the currently selected
+widget, if possible, or its parents.&lt;/p&gt;
+
+&lt;p&gt;The buttons offer what can be added where the selection is.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Press Next to continue.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Add a function&lt;/h1&gt;
+
+&lt;p&gt;We will now add a function plotting widget to the current
+graph.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click on the flashing Plot button, or go to the Insert menu,
+and choose &quot;Add function&quot;.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;You have now added a function widget to the graph widget. By
+default function widgets plot y=x.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Go to the Function property and change the function to
+be &lt;code&gt;x**2&lt;/code&gt;, plotting x squared.&lt;/p&gt;
+
+&lt;p&gt;(Feusz uses Python syntax for its functions, so the power operator
+is &lt;code&gt;**&lt;/code&gt;, rather than &lt;code&gt;^&lt;/code&gt;)&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Formatting&lt;/h1&gt;
+
+&lt;p&gt;Widgets have a number of formatting options. The Formatting window
+(flashing) shows the options for the currently selected widget, here
+the function widget.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Press Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Different types of formatting properties are grouped under separate
+tables. The options for drawing the function line are grouped under
+the flashing Line tab (%1).&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click on the Line tab to continue.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Feusz lets you choose a line style, thickness and color for the
+function line.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Choose a new line color for the line.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Datasets&lt;/h1&gt;
+
+&lt;p&gt;Many widgets in Feusz plot datasets. Datasets can be imported from
+files, entered manually or created from existing datasets using
+operations or expressions.&lt;/p&gt;
+
+&lt;p&gt;Imported data can be linked to an external file or embedded in the
+document.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Press Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Importing data&lt;/h1&gt;
+
+&lt;p&gt;Let us start by importing data.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click the flashing Import button, or choose
+&quot;Import…&quot;  From the Data menu.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;This is the data import dialog. In this tutorial, we have selected
+an example CSV (comma separated value) file for you, but you would
+normally browse to find your data file.&lt;/p&gt;
+
+&lt;p&gt;This example file defines three datasets, &lt;i&gt;alpha&lt;/i&gt;, &lt;i&gt;beta&lt;/i&gt;
+and &lt;i&gt;gamma&lt;/i&gt;, entered as columns in the CSV file.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Press Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Feusz will try to guess the datatype - numeric, text or date - from
+the data in the file or you can specify it manually.&lt;/p&gt;
+
+&lt;p&gt;Several different data formats are supported in Feusz and plugins
+can be defined to import any data format. The Link option links data
+to the original file.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click the Import button in the dialog.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Notice how Feusz has loaded the three different datasets from the
+file. You could carry on importing new datasets from the Import dialog
+box or reopen it later.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Close the Import dialog box.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;The Data viewing window (flashing) shows the currently loaded
+datasets in the document.&lt;/p&gt;
+
+&lt;p&gt;Hover your mouse over datasets to get information about them. You
+can see datasets in more detail in the Data Edit dialog box.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Plotting data&lt;/h1&gt;
+
+&lt;p&gt;The point plotting widget plots datasets loaded in Feusz.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;The flashing icon adds a point plotting (xy)
+widget. Click on this, or go to the Insert menu and choose &quot;Add xy&quot;.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;The datasets to be plotted are in the widget&apos;s properties.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Change the &quot;X data&quot; setting to be the
+&lt;code&gt;alpha&lt;/code&gt; dataset. You can choose this from the drop down
+menu or type it.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p class=&quot;usercmd&quot;&gt;Change the &quot;Y data&quot; setting to be the
+&lt;code&gt;beta&lt;/code&gt; dataset.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Feusz has now plotted the data on the graph. You can manipulate how
+the data are shown using the formatting settings.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Make sure that the line Formatting tab (%1) for the
+widget is selected.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click on the check box next to the Hide option at
+the bottom, to hide the line plotted between the data points.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Now we will change the point color.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click on the &quot;Marker fill (%1)&quot; formatting tab.
+Change the fill color of the plotted data.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Adding a second dataset&lt;/h1&gt;
+
+&lt;p&gt;We will now plot dataset &lt;code&gt;alpha&lt;/code&gt; against
+&lt;code&gt;gamma&lt;/code&gt; on the same graph.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Add a second point plotting (xy) widget using the
+flashing icon, or go to the Insert menu and choose &quot;Add xy&quot;.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p class=&quot;usercmd&quot;&gt;Change the &quot;X data&quot; setting to be the
+&lt;code&gt;alpha&lt;/code&gt; dataset.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p class=&quot;usercmd&quot;&gt;Next, change the &quot;Y data&quot; setting to be the
+&lt;code&gt;gamma&lt;/code&gt; dataset.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;We can fill regions under plots using the Fill Below Formatting tab
+(%1). If this tab is hidden, click the right arrow button in the tabs,
+or make the window wider.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Go to this tab, and unselect the &quot;Hide edge fill&quot;
+option.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Saving&lt;/h1&gt;
+
+&lt;p&gt;The document can be saved under the File menu, choosing &quot;Save
+as…&quot;, or by clicking on the Save icon (flashing).&lt;/p&gt;
+
+&lt;p&gt;Feusz documents are simple text files which can be easily modified
+outside the program.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Exporting&lt;/h1&gt;
+
+&lt;p&gt;The document can be exported in scalable (PDF, SVG and EMF) or
+bitmap formats.&lt;/p&gt;
+
+&lt;p&gt;The &quot;Export…&quot; command under the File menu exports the selected
+page. Alternatively, click on the Export icon (flashing).&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Cut and paste&lt;/h1&gt;
+
+&lt;p&gt;Widgets can be cut and pasted to manipulate the document.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Select the &quot;graph1&quot; widget in the Editing window.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p class=&quot;usercmd&quot;&gt;Now choose &quot;Cut&quot;
+from the Edit menu.&lt;/p&gt;
+
+&lt;p&gt;This copies the currently selected widget to the clipboard and
+deletes it from the document.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;Adding a grid&lt;/h1&gt;
+
+&lt;p&gt;Now we will add a grid widget to paste the graph back into.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click on the flashing Graph button, or go to the Insert
+menu, and choose &quot;Add grid&quot;.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p class=&quot;usercmd&quot;&gt;Now choose &quot;Paste&quot;
+from the Edit menu.&lt;/p&gt;
+
+&lt;p&gt;This pastes back the widget from the clipboard.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p class=&quot;usercmd&quot;&gt;For a second time, choose &quot;Paste&quot;
+from the Edit menu.&lt;/p&gt;
+
+&lt;p&gt;This adds a second copy of the original graph to the grid.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;Having the graphs side-by-side looks a bit messy. We would like to
+change the graphs to be arranged in rows.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Navigate to the grid1 widget properties. Change the
+number of columns to 1.&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;p&gt;We could now adjust the margins of the graphs and the grid.&lt;/p&gt;
+
+&lt;p&gt;Axes can also be shared by the graphs of the grid by moving them
+into the grid widget. This shares the same axis scale for graphs.&lt;/p&gt;
+
+&lt;p class=&quot;usercmd&quot;&gt;Click Next to continue&lt;/p&gt;
+</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+&lt;h1&gt;The End&lt;/h1&gt;
+
+&lt;p&gt;Thank you for working through this Feusz tutorial. We hope you
+enjoy using Feusz!&lt;/p&gt;
+
+&lt;p&gt;Please send comments, bug reports and suggestions to the
+developers: see &quot;Suggestions and bugs&quot; in the help menu.&lt;/p&gt;
+
+&lt;p&gt;You can try this tutorial again from the Help menu.&lt;/p&gt;
+</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3128,15 +3574,250 @@ by which to scale rows relative to each other.</source>
         <translation>Строки - коэффициенты масштабирования. 
 Последовательность значений для масштабирования строк по отношению друг к другу.</translation>
     </message>
+    <message>
+        <source>An Auto length spans the whole side of the graph, without the gap of a text height at each end (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Bold title, whatever the text&apos;s style (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cap style</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Column gap</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Data scope</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Description of the contours in the key, drawn with the first level&apos;s line, when the levels are not shown there (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Entries of xy plots without a point to plot (no data, or only NaN) are left out (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Extra ticks</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Font size of the title; Auto is larger than the text: 1.2 times, at least 2pt more (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Full length</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Give the settings of several widgets the values of a dataset or list in turn (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide outside range</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>If color markers dataset is given, use this colormap for the error bars of each point (styles drawn point by point); none uses the line color (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>If color markers dataset is given, use this colormap for the marker border color; none uses the border color (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>If values run short</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Invert palette</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Italic title, whatever the text&apos;s style (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Label every</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Label only every nth major tick, counted from zero on linear axes and from 1 on log axes (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Major ticks added to those chosen (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Major ticks chosen at these values are left out (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Max value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Maximum of the palette value (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Min value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Minimum of the palette value (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Palette</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Point values</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Points whose colour value is outside minimum to maximum are left out, as if missing (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Scaling to transform the palette value to a place on the palette (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Series value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Space between an entry&apos;s symbol and its text, in heights of the text (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Space between columns, in heights of the text (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Suppressed ticks</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Symbol gap</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Take the palette&apos;s colors in reverse order; replaced by the colors auto:&lt;palette&gt;, read from older files (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Take the values from a dataset (a number or a text each) or from the list here; replaced by Values, read from older files (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Targets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Targets past the last value: keep their values (and warn), or take the values again from the first (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The 1D dataset whose values the targets take in turn: numbers, or texts such as colors, marker names or dataset names; replaced by Values, read from older files (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The folder of datasets that names here and in the widgets inside are relative to: empty keeps the parent&apos;s, &quot;/a&quot; is from the top level, &quot;b&quot; or &quot;..&quot; from the parent&apos;s (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The line&apos;s ends: square reaches half the line&apos;s width past the first and last points (as Veusz), flat stops at them, round is rounded (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The place of this series on its palette (the parts&apos; automatic colors), scaled by Min val, Max val and Scaling; Auto shares the palette out among the series in order (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The settings that take the values, in order, as paths from here such as ../xy1/PlotLine/color (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The values the targets take in turn, if from the list; replaced by Values, read from older files (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The values the targets take in turn: a dataset&apos;s (its name), a list (red, blue, green; quoted items such as &apos;y1&apos; are always texts), one number or text, or a Python expression giving numbers or texts (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Title bold</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Title italic</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Title size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Value scaling</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Values</source>
+        <translation type="unfinished">Значения</translation>
+    </message>
+    <message>
+        <source>Values from</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What is cut at the axes: everything (axes, as Veusz), all but the markers of points inside them (points), or nothing (none) (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Where the automatic color comes from: theme is the document&apos;s color theme, numbered across the graph (as Veusz); another color theme or a color map is shared out among the graph&apos;s series that use it; replaced by the colors auto:&lt;palette&gt;, read from older files (Feusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app</name>
+    <message>
+        <source>(no value)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1: equation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1: equation with the names</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1: all results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(there is no variable or function yet)</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::AboutDialog</name>
     <message>
         <source>About Feusz</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&lt;p&gt;&lt;span style=&quot;font-size:14pt; font-weight:600;&quot;&gt;Feusz %1&lt;/span&gt;&lt;br/&gt;&lt;a href=&quot;%2&quot;&gt;%2&lt;/a&gt;&lt;/p&gt;&lt;p&gt;Feusz is a rewrite of Veusz, Copyright &amp;copy; 2003-2025 Jeremy Sanders and contributors.&lt;/p&gt;&lt;p&gt;Veusz&apos; main author:&lt;br/&gt;Jeremy Sanders&lt;br/&gt;&lt;br/&gt;Other authors and contributors to Veusz:&lt;br/&gt;Graham Bell, James Graham, Takuro Hosomi, Bryan Harris, Dave Hughes, Sebastian Koenig, Valerio Mussi, Benjamin K. Stuhl&lt;/p&gt;&lt;p&gt;Contains the following external resources: Danny Allen (icons), and Veusz&apos; icons, settings, examples and dataset plugins.&lt;/p&gt;&lt;p&gt;Feusz comes with ABSOLUTELY NO WARRANTY. Feusz is Free Software and you are entitled to distribute it under the terms of the GNU General Public License, version 3 or later. Click &quot;Show license&quot; for details.&lt;/p&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3149,6 +3830,135 @@ by which to scale rows relative to each other.</source>
     </message>
     <message>
         <source>License</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;&lt;span style=&quot;font-size:14pt; font-weight:600;&quot;&gt;Feusz %1&lt;/span&gt;&lt;br/&gt;&lt;a href=&quot;%2&quot;&gt;%2&lt;/a&gt;&lt;/p&gt;&lt;p&gt;Copyright &amp;copy; 2026 the Feusz contributors.&lt;/p&gt;&lt;p&gt;Feusz is a rewrite of Veusz, Copyright &amp;copy; 2003-2025 Jeremy Sanders and contributors.&lt;/p&gt;&lt;p&gt;Veusz&apos; main author:&lt;br/&gt;Jeremy Sanders&lt;br/&gt;&lt;br/&gt;Other authors and contributors to Veusz:&lt;br/&gt;Graham Bell, James Graham, Takuro Hosomi, Bryan Harris, Dave Hughes, Sebastian Koenig, Valerio Mussi, Benjamin K. Stuhl&lt;/p&gt;&lt;p&gt;Contains the following external resources: Danny Allen (icons), and Veusz&apos; icons, settings, examples and dataset plugins.&lt;/p&gt;&lt;p&gt;Feusz comes with ABSOLUTELY NO WARRANTY. Feusz is Free Software and you are entitled to distribute it under the terms of the GNU General Public License, version 3 or later. Click &quot;Show license&quot; for details.&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Third-party licenses</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::AnalysisPane</name>
+    <message>
+        <source>An operation calculates from the data: a fit gives the parameters of a function, statistics give a mean, a filter gives datasets. What it gives has names, to be used and plotted.
+
+“New” makes one.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Parameter</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fixed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lowest</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Highest</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Calculate again whenever something it uses changes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Made by an older command. It is calculated again whenever something it uses changes.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Edit…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Gives</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation type="unfinished">Значение</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation type="unfinished">Формат</translation>
+    </message>
+    <message>
+        <source>%1 (not calculated yet)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (out of date)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Made by older commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (not known here)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It uses results that are out of date</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not calculated yet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Out of date: something it uses has changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Up to date</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>dataset of %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“%1” is not a number</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“%1” needs a value to start from</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Calculating %1…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The document was changed meanwhile: calculate again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>There is no kind of operation “%1”</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It cannot be copied here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Its datasets are deleted in the Data mode</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3306,8 +4116,27 @@ by which to scale rows relative to each other.</source>
 <context>
     <name>feusz::app::CommandEdit</name>
     <message>
-        <source>Input a python expression here and press enter</source>
-        <translation>Введите здесь выражение python и нажмите ввод</translation>
+        <source>Python or a command. Return runs it, or begins a new line if it is not whole; Shift+Return is a new line, Ctrl+Return runs. Tab completes; Up and Down bring back what was entered.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::CommandSearch</name>
+    <message>
+        <source>not possible with what is chosen now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>choose a widget it can be added to first</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find a Command</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A command, a widget, a dataset, a variable, a function…</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -3321,7 +4150,103 @@ by which to scale rows relative to each other.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>This window will shortly disappear. You can bring it back by selecting View, Windows, Console on the menu.</source>
+        <source>Undo reverts what one entry did to the document (not Python&apos;s variables or files written).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The console&apos;s commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop what runs, at its next step (Esc)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Run a Python file…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run it a&amp;gain</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Clear the output</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy the &amp;output</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Save what was entered as a script…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show what is done in the &amp;window as commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>To learn them and to make a script of them. What has no command is a comment.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Detach as a window</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>undone</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>done again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Console — %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Put back in the main &amp;window</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run Python File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Python scripts (*.py)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation type="unfinished">Все файлы (*)</translation>
+    </message>
+    <message>
+        <source>Run %1 a&amp;gain</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Running %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file is not UTF-8 text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save as Script</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Error - Feusz</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot save %1: %2</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3336,14 +4261,6 @@ by which to scale rows relative to each other.</source>
         <translation>Строки</translation>
     </message>
     <message>
-        <source>&amp;Skip whitespace after delimiter</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&amp;Blanks are data</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Multiple</source>
         <translation>Множество</translation>
     </message>
@@ -3356,14 +4273,6 @@ by which to scale rows relative to each other.</source>
         <translation>Нет</translation>
     </message>
     <message>
-        <source>&amp;Delimiter</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&amp;Text delimiter</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Di&amp;rection</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3372,19 +4281,114 @@ by which to scale rows relative to each other.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Ignore lines after &amp;header</source>
+        <source>&amp;Skip initial white space</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Ignore lines at t&amp;op</source>
+        <source>Treat &amp;blanks as data values</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&amp;Numerical format</source>
+        <source>The rows are split into folders by the values of this column: &quot;x&quot; read into &quot;&lt;value&gt;/x&quot; (empty: not split)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>D&amp;ate format</source>
+        <source>&apos;Multiple&apos;: allow multiple headers in file
+&apos;1st row&apos;: 1st non-blank row is header
+&apos;None&apos;: no headers, guess data types</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Are the data arranged in columns or rows?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ignore N row at the top of the file.
+If data are arranged in rows, ignores columns instead.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>After reading a header, ignore N rows in that column.
+If Direction is set to Rows, ignore N columns instead.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Blank values are read as NaN, or empty text, instead of being left out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Format for dates and times in file.
+This will be combination of
+YYYY, YY, MM, M, DD, D, hh, h, mm, m, ss and s
+separated by |</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delimiter between fields. This is usually a comma.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Spaces after a delimiter are not part of a value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Character to delimit text, usually a quote (&quot;).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Help</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Help on how CSV files should be formatted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Behaviour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ignore rows at t&amp;op</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ignore rows after h&amp;eaders</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>S&amp;plit by column</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Locale</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Numerics</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>D&amp;ates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delimiters</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Column</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File preview:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>CSV files</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3415,16 +4419,8 @@ by which to scale rows relative to each other.</source>
         <translation>Цвета</translation>
     </message>
     <message>
-        <source>Add user-defined colors. The definition of a color is an RGB value, e.g. #102030 or another color name.</source>
-        <translation>Добавьте определяемые пользователем цвета. Определение цвета представляет собой значение RGB, например, #102030 или другое имя цвета.</translation>
-    </message>
-    <message>
         <source>Colormaps</source>
         <translation>Цветовые палитры</translation>
-    </message>
-    <message>
-        <source>Define colormaps as (C1, C2, …) where CX is a color specified as (R,G,B) or (R,G,B,A), where R,G,B and A are integers between 0 and 255 (red, green, blue and alpha). Specify a stepped colormap using (-1,0,0,0) as the first entry.</source>
-        <translation>Определите цветовые карты как (C1, C2, …), где CX - это цвет, указанный как (R,G,B) или (R,G,B,A), где R, G, B и A являются целыми числами от 0 до 255 (красный, зелёный, синий и альфа). Укажите ступенчатую комбинацию цветов, используя (-1,0,0,0) в качестве первой записи.</translation>
     </message>
     <message>
         <source>Move up</source>
@@ -3489,6 +4485,20 @@ by which to scale rows relative to each other.</source>
     <message>
         <source>load custom definitions</source>
         <translation>загрузить пользовательское определение</translation>
+    </message>
+    <message>
+        <source>Add user-defined colors. The definition of a color is an RGB value, e.g. #102030 or another color name. theme1, theme2, … replace the colors of the color theme, the automatic colors (auto).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Define colormaps as (C1, C2, …) where CX is a color specified as (R,G,B) or (R,G,B,A), where R,G,B and A are integers between 0 and 255 (red, green, blue and alpha). Specify a stepped colormap using (-1,0,0,0) as the first entry. Palettes built from them are edited in Edit → Palettes.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 was loaded with the following limitations:
+
+%2</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -3667,6 +4677,219 @@ by which to scale rows relative to each other.</source>
     <message>
         <source>delete datasets</source>
         <translation>удалить наборы данных</translation>
+    </message>
+    <message>
+        <source>Numbers</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished">Текст</translation>
+    </message>
+    <message>
+        <source>Dates and times</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>2D grid</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>n-dimensional</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>, with errors</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Derived (read only)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not used</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Rename</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Paste</source>
+        <translation type="unfinished">Вст&amp;авить</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; is not a valid name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Folder (/ for the top level):</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>move datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n dataset(s) moved to %1</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>the top level</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>rename folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1
+(the data scope of the selected widget)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>set data scope</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not write %1: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n dataset(s) written to %1</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Export datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HDF5 files (*.h5 *.hdf5 *.hdf);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n dataset(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Rename</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move to…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move folders</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Export as HDF5…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use as data scope of selected widgets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reload linked files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Paste as new datasets…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move to folder…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Create text dataset of names</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Export as CSV…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only 1D, text and date datasets can be exported as CSV</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>CSV files (*.csv);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not changed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename dataset</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Dataset &apos;%1&apos; is used in %n place(s). Change them to use &apos;%2&apos;?</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Rename and change them</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename only</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename dataset &apos;%1&apos; to &apos;%2&apos;?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n place(s) that referred to &apos;%1&apos; now use the dataset.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Delete datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>The datasets are used in %n place(s). Delete them?</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -3876,90 +5099,290 @@ by which to scale rows relative to each other.</source>
     </message>
 </context>
 <context>
-    <name>feusz::app::DataEditDialog</name>
+    <name>feusz::app::DataEditor</name>
     <message>
-        <source>Dataset editor</source>
+        <source>Copy</source>
+        <translation type="unfinished">Копировать</translation>
+    </message>
+    <message>
+        <source>Copy with names</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Select multiple datasets to edit simultaneously</source>
-        <translation>Выберите множественные наборы данных для одновременного редактирования</translation>
+        <source>Copy as CSV</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Copy</source>
-        <translation>Копировать</translation>
+        <source>Copy as Markdown</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Delete row</source>
-        <translation>Удалить строку</translation>
+        <source>Copy as LaTeX</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation type="unfinished">Вставить</translation>
     </message>
     <message>
         <source>Insert row</source>
-        <translation>Вставить строку</translation>
+        <translation type="unfinished">Вставить строку</translation>
     </message>
     <message>
-        <source>Unlink</source>
-        <translation>Убрать связь</translation>
+        <source>Delete row</source>
+        <translation type="unfinished">Удалить строку</translation>
     </message>
     <message>
-        <source>Remove any links to the file or other datasets</source>
+        <source>Clear</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Edit</source>
-        <translation>Изменить</translation>
-    </message>
-    <message>
-        <source>Edit the expressions or ranges that made the dataset</source>
+        <source>Fill down</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&amp;Delete</source>
-        <translation>&amp;Удалить</translation>
+        <source>Fill series</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fill blanks from above</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sort ascending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sort descending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Paste as new datasets…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The clipboard has no table to paste.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lowest y at top</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>D&amp;uplicate</source>
-        <translation>Д&amp;ублировать</translation>
+        <translation type="unfinished">Д&amp;ублировать</translation>
     </message>
     <message>
         <source>New</source>
-        <translation>Новый</translation>
+        <translation type="unfinished">Новый</translation>
     </message>
     <message>
         <source>Numerical dataset</source>
-        <translation>Числовой набор данных</translation>
+        <translation type="unfinished">Числовой набор данных</translation>
     </message>
     <message>
         <source>Text dataset</source>
-        <translation>Текстовый набор данных</translation>
+        <translation type="unfinished">Текстовый набор данных</translation>
     </message>
     <message>
         <source>Date/time dataset</source>
-        <translation>Набор данных Дата/время</translation>
+        <translation type="unfinished">Набор данных Дата/время</translation>
     </message>
     <message>
         <source>Crea&amp;te…</source>
-        <translation>&amp;Создать…</translation>
+        <translation type="unfinished">&amp;Создать…</translation>
     </message>
     <message>
         <source>&amp;Import…</source>
-        <translation>&amp;Импортировать…</translation>
+        <translation type="unfinished">&amp;Импорт…</translation>
     </message>
     <message>
-        <source>&amp;Close</source>
-        <translation>&amp;Закрыть</translation>
+        <source>Used by</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Click a widget to show it in the Plot mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Filter rows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show only the rows with a value containing this text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New dataset: a name, and a value or =expression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Value or =expression…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>From an operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation type="unfinished">Имя</translation>
+    </message>
+    <message>
+        <source>Value, or =expression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation type="unfinished">Добавить</translation>
+    </message>
+    <message>
+        <source>New dataset:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace with</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find next</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished">Закрыть</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; not found</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n cell(s) replaced</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Unlink and edit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>unlink datasets</source>
+        <translation type="unfinished">отсоединить наборы данных</translation>
+    </message>
+    <message>
+        <source>First row has the names</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Create datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;New datasets from the clipboard&lt;/b&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Selection</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The datasets selected in the Data pane</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sheets by folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sheets by tag</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;There are no data yet.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;import&quot;&gt;Import a file…&lt;/a&gt;&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;new&quot;&gt;Make new datasets…&lt;/a&gt;&lt;/p&gt;&lt;p&gt;or paste cells copied from a spreadsheet&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The datasets in the folder &apos;%1&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The datasets tagged &apos;%1&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not sorted: &apos;%1&apos; cannot be edited.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not sorted: the datasets shown differ in length.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>sort rows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not sorted: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 linked to a file: reading it again would undo changes. Unlink to edit.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; is</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n datasets are</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>(only the first %1 datasets shown)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>dataset %1 (%2)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(not used)</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Feusz</source>
         <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>delete datasets</source>
-        <translation>удалить наборы данных</translation>
-    </message>
-    <message>
-        <source>unlink datasets</source>
-        <translation>отсоединить наборы данных</translation>
     </message>
     <message>
         <source>duplicate datasets</source>
@@ -3967,11 +5390,198 @@ by which to scale rows relative to each other.</source>
     </message>
     <message>
         <source>new dataset</source>
-        <translation>новый набор данных</translation>
+        <translation type="unfinished">новый набор данных</translation>
     </message>
     <message>
         <source>new dataset %1</source>
-        <translation>новый набор данных %1</translation>
+        <translation type="unfinished">новый набор данных %1</translation>
+    </message>
+    <message>
+        <source>paste values</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n value(s) could not be pasted (read only, not a number, or no column there).</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>edit expression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; is not a value for this cell.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Count: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sum: %1  Average: %2  Min: %3  Max: %4  Count: %5</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>replace</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation type="unfinished">Тип</translation>
+    </message>
+    <message>
+        <source>Use as</source>
+        <translation type="unfinished">Использовать как</translation>
+    </message>
+    <message>
+        <source>Numbers</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished">Текст</translation>
+    </message>
+    <message>
+        <source>Dates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Dataset</source>
+        <translation type="unfinished">Набор данных</translation>
+    </message>
+    <message>
+        <source>Symmetric errors (+-)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Positive errors (+)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Negative errors (-)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Errors are those of the nearest numeric dataset to the left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>paste datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; is not a valid dataset name.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A dataset &apos;%1&apos; exists already.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Numerical</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Date/time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename dataset…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New dataset</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; is linked to a file: unlink it to change its type.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The type of &apos;%1&apos; cannot be changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>change dataset type</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>extend series</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>delete rows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n cell(s) could not be changed (read only, or not a number).</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>fill cells</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>clear cells</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>fill down</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>fill series</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>fill blanks</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::DatasetPicker</name>
+    <message>
+        <source>Top level</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Whole document</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No data scope (above the top level)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(inherited)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(top level)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Whole document</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show the datasets outside the data scope too (named from the top level, &quot;/a/x&quot;)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Apply</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use the datasets selected (Ctrl or Shift-click to select several): with several widgets selected, the first dataset for the first widget, the second for the second, ...</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -4148,6 +5758,46 @@ by which to scale rows relative to each other.</source>
             <numerusform></numerusform>
         </translation>
     </message>
+    <message>
+        <source>Formats also exported, to files of the same names with their extensions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Also</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation type="unfinished">Нет</translation>
+    </message>
+    <message>
+        <source>Error: only PDF files have several pages; %1 cannot also be exported</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Exporting…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Export stopped after writing %n file(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Export cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Incomplete export — %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Exported with warnings — %1</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::FillPopup</name>
@@ -4266,6 +5916,14 @@ by which to scale rows relative to each other.</source>
         <source>Dialog reset</source>
         <translation>Сброс диалога</translation>
     </message>
+    <message>
+        <source>As operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Make an operation of the Analysis mode instead</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::FitsTab</name>
@@ -4276,6 +5934,25 @@ by which to scale rows relative to each other.</source>
     <message>
         <source>Import complete (%1 datasets)</source>
         <translation>Импорт выполнен (%1 наборов данных)</translation>
+    </message>
+    <message>
+        <source>FITS files</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::FormattingTabs</name>
+    <message>
+        <source>Main</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Main formatting</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (hidden)</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -4326,6 +6003,111 @@ by which to scale rows relative to each other.</source>
     </message>
 </context>
 <context>
+    <name>feusz::app::FunctionsPane</name>
+    <message>
+        <source>A function is an expression such as a*x + b, with values for a and b. It can be plotted, used in expressions and fitted to data.
+
+“New” makes one.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation type="unfinished">Имя</translation>
+    </message>
+    <message>
+        <source>Expression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Helper for other expressions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kind</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The names of the variables that run, in the order a call gives them</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Variables</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Parameter</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation type="unfinished">Значение</translation>
+    </message>
+    <message>
+        <source>Numbers or expressions, such as fit1.a. Names in the expression that nothing else has are parameters.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation type="unfinished">Параметры</translation>
+    </message>
+    <message>
+        <source>Variable</source>
+        <translation type="unfinished">Переменная</translation>
+    </message>
+    <message>
+        <source>From</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>To</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Where it is drawn. Empty: as far as the plot goes (0 to 1 for t, u and v)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Domain</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>from the expression, or such as y = {a}x + {b}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How EQ() writes it in labels; {a} is the value of parameter a</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Shown as</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This definition cannot be a function here. It is edited as it is in Custom definitions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Custom definitions…</source>
+        <translation type="unfinished">Пользовательские определения…</translation>
+    </message>
+    <message>
+        <source>%1 (in Custom definitions)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Other definitions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(used by other expressions)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A helper runs over three variables or more: name them under Variables</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>feusz::app::Hdf5Tab</name>
     <message>
         <source>Text options</source>
@@ -4366,6 +6148,18 @@ by which to scale rows relative to each other.</source>
     <message>
         <source>Import complete (%1 datasets)</source>
         <translation>Импорт выполнен (%1 наборов данных)</translation>
+    </message>
+    <message>
+        <source>Keep &amp;groups as folders</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Datasets in groups go to folders of the groups&apos; names, &quot;grp/x&quot;, not named &quot;x&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HDF5 files</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -4518,6 +6312,14 @@ by which to scale rows relative to each other.</source>
         <source>Created datasets &quot;%1&quot; and &quot;%2&quot;</source>
         <translation>Созданы наборы &quot;%1&quot; и &quot;%2&quot;</translation>
     </message>
+    <message>
+        <source>As operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Make an operation of the Analysis mode instead</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::HistoryView</name>
@@ -4573,18 +6375,6 @@ by which to scale rows relative to each other.</source>
         <translation>&amp;Присоединить наборы данных к файлу</translation>
     </message>
     <message>
-        <source>Linked datasets are read again from the file when the document is opened or reloaded</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Added to the names of the datasets; $FILENAME is the file&apos;s name</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Tags the datasets get, separated by spaces</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>&amp;Import</source>
         <translation>&amp;Импорт</translation>
     </message>
@@ -4593,20 +6383,8 @@ by which to scale rows relative to each other.</source>
         <translation>&amp;Имя файла</translation>
     </message>
     <message>
-        <source>&amp;Encoding</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>&amp;Prefix</source>
         <translation>&amp;Префикс</translation>
-    </message>
-    <message>
-        <source>S&amp;uffix</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&amp;Tags</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>All files (*)</source>
@@ -4615,6 +6393,115 @@ by which to scale rows relative to each other.</source>
     <message>
         <source>Browse data file</source>
         <translation>Просмотреть файл данных</translation>
+    </message>
+    <message>
+        <source>Enter the filename to be imported here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Read in data from clipboard rather than file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Character encoding of input file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Data imported are not stored in the saved document, but are reloaded each time it is opened, or Data → Reload is selected on the menu</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Prefix to prepend to each dataset name imported,
+or enter $FILENAME to have filename prepended</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Suffix to append to each dataset name imported,
+or enter $FILENAME to have filename appended</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a list of tags to apply to the imported datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The folder the datasets go to (empty for the top level, &quot;/&quot; between folders in folders):
+$BASENAME is the file&apos;s name without its extension, $FILENAME with it,
+$DIRNAME the name of the folder the file is in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>General options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>F&amp;older</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Tag</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Suffi&amp;x</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Character &amp;encoding</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Several files need a folder for each, such as $BASENAME, or each would replace the datasets of the one before</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The folder cannot be used: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Several files would write to &apos;%1&apos;. Choose a unique folder for each file.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The datasets of each file go to a folder of its own, such as &apos;%1&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>
+Warning: &apos;%1&apos; has a different extension. All files will use the same import settings.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The datasets go to the top level</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>The datasets go to the folder &apos;%1&apos;, which has %n dataset(s): those of the same names are replaced</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The datasets go to the folder &apos;%1&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>import %n file(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -4753,48 +6640,12 @@ Example syntax: 2:20
         <translation>Новый</translation>
     </message>
     <message>
-        <source>New document</source>
-        <translation>Новый документ</translation>
-    </message>
-    <message>
-        <source>Data toolbar</source>
-        <translation>Панель данных</translation>
-    </message>
-    <message>
-        <source>View toolbar</source>
-        <translation>Панель просмотра</translation>
-    </message>
-    <message>
         <source>Zoom</source>
         <translation>Масштаб</translation>
     </message>
     <message>
-        <source>Zoom functions menu</source>
-        <translation>Масштабирование</translation>
-    </message>
-    <message>
-        <source>Insert toolbar</source>
-        <translation>Панель вставки</translation>
-    </message>
-    <message>
         <source>Axis</source>
         <translation>Ось</translation>
-    </message>
-    <message>
-        <source>Add an axis to the plot</source>
-        <translation>Добавить ось к графику</translation>
-    </message>
-    <message>
-        <source>Shape</source>
-        <translation>Форма</translation>
-    </message>
-    <message>
-        <source>Add a shape to the plot</source>
-        <translation>Добавить форму к графику</translation>
-    </message>
-    <message>
-        <source>Edit toolbar</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Editing</source>
@@ -5261,10 +7112,6 @@ Example syntax: 2:20
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&amp;Editor…</source>
-        <translation>&amp;Редактор…</translation>
-    </message>
-    <message>
         <source>Ctrl+E</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5365,10 +7212,6 @@ Example syntax: 2:20
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Zoom %1%</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Embedded plot</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5412,10 +7255,6 @@ Running it gives it the same access to your files and computer as any program yo
     </message>
     <message>
         <source>Are you sure that you want to trust the document contents, including any potentially dangerous code? Only trust documents with a trusted source.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Feusz and Veusz documents (*.fsz *.vsz *.vszh5);;PNG images holding a document (*.png);;All files (*)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5643,6 +7482,648 @@ To keep changes, save the document to a file.</source>
         <source>Antialias</source>
         <translation>Сглаживание</translation>
     </message>
+    <message>
+        <source>The setting names no dataset.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The clipboard has no table to paste.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Python stopped with an error: see the console</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run %1 a&amp;gain</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>D&amp;uplicate</source>
+        <translation type="unfinished">Д&amp;ублировать</translation>
+    </message>
+    <message>
+        <source>Ctrl+D</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Duplicate the selected widgets, a little down and right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Bring to &amp;front</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl+Shift+]</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Draw the selected widgets above the others in their parents</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Send to &amp;back</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl+Shift+[</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Draw the selected widgets below the others in their parents</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Palettes…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Edit the document&apos;s palettes and named colors</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Plot</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Variables</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Functions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+4</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Analysis</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+5</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plot and &amp;back</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Reset layout</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find a &amp;command…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl+Shift+P</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find a command, a widget, data or a function by its name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Console</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl+J</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Python, to change the document or to calculate (Ctrl+J)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show or hide the Python console</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Back</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+Left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Back to the mode, widget or data looked at before (nothing is undone)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>For&amp;ward</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt+Right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>On to what was looked at before going back</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What they were calculated from has changed. Click to see them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Python is running: stop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The document&apos;s file was changed by another program. Click to reload it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Fit…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fit a function to the data of the plot chosen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Editor</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Run a Python file…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run a Python file on this document; one step to undo</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run it a&amp;gain</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl+F5</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run the Python file run last once more</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Tutorial</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>An interactive Feusz tutorial</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Example documents</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open %1 example document</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 changed on disk: reload</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 was deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (%2)[*] - Feusz</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Feusz and Veusz documents (*.fsz *.fszh5 *.vsz *.vszh5);;PNG images holding a document (*.png);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connecting to the document host…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The plot&apos;s document may have been closed. Reopen it and try editing the plot again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not render the embedded plot.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New changes remain unsaved.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved %1. Veusz will ignore what only Feusz has: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Feusz document (*.fsz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Veusz document (*.vsz)</source>
+        <translation type="unfinished">Документ Veusz (*.vsz)</translation>
+    </message>
+    <message>
+        <source>Feusz HDF5 document (*.fszh5)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Veusz HDF5 document (*.vszh5)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 already exists. Replace it?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a supported document extension (%1).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Feusz Tutorial</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Feusz includes a tutorial to help get you started.
+Would you like to start the tutorial now?
+If not, you can access it later through the Help menu.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>plot function</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>show equation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>show results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added to the page: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>bring to front</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>send to back</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Printing…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Printing cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Order</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a graph first, on the page or in Editing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New graph document</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation type="unfinished">Экспортировать</translation>
+    </message>
+    <message>
+        <source>Export the page to a file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Axis range</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom the axes of a graph on the page (not the page itself)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>XY</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plot</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a plot to the graph chosen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add an axis to the graph chosen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Graph</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a page, a graph or a grid of them</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Annotate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a text, a key, a shape or a picture</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Arrange</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Line up, space and order the widgets chosen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The graph that functions, equations and results are added to</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation type="unfinished">Импорт</translation>
+    </message>
+    <message>
+        <source>Reload</source>
+        <translation type="unfinished">Перезагрузить</translation>
+    </message>
+    <message>
+        <source>New data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New datasets: values, an expression or an operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find and replace values</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plot the chosen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plot the datasets chosen, in a graph there is or a new one</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add to a label</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Write the variable&apos;s value in the graph; it follows the variable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add curve</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Draw the function in the graph</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add equation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Write the equation in the graph; it follows the function</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fit it to data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A new fit of this function, in the Analysis mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation type="unfinished">Рассчитать</translation>
+    </message>
+    <message>
+        <source>Calculate the operation shown again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Calculate all out of date</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Calculate every operation whose data or settings have changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Draw the function it gives in the graph</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Write what it gives in the graph; it follows the operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy as image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Modes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The page, to plot</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The datasets: columns of measured or calculated values</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Variables</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Single values: constants, results of expressions, texts and dates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Functions, to plot, to use in expressions and to fit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Analysis</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fits, statistics and other calculations</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undo: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Redo: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plot points with lines and errorbars</source>
+        <translation type="unfinished">Построить точки с линиями и панелями ошибок</translation>
+    </message>
+    <message>
+        <source>Plot points: choose a graph first, on the page or in Editing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It is calculated again whenever something it uses changes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Into: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a new page</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a new graph</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>widget: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>dataset</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>function</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>variable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The graph chosen in the Plot mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A new page</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>plot data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>show value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n operation(s) to calculate again</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Could not be calculated: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How large the page is shown (its axes are not changed)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Console</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::MatrixTab</name>
@@ -5686,6 +8167,10 @@ To keep changes, save the document to a file.</source>
     </message>
     <message>
         <source>CSV te&amp;xt delimiter</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File preview:</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -5785,6 +8270,14 @@ To keep changes, save the document to a file.</source>
     <message>
         <source>Successfully read:</source>
         <translation>Успешное чтение:</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation type="unfinished">Опции</translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;File should consist of either:&lt;/p&gt;&lt;p&gt;1. A set of numbers, in free-form style, and the shape specified above or using the command &quot;shape A B C…&quot; in the file. Shapes should be positive integers, though one dimension can be -1 to automatically detect the length.&lt;/p&gt;&lt;p&gt;2. A set of numbers arranged in rows and columns. 1D datasets are on a single row, 2D datasets are a set of 1D rows, 3D as a set of 2D datasets separated by blank rows, 4D as a set of 3D datasets separated by two blank rows, etc.&lt;/p&gt;&lt;p&gt;Data are ordered in C format, with the rightmost index increasing most rapidly. The transpose option can be used to change the option. This can also be included in the file with a single row containing &quot;transpose&quot;.&lt;/p&gt;</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -5905,6 +8398,375 @@ To keep changes, save the document to a file.</source>
         <source>reset axes</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Disable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>On document change</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 0.1s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 0.25s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 0.5s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 1s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 2s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 5s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Every 10s</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>move widgets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>adjust shapes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>duplicate widget</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>duplicate widgets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drawing…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Out of date: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::PaletteDialog</name>
+    <message>
+        <source>Palettes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The palette a new one starts as</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Add</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a palette to the document, a copy of the one chosen beside</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Remove</source>
+        <translation type="unfinished">Уда&amp;лить</translation>
+    </message>
+    <message>
+        <source>&amp;Import…</source>
+        <translation type="unfinished">&amp;Импорт…</translation>
+    </message>
+    <message>
+        <source>Import a GIMP palette (.gpl), ParaView map or sampled matplotlib RGB or RGBA table (.json, values from 0 to 1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save to &amp;library</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep this palette for other documents</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>From library</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(none saved)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open library folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Continuous</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discrete (steps)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The colour space colours between the stops are blended in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>sRGB (as Veusz)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OKLab (even lightness)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OKLCH (round the hues)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OKLCH (the long way round)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HSV</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Place</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Color</source>
+        <translation type="unfinished">Цвет</translation>
+    </message>
+    <message>
+        <source>Add stop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove stop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Color…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Even out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Space the stops evenly</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Invert</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>to</source>
+        <translation type="unfinished">до</translation>
+    </message>
+    <message>
+        <source>Normal vision</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Protanopia</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deuteranopia</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Tritanopia</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Greyscale</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Name:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Kind:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Blending:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stops:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Series &amp;range:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Preview:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Import palettes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Palettes (*.gpl *.json);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop color</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No palette chosen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot make the folder &apos;%1&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::PartsPane</name>
+    <message>
+        <source>New</source>
+        <translation type="unfinished">Новый</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation type="unfinished">Удалить</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation type="unfinished">Имя</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation type="unfinished">Значение</translation>
+    </message>
+    <message>
+        <source>Nothing is chosen. “New” makes one.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Its name in expressions. In a folder: “fit/a”, written fit.a</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Page</source>
+        <translation type="unfinished">Страница</translation>
+    </message>
+    <message>
+        <source>The page: what uses it is framed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It alone</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No page yet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (it is not on it)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Made by %1: go there</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>“%1” was deleted; %n place(s) used it (undo brings it back).</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Uses</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Used in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not used yet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert a dataset or a variable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(there is none yet)</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::PlotDataDialog</name>
+    <message>
+        <source>Plot Datasets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(number of the row)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (an image)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A new page</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>X data</source>
+        <translation type="unfinished">Данные X</translation>
+    </message>
+    <message>
+        <source>Y data</source>
+        <translation type="unfinished">Данные Y</translation>
+    </message>
+    <message>
+        <source>Into</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plot</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::PluginDialog</name>
@@ -5914,14 +8776,6 @@ To keep changes, save the document to a file.</source>
     </message>
     <message>
         <source>Fields</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Invalid value for &apos;%1&apos;: &apos;%2&apos;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Choose a colour</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5948,19 +8802,50 @@ To keep changes, save the document to a file.</source>
         <source>Created datasets: </source>
         <translation>Созданные наборы данных:</translation>
     </message>
+    <message>
+        <source>As operation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Make an operation of the Analysis mode instead</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::PluginFields</name>
+    <message>
+        <source>Invalid value for &apos;%1&apos;: &apos;%2&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a colour</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::PluginTab</name>
-    <message>
-        <source>&amp;Plugin</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Imported data for datasets:</source>
         <translation>Импортированные данные для наборов данных:</translation>
     </message>
     <message>
         <source>One item a line</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Plugin:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation type="unfinished">Параметры</translation>
+    </message>
+    <message>
+        <source>Files read by plugins</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -6258,6 +9143,18 @@ To keep changes, save the document to a file.</source>
         <source>Used when Feusz is started again.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Plot update interval</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Are you sure?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; holds, or may hold, files from elsewhere, such as downloads and attachments. Any document in it, or in a folder in it, will be able to run programs without a question. Are you really sure that you want to trust it?</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::PropertyEditor</name>
@@ -6280,14 +9177,6 @@ To keep changes, save the document to a file.</source>
     <message>
         <source>Zero margins of graphs in grid</source>
         <translation>Обнулить поля графиков в сетке</translation>
-    </message>
-    <message>
-        <source>Change by: +x, -x, *x or /x (a distance may have a unit: +2mm)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Change the value by an amount</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>change settings</source>
@@ -6389,6 +9278,261 @@ To keep changes, save the document to a file.</source>
         <source>Reset to default</source>
         <translation>Сбросить на умолчания</translation>
     </message>
+    <message>
+        <source>No page, graph or grid holds these widgets for a binding</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Convert to analysis</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Make it an operation of the Analysis mode, and a plot of the function that gives. Its results stay as they are</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fitting…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelled: nothing changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Color mapping</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Linked to: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Follows: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Now: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Set by the binding %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hidden (click to show; set hide to False)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Visible (click to hide; set hide to True)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Main</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Main formatting</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show the data in the Data mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(not found)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Its value now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fixed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fixed: this colour</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Series</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Series: the series&apos; place on a palette (Color mapping → Series value)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Points</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Points: each point&apos;s value (Color mapping → Point values) on this colour map</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>change colour mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The palette of this colour: the series&apos; place on it, among the graph&apos;s series using it, or Color mapping → Series value</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reverse the palette</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>apply to the other parts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>top level</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(inherited: %1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Dataset names here are relative to: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The data scope goes above the top level</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No datasets in the folder &apos;%1&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not found: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Follow a variable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(no value)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Expression…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Follow an expression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A variable that is a text, such as “red” or “#2060a0”:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>An expression in points, such as “size*2”, or a variable that is a text such as “2cm”:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>An expression of variables and datasets, such as “limit*1.1”:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Go to variable “%1”</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop following (keep the value)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply to the other parts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy to</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>propagate setting</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>all &apos;%1&apos; widgets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; siblings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; widgets called &apos;%2&apos;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use as default style</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>make default style</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Go to binding</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unbind (keep the value)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Bind to dataset…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Give this setting of the widgets chosen the values of a dataset in turn, from a binding widget</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sort in tree order</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Register as function</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Edit function “%1”</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unlink setting</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::RecentFilesButton</name>
+    <message>
+        <source>Recent</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Load a file used recently</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::ReloadDialog</name>
@@ -6467,24 +9611,52 @@ To keep changes, save the document to a file.</source>
 <context>
     <name>feusz::app::StandardTab</name>
     <message>
-        <source>How to read the columns: names and types, e.g. &quot;x,+- y&quot; (empty: one dataset a column)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Read data in bloc&amp;ks</source>
         <translation>Прочитать данные в бло&amp;ке</translation>
     </message>
     <message>
-        <source>I&amp;gnore text</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&amp;Descriptor</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>%1 conversions failed for dataset &quot;%2&quot;</source>
         <translation>%1 преобразований не произошло для набора данных &quot;%2&quot;</translation>
+    </message>
+    <message>
+        <source>The import descriptor, consisting of the dataset names used during import, e.g. &quot;x y&quot; or &quot;a[:]&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>If this is selected, blank lines or the word &quot;no&quot; are used to separate the file into blocks. An underscore followed by the block number is added to the dataset names</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Blocks into &amp;subfolders</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Each block&apos;s datasets go to a folder of its own, &quot;block1/x&quot;, &quot;block2/x&quot;..., not named &quot;x_1&quot;, &quot;x_2&quot;...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>I&amp;gnore text lines</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ignores lines consisting of text when importing the data. This option only works if a list of datasets is given.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Help</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File preview:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Dataset &amp;names</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Text data</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -6553,6 +9725,12 @@ To keep changes, save the document to a file.</source>
         <source>load stylesheet</source>
         <translation>загрузка таблицы стилей</translation>
     </message>
+    <message>
+        <source>%1 was loaded with the following limitations:
+
+%2</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>feusz::app::TextFormatBar</name>
@@ -6606,6 +9784,25 @@ To keep changes, save the document to a file.</source>
     <message>
         <source>Error: %1</source>
         <translation>Ошибка: %1</translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::TutorialDock</name>
+    <message>
+        <source>Tutorial - Feusz</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished">Закрыть</translation>
+    </message>
+    <message>
+        <source>Step %1 of %2</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -6732,6 +9929,95 @@ To keep changes, save the document to a file.</source>
     <message>
         <source>Successfully read datasets:</source>
         <translation>Успешное чтение наборов данных:</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation type="unfinished">Опции</translation>
+    </message>
+    <message>
+        <source>X, Y Ranges</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>feusz::app::VariablesPane</name>
+    <message>
+        <source>A variable is one value with a name, such as a constant, a sample&apos;s name or mean(y). Expressions, labels and settings that use it follow it.
+
+“New” makes one.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Number</source>
+        <translation type="unfinished">Количество</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished">Текст</translation>
+    </message>
+    <message>
+        <source>Date and time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kind</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation type="unfinished">Значение</translation>
+    </message>
+    <message>
+        <source>carried from what the value uses</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Error (±)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>How it is shown in labels, as the number format of an axis</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation type="unfinished">Формат</translation>
+    </message>
+    <message>
+        <source>This definition is not a single value. It is edited as it is in Custom definitions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Custom definitions…</source>
+        <translation type="unfinished">Пользовательские определения…</translation>
+    </message>
+    <message>
+        <source>%1 (a constant in Custom definitions)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Other definitions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>2026-12-25T09:30, or an expression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a text; %{{ a }}% shows variable a</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>a number, or an expression such as mean(y)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ISO date</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>as its error allows</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

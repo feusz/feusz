@@ -340,6 +340,10 @@ void AnalysisPane::loadOutputs(const QString& name) {
     m_outputs->verticalHeader()->setDefaultSectionSize(m_outputs->fontMetrics().height() + 6);
     m_outputs->resizeColumnToContents(0);
     m_outputs->resizeColumnToContents(1);
+    // (as high as what is in it, to a limit: the rest is the page's)
+    m_outputs->setFixedHeight(m_outputs->horizontalHeader()->sizeHint().height() + 4 +
+                              std::clamp(m_outputs->rowCount(), 1, 12) *
+                                  m_outputs->verticalHeader()->defaultSectionSize());
 }
 
 void AnalysisPane::pictureShown() {

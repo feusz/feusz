@@ -903,6 +903,7 @@ void MainWindow::createActions() {
     m_consoleAction = view->addAction(tr("&Console"), QKeySequence(tr("Ctrl+J")), this,
                                       [this](bool on) { showConsole(on); });
     m_consoleAction->setObjectName(QStringLiteral("ViewConsole"));
+    m_consoleAction->setIconText(tr("Console")); // (without the "(C)" of some languages)
     m_consoleAction->setCheckable(true);
     m_consoleAction->setToolTip(tr("Python, to change the document or to calculate (Ctrl+J)"));
     m_consoleAction->setStatusTip(tr("Show or hide the Python console"));

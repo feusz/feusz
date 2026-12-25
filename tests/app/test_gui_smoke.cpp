@@ -6857,6 +6857,17 @@ private slots:
         ci.Add(QStringLiteral("label"), {{QStringLiteral("label"), QStringLiteral("%{{ k }}%")}});
         w.showPart(QStringLiteral("k"));
         QCOMPARE(w.variablesPane()->pageView()->pagePath(), QStringLiteral("/page2"));
+        // the page is not squeezed by many results, with the console shown
+        ci.SetData(QStringLiteral("d"), QVariantList{1.0, 2.0, 4.0});
+        w.addOperation(QStringLiteral("Statistics"),
+                       {{QStringLiteral("data"), QStringLiteral("d")}});
+        w.setMode(MainWindow::Mode::Analysis);
+        w.showConsole(true);
+        w.analysisPane()->setShowsPage(true);
+        QTest::qWait(50);
+        auto* area = w.analysisPane()->findChild<QWidget*>(QStringLiteral("PartPageArea"));
+        QVERIFY2(area->height() >= 150, qPrintable(QString::number(area->height())));
+        QVERIFY(area->height() >= w.analysisPane()->pageView()->height());
         doc.setModified(false);
 #endif
     }

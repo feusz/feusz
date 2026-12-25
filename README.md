@@ -193,8 +193,27 @@ present values, and Feusz lists what Veusz will not read.
 - In Properties, a number, distance or colour can follow a variable:
   type `= limit*1.1`.
 
+These modes show the page beside the editor. "Into: page / graph" on the
+toolbar is the graph that curves, equations and results are added to.
+
 A fit is made with Insert > Fit… and kept in Analysis. Fit widgets in
 existing documents still work, and can be converted there.
+
+### Console and shortcuts
+
+Ctrl+J opens a Python console along the bottom of the window. An entry can
+have several lines (Shift+Return), Tab completes, Esc stops what runs, and one
+Undo takes back what an entry did. Its "⋯" menu saves what was entered as a
+script, and can show what you do in the window as commands. Tools > "Run a
+Python file…" runs a script on the document. Scripts have the access to your
+files that any program has.
+
+| Keys | |
+|---|---|
+| Ctrl+Shift+P | Find a command, a widget, data, a variable or a function |
+| Alt+1 to Alt+5 | The modes; Ctrl+E goes between Plot and the last one |
+| Alt+Left, Alt+Right | Back and forward through what you looked at |
+| Ctrl+F5 | Run the last Python file again |
 
 ### Command line
 

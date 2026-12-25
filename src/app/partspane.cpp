@@ -134,7 +134,14 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     scroll->setWidget(middle);
 
     // what it gives, and its uses
-    auto* right = new QWidget(split);
+    // (scrolled where it is low, as with the console shown: the page is not
+    // squeezed for the lists)
+    auto* rightScroll = new QScrollArea(split);
+    rightScroll->setObjectName(QStringLiteral("PartGives"));
+    rightScroll->setWidgetResizable(true);
+    rightScroll->setFrameShape(QFrame::NoFrame);
+    rightScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* right = new QWidget(rightScroll);
     auto* rl = new QVBoxLayout(right);
     rl->setContentsMargins(4, 4, 4, 4);
     // (the page it is seen on, or it alone)
@@ -163,8 +170,13 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     m_pageTitle = new QLabel(right);
     m_pageTitle->setWordWrap(true);
     rl->addWidget(m_pageTitle);
-    m_pageLayout = new QVBoxLayout;
-    rl->addLayout(m_pageLayout, 3);
+    // (its own least height: PageView sets its minimum by the page)
+    auto* pageArea = new QWidget(right);
+    pageArea->setObjectName(QStringLiteral("PartPageArea"));
+    pageArea->setMinimumHeight(150);
+    m_pageLayout = new QVBoxLayout(pageArea);
+    m_pageLayout->setContentsMargins(0, 0, 0, 0);
+    rl->addWidget(pageArea, 3);
     m_previewLayout = new QVBoxLayout;
     rl->addLayout(m_previewLayout);
     m_inputsTitle = heading(QString(), right);
@@ -178,15 +190,18 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     m_usages->setObjectName(QStringLiteral("PartUsages"));
     rl->addWidget(m_usages);
 
+    rightScroll->setWidget(right);
+
     split->addWidget(left);
     split->addWidget(scroll);
-    split->addWidget(right);
+    split->addWidget(rightScroll);
     split->setStretchFactor(0, 2);
     split->setStretchFactor(1, 3);
     split->setStretchFactor(2, 2);
     split->setChildrenCollapsible(false);
     middle->setMinimumWidth(300);
     scroll->setMinimumWidth(200);
+    rightScroll->setMinimumWidth(200);
     split->setSizes({180, 340, 300});
 
     connect(m_new, &QPushButton::clicked, this, [this] {

@@ -1600,3 +1600,51 @@ the errors.
 `RunOperation` could not be called from a script that is a Python program or
 from the console: it was missing among the commands these know. Found with a
 sample document for the release build. A test now calls every command there is.
+
+## 2026-12-26: The window rearranged (`UI_plan.md`, stages 1–6)
+
+**Bars and modes (stages 1 and 3)**
+- The bar on the left has names under its icons, marks for problems and the
+  button of the console. The four toolbars became one of a constant height,
+  with Undo and Redo and what the mode needs. Buttons that do not fit lose
+  their text first.
+- "Into: page1 / graph1" shows, and chooses, the graph that a curve, an
+  equation or results are added to. Before, they went to the first graph.
+- "Plot the chosen" (Data mode) plots datasets in a graph there is or a new
+  one. The status bar counts operations that are out of date.
+- Ctrl+Shift+P finds commands, widgets, data, variables and functions. A
+  command that is not possible says why.
+- 39 line icons drawn for Feusz, coloured by the palette.
+
+**Console (stages 2 and 5)**
+- An entry can have several lines, comes back whole with Up, is completed
+  with Tab and is one step to undo. The value of the last expression is shown.
+- What was entered can be saved as a script. What failed or was undone since
+  is a comment in it.
+- Python runs beside the window, which stays usable. "Stop" or Esc ends it
+  at its next step. A Python file can be run on the document, and again with
+  Ctrl+F5 (F5 was taken by Reload).
+- "Show what is done in the window as commands" (off at first) writes each
+  step as a command, or as a comment if there is no exact one. The test does
+  the self test documents one operation at a time and runs what was told on
+  an empty document: 34 give the same document, and 4 have something told as
+  a comment.
+
+**The page in the three modes (stage 4)**
+- Variables, Functions and Analysis show the page beside the editor, with
+  what uses the chosen part framed. "Preview" shows the part alone. Adding a
+  curve no longer leaves the mode.
+- Back and Forward (Alt+Left, Alt+Right) go through what was looked at, and
+  change nothing in the document.
+- Data mode without data says how to begin.
+
+**Finish (stage 6)**
+- Pictures at 1366×768, in light and dark, at twice the resolution and in
+  Japanese showed three faults, now fixed: the page was squeezed to a strip
+  when the console was open, hints in empty fields had the colour of text in
+  Breeze Dark, and the console button showed "(C)" in Japanese.
+- The translation files were brought up to date. The main window, the panes,
+  Data mode and the console are translated into Japanese (661 texts).
+
+The pictures come from Qt's offscreen platform (Windows, Fusion style), not
+from a desktop. macOS, Linux and the CI have not run this yet.

@@ -412,8 +412,8 @@ as in Veusz.
 
 **Screen.** The bar on the left switches between Plot, Data, Variables,
 Functions and Analysis (Alt+1 to Alt+5). The three new modes are laid out alike: a list
-with folders and states on the left, the editor in the middle, a preview
-and the uses on the right. The menus of today, such as Data → Operations,
+with folders and states on the left, the editor in the middle, the page
+(or a preview of the part alone) and the uses on the right. The menus of today, such as Data → Operations,
 stay and lead to the new modes. Custom definitions keeps the imports and
 colours.
 

@@ -171,6 +171,10 @@ void applyColorScheme() {
             pal.setColor(QPalette::Active, role, QColor(QLatin1String(r.active)));
             pal.setColor(QPalette::Inactive, role, QColor(QLatin1String(r.inactive)));
         }
+        // (Feusz: hints in empty fields told from what is entered)
+        QColor hint = pal.color(QPalette::Active, QPalette::Text);
+        hint.setAlpha(128);
+        pal.setColor(QPalette::PlaceholderText, hint);
         QApplication::setStyle(new DarkSchemeStyle);
         QApplication::setPalette(pal);
     } else {
