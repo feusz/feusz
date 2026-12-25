@@ -238,19 +238,25 @@ QVariantMap pluginSettings(const AnalysisKind& kind, QVariantMap settings) {
     return settings;
 }
 
-std::shared_ptr<const AnalysisKind> pluginKind(const QString& name) {
+// (`why`: if it cannot be read)
+std::shared_ptr<const AnalysisKind> pluginKind(const QString& name, QString* why = nullptr) {
     ExpressionEvaluator* evaluator = expressionEvaluator();
     if (!evaluator)
         return nullptr;
     auto kind = std::make_shared<AnalysisKind>();
     try {
         for (const auto& p : evaluator->datasetPlugins())
-            if (p.name == name) {
+            if (p.name == name && !p.problem.isEmpty()) {
+                if (why)
+                    *why = p.problem;
+            } else if (p.name == name) {
                 kind->name = name;
                 kind->description = p.descriptionFull;
                 kind->fields = p.fields;
             }
-    } catch (const Error&) {
+    } catch (const Error& e) {
+        if (why)
+            *why = e.message();
         return nullptr;
     }
     if (kind->name.isEmpty())
@@ -284,7 +290,9 @@ std::shared_ptr<const AnalysisKind> pluginKind(const QString& name) {
                 Variable v;
                 v.value = o.text;
                 v.error = o.error;
-                const VariableValue value = computeVariable(doc, v);
+                VariableValue value = computeVariable(doc, v);
+                // (kept as it was then: its error is its own)
+                value.shares.clear();
                 if (value.ok)
                     out.variables[o.name] = value;
                 else
@@ -417,6 +425,45 @@ std::shared_ptr<const AnalysisKind> analysisKind(const QString& name) {
         if (k->name == name)
             return k;
     return pluginKind(name);
+}
+
+QString analysisKindProblem(const QString& name) {
+    QString why;
+    pluginKind(name, &why);
+    const QString text = QStringLiteral("There is no kind of operation '%1'").arg(name);
+    return why.isEmpty()
+               ? text
+               : QStringLiteral("The kind of operation '%1' cannot be used: %2").arg(name, why);
+}
+
+double errorCorrelation(const Document& doc, const QString& a, const QString& b) {
+    if (a == b)
+        return 1;
+    const Variable* va = doc.variable(a);
+    const Variable* vb = doc.variable(b);
+    if (!va || !vb || va->from.isEmpty() || va->from != vb->from)
+        return 0;
+    const auto result = doc.analysisResult(va->from);
+    if (!result || !result->ok)
+        return 0;
+    QVariantList names, covariance;
+    pySequence(result->extra.value(QStringLiteral("free")), &names);
+    pySequence(result->extra.value(QStringLiteral("covariance")), &covariance);
+    const qsizetype n = names.size();
+    if (covariance.size() != n * n)
+        return 0;
+    const auto place = [&](const QString& key) {
+        for (qsizetype i = 0; i < n; ++i)
+            if (names[i].toString() == datapath::canonical(key).mid(va->from.size() + 1))
+                return i;
+        return qsizetype(-1);
+    };
+    const qsizetype i = place(a), j = place(b);
+    if (i < 0 || j < 0)
+        return 0;
+    const double r = covariance[i * n + j].toDouble() /
+                     std::sqrt(covariance[i * n + i].toDouble() * covariance[j * n + j].toDouble());
+    return std::isfinite(r) ? std::clamp(r, -1., 1.) : 0;
 }
 
 QVariantMap completeSettings(const AnalysisKind& kind, const QVariantMap& settings) {

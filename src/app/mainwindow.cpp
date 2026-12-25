@@ -2413,6 +2413,8 @@ void MainWindow::fillPluginMenu(QMenu* menu, PluginDialog::Kind kind) {
         a->setObjectName(prefix + plugin.menu.join(QLatin1Char('.')));
         a->setStatusTip(plugin.descriptionShort);
     }
+    if (!error.isEmpty())
+        menu->addAction(error)->setEnabled(false);
 }
 
 void MainWindow::showPluginDialog(const QString& plugin, const QString& dataset,

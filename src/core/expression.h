@@ -149,6 +149,7 @@ public:
     // gives several values.
     struct Scalar {
         double value = 0, error = 0;
+        std::map<QString, double> shares = {}; // as VariableValue::shares
     };
     virtual Scalar evaluateScalar(const Document& doc, const QString& expr, const QString& error,
                                   QStringList& log) {
@@ -279,6 +280,7 @@ public:
         QString descriptionShort, descriptionFull, author;
         bool hasParameters = true;
         std::vector<PluginField> fields;
+        QString problem; // why it cannot be used (it has only its name then)
     };
     // The dataset plugins in their registry order. Throws feusz::Error.
     virtual std::vector<PluginInfo> datasetPlugins() { return {}; }

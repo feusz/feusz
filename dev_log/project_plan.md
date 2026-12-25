@@ -384,6 +384,9 @@ Converting one fixes the axis range as numbers.
 | `%{{ EQ(fit1.model, 'symbols') }}%` | y = ax + b |
 | `%{{ SUMMARY(fit1) }}%` | Equation, parameters, R², χ², on several lines |
 
+- An expression carries the errors of what it uses. Parameters of one fit
+  count with the fit's covariance, and a value used twice (also through
+  other variables) is one error. Points of a dataset are independent.
 - By default the error decides the number of digits. Calculations use
   the full value.
 - Powers, fractions, roots and signs are set as mathematics. A function

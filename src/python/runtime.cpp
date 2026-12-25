@@ -368,6 +368,32 @@ nb::object partValue(const QString& key, const QString& part) {
     return nb::float_(v->error);
 }
 
+// _feusz.part_shares(name): (how much it is moved, {variable: how much of that
+// is by its error, signed}) of a variable with an error (VariableValue::shares);
+// None if it has none
+nb::object partShares(nb::str pyname) {
+    const QString key = g_evalDoc ? g_evalDoc->partKey(toQString(pyname)) : QString();
+    const auto v = key.isEmpty() ? nullptr : g_evalDoc->variableValue(key);
+    if (!v || !v->ok || !std::isfinite(v->error))
+        return nb::none();
+    std::map<QString, double> shares = v->shares;
+    if (shares.empty())
+        shares[QString()] = v->error;
+    // (not by its error: what errors that cancel leave of it may be nothing)
+    double sum = 0;
+    nb::dict out;
+    for (const auto& [name, d] : shares) {
+        sum += d * d;
+        out[toPyStr(name.isEmpty() ? key : name)] = d;
+    }
+    return nb::make_tuple(std::sqrt(sum), out);
+}
+
+// _feusz.error_correlation(a, b): of two variables part_shares() names
+double errorCorrelationOf(nb::str a, nb::str b) {
+    return g_evalDoc ? errorCorrelation(*g_evalDoc, toQString(a), toQString(b)) : 0;
+}
+
 // _feusz.part_names(): what expressions can name but datasets
 nb::list partNames() {
     if (!g_evalDoc)
@@ -616,6 +642,8 @@ NB_MODULE(_feusz, m) {
     m.def("datasets", &datasetList);
     m.def("part_names", &partNames);
     m.def("part_text", &partText);
+    m.def("part_shares", &partShares);
+    m.def("error_correlation", &errorCorrelationOf);
     m.def("part_kind", &partKindOf);
     m.def("summary", &summaryText);
     m.def("key", &fullName);
@@ -987,7 +1015,10 @@ public:
                 log << toQString(h);
         if (!r[3].is_none())
             throw Error(toQString(r[3]));
-        return {nb::cast<double>(r[1]), nb::cast<double>(r[2])};
+        Scalar out{nb::cast<double>(r[1]), nb::cast<double>(r[2])};
+        for (const auto& [name, share] : nb::borrow<nb::dict>(r[4]))
+            out.shares[toQString(name)] = nb::cast<double>(share);
+        return out;
     }
 
     Column evaluateFunction(const Document& doc, const QString& expr, const QString& variable,
@@ -1309,6 +1340,7 @@ private:
             info.hasParameters = p.value(5).toBool();
             QVariantList fields;
             pySequence(p.value(6), &fields);
+            info.problem = p.value(7).toString();
             for (const QVariant& fv : fields) {
                 QVariantList f;
                 pySequence(fv, &f);

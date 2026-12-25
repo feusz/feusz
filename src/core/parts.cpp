@@ -412,8 +412,10 @@ VariableValue computeVariable(const Document& doc, const Variable& v) {
         const ExpressionEvaluator::Scalar r =
             evaluator->evaluateScalar(doc, v.value, noError ? QString() : v.error, out.log);
         out.number = r.value;
-        if (v.kind == Variable::Kind::Number)
+        if (v.kind == Variable::Kind::Number) {
             out.error = std::abs(r.error);
+            out.shares = r.shares;
+        }
         out.ok = true;
     } catch (const Error& e) {
         out.log << e.message();

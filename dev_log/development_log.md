@@ -1648,3 +1648,26 @@ sample document for the release build. A test now calls every command there is.
 
 The pictures come from Qt's offscreen platform (Windows, Fusion style), not
 from a desktop. macOS, Linux and the CI have not run this yet.
+
+## 2026-12-26: Errors that are not independent, and plugins that cannot be read
+
+- **Changed results:** errors of expressions that combine parameters of one
+  fit now use the fit's covariance. Before, they were added as independent:
+  the error of `fit1.a + fit1.b*3.4` in the test was 0.227 and is 0.089, the
+  error of the fitted line there. Least squares give it exactly, and the test
+  compares with that.
+- A variable remembers what its error is made of (`VariableValue::shares`),
+  so this holds through other variables, functions and datasets, and with
+  results kept in a file. `x - x` of a variable has no error, also when one
+  goes through another variable. An error that is given is its own.
+- **Changed results:** the parameters of a function now carry their errors
+  (`fit1.model(3)`). They were left out on 2026-12-25, because a fit's
+  belong together, which the covariance now takes care of.
+- **Changed results:** points of one dataset are independent of each other.
+  `y[1:] - y[:-1]` moved all points together, so errors of 0.3 and 0.4 gave
+  0.1; they give 0.5. Filters by the dataset itself (`y[y > 3]`) work too.
+  Only expressions that index are worked out this way (0.3 s at most for a
+  million points in three trials).
+- A dataset or tools plugin that cannot be read no longer takes the others
+  with it. The menu shows the reason, and an operation of its kind says it
+  instead of "there is no kind of operation".

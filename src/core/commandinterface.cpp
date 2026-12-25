@@ -883,7 +883,7 @@ void CommandInterface::AddOperation(const QString& name, const QString& kindName
             a.settings = kind->complete(m_doc, a.settings, true);
     } else if (!results && update.isEmpty()) {
         // (a saved one of a plugin that is not there is kept)
-        throw Error(QStringLiteral("There is no kind of operation '%1'").arg(kindName));
+        throw Error(analysisKindProblem(kindName));
     }
     a.manual = update.isEmpty() ? kind && kind->manual : update == QLatin1String("manual");
     for (auto it = formats.begin(); it != formats.end(); ++it)

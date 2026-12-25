@@ -1777,9 +1777,93 @@ private slots:
         QCOMPARE(valuesOf(doc, QStringLiteral("b/out")), (Column{2, 4}));
         QCOMPARE(doc.variableValue(QStringLiteral("b/total"))->number, 3.);
         QCOMPARE(doc.variableValue(QStringLiteral("b/total"))->error, 0.5);
+        // one that cannot be read is told of, and the others work
+        const LoadResult broken = python::runCommandScript(
+            doc,
+            QStringLiteral("import feusz_datasetplugin as p\n"
+                           "class Broken(p.DatasetPlugin):\n"
+                           "    name = 'BrokenTest'\n"
+                           "    def __init__(self):\n"
+                           "        raise ValueError('no such file')\n"
+                           "p.datasetpluginregistry.append(Broken)\n"),
+            QString(), QString());
+        QVERIFY2(broken.error.isEmpty(), qPrintable(broken.error + broken.details));
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
+        ci.AddOperation(QStringLiteral("b2"), QStringLiteral("BothTest"),
+                        {{QStringLiteral("ds_in"), QStringLiteral("x")}});
+        QCOMPARE(valuesOf(doc, QStringLiteral("b2/out")), (Column{2, 4}));
+        const auto reason = [&](const char* kind) {
+            try {
+                ci.AddOperation(QStringLiteral("b3"), QLatin1String(kind), {});
+            } catch (const Error& e) {
+                return e.message();
+            }
+            return QString();
+        };
+        QVERIFY2(reason("BrokenTest").contains(QLatin1String("no such file")),
+                 qPrintable(reason("BrokenTest")));
+        QCOMPARE(reason("Nothing"), QStringLiteral("There is no kind of operation 'Nothing'"));
+        QVERIFY(!python::runCommandScript(doc,
+                                          QStringLiteral("import feusz_datasetplugin as p\n"
+                                                         "p.datasetpluginregistry.pop()\n"),
+                                          QString(), QString())
+                     .error.size());
+        ci.SetData(QStringLiteral("x"), QVariantList{1, 2});
         QVERIFY_THROWS_EXCEPTION(Error, ci.DatasetPlugin(QStringLiteral("BothTest"),
                                                          {{QStringLiteral("ds_in"), QStringLiteral("x")},
                                                           {QStringLiteral("ds_out"), QStringLiteral("o")}}));
+    }
+
+    // Points of one dataset have errors of their own: in differences of
+    // neighbours they add up, and where one is used twice it is one error
+    void errorsOfPoints() {
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 4, 8}, QVariantList{0.3, 0.4, 0.3, 0.4});
+        const auto errors = [&](const char* expr) {
+            QStringList log;
+            const auto ds = evaluateDataset1D(doc, QLatin1String(expr), log);
+            return ds && ds->serr() ? *ds->serr() : Column{};
+        };
+        const auto near = [](const Column& got, const Column& wanted) {
+            bool ok = got.size() == wanted.size();
+            for (size_t i = 0; ok && i < got.size(); ++i)
+                ok = std::abs(got[i] - wanted[i]) < 1e-9;
+            if (!ok)
+                for (double g : got)
+                    qWarning("%g", g);
+            return ok;
+        };
+        QVERIFY(near(errors("y[1:] - y[:-1]"), {0.5, 0.5, 0.5}));
+        QVERIFY(near(errors("y - y[0]"), {0, 0.5, std::hypot(0.3, 0.3), 0.5}));
+        QVERIFY(near(errors("(y*2)[1:] - y[:-1]"), {std::hypot(0.8, 0.3), std::hypot(0.6, 0.4),
+                                                  std::hypot(0.8, 0.3)}));
+        QVERIFY(near(errors("y[1:] + y[1:]"), {0.8, 0.6, 0.8}));
+        QVERIFY(near(errors("y - y"), {0, 0, 0, 0}));
+        QVERIFY(near(errors("y[y > 3] - y[0]"), {std::hypot(0.3, 0.3), 0.5}));
+        // in a function, of what it is called with; with a variable
+        ci.SetFunction(QStringLiteral("steps"), QStringLiteral("(x[1:] - x[:-1])*k"),
+                       {QStringLiteral("x")}, {{QStringLiteral("k"), QStringLiteral("2")}});
+        QVERIFY(near(errors("steps(y)"), {1, 1, 1}));
+        QVERIFY(near(errors("steps(y, k=1) + y[1:]"), {std::hypot(0.8, 0.3), std::hypot(0.6, 0.4),
+                                                      std::hypot(0.8, 0.3)}));
+        ci.SetVariable(QStringLiteral("c"), 1.0, QStringLiteral("0.5"));
+        QVERIFY(near(errors("y[y > 3*c]*1 + c"), {std::hypot(0.3, 0.5), std::hypot(0.4, 0.5)}));
+        doc.setTrusted(false);
+        QVERIFY(near(errors("y[1:] - y[:-1]"), {0.5, 0.5, 0.5}));
+        QVERIFY(near(errors("sqrt((y[1:] - y[:-1])**2)"), {0.5, 0.5, 0.5}));
+        doc.setTrusted(true);
+        ci.SetVariable(QStringLiteral("step"), QStringLiteral("y[1] - y[0]"));
+        QVERIFY(std::abs(doc.variableValue(QStringLiteral("step"))->error - 0.5) < 1e-9);
+        // errors that differ up and down
+        ci.SetData(QStringLiteral("u"), QVariantList{1, 2, 4}, {}, QVariantList{0.3, 0.3, 0.3},
+                   QVariantList{-0.4, -0.4, -0.4});
+        QStringList log;
+        const auto ds = evaluateDataset1D(doc, QStringLiteral("u[1:] - u[:-1]"), log);
+        QVERIFY(ds && ds->perr() && ds->nerr());
+        QVERIFY(near(*ds->perr(), {0.5, 0.5}));
+        QVERIFY(near(*ds->nerr(), {-0.5, -0.5}));
     }
 
     // (plan §7.6, step 3) Functions
@@ -1841,10 +1925,14 @@ private slots:
         ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit.line"));
         QVERIFY(doc.variableValue(QStringLiteral("v"))->problem().contains(
             QLatin1String("is a function")));
-        // errors go through a function: of what it is called with, and what
-        // it names, but not of its parameters (which belong together)
+        // errors go through a function: of what it is called with, what it
+        // names, and what the parameters it has are (3 +- 0.5 here)
         ci.SetVariable(QStringLiteral("t"), 4, 0.1);
         ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit.line(t)"));
+        QVERIFY(std::abs(ci.GetVariable(QStringLiteral("v"), QStringLiteral("error")).toDouble() -
+                         std::hypot(0.3, 4 * 0.5)) < 1e-9);
+        // (a parameter that is given has the error it is given with)
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit.line(t, a=3)"));
         QVERIFY(std::abs(ci.GetVariable(QStringLiteral("v"), QStringLiteral("error")).toDouble() -
                          0.3) < 1e-9);
         ci.SetFunction(QStringLiteral("off"), QStringLiteral("x + 10*t"));

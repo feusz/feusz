@@ -1587,13 +1587,13 @@ _ELEMENTWISE = frozenset((
 def _error_carriers(expr):
     """The datasets whose errors carry through a substituted expression
     working value by value (arithmetic, functions of _ELEMENTWISE, indexing
-    and filters), in order; None for any other expression. Datasets only
-    in an index (a filter) are left out."""
+    and filters), in order, and whether anything is indexed; None for any
+    other expression. Datasets only in an index (a filter) are left out."""
     try:
         tree = ast.parse(expr, mode='eval')
     except SyntaxError:
         return None
-    found, inside = [], []
+    found, inside, indexed = [], [], []
 
     def ok(node, index):
         if isinstance(node, ast.Expression):
@@ -1607,6 +1607,7 @@ def _error_carriers(expr):
         if isinstance(node, ast.UnaryOp):
             return ok(node.operand, index)
         if isinstance(node, ast.Subscript):
+            indexed.append(True)
             return ok(node.value, index) and ok(node.slice, True)
         if isinstance(node, ast.Call):
             f = node.func
@@ -1622,8 +1623,8 @@ def _error_carriers(expr):
                 return False
             if (isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and
                     f.func.id == '_DS_'):
-                # (a function of the document: what it is called with, and
-                # what it names itself, but not the parameters it has)
+                # (a function of the document: what it is called with, what it
+                # names itself and what the parameters it has are made of)
                 try:
                     fn = _dataset(f.args[0].value, 'data')
                 except Exception:
@@ -1632,8 +1633,17 @@ def _error_carriers(expr):
                     return False
                 if not all(ok(a, index) for a in node.args + [k.value for k in node.keywords]):
                     return False
+                given = set(fn.over[:len(node.args)]) | {k.arg for k in node.keywords}
                 inside.append(fn.name)
                 try:
+                    for p, text in fn.params.items():
+                        # (one that has no errors to carry, as mean(y), is a number)
+                        if p not in given:
+                            before = list(found)
+                            if not ok(ast.parse(_substitute(
+                                    frozenset(_feusz.context()[0]), text, 'data'), mode='eval'),
+                                      index):
+                                found[:] = before
                     return ok(ast.parse(fn.substituted()[0], mode='eval'), index)
                 except SyntaxError:
                     return False
@@ -1647,22 +1657,154 @@ def _error_carriers(expr):
                        if isinstance(c, ast.expr))
         return False
 
-    return found if ok(tree, False) else None
+    return (found, bool(indexed)) if ok(tree, False) else None
 
-def _carried_errors(ctx, names, trusted, expr, values):
+class _PointErrors:
+    """The errors of an expression that indexes: which point of a dataset
+    each of its values comes from matters then, as in y[1:] - y[:-1]. It is
+    worked out part by part, for what _error_carriers() lets through.
+    `moves` has {name: (data, up, down)}, what moves and by how much.
+
+    A part is its value and its terms: [name, the points of it that the
+    values come from, what these change as they move up, and down]."""
+
+    def __init__(self, ctx, trusted, moves):
+        self.ctx, self.trusted, self.moves = ctx, trusted, moves
+        self.allowed = _allowed_names(ctx) | {'_DS_'}
+        self.filtered = False # whether an index is itself computed
+
+    def plain(self, node, env, top):
+        """The value of a part, without errors"""
+        code = _compile(ast.unparse(node), self.trusted, self.allowed | set(env),
+                        substituted=True)
+        values = dict(self.ctx)
+        values['_DS_'] = (lambda n, p: _dataset('/' + n.lstrip('/'), p)) if top else _dataset
+        values.update((n, v[0]) for n, v in env.items())
+        return _result(eval(code, values), self.trusted)
+
+    def combined(self, f, parts):
+        import numpy as N
+        values = [p[0] for p in parts]
+        out = f(*values)
+        shape = N.shape(out)
+        terms = []
+        for i, (value, changes) in enumerate(parts):
+            for name, points, up, down in changes:
+                moved = [f(*values[:i], value + step, *values[i+1:]) - out for step in (up, down)]
+                points = N.broadcast_to(points, shape)
+                for t in terms:
+                    if t[0] == name and N.array_equal(t[1], points):
+                        t[2], t[3] = t[2] + moved[0], t[3] + moved[1]
+                        break
+                else:
+                    terms.append([name, points] + moved)
+        return out, terms
+
+    def part(self, node, env, top):
+        import numpy as N
+        if isinstance(node, ast.Expression):
+            return self.part(node.body, env, top)
+        if isinstance(node, ast.Name) and node.id in env:
+            return env[node.id]
+        if not any(isinstance(n, ast.Name) and (n.id == '_DS_' or n.id in env)
+                   for n in ast.walk(node)):
+            return self.plain(node, env, top), []
+        if isinstance(node, (ast.BinOp, ast.UnaryOp)):
+            of = [node.left, node.right] if isinstance(node, ast.BinOp) else [node.operand]
+            parts = [self.part(n, env, top) for n in of]
+            names = ('a', 'b')[:len(of)]
+            args = [ast.Name(id=n, ctx=ast.Load()) for n in names]
+            op = (ast.BinOp(args[0], node.op, args[1]) if len(of) == 2 else
+                  ast.UnaryOp(node.op, args[0]))
+            return self.combined(lambda *v: self.plain(
+                op, {n: (x, []) for n, x in zip(names, v)}, top), parts)
+        if isinstance(node, ast.Subscript):
+            value, terms = self.part(node.value, env, top)
+            used = {n.id for n in ast.walk(node.slice) if isinstance(n, ast.Name)}
+            self.filtered = self.filtered or bool(used)
+            name = 'v'
+            while name in used:
+                name += 'v'
+            index = ast.Subscript(ast.Name(id=name, ctx=ast.Load()), node.slice, ast.Load())
+            pick = lambda v: self.plain(index, {**env, name: (v, [])}, top)
+            shape = N.shape(value)
+            return pick(value), [[t[0]] + [pick(N.broadcast_to(v, shape)) for v in t[1:]]
+                                 for t in terms]
+        if isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Name) and f.id == '_DS_':
+                value = self.plain(node, env, top)
+                key = _feusz.key(('/' if top else '') + node.args[0].value)
+                if node.args[1].value != 'data' or key not in self.moves:
+                    return value, []
+                data, up, down = self.moves[key]
+                return value, [[key, N.arange(N.size(data)).reshape(N.shape(data)), up, down]]
+            if isinstance(f, ast.Call): # (a function of the document)
+                fn = self.plain(f, env, top)
+                given = fn.bound([self.part(a, env, top) for a in node.args],
+                                 {k.arg: self.part(k.value, env, top) for k in node.keywords})
+                for p, text in fn.params.items():
+                    if p in given:
+                        continue
+                    text = _substitute(frozenset(_feusz.context()[0]), text, 'data')
+                    if _error_carriers(text) is None:
+                        given[p] = (fn.param(p), [])
+                    else:
+                        given[p] = self.part(ast.parse(text, mode='eval'), {}, True)
+                return self.part(ast.parse(fn.substituted()[0], mode='eval'), given, True)
+            return self.combined(self.plain(f, {}, top),
+                                 [self.part(a, env, top) for a in node.args])
+        raise RuntimeError('errors are not carried through this')
+
+    def changes(self, tree, shape):
+        """{name: [(up, down)]}: what the values change by as the points of
+        `name` move, those independent of each other apart; None for one
+        that can as well be moved as a whole."""
+        import numpy as N
+        terms = self.part(tree, {}, False)[1]
+        out = {}
+        for name in self.moves:
+            own = [[N.broadcast_to(v, shape) if N.ndim(v) == 0 else N.reshape(v, shape)
+                    for v in t[1:]] for t in terms if t[0] == name]
+            if len(own) == 1 and not self.filtered:
+                out[name] = None
+                continue
+            out[name] = []
+            for i, (points, _, _) in enumerate(own):
+                # (the same point more than once: its changes add up)
+                first = N.ones(shape, bool)
+                for t in own[:i]:
+                    first &= t[0] != points
+                same = [first & (t[0] == points) for t in own[i:]]
+                out[name].append([sum(N.where(s, t[k], 0.) for s, t in zip(same, own[i:]))
+                                  for k in (1, 2)])
+        return out
+
+def _carried_errors(ctx, names, trusted, expr, values, shares=None):
     """(Feusz, Veusz #593) The rows (data, serr) or (data, perr, nerr) of
     an expression's `values` with the errors of the datasets in it carried
     through, each moved by its errors in turn (in quadrature); None when
-    there are none to carry."""
+    there are none to carry. Variables whose errors come from the same one,
+    or from one fit, are not independent: what each of those they come from
+    moves is added up first, and then with their correlations. `shares`, a
+    dict, gets these (_feusz.part_shares())."""
     import numpy as N
-    carriers = _error_carriers(_substitute(frozenset(names), expr, 'data'))
-    if not carriers:
+    text = _substitute(frozenset(names), expr, 'data')
+    carriers = _error_carriers(text)
+    if not carriers or not carriers[0]:
         return None
+    carriers, indexed = carriers
     moves = []
     symmetric = True
     for name in carriers:
         parts = {}
         name = '/' + name
+        if _feusz.part_kind(name) == 'variable':
+            found = _feusz.part_shares(name)
+            if found is not None and found[0] > 0:
+                data = N.asarray(_dataset(name, 'data'), N.float64)
+                moves.append((name, data, found[0], -found[0], found))
+            continue
         for part in ('serr', 'perr', 'nerr'):
             try:
                 parts[part] = N.nan_to_num(N.asarray(_dataset(name, part), N.float64))
@@ -1676,15 +1818,28 @@ def _carried_errors(ctx, names, trusted, expr, values):
         down = -N.sqrt(serr**2 + parts.get('nerr', 0.)**2)
         if 'perr' in parts or 'nerr' in parts:
             symmetric = False
-        moves.append((name, data, up, down))
+        moves.append((name, data, up, down, None))
     if not moves:
         return None
+    points = {}
+    if indexed:
+        points = _PointErrors(ctx, trusted, {m[0][1:]: m[1:4] for m in moves}).changes(
+            ast.parse(text, mode='eval'), values.shape)
     pos = N.zeros(values.shape)
     neg = N.zeros(values.shape)
     sym = N.zeros(values.shape)
-    for name, data, up, down in moves:
-        changed = []
-        for step in (up, down):
+    roots = {}
+    for name, data, up, down, found in moves:
+        apart = points.get(name[1:])
+        if apart is not None and found is None:
+            for a, b in apart:
+                pos += N.maximum(N.maximum(a, b), 0.)**2
+                neg += N.minimum(N.minimum(a, b), 0.)**2
+                sym += ((a - b) / 2.)**2
+            continue
+        # (a variable has one point at most)
+        changed = [] if apart is None else apart[0] if apart else [N.zeros(values.shape)] * 2
+        for step in () if apart is not None else (up, down):
             def ds(n, p, name=name[1:], moved=data + step):
                 if p == 'data' and _feusz.key(n) == name:
                     return moved.copy()
@@ -1698,11 +1853,29 @@ def _carried_errors(ctx, names, trusted, expr, values):
             if out.shape != values.shape:
                 return None
             changed.append(out - values)
+        if found is not None:
+            for root, share in found[1].items():
+                roots[root] = roots.get(root, 0.) + (
+                    (changed[0] - changed[1]) / 2. * (share / found[0]))
+            continue
         hi = N.maximum(N.maximum(changed[0], changed[1]), 0.)
         lo = N.minimum(N.minimum(changed[0], changed[1]), 0.)
         pos += hi**2
         neg += lo**2
         sym += ((changed[0] - changed[1]) / 2.)**2
+    if roots:
+        both = sum(d**2 for d in roots.values())
+        order = sorted(roots)
+        for i, a in enumerate(order):
+            for b in order[i+1:]:
+                r = _feusz.error_correlation(a, b)
+                if r:
+                    both = both + 2. * r * roots[a] * roots[b]
+        both = N.maximum(both, 0.) # (rounding)
+        pos, neg, sym = pos + both, neg + both, sym + both
+        if shares is not None:
+            shares.update(roots)
+            shares[''] = N.sqrt(N.maximum(sym - both, 0.))
     if symmetric:
         return N.array([values, N.sqrt(sym)])
     return N.array([values, N.sqrt(pos), -N.sqrt(neg)])
@@ -1737,7 +1910,8 @@ def evaluate1d(expr, part, names, imports, definitions, trusted, parametric):
         return (log, False, b'', str(e), 1)
 
 def evaluate_scalar(expr, error, names, imports, definitions, trusted):
-    """(Feusz, plan 7.6) A variable: (log, value, error, problem or None).
+    """(Feusz, plan 7.6) A variable: (log, value, error, problem or None,
+    shares of the error).
     The error is that of an expression, or if it is empty those of what
     `expr` uses carried through it; nan if there is none."""
     import numpy as N
@@ -1758,23 +1932,27 @@ def evaluate_scalar(expr, error, names, imports, definitions, trusted):
     try:
         value = one(expr)
         if error.strip():
-            return (log, float(value.item()), abs(float(one(error).item())), None)
+            return (log, float(value.item()), abs(float(one(error).item())), None, {})
+        shares = {}
         try:
-            carried = _carried_errors(ctx, names, trusted, expr, value)
+            carried = _carried_errors(ctx, names, trusted, expr, value, shares)
         except Exception:
             carried = None
         spread = nan
         if carried is not None:
             spread = float(N.mean(N.abs(carried[1:])))
-        return (log, float(value.item()), spread, None)
+        if carried is None or not N.isfinite(spread):
+            shares = {}
+        return (log, float(value.item()), spread, None,
+                {k: float(N.asarray(v).item()) for k, v in shares.items()})
     except UnsafeExpression as e:
-        return (log, nan, nan, 'unsafe expression: %s' % e)
+        return (log, nan, nan, 'unsafe expression: %s' % e, {})
     except (TypeError, ValueError) as e:
         if 'could not convert string' in str(e) or 'must be a string or a' in str(e):
-            return (log, nan, nan, "'%s' does not give a number" % expr)
-        return (log, nan, nan, str(e))
+            return (log, nan, nan, "'%s' does not give a number" % expr, {})
+        return (log, nan, nan, str(e), {})
     except Exception as e:
-        return (log, nan, nan, str(e))
+        return (log, nan, nan, str(e), {})
 
 def evaluate_function(expr, variable, values, imports, definitions, trusted,
                       constants=()):
@@ -2637,23 +2815,30 @@ def dataset_plugin_list():
     """The dataset plugins for menus and dialogs (Veusz
     MainWindow.definePlugins() and PluginDialog.addFields()): a list of
     (name, menu, description_short, description_full, author,
-    has_parameters, fields), each field (class, name, descr, default,
-    options, row, column)."""
+    has_parameters, fields, problem), each field (class, name, descr,
+    default, options, row, column). The problem is why one cannot be used:
+    then only its name is given."""
     return _plugin_list(_plugins().datasetpluginregistry)
 
 def _plugin_list(registry):
     out = []
     for kls in registry:
-        plugin = kls()
-        fields = []
-        for row, entry in enumerate(plugin.fields):
-            row_fields = entry if isinstance(entry, (list, tuple)) else [entry]
-            for col, f in enumerate(row_fields):
-                fields.append((type(f).__name__, f.name, f.descr, f.default,
-                               dict(getattr(f, 'options', {})), row, col))
-        out.append((kls.name, list(kls.menu), kls.description_short,
-                    kls.description_full, kls.author, bool(kls.has_parameters),
-                    fields))
+        try:
+            plugin = kls()
+            fields = []
+            for row, entry in enumerate(plugin.fields):
+                row_fields = entry if isinstance(entry, (list, tuple)) else [entry]
+                for col, f in enumerate(row_fields):
+                    fields.append((type(f).__name__, f.name, f.descr, f.default,
+                                   dict(getattr(f, 'options', {})), row, col))
+            out.append((kls.name, list(kls.menu), kls.description_short,
+                        kls.description_full, kls.author, bool(kls.has_parameters),
+                        fields, ''))
+        except Exception as e:
+            # (one of the user's: the others are there)
+            name = getattr(kls, 'name', '') or getattr(kls, '__name__', '?')
+            out.append((str(name), [], '', '', '', False, [],
+                        ''.join(traceback.format_exception_only(type(e), e)).strip()))
     return out
 
 # Tools plugins (Veusz plugins/toolsplugin.py, adapted in toolsplugin.py)

@@ -127,6 +127,11 @@ struct VariableValue {
     double number = std::numeric_limits<double>::quiet_NaN(); // (a date: seconds since 2009)
     double error = std::numeric_limits<double>::quiet_NaN();  // NaN: none
     QString text;
+    // What `error` is made of, if it was carried from other variables: by how
+    // much each moves the value as it moves by its error (signed), and under
+    // "" the rest, that is only its own. Errors that come from the same
+    // variable, or from one fit, are not independent. Empty: all its own.
+    std::map<QString, double> shares;
     QStringList log; // why it has no value, and warnings
     QString problem() const { return log.join(QStringLiteral("; ")); }
 };

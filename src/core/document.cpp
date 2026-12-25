@@ -870,7 +870,7 @@ Document::AnalysisRun Document::calculate(const QString& key, const Analysis& a,
     try {
         const auto kind = analysisKind(a.kind);
         if (!kind)
-            throw Error(QStringLiteral("there is no kind of operation '%1'").arg(a.kind));
+            throw Error(analysisKindProblem(a.kind));
         *result = kind->run(*this, a.settings);
     } catch (const Error& e) {
         result->ok = false;

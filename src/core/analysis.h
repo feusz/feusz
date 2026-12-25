@@ -89,6 +89,12 @@ void registerAnalysisKind(AnalysisKind kind);
 const std::vector<std::shared_ptr<const AnalysisKind>>& analysisKinds();
 // A kind by its name, or that of a dataset plugin; nullptr if there is none
 std::shared_ptr<const AnalysisKind> analysisKind(const QString& name);
+// Why there is no such kind: also that its plugin could not be read
+QString analysisKindProblem(const QString& name);
+
+// The correlation (-1 to 1) of the errors of two variables: of parameters of
+// one fit, from its covariance; else 0
+double errorCorrelation(const Document& doc, const QString& a, const QString& b);
 
 // `settings` with the defaults of `kind` for those not given. Throws
 // feusz::Error for one it does not have.

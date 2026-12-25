@@ -477,7 +477,7 @@ QString AnalysisPane::addOperation(const QString& kindName, const QVariantMap& s
     if (!attempt([&] {
             const auto kind = analysisKind(kindName);
             if (!kind)
-                throw Error(tr("There is no kind of operation “%1”").arg(kindName));
+                throw Error(analysisKindProblem(kindName));
             // ("fit", "movingaverage")
             QString stem;
             for (const QChar c : kindName.toLower())

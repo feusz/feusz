@@ -261,11 +261,10 @@ relevant). Every open issue is listed below.
 
 The six steps were built on 2026-12-25 (`development_log.md`); the design is
 in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
-- Errors that are not independent are added as if they were, such as those
-  of two parameters of one fit. The covariance of a fit is kept with its
-  results, so expressions could use it.
-- If one dataset plugin cannot be loaded, an operation of any plugin says
-  that there is no such kind; the reason is shown in the menu only.
+- Errors are carried to first order, and only through arithmetic, functions
+  of single values, indexing and functions of the document. Datasets that
+  come from one another (a dataset and its square, saved as datasets) still
+  count as independent, as do errors given by an expression of their own.
 - Only numbers, distances and colours can follow an expression. Choices,
   switches, lists and texts cannot (labels have `%{{ ... }}%`).
 - The new modes, and the window as arranged on 2026-12-26 (`UI_plan.md`),
@@ -275,7 +274,8 @@ in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
 - The names and settings of operations come from their definitions in the
   core and are not translated. In Japanese the main window, panes, Data mode
   and console are; most names of settings, the dialogs and the tutorial are
-  not. Other languages have what Veusz had.
+  not. Other languages have what Veusz had. Translation has the lowest
+  priority of the work left (owner's decision, 2026-12-26).
 - The script pane of `UI_plan.md` §2.4 is on hold until its condition is met.
 - Showing operations as commands: customs, imports, tags removed, data of
   more than 100 values and going back to a default are comments.

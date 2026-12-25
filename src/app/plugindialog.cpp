@@ -113,8 +113,16 @@ const std::vector<PluginDialog::Info>& PluginDialog::plugins(QString* error, Kin
     if (!c.loaded) {
         if (ExpressionEvaluator* evaluator = expressionEvaluator()) {
             try {
-                c.list =
-                    kind == Kind::Tools ? evaluator->toolsPlugins() : evaluator->datasetPlugins();
+                // (one that cannot be used does not take the others with it)
+                QStringList problems;
+                for (auto& p :
+                     kind == Kind::Tools ? evaluator->toolsPlugins() : evaluator->datasetPlugins()) {
+                    if (p.problem.isEmpty())
+                        c.list.push_back(std::move(p));
+                    else
+                        problems << QStringLiteral("%1: %2").arg(p.name, p.problem);
+                }
+                c.problem = problems.join(QStringLiteral("; "));
                 c.loaded = true;
             } catch (const Error& e) {
                 c.problem = e.message();

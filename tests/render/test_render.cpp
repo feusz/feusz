@@ -5079,6 +5079,88 @@ private slots:
 
     // (plan §7.6, D27) a fit widget made an operation and a function plot:
     // the page is the same
+    // the parameters of a fit are not independent: what is calculated from
+    // them has the error of the line there, which least squares give exactly
+    void fitErrorsCorrelated() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        const QVariantList x{1.0, 2.0, 3.0, 4.0, 7.0};
+        ci.SetData(QStringLiteral("xd"), x);
+        ci.SetData(QStringLiteral("yd"), QVariantList{2.1, 3.9, 6.2, 7.8, 14.3},
+                   QVariantList{0.2, 0.2, 0.2, 0.2, 0.2});
+        ci.SetFunction(QStringLiteral("line"), QStringLiteral("a + b*x"), {QStringLiteral("x")},
+                       {{QStringLiteral("a"), QStringLiteral("1")},
+                        {QStringLiteral("b"), QStringLiteral("1")}});
+        ci.AddOperation(QStringLiteral("fit1"), QStringLiteral("Fit"),
+                        {{QStringLiteral("x"), QStringLiteral("xd")},
+                         {QStringLiteral("y"), QStringLiteral("yd")},
+                         {QStringLiteral("model"), QStringLiteral("line")},
+                         {QStringLiteral("fitter"), QStringLiteral("lm")}},
+                        QStringLiteral("auto"));
+        double mean = 0, spread = 0;
+        for (const QVariant& v : x)
+            mean += v.toDouble() / double(x.size());
+        for (const QVariant& v : x)
+            spread += (v.toDouble() - mean) * (v.toDouble() - mean);
+        const auto lineError = [&](double at) {
+            return 0.2 * std::sqrt(1. / double(x.size()) + (at - mean) * (at - mean) / spread);
+        };
+        const auto error = [&](const char* expr) {
+            ci.SetVariable(QStringLiteral("v"), QLatin1String(expr));
+            const auto v = doc.variableValue(QStringLiteral("v"));
+            return v->ok ? v->error : -1.;
+        };
+        const auto near = [](double got, double wanted) {
+            const bool ok = std::abs(got - wanted) < 1e-5 + 1e-4 * wanted;
+            if (!ok)
+                qWarning("%g, not %g", got, wanted);
+            return ok;
+        };
+        QVERIFY(near(error("fit1.b"), 0.2 / std::sqrt(spread)));
+        for (const double at : {0., 3.4, 10.}) {
+            const QString n = QString::number(at);
+            QVERIFY(near(error(qPrintable(QStringLiteral("fit1.a + fit1.b*%1").arg(n))),
+                         lineError(at)));
+            QVERIFY(near(error(qPrintable(QStringLiteral("fit1.model(%1)").arg(n))), lineError(at)));
+        }
+        // through other variables, one with its own error added
+        ci.SetVariable(QStringLiteral("slope10"), QStringLiteral("fit1.b*10"));
+        ci.SetVariable(QStringLiteral("own"), 5.0, QStringLiteral("0.3"));
+        ci.SetVariable(QStringLiteral("mixed"), QStringLiteral("slope10 + own"));
+        QVERIFY(near(error("fit1.a + slope10"), lineError(10)));
+        QVERIFY(near(error("fit1.a + mixed"), std::hypot(lineError(10), 0.3)));
+        QVERIFY(near(error("mixed - own"), 10 * 0.2 / std::sqrt(spread)));
+        QVERIFY(near(error("mixed - slope10 - own"), 0));
+        // (errors that cancel, used again)
+        ci.SetVariable(QStringLiteral("none"), QStringLiteral("own - own*1"));
+        QVERIFY(near(error("none + own"), 0.3));
+        // given: its own, whatever the value is made of
+        ci.SetVariable(QStringLiteral("given"), QStringLiteral("own*2"), QStringLiteral("0.4"));
+        QVERIFY(near(error("given - own"), 0.5));
+        // in a dataset, with the errors of its own
+        QStringList log;
+        const auto ds = evaluateDataset1D(doc, QStringLiteral("fit1.a + fit1.b*(xd*2)"), log);
+        QVERIFY(ds && ds->serr());
+        for (size_t i = 0; i < ds->serr()->size(); ++i)
+            QVERIFY(near(ds->serr()->at(i), lineError(2 * x[qsizetype(i)].toDouble())));
+        // results kept in a file: also when they are out of date
+        ci.AddOperation(QStringLiteral("fit1"), QStringLiteral("Fit"),
+                        doc.analysis(QStringLiteral("fit1"))->settings, QStringLiteral("manual"));
+        ci.RunOperation(QStringLiteral("fit1"));
+        ci.SetVariable(QStringLiteral("v"), QStringLiteral("fit1.a + slope10"));
+        Document back;
+        const LoadResult loaded = loadCommandScript(back, documentSaveText(doc));
+        QVERIFY2(loaded.ok, qPrintable(loaded.error));
+        QVERIFY(near(back.variableValue(QStringLiteral("v"))->error, lineError(10)));
+        CommandInterface(back).SetData(QStringLiteral("xd"), QVariantList{1, 2, 3, 4, 5});
+        QVERIFY(near(back.variableValue(QStringLiteral("v"))->error, lineError(10)));
+#endif
+    }
+
     void fitConverted() {
 #ifndef FEUSZ_WITH_PYTHON
         QSKIP("needs Python");
