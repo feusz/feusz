@@ -286,8 +286,10 @@ public:
     // computed: a value that says so.)
     std::shared_ptr<const VariableValue> variableValue(const QString& name) const;
     // The same for an expression of a setting (SetToExpression): a variable's
-    // name, which may be a text, or what gives a number. Never nullptr.
-    std::shared_ptr<const VariableValue> expressionValue(const QString& expr) const;
+    // name, which may be a text, or what gives what the setting `want`s.
+    // Never nullptr.
+    std::shared_ptr<const VariableValue> expressionValue(const QString& expr,
+                                                         ExpressionWant want = {}) const;
     // Whether a part, or such an expression, is being computed (in this
     // thread, not a dataset it needs): it cannot read settings, which are
     // not among the inputs that are watched, and may follow it

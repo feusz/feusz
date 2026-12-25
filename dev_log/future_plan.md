@@ -265,8 +265,6 @@ in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
   of single values, indexing and functions of the document. Datasets that
   come from one another (a dataset and its square, saved as datasets) still
   count as independent, as do errors given by an expression of their own.
-- Only numbers, distances and colours can follow an expression. Choices,
-  switches, lists and texts cannot (labels have `%{{ ... }}%`).
 - The new modes, and the window as arranged on 2026-12-26 (`UI_plan.md`),
   have been tried by automatic tests and pictures only, and not yet in daily
   use. To watch for: results added to the wrong graph, and commands looked

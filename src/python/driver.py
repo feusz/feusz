@@ -2547,17 +2547,20 @@ def evaluate_text(expr, imports, definitions, trusted, filename, lang):
     except Exception as e:
         return '* Evaluation error: %s *' % _latex_escape(str(e))
 
-def evaluate_texts(expr, imports, definitions, trusted):
-    """(Feusz, a binding's Values) the items of an expression giving
-    texts, in the document's context (an untrusted document's must pass
-    the allow-list): a text is one item. Returns (items, error or None)."""
+def evaluate_texts(expr, imports, definitions, trusted, names=None):
+    """(Feusz, a binding's Values, or what a setting follows) the items of
+    an expression giving texts, in the document's context (an untrusted
+    document's must pass the allow-list): a text is one item. `names`: of
+    the datasets and parts, if it can use datasets. Returns (items, error
+    or None)."""
     ctx = dict(_context(bool(trusted), tuple(map(tuple, imports)),
                         tuple(map(tuple, definitions)))[0])
     ctx['_DS_'] = _dataset
     try:
         _check_length(expr, trusted)
-        code = _compile(_with_parts(expr.strip()), trusted, _allowed_names(ctx) | {'_DS_'},
-                        substituted=True)
+        text = (_with_parts(expr.strip()) if names is None else
+                _substitute(frozenset(names), expr.strip(), 'data'))
+        code = _compile(text, trusted, _allowed_names(ctx) | {'_DS_'}, substituted=True)
         out = _result(eval(code, ctx), trusted)
         if isinstance(out, (str, bytes)) or not hasattr(out, '__iter__'):
             out = [out]

@@ -632,15 +632,21 @@ bool Setting::takesExpression() const {
         QStringLiteral("FloatOrAuto"),  QStringLiteral("AxisBound"),
         QStringLiteral("Distance"),     QStringLiteral("DistancePt"),
         QStringLiteral("DistanceOrAuto"), QStringLiteral("DistancePhysical"),
-        QStringLiteral("DisplacementPt"), QStringLiteral("Color")};
-    return classes.contains(m_spec->cls) && !m_spec->readonly && !m_spec->isBackwardCompat() &&
-           widget();
+        QStringLiteral("DisplacementPt"), QStringLiteral("Color"),
+        QStringLiteral("Displacement"), QStringLiteral("IntOrAuto"),
+        QStringLiteral("Bool"),         QStringLiteral("BoolSwitch"),
+        QStringLiteral("ChoiceOrMore"), QStringLiteral("FontFamily"),
+        QStringLiteral("Colormap"),     QStringLiteral("Palette"),
+        QStringLiteral("FloatList")};
+    // (not texts: a label shows values by itself, and may begin with "=")
+    return (classes.contains(m_spec->cls) || isChoiceClass(m_spec->cls)) && !m_spec->readonly &&
+           !m_spec->isBackwardCompat() && widget();
 }
 
 void Setting::setExpression(const QString& expr) {
     if (!takesExpression())
         throw Error(QStringLiteral("Setting '%1' cannot follow an expression: only numbers, "
-                                   "distances and colours can")
+                                   "distances, colours, switches, choices and lists of numbers can")
                         .arg(name()));
     if (expr.trimmed().isEmpty())
         throw Error(QStringLiteral("Empty expression for setting '%1'").arg(name()));
@@ -649,25 +655,91 @@ void Setting::setExpression(const QString& expr) {
     m_state = std::move(s);
 }
 
+// The value for the text an expression gives. Throws feusz::Error.
+QVariant Setting::expressionText(const QString& text) const {
+    const QString& cls = m_spec->cls;
+    if (cls == QLatin1String("Bool") || cls == QLatin1String("BoolSwitch"))
+        return fromUIText(text);
+    bool number = false;
+    const double d = text.toDouble(&number);
+    if (number && cls == QLatin1String("Color"))
+        throw Error(QStringLiteral("'%1' is a number, not a colour").arg(*m_state.expression));
+    if (!isChoiceClass(cls))
+        return normalize(text);
+    // (a choice may be a number, or the text of one: 45.0 for "45")
+    QVariantList tries{text};
+    if (number)
+        tries << QVariant(d) << uiFloatToString(d);
+    for (const QVariant& t : tries)
+        if (pyContains(m_spec->choices, t))
+            return normalize(t);
+    QStringList choices;
+    for (const QVariant& c : m_spec->choices.first(std::min<qsizetype>(m_spec->choices.size(), 12)))
+        choices << c.toString();
+    if (m_spec->choices.size() > choices.size())
+        choices << QStringLiteral("...");
+    throw Error(QStringLiteral("'%1' is not one of the choices: %2")
+                    .arg(text.left(40), choices.join(QStringLiteral(", "))));
+}
+
 QVariant Setting::expressionValue(QString* problem) const {
     const Document* doc = widget() ? widget()->document() : nullptr;
     if (!doc)
         return {};
-    const auto value = doc->expressionValue(*m_state.expression);
+    const QString& cls = m_spec->cls;
+    const bool list = cls == QLatin1String("FloatList");
+    const bool texts = isChoiceClass(cls) || cls == QLatin1String("Color") ||
+                       cls == QLatin1String("ChoiceOrMore") || cls == QLatin1String("FontFamily") ||
+                       cls == QLatin1String("Colormap") || cls == QLatin1String("Palette");
+    auto value = doc->expressionValue(*m_state.expression, list    ? ExpressionWant::List
+                                                           : texts ? ExpressionWant::Text
+                                                                   : ExpressionWant::Number);
     if (!value->ok) {
         *problem = value->problem();
-        return {};
+        // ("'2cm' if wide else '1cm'", "'Auto' if n > 3 else 5")
+        if (list || texts)
+            return {};
+        value = doc->expressionValue(*m_state.expression, ExpressionWant::Text);
+        if (!value->ok)
+            return {};
+        try {
+            const QVariant v = expressionText(value->text);
+            problem->clear();
+            return v;
+        } catch (const Error&) {
+            return {};
+        }
     }
-    const QString& cls = m_spec->cls;
     try {
+        if (list) {
+            // (each is a tick or a line to draw)
+            constexpr qsizetype kMost = 10000;
+            if (value->items.size() > kMost)
+                throw Error(QStringLiteral("'%1' gives %2 values: %3 at most")
+                                .arg(*m_state.expression)
+                                .arg(value->items.size())
+                                .arg(kMost));
+            // (a text variable: as typed, "1, 2, 5")
+            if (bool ok = false; value->items.size() == 1 && (value->items[0].toDouble(&ok), !ok))
+                return fromUIText(value->items[0]);
+            QVariantList out;
+            for (const QString& i : value->items) {
+                bool ok = false;
+                const double d = i.toDouble(&ok);
+                if (ok && !std::isfinite(d))
+                    continue; // (a gap in a dataset)
+                out << (ok ? QVariant(d) : QVariant(i));
+            }
+            return normalize(out);
+        }
         // ("red", "2cm")
-        if (!value->text.isEmpty())
-            return normalize(value->text);
-        if (cls == QLatin1String("Color"))
-            throw Error(QStringLiteral("'%1' is a number, not a colour").arg(*m_state.expression));
+        if (texts || !value->text.isEmpty())
+            return expressionText(value->text);
         if (!std::isfinite(value->number))
             throw Error(QStringLiteral("'%1' is not a number").arg(*m_state.expression));
-        if (cls == QLatin1String("Int")) {
+        if (cls == QLatin1String("Bool") || cls == QLatin1String("BoolSwitch"))
+            return value->number != 0;
+        if (cls.startsWith(QLatin1String("Int"))) {
             if (std::abs(value->number) > 2e9)
                 throw Error(QStringLiteral("'%1' is too large").arg(*m_state.expression));
             return normalize(qlonglong(std::llround(value->number)));

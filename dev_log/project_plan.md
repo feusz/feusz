@@ -399,13 +399,19 @@ Converting one fixes the axis range as numbers.
 - "Show in plot" (Functions, Analysis) adds a label. "Insert value", at
   label and key settings, offers a list of what can be shown.
 
-**Settings (D33).** A setting that is a number, a distance or a colour
-can follow an expression. In Properties it is typed with "=", as in a
+**Settings (D33).** A setting that is a number, a distance, a colour, a
+switch, a choice or a list of numbers can follow an expression. It is given
+from the menu of the setting, or typed in Properties with "=", as in a
 spreadsheet: `= limit*1.1`; without "=" an expression is calculated once,
 as in Veusz.
 - Its names are those of the top level, whatever the data scope.
 - A number is a distance in points; a text variable gives a colour or a
   distance with its unit (`2cm`).
+- A switch is on if the expression is true or not 0 (`n > 3`). A choice, or
+  a colour, takes a text: `'dashed' if n > 3 else 'solid'`. A list takes
+  what gives numbers: `[0, limit]`, or a dataset.
+- Texts and names of datasets do not follow one: labels show values with
+  `%{{ ... }}%`, and may themselves begin with "=".
 - Without a value the setting has its default, and drawing warns.
 - Variables, functions, operations and these expressions cannot read
   settings (`SETTING()`), so plots do not feed back into calculations.

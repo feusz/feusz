@@ -2464,12 +2464,21 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
         const QString now = s->state().expression.value_or(QString());
         const QString cls = s->spec().cls;
         const bool color = cls == QLatin1String("Color");
+        const bool onOff = cls == QLatin1String("Bool") || cls == QLatin1String("BoolSwitch");
+        const bool list = cls == QLatin1String("FloatList");
+        // (a choice whose items are texts, not numbers)
+        const QVariantList& choices = s->spec().choices;
+        const bool choice =
+            !color && cls != QLatin1String("FloatChoice") &&
+            ((!choices.isEmpty() && choices.first().metaType().id() == QMetaType::QString) ||
+             cls == QLatin1String("Colormap") || cls == QLatin1String("Palette") ||
+             cls == QLatin1String("FontFamily"));
         QMenu* follow = menu->addMenu(tr("Follow a variable"));
         follow->setObjectName(QStringLiteral("FollowVariable"));
         QString one; // (the variable it follows, if that is all)
         for (const auto& [name, part] : m_doc->parts()) {
             const auto* v = std::get_if<Variable>(&part);
-            if (!v || (color && v->kind != Variable::Kind::Text))
+            if (!v || ((color || choice) && v->kind != Variable::Kind::Text))
                 continue;
             const QString expr = partReference(name);
             if (expr == now)
@@ -2491,11 +2500,30 @@ QMenu* PropertyEditor::settingMenu(const QString& settingPath) {
             follow->addSeparator();
         QAction* typed = follow->addAction(tr("Expression…"));
         typed->setObjectName(QStringLiteral("FollowExpression"));
-        connect(typed, &QAction::triggered, this, [this, settingPath, now, color, cls] {
+        connect(typed, &QAction::triggered, this,
+                [this, settingPath, now, color, cls, onOff, list, choice, choices] {
+            QStringList names;
+            for (const QVariant& c : choices)
+                if (names.size() < 6)
+                    names << c.toString();
             bool ok = false;
             const QString expr = QInputDialog::getText(
                 this, tr("Follow an expression"),
-                color ? tr("A variable that is a text, such as “red” or “#2060a0”:")
+                color ? tr("A variable that is a text, such as “red” or “#2060a0”, or an "
+                           "expression, such as “'red' if n > 3 else 'blue'”:")
+                : onOff ? tr("An expression that is true or false, such as “n > 3”:")
+                : list  ? tr("An expression that gives numbers, such as “[0, limit, 2*limit]”, or "
+                            "a dataset:")
+                : choice
+                    ? (names.isEmpty()
+                           ? tr("A variable that is a text, or an expression, such as "
+                                "“'grey' if n > 3 else 'spectrum'”:")
+                           : tr("An expression that gives one of the choices (%1), such as "
+                                "“'%2' if n > 3 else '%3'”:")
+                                 .arg(names.join(QStringLiteral(", ")) +
+                                          (choices.size() > names.size() ? QStringLiteral(", …")
+                                                                         : QString()),
+                                      names.first(), names.last()))
                 : cls.startsWith(QLatin1String("Dis"))
                     ? tr("An expression in points, such as “size*2”, or a variable that is a "
                          "text such as “2cm”:")

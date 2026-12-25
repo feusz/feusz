@@ -1038,9 +1038,13 @@ std::shared_ptr<const VariableValue> Document::variableValue(const QString& name
     });
 }
 
-std::shared_ptr<const VariableValue> Document::expressionValue(const QString& expr) const {
-    // (kept beside the variables: no name has a "=")
-    return computed(QLatin1Char('=') + expr, [&] {
+std::shared_ptr<const VariableValue> Document::expressionValue(const QString& expr,
+                                                               ExpressionWant want) const {
+    // (kept beside the variables: no name begins with a "=")
+    const auto prefix = want == ExpressionWant::Number ? QLatin1String("=")
+                        : want == ExpressionWant::Text ? QLatin1String("=text:")
+                                                       : QLatin1String("=list:");
+    return computed(prefix + expr, [&] {
         static const QRegularExpression name(
             QStringLiteral(R"(^(?:`([^`]+)`|([A-Za-z_][\w.]*))$)"));
         if (const auto m = name.match(expr); m.hasMatch()) {
@@ -1048,8 +1052,33 @@ std::shared_ptr<const VariableValue> Document::expressionValue(const QString& ex
                 partKey(m.captured(1).isEmpty()
                             ? m.captured(2).replace(QLatin1Char('.'), datapath::kSeparator)
                             : m.captured(1));
-            if (const auto v = key.isEmpty() ? nullptr : variableValue(key))
-                return *v;
+            if (const auto v = key.isEmpty() ? nullptr : variableValue(key)) {
+                VariableValue out = *v;
+                if (out.ok && out.text.isEmpty() && want != ExpressionWant::Number &&
+                    variable(key)->kind != Variable::Kind::Text)
+                    out.text = uiFloatToString(out.number);
+                out.items = {out.text};
+                return out;
+            }
+        }
+        if (want != ExpressionWant::Number) {
+            VariableValue out;
+            ExpressionEvaluator* evaluator = expressionEvaluator();
+            try {
+                if (!evaluator)
+                    throw Error(QStringLiteral("this build of Feusz has no Python to evaluate '%1'")
+                                    .arg(expr));
+                out.items = evaluator->evaluateTexts(*this, expr, true);
+                if (want == ExpressionWant::Text && out.items.size() != 1)
+                    throw Error(QStringLiteral("'%1' gives %2 values, not one")
+                                    .arg(expr)
+                                    .arg(out.items.size()));
+                out.text = out.items.value(0);
+                out.ok = true;
+            } catch (const Error& e) {
+                out.log << e.message();
+            }
+            return out;
         }
         Variable v;
         v.value = expr;

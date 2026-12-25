@@ -237,10 +237,13 @@ public:
 
     // (Feusz, a binding's Values) The items of `expr`, giving texts (or
     // anything shown as text), evaluated in the document's context; a
-    // text is one item. Throws feusz::Error.
-    virtual QStringList evaluateTexts(const Document& doc, const QString& expr) {
+    // text is one item. `withData`: it can name datasets too. Throws
+    // feusz::Error.
+    virtual QStringList evaluateTexts(const Document& doc, const QString& expr,
+                                      bool withData = false) {
         (void)doc;
         (void)expr;
+        (void)withData;
         throw Error(QStringLiteral("Expressions need Python"));
     }
 

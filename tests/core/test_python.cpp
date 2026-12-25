@@ -1239,6 +1239,70 @@ private slots:
         QVERIFY(!doc.resolveSetting(nullptr, axis + QStringLiteral("max"))->state().expression);
         doc.undo();
         QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 21.);
+        // switches, choices and lists; expressions that give a text
+        const auto steps = doc.undoDescriptions().size();
+        const auto shown = [&](const QString& path) {
+            const Setting* s = doc.resolveSetting(nullptr, path);
+            return s->expressionProblem().isEmpty() ? s->toUIText() : s->expressionProblem();
+        };
+        const auto becomes = [&](const QString& path, const char* expr) {
+            const QString problem = follow(path, expr);
+            return problem.isEmpty() ? shown(path) : problem;
+        };
+        ci.SetVariable(QStringLiteral("n"), 5);
+        ci.SetVariable(QStringLiteral("style"), QStringLiteral("dotted"), {}, QStringLiteral("text"));
+        ci.SetVariable(QStringLiteral("some"), QStringLiteral("1, 2.5"), {}, QStringLiteral("text"));
+        const QString hide = xy + QStringLiteral("hide");
+        const QString style = xy + QStringLiteral("PlotLine/style");
+        const QString ticks = axis + QStringLiteral("MajorTicks/manualTicks");
+        const QString rotate = axis + QStringLiteral("TickLabels/rotate");
+        QCOMPARE(becomes(hide, "n > 3"), QStringLiteral("True"));
+        QCOMPARE(becomes(style, "'dashed' if max(y) > 3 else 'solid'"), QStringLiteral("dashed"));
+        QCOMPARE(becomes(ticks, "[0, n, n*2.5]"), QStringLiteral("0, 5, 12.5"));
+        // ... which follow
+        ci.SetVariable(QStringLiteral("n"), 2);
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 3});
+        QCOMPARE(shown(hide), QStringLiteral("False"));
+        QCOMPARE(shown(style), QStringLiteral("solid"));
+        QCOMPARE(shown(ticks), QStringLiteral("0, 2, 5"));
+        doc.undo();
+        doc.undo();
+        QCOMPARE(shown(style), QStringLiteral("dashed"));
+        {
+            Document copy;
+            copy.setTrusted(true);
+            QCOMPARE(load(copy, documentSaveText(doc)), QString());
+            QCOMPARE(copy.resolveSetting(nullptr, style)->value().toString(), QStringLiteral("dashed"));
+            QCOMPARE(copy.resolveSetting(nullptr, hide)->value(), QVariant(true));
+            const QString old = documentSaveText(doc, {}, LinkedData::Linked, Dialect::Veusz);
+            QVERIFY2(old.contains(QStringLiteral("[0.0, 5.0, 12.5])")), qPrintable(old));
+            QVERIFY(old.contains(QStringLiteral("hide', True)")));
+        }
+        QCOMPARE(becomes(style, "style"), QStringLiteral("dotted"));
+        QCOMPARE(becomes(ticks, "y"), QStringLiteral("1, 2, 6"));
+        QCOMPARE(becomes(ticks, "y[y > 1]/2"), QStringLiteral("1, 3"));
+        QCOMPARE(becomes(ticks, "some"), QStringLiteral("1, 2.5"));
+        QCOMPARE(becomes(ticks, "n"), QStringLiteral("5"));
+        QCOMPARE(becomes(rotate, "9*n"), QStringLiteral("45"));
+        QCOMPARE(becomes(rotate, "90/2"), QStringLiteral("45"));
+        QCOMPARE(becomes(xy + QStringLiteral("PlotLine/color"), "'blue' if n > 3 else 'red'"),
+                 QStringLiteral("blue"));
+        QCOMPARE(becomes(xy + QStringLiteral("markerSize"), "'2cm' if n > 3 else '1cm'"),
+                 QStringLiteral("2cm"));
+        QCOMPARE(becomes(axis + QStringLiteral("max"), "'Auto' if n > 3 else 5"), QStringLiteral("Auto"));
+        ci.SetVariable(QStringLiteral("n"), 2);
+        QCOMPARE(shown(axis + QStringLiteral("max")), QStringLiteral("5"));
+        // what it cannot be: told, with what it can
+        QVERIFY(becomes(style, "'wavy'").contains(QStringLiteral("choices: solid, dashed")));
+        QVERIFY(becomes(style, "n").contains(QStringLiteral("choices: solid")));
+        QVERIFY(becomes(style, "['solid', 'dashed']").contains(QStringLiteral("2 values")));
+        QVERIFY(becomes(ticks, "['a', 'b']").contains(QStringLiteral("manualTicks")));
+        QVERIFY(becomes(hide, "missing > 3").contains(QStringLiteral("missing")));
+        QVERIFY(becomes(ticks, "arange(20000)").contains(QStringLiteral("10000 at most")));
+        QVERIFY(becomes(axis + QStringLiteral("max"), "missing*2").contains(QStringLiteral("missing")));
+        while (doc.undoDescriptions().size() > steps)
+            doc.undo();
+        QCOMPARE(get(axis + QStringLiteral("max")).toDouble(), 21.);
         // one linked to it, and one that follows the style sheet
         ci.SetToReference(axis + QStringLiteral("min"), QStringLiteral("../max"));
         QCOMPARE(get(axis + QStringLiteral("min")).toDouble(), 21.);

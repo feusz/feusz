@@ -191,7 +191,8 @@ present values, and Feusz lists what Veusz will not read.
 - In labels: `%{{ fit1.a }}%` (a value with its error),
   `%{{ EQ(fit1.model) }}%` (the equation), `%{{ SUMMARY(fit1) }}%`.
 - In Properties, a number, distance or colour can follow a variable:
-  type `= limit*1.1`.
+  type `= limit*1.1`. Switches, choices and lists can too, from the menu
+  of the setting: `n > 3`, `'dashed' if n > 3 else 'solid'`.
 
 These modes show the page beside the editor. "Into: page / graph" on the
 toolbar is the graph that curves, equations and results are added to.

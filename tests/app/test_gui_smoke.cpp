@@ -92,6 +92,7 @@
 #include <QImage>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
@@ -6276,6 +6277,44 @@ private slots:
         menu->findChild<QAction*>(QStringLiteral("StopFollowing"))->trigger();
         QVERIFY(!setting(color)->state().expression);
         QCOMPARE(setting(color)->value().toString(), QStringLiteral("red"));
+        // a switch, a choice (texts only) and a list
+        const QString hide = QStringLiteral("/p/g/x/hide");
+        menu.reset(props->settingMenu(hide));
+        QVERIFY(offered(hide, *menu).contains(QStringLiteral("limit")));
+        const QString mode = QStringLiteral("/p/g/x/mode");
+        menu.reset(props->settingMenu(mode));
+        QCOMPARE(offered(mode, *menu), QStringList{QStringLiteral("tone")});
+        // (typed in the dialog, which names the choices)
+        const auto typed = [&](const QString& path, const char* expr) {
+            QString asked;
+            QTimer::singleShot(0, &w, [&] {
+                auto* d = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+                if (!d)
+                    return;
+                asked = d->labelText();
+                d->setTextValue(QString::fromUtf8(expr));
+                d->accept();
+            });
+            menu.reset(props->settingMenu(path));
+            menu->findChild<QAction*>(QStringLiteral("FollowExpression"))->trigger();
+            return asked;
+        };
+        QVERIFY(typed(hide, "limit < 0").contains(QStringLiteral("true or false")));
+        QTRY_COMPARE(setting(hide)->state().expression.value_or(QString()),
+                     QStringLiteral("limit < 0"));
+        QCOMPARE(setting(hide)->value(), QVariant(false));
+        const QString asked = typed(mode, "'numeric' if limit > 0 else 'labels'");
+        QVERIFY2(asked.contains(QStringLiteral("numeric, datetime, labels")), qPrintable(asked));
+        QTRY_VERIFY(setting(mode)->state().expression);
+        QCOMPARE(setting(mode)->value().toString(), QStringLiteral("numeric"));
+        QTRY_VERIFY(editorOf(w, hide) && editorOf(w, hide)->toolTip().contains(QStringLiteral("False")));
+        menu.reset(props->settingMenu(hide));
+        menu->findChild<QAction*>(QStringLiteral("StopFollowing"))->trigger();
+        QVERIFY(!setting(hide)->state().expression);
+        doc.undo();
+        doc.undo();
+        doc.undo();
+        QVERIFY(!setting(mode)->state().expression);
         // others have no such menu
         menu.reset(props->settingMenu(QStringLiteral("/p/g/x/label")));
         QVERIFY(!menu->findChild<QMenu*>(QStringLiteral("FollowVariable")));

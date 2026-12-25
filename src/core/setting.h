@@ -79,7 +79,8 @@ public:
     void setReference(const QString& path);
     // (Feusz, plan §7.6, D33) Give it the value of an expression, which it
     // follows. Its names are those of the top level. Throws feusz::Error if
-    // the setting cannot have one: only numbers, distances and colours do.
+    // the setting cannot have one: numbers, distances, colours, switches,
+    // choices and lists of numbers do.
     void setExpression(const QString& expr);
     bool takesExpression() const;
     // Why its expression has no value, or empty. It then has its default.
@@ -120,6 +121,7 @@ private:
     QVariant resolve(int depth) const;
     // the value of its expression; invalid, and why, if it has none
     QVariant expressionValue(QString* problem) const;
+    QVariant expressionText(const QString& text) const;
 
     const SettingSpec* m_spec;
     SettingState m_state;

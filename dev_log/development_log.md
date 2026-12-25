@@ -1671,3 +1671,19 @@ from a desktop. macOS, Linux and the CI have not run this yet.
 - A dataset or tools plugin that cannot be read no longer takes the others
   with it. The menu shows the reason, and an operation of its kind says it
   instead of "there is no kind of operation".
+
+## 2026-12-26: Switches, choices and lists follow expressions
+
+- Settings that are switches (`hide`), choices (line styles, markers, ...),
+  colour maps, palettes, fonts and lists of numbers (ticks at given places)
+  can follow an expression, as numbers, distances and colours could.
+- `n > 3` turns a switch on. An expression can give a text:
+  `'dashed' if n > 3 else 'solid'`, also for colours, distances and "Auto".
+  A list takes `[0, limit]`, a dataset, or a text variable such as `1, 2.5`;
+  gaps in it are left out, and 10000 values are the most.
+- A text that is no choice is told with the choices there are. The setting
+  then has its default, as before.
+- Texts are left out on purpose: labels show values by `%{{ ... }}%`, and one
+  that begins with "=" stays the text it is.
+- The menu of a setting offers text variables for choices, and its dialog
+  names the choices or gives an example for the kind.

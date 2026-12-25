@@ -1247,7 +1247,8 @@ public:
         }
     }
 
-    QStringList evaluateTexts(const Document& doc, const QString& expr) override {
+    QStringList evaluateTexts(const Document& doc, const QString& expr,
+                              bool withData) override {
         QString error;
         if (!initialize(&error))
             throw Error(QStringLiteral("Python is not available: %1").arg(error));
@@ -1257,7 +1258,8 @@ public:
         try {
             r = nb::borrow<nb::tuple>(driverFunction("evaluate_texts")(
                 toPyStr(expr), customList(doc, Document::CustomKind::Import),
-                customList(doc, Document::CustomKind::Definition), doc.isTrusted()));
+                customList(doc, Document::CustomKind::Definition), doc.isTrusted(),
+                withData ? nb::object(expressionNames(doc)) : nb::none()));
         } catch (const nb::python_error& e) {
             throw Error(QString::fromUtf8(e.what()));
         }

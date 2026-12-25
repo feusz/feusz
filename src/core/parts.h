@@ -127,6 +127,7 @@ struct VariableValue {
     double number = std::numeric_limits<double>::quiet_NaN(); // (a date: seconds since 2009)
     double error = std::numeric_limits<double>::quiet_NaN();  // NaN: none
     QString text;
+    QStringList items; // of an expression that gives a list (ExpressionWant::List)
     // What `error` is made of, if it was carried from other variables: by how
     // much each moves the value as it moves by its error (signed), and under
     // "" the rest, that is only its own. Errors that come from the same
@@ -138,6 +139,10 @@ struct VariableValue {
 
 // Whether the text of a number is one ("9.81", "-1e-3"), without Python
 bool plainNumber(const QString& text, double* value = nullptr);
+
+// What a setting wants of the expression it follows: a number, one text
+// ("'dashed' if n > 3 else 'solid'"; a number as its text), or a list
+enum class ExpressionWant { Number, Text, List };
 
 // Computes `v` (Document::variableValue() keeps the result).
 VariableValue computeVariable(const Document& doc, const Variable& v);
