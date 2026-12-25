@@ -33,6 +33,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QTextEdit>
 #include <QTimer>
@@ -227,10 +228,11 @@ void MainWindow::createToolbars() {
         if (!editText(false) && document()->canRedo())
             document()->redo();
     }));
-    const QList<QAction*> always = {newDoc,      small(named("FileOpen")),
+    const QList<QAction*> always = {newDoc,        small(named("FileOpen")),
                                     small(named("FileSave")), separator(),
-                                    m_barUndo,   m_barRedo,
-                                    separator()};
+                                    m_barUndo,     m_barRedo,
+                                    separator(),   small(m_back),
+                                    small(m_forward), separator()};
     auto* space = new QWidget(this);
     space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto* spacer = new QWidgetAction(this);
@@ -602,6 +604,78 @@ void MainWindow::updateBar() {
         path.isEmpty() ? (m_target == QLatin1String("+") ? tr("a new page") : tr("a new graph"))
                        : shownPath(path)));
     m_targetButton->updateGeometry();
+    if (PartsPane* pane = partsPane())
+        pane->setPage(path.isEmpty() ? m_pageView->pagePath() : path.section(QLatin1Char('/'), 0, 1),
+                      path);
+}
+
+// --- back and forward ---
+
+PartsPane* MainWindow::partsPane() const {
+    return m_mode == Mode::Variables   ? static_cast<PartsPane*>(m_variables)
+           : m_mode == Mode::Functions ? static_cast<PartsPane*>(m_functions)
+           : m_mode == Mode::Analysis  ? static_cast<PartsPane*>(m_analysis)
+                                       : nullptr;
+}
+
+void MainWindow::notePlace() {
+    if (m_going || !m_back || !m_session || !m_analysis)
+        return;
+    Place now;
+    now.mode = m_mode;
+    if (const PartsPane* pane = partsPane())
+        now.what = QStringList{pane->current()};
+    else
+        now.what = m_mode == Mode::Data ? m_data->selectedNames() : m_selectedPaths;
+    now.what.removeAll(QString());
+    if (m_place < 0 || !(m_places[size_t(m_place)] == now)) {
+        // (the first thing shown in a mode, or another widget: the same place)
+        const bool same = m_place >= 0 && m_places[size_t(m_place)].mode == now.mode &&
+                          (now.mode == Mode::Plot || m_places[size_t(m_place)].what.isEmpty());
+        if (same) {
+            m_places[size_t(m_place)] = now;
+        } else {
+            m_places.resize(size_t(m_place + 1));
+            m_places.push_back(now);
+            constexpr size_t kMost = 100;
+            if (m_places.size() > kMost)
+                m_places.erase(m_places.begin());
+            m_place = int(m_places.size()) - 1;
+        }
+    }
+    m_back->setEnabled(m_place > 0);
+    m_forward->setEnabled(m_place + 1 < int(m_places.size()));
+}
+
+void MainWindow::goPlace(int by) {
+    const int to = m_place + by;
+    if (to < 0 || to >= int(m_places.size()))
+        return;
+    m_place = to;
+    const Place place = m_places[size_t(to)];
+    {
+        const QScopedValueRollback<bool> going(m_going, true);
+        setMode(place.mode);
+        // (what is there no more is not looked for)
+        if (PartsPane* pane = partsPane()) {
+            if (!place.what.isEmpty())
+                pane->select(place.what.first());
+        } else if (m_mode == Mode::Data) {
+            QStringList there;
+            for (const QString& n : place.what)
+                if (document()->dataset(n))
+                    there << n;
+            if (!there.isEmpty())
+                m_data->select(there);
+        } else {
+            QString how = QStringLiteral("new");
+            for (const QString& path : place.what)
+                if (document()->findWidget(path))
+                    selectWidget(path, std::exchange(how, QStringLiteral("add")));
+        }
+    }
+    m_back->setEnabled(m_place > 0);
+    m_forward->setEnabled(m_place + 1 < int(m_places.size()));
 }
 
 CommandSearch* MainWindow::findCommand() {

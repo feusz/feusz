@@ -394,6 +394,7 @@ void MainWindow::createDocks() {
             [this](const QString& path) { selectWidget(path, QStringLiteral("new")); });
 
     m_data = new DataBrowser(document());
+    connect(m_data, &DataBrowser::selectedChanged, this, [this] { notePlace(); });
     connect(m_data, &DataBrowser::errorMessage, this, &MainWindow::showError);
     // ((Feusz, dataset hierarchy H4) the selected widgets' data scope)
     connect(this, &MainWindow::selectionChanged, m_data, &DataBrowser::setSelectedWidgets);
@@ -884,6 +885,19 @@ void MainWindow::createActions() {
     m_consoleAction->setToolTip(tr("Python, to change the document or to calculate (Ctrl+J)"));
     m_consoleAction->setStatusTip(tr("Show or hide the Python console"));
 #endif
+    // (UI_plan.md §3) back to what was looked at: the document stays as it is
+    view->addSeparator();
+    m_back = view->addAction(tr("&Back"), QKeySequence(tr("Alt+Left")), this, [this] { goPlace(-1); });
+    m_back->setObjectName(QStringLiteral("ViewBack"));
+    m_back->setIcon(icon(QStringLiteral("feusz-back")));
+    m_back->setStatusTip(tr("Back to the mode, widget or data looked at before (nothing is undone)"));
+    m_forward =
+        view->addAction(tr("For&ward"), QKeySequence(tr("Alt+Right")), this, [this] { goPlace(1); });
+    m_forward->setObjectName(QStringLiteral("ViewForward"));
+    m_forward->setIcon(icon(QStringLiteral("feusz-forward")));
+    m_forward->setStatusTip(tr("On to what was looked at before going back"));
+    m_back->setEnabled(false);
+    m_forward->setEnabled(false);
     // Veusz view.fullscreen: the page shown full screen (again: closed)
     QAction* fullScreen =
         view->addAction(tr("Full screen"), QKeySequence(tr("Ctrl+F11")), this, [this] {
@@ -1161,6 +1175,7 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
         m_modes->addWidget(m_pagePane);
     }
     static_cast<QVBoxLayout*>(m_pagePane->layout())->insertWidget(0, m_pageScroll, 1);
+    m_pageScroll->show(); // (at once: what is not shown is not drawn)
     connect(m_pageView, &PageView::zoomChanged, this, [this](double zoom) {
         m_zoomLabel->setText(zoom > 0 ? tr("%1%").arg(qRound(zoom * 100)) : QString());
     });
@@ -1222,6 +1237,9 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
         m_staleTimer->start();
     });
     m_target.clear();
+    m_places.clear();
+    m_place = -1;
+    notePlace();
     updateStale();
     updateBar();
 }
@@ -1992,6 +2010,7 @@ void MainWindow::connectPane(PartsPane* pane) {
     connect(pane, &PartsPane::shown, this, [this] {
         updateBar();
         fitBar(); // (its target may have another name)
+        notePlace();
     });
 }
 
@@ -2089,8 +2108,9 @@ void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QV
         showError(e.message());
         return;
     }
-    setMode(Mode::Plot);
+    // (the page is beside the editor: the mode stays)
     selectWidget(made, QStringLiteral("new"));
+    statusBar()->showMessage(tr("Added to the page: %1").arg(made), 8000);
 }
 
 void MainWindow::setMode(Mode mode) {
@@ -2154,6 +2174,7 @@ void MainWindow::setMode(Mode mode) {
         fillBar();
         updateActions();
     }
+    notePlace();
 }
 
 void MainWindow::leaveMode(Mode mode) {
@@ -2203,8 +2224,14 @@ void MainWindow::enterMode(Mode mode) {
     }
     dock->show(); // (it chooses what the editor shows)
     // (something to look at, rather than an empty table)
-    if (m_data && m_data->selectedNames().isEmpty() && !document()->datasets().empty())
-        m_data->select({document()->datasets().begin()->first});
+    // (the first of the user's, rather than one an operation made)
+    if (const auto& all = document()->datasets();
+        m_data && m_data->selectedNames().isEmpty() && !all.empty()) {
+        const auto own = std::find_if(all.begin(), all.end(), [this](const auto& d) {
+            return madeBy(*document(), d.first).isEmpty();
+        });
+        m_data->select({(own == all.end() ? all.begin() : own)->first});
+    }
 }
 
 void MainWindow::showConsole(bool on) {
@@ -2878,6 +2905,7 @@ void MainWindow::onSelectionChanged() {
     m_pageView->setSelectedPath(path);
     m_pageView->setSelectedPaths(paths);
     updateActions();
+    notePlace();
     emit selectionChanged(paths);
 }
 

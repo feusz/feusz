@@ -123,7 +123,7 @@ AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, pare
     m_picture->setAlignment(Qt::AlignCenter);
     m_picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_picture->setMinimumSize(120, 150);
-    previewLayout()->addWidget(m_picture, 1);
+    setPicture(m_picture);
     m_outputs = new QTableWidget(0, 3, this);
     m_outputs->setObjectName(QStringLiteral("AnalysisOutputs"));
     m_outputs->setHorizontalHeaderLabels({tr("Gives"), tr("Value"), tr("Format")});
@@ -144,7 +144,11 @@ AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, pare
     m_timer = new QTimer(this);
     m_timer->setSingleShot(true);
     m_timer->setInterval(50);
-    connect(m_timer, &QTimer::timeout, this, &AnalysisPane::drawPreview);
+    connect(m_timer, &QTimer::timeout, this, [this] {
+        m_undrawn = m_picture->isHidden();
+        if (!m_undrawn)
+            drawPreview();
+    });
     connect(newMenu(), &QMenu::aboutToShow, this, &AnalysisPane::fillNewMenu);
     refresh();
 }
@@ -338,6 +342,11 @@ void AnalysisPane::loadOutputs(const QString& name) {
     m_outputs->resizeColumnToContents(1);
 }
 
+void AnalysisPane::pictureShown() {
+    if (m_timer)
+        m_timer->start();
+}
+
 QString AnalysisPane::curve() const {
     if (document()->analysis(current()))
         for (const QString& n : analysisOutputs(*document(), current()))
@@ -506,8 +515,9 @@ void AnalysisPane::resizeEvent(QResizeEvent* event) {
 }
 
 const QImage& AnalysisPane::preview() {
-    if (m_timer->isActive()) {
+    if (m_timer->isActive() || m_undrawn) {
         m_timer->stop();
+        m_undrawn = false;
         drawPreview();
     }
     return m_image;

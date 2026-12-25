@@ -60,6 +60,11 @@ public:
     void setUpdateInterval(int ms);
     int updateInterval() const { return m_updateInterval; }
     QString pagePath() const { return m_pagePath; }
+    // (Feusz, UI_plan.md §3) only to look at, beside an editor: the widgets
+    // `marked` framed, and `target` (where something would be added) by a
+    // dashed line; a click tells the widget there (widgetClicked()), and
+    // nothing is dragged
+    void setPreview(const QStringList& marked, const QString& target);
     QSize sizeHint() const override { return {640, 480}; }
 
     // The display list of the current page (empty if there is none).
@@ -247,6 +252,7 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -267,6 +273,10 @@ private:
     void showDrawn(RenderJob& job);
     // a drag ended without its effect
     void cancelDrag();
+    bool isCovered() const; // (another mode's editor is shown in its place)
+    bool m_preview = false; // (setPreview())
+    QStringList m_marked;
+    QString m_target;
     std::shared_ptr<RenderJob> m_job; // the page being drawn, or null
     QThread* m_jobWorker = nullptr;   // (drawing m_job)
     std::vector<QThread*> m_workers;  // (running, or finished but not yet told)

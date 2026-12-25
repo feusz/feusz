@@ -57,13 +57,14 @@ PageView::PageView(Document* doc, QWidget* parent) : QWidget(parent), m_doc(doc)
     // Veusz slotDocModified() and checkPlotUpdate(): drawn again at once,
     // or when the timer next fires, or not until forced
     m_updateTimer = new QTimer(this);
+    // (Feusz: not while another mode's editor is shown in its place)
     connect(m_updateTimer, &QTimer::timeout, this, [this] {
-        if (m_stale)
+        if (m_stale && !isCovered())
             refresh();
     });
     connect(doc, &Document::changed, this, [this] {
         m_stale = true;
-        if (m_updateInterval == -1)
+        if (m_updateInterval == -1 && !isCovered())
             refresh(); // (the page size may have changed too)
     });
     setUpdateInterval(Preferences::instance().value(QStringLiteral("plot_updatepolicy")).toInt());
@@ -163,6 +164,8 @@ void PageView::resizeEvent(QResizeEvent* event) {
 }
 
 void PageView::wheelEvent(QWheelEvent* event) {
+    if (m_preview)
+        return QWidget::wheelEvent(event);
     // plan §8.2: over the selected scene, the wheel zooms it
     if (const render::SceneBox* s = selectedScene();
         s && !(event->modifiers() & Qt::ControlModifier) && m_clickMode == ClickMode::Select &&
@@ -195,7 +198,7 @@ void PageView::setPagePath(const QString& path) {
     if (!other && !m_stale)
         return;
     m_pagePath = path;
-    if (other ? m_updateInterval != 0 : m_updateInterval == -1)
+    if (!isCovered() && (other ? m_updateInterval != 0 : m_updateInterval == -1))
         refresh();
     else
         m_stale = true;
@@ -281,7 +284,27 @@ void PageView::rebuild() {
     }
 }
 
+bool PageView::isCovered() const { return !isVisible() && window()->isVisible(); }
+
+void PageView::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    if (m_stale && m_updateInterval != 0)
+        refresh();
+}
+
+void PageView::setPreview(const QStringList& marked, const QString& target) {
+    if (m_preview && marked == m_marked && target == m_target)
+        return;
+    m_preview = true;
+    m_marked = marked;
+    m_target = target;
+    setFocusPolicy(Qt::NoFocus);
+    update();
+}
+
 void PageView::finishDrawing() {
+    if (m_stale && !m_job && !isVisible() && m_updateInterval != 0)
+        refresh(); // (put off while it was not shown)
     if (!m_job)
         return;
     const std::shared_ptr<RenderJob> job = m_job;
@@ -828,6 +851,12 @@ std::optional<QPointF> PageView::handleViewPos(int h, int item) const {
 }
 
 void PageView::mousePressEvent(QMouseEvent* event) {
+    if (m_preview) {
+        if (const QString path = widgetAtPos(event->position());
+            event->button() == Qt::LeftButton && !path.isEmpty())
+            emit widgetClicked(path);
+        return;
+    }
     if (event->button() != Qt::LeftButton)
         return QWidget::mousePressEvent(event);
     if (m_clickMode == ClickMode::Pick) {
@@ -977,6 +1006,8 @@ void PageView::leaveEvent(QEvent* event) {
 }
 
 void PageView::mouseMoveEvent(QMouseEvent* event) {
+    if (m_preview)
+        return;
     emit axisValuesChanged(
         axisValuesText(axisValuesAt(event->position()), dateAxesAt(event->position())));
     if (m_scrolling) {
@@ -1210,6 +1241,8 @@ void PageView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void PageView::mouseReleaseEvent(QMouseEvent* event) {
+    if (m_preview)
+        return;
     if (event->button() == Qt::LeftButton && m_band) {
         // the widgets within the rectangle dragged
         const QRectF band = *std::exchange(m_band, std::nullopt);
@@ -1400,6 +1433,8 @@ void PageView::applyLabel(const render::LabelBox& box, QPointF cross) {
 }
 
 void PageView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (m_preview)
+        return;
     // (in the graph modes, a second click)
     if (m_clickMode != ClickMode::Select)
         return mousePressEvent(event);
@@ -2116,6 +2151,30 @@ void PageView::paintEvent(QPaintEvent*) {
         p.setPen(Qt::white);
         p.drawText(at, Qt::AlignCenter, text);
         p.restore();
+    }
+
+    if (m_preview) {
+        const auto frame = [&](const QString& path, const QPen& pen, double by) {
+            if (path == m_pagePath)
+                return;
+            QRectF drawn = render::drawnBounds(m_list, path);
+            if (drawn.isNull())
+                if (const auto box = movableBounds(path))
+                    drawn = *box;
+            if (drawn.isNull())
+                return;
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(QRectF(viewPos(drawn.topLeft()), viewPos(drawn.bottomRight()))
+                           .normalized()
+                           .adjusted(-by, -by, by, by));
+        };
+        const QColor c = palette().color(QPalette::Highlight);
+        if (!m_target.isEmpty())
+            frame(m_target, QPen(c, 1, Qt::DashLine), 5);
+        for (const QString& path : m_marked)
+            frame(path, QPen(c, 2), 2);
+        return;
     }
 
     // a scene's box and rotation controls (Veusz _SceneRotationItem)

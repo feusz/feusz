@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "partspane.h"
 
+#include "pageview.h"
 #include "uicolors.h"
 
 #include "core/analysis.h"
@@ -11,6 +12,7 @@
 #include "core/expression.h"
 
 #include <QAction>
+#include <QButtonGroup>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -19,9 +21,12 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -48,6 +53,13 @@ QLabel* heading(const QString& text, QWidget* parent) {
     f.setBold(true);
     l->setFont(f);
     return l;
+}
+
+// a list as high as what is in it, to a limit
+void fitRows(QListWidget* list) {
+    const int row = std::max(list->sizeHintForRow(0), list->fontMetrics().height() + 2);
+    list->setFixedHeight(std::clamp(list->count(), 1, 6) * row + 2 * list->frameWidth() + 2);
+    list->setVisible(list->count() > 0);
 }
 
 } // namespace
@@ -125,17 +137,46 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     auto* right = new QWidget(split);
     auto* rl = new QVBoxLayout(right);
     rl->setContentsMargins(4, 4, 4, 4);
-    rl->addWidget(heading(tr("Preview"), right));
+    // (the page it is seen on, or it alone)
+    m_pictureSwitch = new QWidget(right);
+    auto* sl = new QHBoxLayout(m_pictureSwitch);
+    sl->setContentsMargins(0, 0, 0, 0);
+    sl->setSpacing(2);
+    auto* which = new QButtonGroup(this);
+    const auto choice = [&](const char* name, const QString& text, const QString& tip, bool page) {
+        auto* b = new QToolButton(m_pictureSwitch);
+        b->setObjectName(QLatin1String(name));
+        b->setText(text);
+        b->setToolTip(tip);
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        which->addButton(b);
+        sl->addWidget(b);
+        connect(b, &QToolButton::clicked, this, [this, page] { setShowsPage(page); });
+        return b;
+    };
+    m_showPage = choice("ShowPage", tr("Page"), tr("The page: what uses it is framed"), true);
+    m_showPicture = choice("ShowPreview", tr("Preview"), tr("It alone"), false);
+    sl->addStretch(1);
+    rl->addWidget(m_pictureSwitch);
+    m_pictureSwitch->hide();
+    m_pageTitle = new QLabel(right);
+    m_pageTitle->setWordWrap(true);
+    rl->addWidget(m_pageTitle);
+    m_pageLayout = new QVBoxLayout;
+    rl->addLayout(m_pageLayout, 3);
     m_previewLayout = new QVBoxLayout;
-    rl->addLayout(m_previewLayout, 2);
-    rl->addWidget(heading(tr("Uses"), right));
+    rl->addLayout(m_previewLayout);
+    m_inputsTitle = heading(QString(), right);
+    rl->addWidget(m_inputsTitle);
     m_inputs = new QListWidget(right);
     m_inputs->setObjectName(QStringLiteral("PartInputs"));
-    rl->addWidget(m_inputs, 1);
-    rl->addWidget(heading(tr("Used in"), right));
+    rl->addWidget(m_inputs);
+    m_usagesTitle = heading(QString(), right);
+    rl->addWidget(m_usagesTitle);
     m_usages = new QListWidget(right);
     m_usages->setObjectName(QStringLiteral("PartUsages"));
-    rl->addWidget(m_usages, 1);
+    rl->addWidget(m_usages);
 
     split->addWidget(left);
     split->addWidget(scroll);
@@ -146,7 +187,7 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     split->setChildrenCollapsible(false);
     middle->setMinimumWidth(300);
     scroll->setMinimumWidth(200);
-    split->setSizes({200, 340, 240});
+    split->setSizes({180, 340, 300});
 
     connect(m_new, &QPushButton::clicked, this, [this] {
         if (!m_new->menu())
@@ -214,6 +255,71 @@ void PartsPane::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     if (m_dirty)
         refresh();
+    else
+        updatePage();
+}
+
+void PartsPane::setPicture(QWidget* picture) {
+    m_picture = picture;
+    m_pageLayout->addWidget(picture, 1);
+    m_pictureSwitch->show();
+}
+
+bool PartsPane::showsPage() const {
+    if (!m_picture)
+        return true;
+    return m_pageChosen.value_or(m_current.isEmpty() || !m_usedIn.isEmpty());
+}
+
+void PartsPane::setShowsPage(bool page) {
+    m_pageChosen = page;
+    updatePage();
+}
+
+void PartsPane::setPage(const QString& page, const QString& target) {
+    m_pagePath = page;
+    m_target = target;
+    updatePage();
+}
+
+void PartsPane::updatePage() {
+    if (!isVisible())
+        return;
+    const bool page = showsPage();
+    (page ? m_showPage : m_showPicture)->setChecked(true);
+    if (page && !m_page) {
+        m_page = new PageView(m_doc, this);
+        m_page->setObjectName(QStringLiteral("PartPage"));
+        m_page->setMinimumSize(120, 150);
+        m_page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        m_pageLayout->insertWidget(0, m_page, 1);
+        connect(m_page, &PageView::widgetClicked, this,
+                [this](const QString& path) { emit widgetRequested(path); });
+    }
+    if (m_picture && m_picture->isHidden() == !page) {
+        m_picture->setVisible(!page);
+        if (!page)
+            pictureShown();
+    }
+    if (m_page)
+        m_page->setVisible(page);
+    m_pageTitle->setVisible(page);
+    if (!page)
+        return;
+    // the page chosen, or the first that shows it if that one does not
+    const auto on = [](const QString& widget, const QString& in) {
+        return !in.isEmpty() && (widget + QLatin1Char('/')).startsWith(in + QLatin1Char('/'));
+    };
+    QString shown = m_pagePath;
+    if (!m_usedIn.isEmpty() && std::none_of(m_usedIn.begin(), m_usedIn.end(),
+                                            [&](const QString& w) { return on(w, shown); }))
+        shown = m_usedIn.first().section(QLatin1Char('/'), 0, 1);
+    m_page->setPagePath(shown);
+    m_page->setPreview(m_usedIn, m_target);
+    m_pageTitle->setText(shown.isEmpty()      ? tr("No page yet")
+                         : m_current.isEmpty() ? shown.mid(1)
+                         : m_usedIn.isEmpty()  ? tr("%1 (it is not on it)").arg(shown.mid(1))
+                                               : shown.mid(1));
 }
 
 void PartsPane::refresh() {
@@ -224,6 +330,7 @@ void PartsPane::refresh() {
 
 void PartsPane::rebuildList() {
     const QScopedValueRollback<bool> updating(m_updating, true);
+    const int scrolled = m_list->verticalScrollBar()->value();
     m_list->clear();
     const QString filter = m_filter->text().trimmed();
     std::map<QString, QTreeWidgetItem*> folders;
@@ -282,6 +389,10 @@ void PartsPane::rebuildList() {
     if (chosen)
         m_list->setCurrentItem(chosen);
     m_list->resizeColumnToContents(0);
+    // (where it was, if the one chosen is in sight there)
+    m_list->verticalScrollBar()->setValue(scrolled);
+    if (chosen)
+        m_list->scrollToItem(chosen);
 }
 
 bool PartsPane::select(const QString& name) {
@@ -400,6 +511,16 @@ void PartsPane::renameCurrent(const QString& name) {
 void PartsPane::updateUses() {
     m_inputs->clear();
     m_usages->clear();
+    m_usedIn.clear();
+    const auto told = qScopeGuard([this] {
+        for (QListWidget* l : {m_inputs, m_usages})
+            fitRows(l);
+        m_inputsTitle->setVisible(m_inputs->count() > 0);
+        m_inputsTitle->setText(tr("Uses"));
+        m_usagesTitle->setVisible(!m_current.isEmpty());
+        m_usagesTitle->setText(m_usages->count() ? tr("Used in") : tr("Not used yet"));
+        updatePage();
+    });
     if (m_current.isEmpty())
         return;
     for (const QString& n : partInputs(*m_doc, m_current)) {
@@ -434,6 +555,8 @@ void PartsPane::updateUses() {
             item = new QListWidgetItem(
                 QStringLiteral("%1 — %2").arg(path.section(QLatin1Char('/'), -1), r.what), m_usages);
             item->setData(NameRole, path);
+            if (!m_usedIn.contains(path))
+                m_usedIn << path;
         }
         item->setToolTip(r.where);
     }

@@ -46,6 +46,7 @@ signals:
 protected:
     QList<Row> rows() const override;
     void load(const QString& name) override;
+    void pictureShown() override;
     QString create() override;
     void copy(const QString& name, const QString& copy) override;
     void remove(const QString& name) override;
@@ -66,7 +67,8 @@ private:
     QLineEdit* m_format;
     QLabel *m_picture, *m_other;
     QPushButton* m_custom;
-    QTimer* m_timer;
+    QTimer* m_timer = nullptr;
+    bool m_undrawn = false; // (while it was not shown)
     QImage m_image;
 };
 

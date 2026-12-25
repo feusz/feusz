@@ -142,16 +142,25 @@ FunctionsPane::FunctionsPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
     m_picture->setAlignment(Qt::AlignCenter);
     m_picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_picture->setMinimumSize(120, 90);
-    previewLayout()->addWidget(m_picture, 1);
+    setPicture(m_picture);
     m_timer = new QTimer(this);
     m_timer->setSingleShot(true);
     m_timer->setInterval(50);
-    connect(m_timer, &QTimer::timeout, this, &FunctionsPane::drawPreview);
+    connect(m_timer, &QTimer::timeout, this, [this] {
+        m_undrawn = m_picture->isHidden();
+        if (!m_undrawn)
+            drawPreview();
+    });
 
     connect(m_kind, &QComboBox::activated, this, &FunctionsPane::kindChosen);
     connect(m_over, &QLineEdit::editingFinished, this, &FunctionsPane::commit);
     connect(m_format, &QLineEdit::editingFinished, this, &FunctionsPane::commit);
     refresh();
+}
+
+void FunctionsPane::pictureShown() {
+    if (m_timer)
+        m_timer->start();
 }
 
 QString FunctionsPane::plotType() const {
@@ -263,8 +272,9 @@ void FunctionsPane::load(const QString& name) {
 }
 
 const QImage& FunctionsPane::preview() {
-    if (m_timer->isActive()) {
+    if (m_timer->isActive() || m_undrawn) {
         m_timer->stop();
+        m_undrawn = false;
         drawPreview();
     }
     return m_image;

@@ -357,6 +357,20 @@ private:
     QWidget* m_pagePane = nullptr;
     QWidget* createPageFooter();
     std::array<QToolButton*, 2> m_pageButtons{};
+    // (UI_plan.md §3) where the user has been: Back and Forward. In the Plot
+    // mode the widget last chosen counts, not each on the way
+    struct Place {
+        Mode mode = Mode::Plot;
+        QStringList what; // the widget, part or datasets shown
+        bool operator==(const Place&) const = default;
+    };
+    std::vector<Place> m_places;
+    int m_place = -1;
+    bool m_going = false;
+    QAction *m_back = nullptr, *m_forward = nullptr;
+    PartsPane* partsPane() const; // (of the mode; null: none)
+    void notePlace();
+    void goPlace(int by);
     // what a mode wants beside the editor: called as it is left and entered
     void leaveMode(Mode mode);
     void enterMode(Mode mode);

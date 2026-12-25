@@ -27,6 +27,7 @@ class QMenu;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
+class QToolButton;
 class QVBoxLayout;
 
 namespace feusz {
@@ -35,6 +36,8 @@ class Operation;
 } // namespace feusz
 
 namespace feusz::app {
+
+class PageView;
 
 class PartsPane : public QWidget {
     Q_OBJECT
@@ -47,6 +50,16 @@ public:
     QListWidget* usages() const { return m_usages; }
     QListWidget* inputs() const { return m_inputs; }
     QLineEdit* nameEdit() const { return m_name; }
+    // (UI_plan.md §3) the page beside the editor: page `page`, what is
+    // added goes into `target` on it (empty: none). If only another page
+    // shows the part, that one.
+    void setPage(const QString& page, const QString& target);
+    PageView* pageView() const { return m_page; } // (null until it is shown)
+    // whether the page is shown, not the preview of the part alone. Until
+    // it is chosen: if the page shows the part
+    bool showsPage() const;
+    void setShowsPage(bool page);
+
     // why the part shown has no value, or the last change was refused
     // (empty: neither)
     QString problem() const;
@@ -107,6 +120,11 @@ protected:
     // fields that put names into expressions: a menu of what there is
     void addInsertButton(QLineEdit* edit);
 
+    // `picture` of the part alone, shown in place of the page if chosen;
+    // told when it is, to draw it
+    void setPicture(QWidget* picture);
+    virtual void pictureShown() {}
+
     void showEvent(QShowEvent* event) override;
 
 private:
@@ -114,6 +132,7 @@ private:
     void rebuildList();
     void loadCurrent();
     void updateUses();
+    void updatePage();
 
     Document* m_doc;
     QTreeWidget* m_list;
@@ -126,6 +145,15 @@ private:
     QLabel *m_problem, *m_empty;
     QPushButton* m_madeBy;
     QListWidget *m_inputs, *m_usages;
+    QLabel *m_inputsTitle, *m_usagesTitle, *m_pageTitle;
+    QVBoxLayout* m_pageLayout;
+    PageView* m_page = nullptr;
+    QWidget* m_pictureSwitch;
+    QToolButton *m_showPage, *m_showPicture;
+    QWidget* m_picture = nullptr;
+    std::optional<bool> m_pageChosen;
+    QString m_pagePath, m_target;
+    QStringList m_usedIn; // (paths of widgets)
     QString m_current;
     QString m_refused; // (the last change's)
     bool m_dirty = true;

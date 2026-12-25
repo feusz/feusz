@@ -232,6 +232,7 @@ private:
     DataBrowser* m_browser;
     QTableView* m_table;
     QListWidget* m_usages;
+    QLabel* m_begin; // (shown while there are no datasets)
     QLineEdit* m_formula;
     QLineEdit* m_rowFilter;
     QWidget* m_findBar;

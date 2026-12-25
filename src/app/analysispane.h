@@ -43,6 +43,7 @@ signals:
 protected:
     QList<Row> rows() const override;
     void load(const QString& name) override;
+    void pictureShown() override;
     QString create() override;
     void copy(const QString& name, const QString& copy) override;
     void remove(const QString& name) override;
@@ -63,7 +64,8 @@ private:
     QTableWidget *m_params, *m_outputs;
     QCheckBox* m_auto;
     QPushButton* m_edit;
-    QTimer* m_timer;
+    QTimer* m_timer = nullptr;
+    bool m_undrawn = false; // (while it was not shown)
     QImage m_image;
 };
 

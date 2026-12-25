@@ -46,6 +46,7 @@
 #include "preferencesdialog.h"
 #include "propertyeditor.h"
 #include "reloaddialog.h"
+#include "render/painter.h"
 #include "render/emfwriter.h"
 #include "render/fit.h"
 #include "render/renderer.h"
@@ -6063,7 +6064,7 @@ private slots:
 
         // drawn, with a label of the results
         w.findChild<QAction*>(QStringLiteral("AnalysisPlot"))->trigger();
-        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis); // (the page is beside it)
         QCOMPARE(doc.resolveSetting(nullptr, graph + QStringLiteral("/function1/function"))
                      ->value().toString(),
                  QStringLiteral("fit1.model"));
@@ -6351,7 +6352,7 @@ private slots:
         while (!doc.root()->children().empty())
             ci.Remove(doc.root()->children().front()->path());
         w.findChild<QAction*>(QStringLiteral("FunctionPlot"))->trigger();
-        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        QCOMPARE(w.mode(), MainWindow::Mode::Functions); // (the page is beside it)
         const feusz::Widget* plotted = doc.findWidget(QStringLiteral("/page1/graph1/function1"));
         QVERIFY(plotted);
         QCOMPARE(plotted->settings().setting(QStringLiteral("function"))->value().toString(),
@@ -6784,6 +6785,140 @@ private slots:
         QVERIFY(!w.analysisPane()->problem().isEmpty());
         doc.setModified(false);
 #endif
+    }
+
+    // (UI_plan.md §3) the page beside the editor of a part follows it; what
+    // is added is seen there, the mode staying
+    void pageBesideParts() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetFunction(QStringLiteral("f"), QStringLiteral("a*x"), {QStringLiteral("x")},
+                       {{QStringLiteral("a"), QStringLiteral("2")}});
+        ci.SetVariable(QStringLiteral("k"), QStringLiteral("3"));
+        auto* main = w.findChild<PageView*>();
+        // not on the page yet: it alone
+        w.showPart(QStringLiteral("f"));
+        auto* pane = w.functionsPane();
+        QVERIFY(!pane->showsPage());
+        // added: the mode stays, and the page shows it
+        w.findChild<QAction*>(QStringLiteral("FunctionPlot"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Functions);
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph1/function1")));
+        QVERIFY(pane->showsPage());
+        QVERIFY(pane->pageView() && pane->pageView()->isVisible());
+        QCOMPARE(pane->pageView()->pagePath(), QStringLiteral("/page1"));
+        pane->pageView()->finishDrawing();
+        const auto drawn = [](PageView* v, const char* path) {
+            return feusz::render::drawnBounds(v->displayList(), QLatin1String(path));
+        };
+        const QRectF before = drawn(pane->pageView(), "/page1/graph1/function1");
+        QVERIFY(!before.isNull());
+        // it follows a change; the page behind is not drawn meanwhile, and
+        // is when it is seen
+        ci.Set(QStringLiteral("/page1/graph1/y/max"), 10.0);
+        ci.Set(QStringLiteral("/page1/graph1/y/min"), 0.0);
+        pane->pageView()->finishDrawing();
+        const QRectF after = drawn(pane->pageView(), "/page1/graph1/function1");
+        QVERIFY(after != before);
+        QVERIFY(drawn(main, "/page1/graph1/function1") != after);
+        w.setMode(MainWindow::Mode::Plot);
+        main->finishDrawing();
+        QCOMPARE(drawn(main, "/page1/graph1/function1"), after);
+        // chosen by the user: it stays so
+        w.setMode(MainWindow::Mode::Functions);
+        pane->findChild<QToolButton*>(QStringLiteral("ShowPreview"))->click();
+        QVERIFY(!pane->showsPage());
+        QVERIFY(!pane->pageView()->isVisible());
+        QVERIFY(!pane->preview().isNull());
+        pane->findChild<QToolButton*>(QStringLiteral("ShowPage"))->click();
+        // a click on it: that widget, in the Plot mode
+        const QPointF at = pane->pageView()->viewPos(after.center());
+        const QString there = pane->pageView()->widgetAtPos(at);
+        QTest::mouseClick(pane->pageView(), Qt::LeftButton, {}, at.toPoint());
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        QCOMPARE(w.selectedWidgetPath(), there);
+        // a part only another page shows: that one
+        ci.To(QStringLiteral("/"));
+        ci.Add(QStringLiteral("page"));
+        ci.To(QStringLiteral("/page2"));
+        ci.Add(QStringLiteral("label"), {{QStringLiteral("label"), QStringLiteral("%{{ k }}%")}});
+        w.showPart(QStringLiteral("k"));
+        QCOMPARE(w.variablesPane()->pageView()->pagePath(), QStringLiteral("/page2"));
+        doc.setModified(false);
+#endif
+    }
+
+    // (UI_plan.md §3) the Data mode without data says how to begin
+    void dataBegin() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.setMode(MainWindow::Mode::Data);
+        auto* begin = w.dataEditor()->findChild<QLabel*>(QStringLiteral("BeginHere"));
+        QVERIFY(begin && begin->isVisible());
+        emit begin->linkActivated(QStringLiteral("import"));
+        QVERIFY(w.findChild<feusz::app::ImportDialog*>());
+        w.findChild<feusz::app::ImportDialog*>()->close();
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        QVERIFY(!begin->isVisible());
+        w.document()->setModified(false);
+    }
+
+    // (UI_plan.md §3) Back and Forward: where the user was, the document as
+    // it is
+    void backAndForward() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetVariable(QStringLiteral("k"), QStringLiteral("3"));
+        ci.SetVariable(QStringLiteral("m"), QStringLiteral("4"));
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0});
+        auto* back = w.findChild<QAction*>(QStringLiteral("ViewBack"));
+        auto* on = w.findChild<QAction*>(QStringLiteral("ViewForward"));
+        QVERIFY(!back->isEnabled() && !on->isEnabled());
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        QVERIFY(!back->isEnabled()); // (widgets of the same page: one place)
+        w.showPart(QStringLiteral("k"));
+        w.showPart(QStringLiteral("m"));
+        w.showPart(QStringLiteral("a"));
+        QCOMPARE(w.mode(), MainWindow::Mode::Data);
+        const quint64 changes = doc.changeset();
+        back->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        QCOMPARE(w.variablesPane()->current(), QStringLiteral("m"));
+        back->trigger();
+        QCOMPARE(w.variablesPane()->current(), QStringLiteral("k"));
+        back->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        QCOMPARE(w.selectedWidgetPath(), QStringLiteral("/page1/graph1/x"));
+        QVERIFY(!back->isEnabled());
+        on->trigger();
+        on->trigger();
+        QCOMPARE(w.variablesPane()->current(), QStringLiteral("m"));
+        on->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Data);
+        QVERIFY(!on->isEnabled());
+        QCOMPARE(doc.changeset(), changes);
+        // gone since: the mode at least
+        ci.RemovePart(QStringLiteral("m"));
+        back->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        // elsewhere from there: what was ahead is forgotten
+        w.setMode(MainWindow::Mode::Functions);
+        QVERIFY(!on->isEnabled());
+        w.document()->setModified(false);
     }
 
     // (UI_plan.md §2.3) what is entered in the console has several lines,

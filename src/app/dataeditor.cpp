@@ -1483,6 +1483,25 @@ DataEditor::DataEditor(Document* doc, DataBrowser* browser, QWidget* parent)
     layout->addWidget(m_sheets);
     layout->addWidget(m_panel);
 
+    // (UI_plan.md §3) nothing yet: what to begin with
+    m_begin = new QLabel(m_table->viewport());
+    m_begin->setObjectName(QStringLiteral("BeginHere"));
+    m_begin->setAlignment(Qt::AlignCenter);
+    m_begin->setText(tr("<p>There are no data yet.</p>"
+                        "<p><a href=\"import\">Import a file…</a></p>"
+                        "<p><a href=\"new\">Make new datasets…</a></p>"
+                        "<p>or paste cells copied from a spreadsheet</p>"));
+    connect(m_begin, &QLabel::linkActivated, this, [this](const QString& link) {
+        if (link == QLatin1String("import"))
+            emit importRequested();
+        else
+            this->newMenu()->popup(QCursor::pos());
+    });
+    auto* begin = new QVBoxLayout(m_table->viewport());
+    begin->addWidget(m_begin, 0, Qt::AlignCenter);
+    const auto empty = [this] { m_begin->setVisible(m_doc->datasets().empty()); };
+    connect(m_doc, &Document::changed, this, empty);
+    empty();
     connect(m_browser, &DataBrowser::selectedChanged, this, &DataEditor::datasetsSelected);
     // (§6.1) a header dragged: its dataset moved among those shown
     m_table->horizontalHeader()->setSectionsMovable(true);

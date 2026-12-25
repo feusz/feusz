@@ -87,7 +87,6 @@ VariablesPane::VariablesPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
     f.setPointSizeF(f.pointSizeF() * 1.6);
     m_shown->setFont(f);
     previewLayout()->addWidget(m_shown);
-    previewLayout()->addStretch(1);
 
     connect(m_kind, &QComboBox::activated, this, &VariablesPane::commit);
     connect(m_value, &QLineEdit::editingFinished, this, &VariablesPane::commit);
