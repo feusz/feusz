@@ -86,6 +86,9 @@ QStringList outputsInOrder(const Document& doc, const QString& name) {
 
 AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, parent) {
     setObjectName(QStringLiteral("AnalysisPane"));
+    setEmptyText(tr("An operation calculates from the data: a fit gives the parameters of a "
+                    "function, statistics give a mean, a filter gives datasets. What it gives has "
+                    "names, to be used and plotted.\n\n“New” makes one."));
     m_kind = new QLabel(this);
     m_kind->setWordWrap(true);
     editorLayout()->addWidget(m_kind);
@@ -101,16 +104,10 @@ AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, pare
     m_auto->setObjectName(QStringLiteral("AnalysisAuto"));
     editorLayout()->addWidget(m_auto);
     connect(m_auto, &QCheckBox::clicked, this, &AnalysisPane::commit);
-    auto* row = new QHBoxLayout;
-    m_run = new QPushButton(tr("Calculate"), this);
-    m_run->setObjectName(QStringLiteral("AnalysisRun"));
-    connect(m_run, &QPushButton::clicked, this, &AnalysisPane::calculate);
     m_state = new QLabel(this);
     m_state->setObjectName(QStringLiteral("AnalysisState"));
     m_state->setWordWrap(true);
-    row->addWidget(m_run);
-    row->addWidget(m_state, 1);
-    editorLayout()->addLayout(row);
+    editorLayout()->addWidget(m_state);
     m_other = new QLabel(tr("Made by an older command. It is calculated again whenever something "
                             "it uses changes."),
                          this);
@@ -144,26 +141,6 @@ AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, pare
     m_log->setWordWrap(true);
     m_log->setTextInteractionFlags(Qt::TextSelectableByMouse);
     previewLayout()->addWidget(m_log);
-    auto* buttons = new QHBoxLayout;
-    m_plot = new QPushButton(tr("Show in plot"), this);
-    m_plot->setObjectName(QStringLiteral("AnalysisPlot"));
-    m_plot->setToolTip(tr("Draw the function it gives in the graph chosen in the Plot mode"));
-    m_summary = new QPushButton(tr("Show results"), this);
-    m_summary->setObjectName(QStringLiteral("AnalysisSummary"));
-    m_summary->setToolTip(tr("Write what it gives in the graph chosen in the Plot mode; it "
-                             "follows the operation"));
-    buttons->addWidget(m_plot);
-    buttons->addWidget(m_summary);
-    buttons->addStretch(1);
-    previewLayout()->addLayout(buttons);
-    connect(m_summary, &QPushButton::clicked, this, [this] { emit summaryRequested(current()); });
-    connect(m_plot, &QPushButton::clicked, this, [this] {
-        for (const QString& n : analysisOutputs(*document(), current()))
-            if (document()->function(n)) {
-                emit plotRequested(n);
-                return;
-            }
-    });
     m_timer = new QTimer(this);
     m_timer->setSingleShot(true);
     m_timer->setInterval(50);
@@ -234,11 +211,9 @@ void AnalysisPane::load(const QString& name) {
     m_other->setVisible(older);
     m_edit->setVisible(older);
     nameEdit()->setEnabled(!older);
-    for (QWidget* w : {static_cast<QWidget*>(m_auto), static_cast<QWidget*>(m_run),
-                       static_cast<QWidget*>(m_state), static_cast<QWidget*>(m_outputs),
-                       static_cast<QWidget*>(m_log)})
+    for (QWidget* w : {static_cast<QWidget*>(m_auto), static_cast<QWidget*>(m_state),
+                       static_cast<QWidget*>(m_outputs), static_cast<QWidget*>(m_log)})
         w->setVisible(a);
-    m_summary->setEnabled(a);
     const auto kind = a ? analysisKind(a->kind) : nullptr;
     if (!a || a->kind != m_fieldsOf) {
         // (perhaps in one's own signal)
@@ -258,7 +233,6 @@ void AnalysisPane::load(const QString& name) {
     m_params->setVisible(fit);
     m_picture->setVisible(fit);
     if (!a) {
-        m_plot->setEnabled(false);
         loadOutputs({});
         m_image = {};
         return;
@@ -277,7 +251,6 @@ void AnalysisPane::load(const QString& name) {
     if (m_fields)
         m_fields->setValues(a->settings);
     m_auto->setChecked(!a->manual);
-    m_run->setEnabled(a->manual);
     const auto result = doc.analysisResult(name);
     const bool old = doc.outOfDate(name);
     m_state->setText(!a->manual ? old ? tr("It uses results that are out of date") : QString()
@@ -327,7 +300,6 @@ void AnalysisPane::loadOutputs(const QString& name) {
     const Document& doc = *document();
     const QSignalBlocker quiet(m_outputs);
     m_outputs->setRowCount(0);
-    bool function = false;
     if (doc.analysis(name))
         for (const QString& n : outputsInOrder(doc, name)) {
             const int r = m_outputs->rowCount();
@@ -350,7 +322,6 @@ void AnalysisPane::loadOutputs(const QString& name) {
                     item->setForeground(errorTextColor());
                 set(2, v->format, true);
             } else if (const Function* f = doc.function(n)) {
-                function = true;
                 set(1, f->exprs.join(QStringLiteral(", ")));
                 set(2, QString());
             } else {
@@ -365,8 +336,14 @@ void AnalysisPane::loadOutputs(const QString& name) {
     m_outputs->verticalHeader()->setDefaultSectionSize(m_outputs->fontMetrics().height() + 6);
     m_outputs->resizeColumnToContents(0);
     m_outputs->resizeColumnToContents(1);
-    m_plot->setEnabled(function);
-    m_plot->setVisible(function);
+}
+
+QString AnalysisPane::curve() const {
+    if (document()->analysis(current()))
+        for (const QString& n : analysisOutputs(*document(), current()))
+            if (document()->function(n))
+                return n;
+    return {};
 }
 
 QVariantMap AnalysisPane::settingsShown() const {

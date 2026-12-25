@@ -69,6 +69,8 @@ signals:
     // a usage or an input clicked: a widget, a dataset or a part to show
     void widgetRequested(const QString& path);
     void nameRequested(const QString& name);
+    // the editor filled with part `name` (again, if it has changed)
+    void shown(const QString& name);
 
 protected:
     struct Row {
@@ -96,6 +98,8 @@ protected:
     // `edit` run; feusz::Error shown under the editor. Whether it worked
     bool attempt(const std::function<void()>& edit);
     void showProblem(const QString& problem);
+    // what is said while nothing is chosen: what the mode is for
+    void setEmptyText(const QString& text);
     // the buttons under the list, for a mode to add its own
     QMenu* newMenu();
     // (called by the constructor of a mode, once it can answer rows())

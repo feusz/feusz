@@ -26,6 +26,8 @@ class QMimeData;
 class QScrollArea;
 class QStackedWidget;
 class QToolButton;
+class QToolBar;
+class QTimer;
 class QTreeView;
 
 class QPagedPaintDevice;
@@ -42,6 +44,7 @@ class Widget;
 
 namespace feusz::app {
 
+class CommandSearch;
 class ConsoleWindow;
 class DataBrowser;
 class DataEditor;
@@ -160,7 +163,7 @@ public:
     // the Editing, Properties and Formatting panes) or the Data mode (the
     // dataset editor's table); the Data pane (with where the selected
     // datasets are used, and buttons to add them) and the history are in
-    // both. Ctrl+E switches.
+    // both. Ctrl+E goes from the Plot mode to the last other one and back.
     bool dataMode() const { return m_mode == Mode::Data; }
     void setDataMode(bool toData) { setMode(toData ? Mode::Data : Mode::Plot); }
     // (plan §7.6) What the middle of the window shows: the page, or an
@@ -178,6 +181,27 @@ public:
     void showEquation(const QString& name);
     // ... or what operation `name` gives
     void showSummary(const QString& name);
+    // ... or variable `name`
+    void showValue(const QString& name);
+    // (UI_plan.md §3) the graph these go into: a path, "+" for a new page,
+    // or empty for the graph chosen in the Plot mode (else the first on the
+    // page shown)
+    void setTarget(const QString& path);
+    // the graph a widget `type` would go into now (empty: a new one)
+    QString targetGraph(const QString& type) const;
+    // datasets `y` plotted against `x` (empty: the rows' numbers) in graph
+    // `graph` (empty: on a new page), one undo step; 2D ones as images
+    void plotDatasets(const QString& x, const QStringList& y, const QString& graph);
+    // the dialog asking for these, starting with the datasets chosen
+    void showPlotDataDialog();
+    // the manual operations to be calculated again, and that done, each
+    // after those it uses
+    QStringList outOfDateOperations() const;
+    void calculateAll();
+    // (UI_plan.md §4.3) the commands, widgets and data found by name
+    CommandSearch* findCommand();
+    // the console shown, to type in, or hidden
+    void showConsole(bool on);
     // a new fit of the data of the plot chosen, in the Analysis mode
     void fitSelected();
     // a new operation (core/analysis.h), shown there
@@ -224,6 +248,8 @@ protected:
     // Veusz dragEnterEvent() / dropEvent(): documents dropped are opened
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     void setDocument(std::unique_ptr<Document> doc);
@@ -327,11 +353,25 @@ private:
     QDateTime m_fileStamp;
     qint64 m_fileStampSize = -1;
     QToolButton* m_changedOnDisk = nullptr;
+    // the page with what is under it (its page of m_modes)
+    QWidget* m_pagePane = nullptr;
+    QWidget* createPageFooter();
+    std::array<QToolButton*, 2> m_pageButtons{};
+    // what a mode wants beside the editor: called as it is left and entered
+    void leaveMode(Mode mode);
+    void enterMode(Mode mode);
+    Mode m_lastEditor = Mode::Data; // (Ctrl+E)
+    std::array<bool, kModes> m_dataShown{}; // the Data pane, by mode
+    bool m_dataMoved = false, m_dataTabbed = false; // (to the left, in the Data mode)
+    Qt::DockWidgetArea m_dataArea = Qt::RightDockWidgetArea;
+    int m_dataWidth = 0;
+    QAction* m_consoleAction = nullptr;
+    QPointer<QWidget> m_beforeConsole; // (it had the focus)
     void watchFile(bool restamp);
     void fileChangedOnDisk(const QString& path);
     QByteArray m_defaultLayout; // (the docks and toolbars as first made)
     std::array<QAction*, kModes> m_modeActions{}; // by Mode
-    QLabel* m_zoomLabel = nullptr;
+    QToolButton* m_zoomLabel = nullptr;
     QLabel* m_axisValuesLabel = nullptr;
     // Feusz (dataset_editor.md §6.3): the selected cells' sum, ... in the Data mode
     QLabel* m_summaryLabel = nullptr;
@@ -340,8 +380,39 @@ private:
     QLabel* m_pickerLabel = nullptr;
     void showPicked(const QString& text);
     QList<QAction*> m_zoomActions;
-    // Veusz' toolbars (main, data, view, insert and edit)
+    // --- the bars (mainwindow_bars.cpp) ---
     void createToolbars();
+    // the toolbar filled for the mode; with the commands' names if there is
+    // room; its actions enabled as they can be used
+    void fillBar();
+    void fitBar();
+    void updateBar();
+    void styleBars();
+    QAction* insertActionOf(const QString& type) const;
+    QAction* insertMenuAction(const char* name, const QString& text, const QString& tip,
+                              const char* iconName, const QStringList& types);
+    void addSceneViews(QMenu* menu);
+    QToolBar* m_bar = nullptr;
+    QToolBar* m_modeBar = nullptr;
+    std::array<QList<QAction*>, kModes> m_barActions;
+    QString m_mainStyle; // (of the button of a mode's main command)
+    bool m_styling = false;
+    QAction *m_barUndo = nullptr, *m_barRedo = nullptr, *m_barXY = nullptr, *m_plotData = nullptr,
+            *m_showValue = nullptr, *m_plotFunction = nullptr, *m_showEquation = nullptr,
+            *m_fitFunction = nullptr, *m_calculate = nullptr, *m_calculateAll = nullptr,
+            *m_plotCurve = nullptr, *m_showResults = nullptr;
+    // where what a mode gives is put (setTarget())
+    QString m_target;
+    QToolButton* m_targetButton = nullptr;
+    QString targetType() const; // (of what the mode shows)
+    QStringList graphPaths(const QString& type) const;
+    void fillTargets(QMenu* menu);
+    QVariantMap fitSettings(const QVariantMap& more) const;
+    // the mark on the Analysis mode and the status bar's button
+    QLabel* m_staleBadge = nullptr;
+    QToolButton* m_staleButton = nullptr;
+    QTimer* m_staleTimer = nullptr;
+    void updateStale();
     QString m_selectedPath;
     QStringList m_selectedPaths; // all selected (kept across model resets)
     QString m_filename;

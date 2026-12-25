@@ -56,6 +56,8 @@
 #include "stylesheetdialog.h"
 #include "textformat.h"
 #include "translation.h"
+#include "commandsearch.h"
+#include "plotdatadialog.h"
 #include "tutorial.h"
 #include "uicolors.h"
 #include "analysispane.h"
@@ -989,7 +991,7 @@ private slots:
     // another widget chosen while a handle is dragged ends the drag
     void selectionChangedInDrag() {
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         auto* view = w.findChild<PageView*>();
@@ -1192,7 +1194,7 @@ private slots:
         edit->trigger();
         QTest::qWait(50);
         QVERIFY(props->isHidden());
-        edit->trigger();
+        w.setMode(MainWindow::Mode::Plot);
         QTest::qWait(50);
         QVERIFY(!props->isHidden());
         QCOMPARE(sizes(), before);
@@ -1319,6 +1321,7 @@ private slots:
         QStringList outer;
         for (const QPointer<QWidget>& c : before)
             if (c && !chrome.contains(c.data()) &&
+                !qobject_cast<QToolBar*>(c->parentWidget()) && // (made again for each mode)
                 (c->parentWidget() == &w || chrome.contains(c->parentWidget())))
                 outer << QStringLiteral("%1 \"%2\"").arg(QLatin1String(c->metaObject()->className()),
                                                          c->objectName());
@@ -2271,7 +2274,7 @@ private slots:
                     "Set('topMargin', '2cm')\nSet('bottomMargin', '20mm')\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -2361,7 +2364,7 @@ private slots:
                     "Add('page', name='page1', autoadd=False)\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -2440,7 +2443,7 @@ private slots:
                     "Set('xPos', [0.25])\nSet('yPos', [0.5])\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -3047,7 +3050,7 @@ private slots:
                     "Set('width', [0.2])\nSet('height', [0.4])\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -3129,7 +3132,7 @@ private slots:
                     "Add('key', name='key1')\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -3210,7 +3213,7 @@ private slots:
                     "Set('length', [0.5])\nSet('angle', [0])\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -3283,7 +3286,7 @@ private slots:
                     "Set('x/min', 0.)\nSet('x/max', 10.)\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -3479,7 +3482,7 @@ private slots:
                     "Add('graph3d', name='graph1', autoadd=True)\n");
         }
         MainWindow w;
-        w.resize(1000, 800);
+        w.resize(1200, 800);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         QVERIFY(w.openFile(file, false));
@@ -3976,7 +3979,7 @@ private slots:
         };
         c->enter(QStringLiteral("1+2"));
         QCOMPARE(newOutput(), QStringLiteral(">>> 1+2\n3\n"));
-        QVERIFY(!c->isHidden()); // (shown for the output)
+        QVERIFY(c->isHidden()); // (it does not come by itself)
         c->enter(QStringLiteral("x = 5"));
         c->enter(QStringLiteral("x*2"));
         QCOMPARE(newOutput(), QStringLiteral(">>> x = 5\n>>> x*2\n10\n"));
@@ -4875,9 +4878,11 @@ private slots:
         };
         auto action = [&](const char* name) { return w.findChild<QAction*>(QLatin1String(name)); };
         auto insert = [&](const char* type) {
-            for (QAction* a : w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"))->actions())
-                if (a->data().toString() == QLatin1String(type))
+            for (QAction* a : w.findChildren<QAction*>())
+                if (a->data().toString() == QLatin1String(type)) {
                     a->trigger();
+                    return;
+                }
         };
         feusz::CommandInterface ci(*w.document());
         auto waitFor = [&](int step) { QTRY_COMPARE(t->step(), step); };
@@ -6061,7 +6066,7 @@ private slots:
         QVERIFY(std::abs(doc.variableValue(QStringLiteral("fit1/b"))->number - 1.5) < 1e-3);
 
         // drawn, with a label of the results
-        pane->findChild<QPushButton*>(QStringLiteral("AnalysisPlot"))->click();
+        w.findChild<QAction*>(QStringLiteral("AnalysisPlot"))->trigger();
         QCOMPARE(w.mode(), MainWindow::Mode::Plot);
         QCOMPARE(doc.resolveSetting(nullptr, graph + QStringLiteral("/function1/function"))
                      ->value().toString(),
@@ -6150,14 +6155,14 @@ private slots:
 
         // calculated by the button only
         auto* automatic = pane->findChild<QCheckBox*>(QStringLiteral("AnalysisAuto"));
-        auto* run = pane->findChild<QPushButton*>(QStringLiteral("AnalysisRun"));
+        auto* run = w.findChild<QAction*>(QStringLiteral("AnalysisRun"));
         QVERIFY(automatic->isChecked());
         QVERIFY(!run->isEnabled());
         automatic->click();
         QVERIFY(doc.analysis(name)->manual);
         QVERIFY(!doc.outOfDate(name));
         QVERIFY(run->isEnabled());
-        pane->findChild<QPushButton*>(QStringLiteral("AnalysisSummary"))->click();
+        w.findChild<QAction*>(QStringLiteral("AnalysisSummary"))->trigger();
         ci.SetData(QStringLiteral("y"), QVariantList{3, 4, 5, 6});
         QVERIFY(doc.outOfDate(name));
         QCOMPARE(doc.variableValue(QStringLiteral("statistics1/mean"))->number, 2.5);
@@ -6349,8 +6354,7 @@ private slots:
         // plotted in a new graph, in one step, and its equation written there
         while (!doc.root()->children().empty())
             ci.Remove(doc.root()->children().front()->path());
-        QTest::mouseClick(pane->findChild<QPushButton*>(QStringLiteral("FunctionPlot")),
-                          Qt::LeftButton);
+        w.findChild<QAction*>(QStringLiteral("FunctionPlot"))->trigger();
         QCOMPARE(w.mode(), MainWindow::Mode::Plot);
         const feusz::Widget* plotted = doc.findWidget(QStringLiteral("/page1/graph1/function1"));
         QVERIFY(plotted);
@@ -6462,15 +6466,24 @@ private slots:
             QVERIFY2(!w.findChild<QPushButton*>(QLatin1String(b)), b);
         dock("FormattingDock")->hide(); // (hidden by the user)
         auto* data = w.findChild<QAction*>(QStringLiteral("DataEdit"));
-        QCOMPARE(data->shortcut(), QKeySequence(QStringLiteral("Ctrl+E")));
         data->trigger();
         QVERIFY(w.dataMode());
         QCOMPARE(modes->currentWidget(), static_cast<QWidget*>(w.dataEditor()));
         QVERIFY(w.findChild<QAction*>(QStringLiteral("ModeData"))->isChecked());
         for (const char* n : {"EditingDock", "PropertiesDock", "FormattingDock"})
             QVERIFY2(!dock(n)->isVisible(), n);
-        QVERIFY(!w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"))->isVisible());
+        const auto onBar = [&](const char* n) {
+            return w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))
+                ->actions()
+                .contains(w.findChild<QAction*>(QLatin1String(n)));
+        };
+        QVERIFY(!onBar("InsertPlotMenu"));
+        QVERIFY(onBar("BarImport"));
         QVERIFY(dock("DataDock")->isVisible());
+        // (the lists of all the modes at the left)
+        QCOMPARE(w.dockWidgetArea(dock("DataDock")), Qt::LeftDockWidgetArea);
+        // (something to look at)
+        QCOMPARE(w.dataEditor()->shownDatasets(), QStringList{QStringLiteral("a")});
         QVERIFY(panel->isVisible());
         // the Data pane chooses
         auto* browser = dock("DataDock")->findChild<DataBrowser*>();
@@ -6519,11 +6532,12 @@ private slots:
         // back with the bar's Plot button
         w.findChild<QAction*>(QStringLiteral("ModePlot"))->trigger();
         QVERIFY(!w.dataMode());
-        QCOMPARE(modes->currentWidget()->objectName(), QStringLiteral("PageScroll"));
+        QCOMPARE(modes->currentWidget()->objectName(), QStringLiteral("PagePane"));
+        QCOMPARE(w.dockWidgetArea(dock("DataDock")), Qt::RightDockWidgetArea);
         QVERIFY(dock("EditingDock")->isVisible());
         QVERIFY(!dock("FormattingDock")->isVisible()); // (as the user left it)
         QVERIFY(!summaryLabel->isVisible());
-        QVERIFY(w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"))->isVisible());
+        QVERIFY(onBar("InsertPlotMenu"));
         QVERIFY(panel->isVisible());
         // a double click in the Data pane shows the values
         auto* tree = browser->findChild<QTreeWidget*>();
@@ -6538,6 +6552,334 @@ private slots:
         QVERIFY(w.findChild<QWidget*>(QStringLiteral("DatasetPanel"))->isVisible());
         w.setDataMode(false);
         QVERIFY(w.findChild<QDockWidget*>(QStringLiteral("EditingDock"))->isVisible());
+    }
+
+    // (UI_plan.md §3, §4) one toolbar of one height, with each mode's
+    // commands; Ctrl+E there and back; the Data pane out of the way
+    void modeBars() {
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* bar = w.findChild<QToolBar*>(QStringLiteral("MainToolbar"));
+        auto* modes = w.findChild<QToolBar*>(QStringLiteral("ModeToolbar"));
+        auto* dock = w.findChild<QDockWidget*>(QStringLiteral("DataDock"));
+        const auto action = [&](const char* n) { return w.findChild<QAction*>(QLatin1String(n)); };
+        const auto on = [&](const char* n) { return bar->actions().contains(action(n)); };
+        const int height = bar->height();
+        const std::pair<MainWindow::Mode, const char*> own[] = {
+            {MainWindow::Mode::Plot, "InsertXY"},
+            {MainWindow::Mode::Data, "DataPlot"},
+            {MainWindow::Mode::Variables, "VariableLabel"},
+            {MainWindow::Mode::Functions, "FunctionPlot"},
+            {MainWindow::Mode::Analysis, "AnalysisRun"}};
+        for (const auto& [mode, command] : own) {
+            w.setMode(mode);
+            QCoreApplication::processEvents();
+            QCOMPARE(bar->height(), height);
+            for (const auto& [other, name] : own)
+                QCOMPARE(on(name), other == mode);
+            for (const char* n : {"BarNew", "FileOpen", "FileSave", "BarUndo", "BarRedo", "BarExport"})
+                QVERIFY2(on(n), n);
+            // (every button in sight, none behind the bar's arrow)
+            for (QAction* a : bar->actions())
+                QVERIFY2(bar->widgetForAction(a)->isVisible(), qPrintable(a->text()));
+            QCOMPARE(dock->isVisible(),
+                     mode == MainWindow::Mode::Plot || mode == MainWindow::Mode::Data);
+            QCOMPARE(w.findChild<QLabel*>(QStringLiteral("AxisValuesLabel"))->isVisible(),
+                     mode == MainWindow::Mode::Plot);
+        }
+        // (named)
+        for (QAction* a : modes->actions())
+            if (auto* b = qobject_cast<QToolButton*>(modes->widgetForAction(a)))
+                QCOMPARE(b->toolButtonStyle(), Qt::ToolButtonTextUnderIcon);
+        // the Data pane shown in a mode stays with it
+        dock->show();
+        w.setMode(MainWindow::Mode::Variables);
+        QVERIFY(!dock->isVisible());
+        w.setMode(MainWindow::Mode::Analysis);
+        QVERIFY(dock->isVisible());
+        // Ctrl+E: the Plot mode and the last other one
+        QAction* back = action("ViewModeSwitch");
+        QCOMPARE(back->shortcut(), QKeySequence(QStringLiteral("Ctrl+E")));
+        back->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        back->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        w.setMode(MainWindow::Mode::Plot);
+        // narrow: icons only, none lost
+        w.resize(900, 700);
+        QCoreApplication::processEvents();
+        QCOMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
+        QCOMPARE(bar->height(), height);
+        w.resize(1366, 768);
+        // what can be added where the selection is
+        const auto offered = [&](const char* n) {
+            QStringList out;
+            emit action(n)->menu()->aboutToShow();
+            for (const QAction* a : action(n)->menu()->actions())
+                if (a->isEnabled() && !a->isSeparator())
+                    out << a->data().toString();
+            return out;
+        };
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        QVERIFY(offered("InsertPlotMenu").isEmpty());
+        QCOMPARE(action("InsertPlotMenu")->menu()->actions().size(), 1); // (why)
+        QVERIFY(!action("InsertXY")->isEnabled());
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        QVERIFY(offered("InsertPlotMenu").contains(QStringLiteral("implicit")));
+        QVERIFY(!offered("InsertPlotMenu").contains(QStringLiteral("function3d")));
+        QVERIFY(offered("InsertGraphMenu").contains(QStringLiteral("binding")));
+        action("InsertXY")->trigger();
+        QCOMPARE(w.selectedWidgetPath(), QStringLiteral("/page1/graph1/xy1"));
+        // undone by its button; what is typed first, as the key does
+        QMenu* steps = action("BarUndo")->menu();
+        emit steps->aboutToShow();
+        QVERIFY(steps->actions().size() >= 2);
+        action("BarUndo")->trigger();
+        QVERIFY(!w.document()->findWidget(QStringLiteral("/page1/graph1/xy1")));
+        action("BarRedo")->trigger();
+        QVERIFY(w.document()->findWidget(QStringLiteral("/page1/graph1/xy1")));
+        auto* filter = w.findChild<QLineEdit*>(QStringLiteral("DatasetFilter"));
+        filter->setFocus();
+        QTest::keyClicks(filter, QStringLiteral("abc"));
+        action("BarUndo")->trigger();
+        QVERIFY(filter->text() != QLatin1String("abc"));
+        QVERIFY(w.document()->findWidget(QStringLiteral("/page1/graph1/xy1")));
+        filter->clear();
+        w.document()->setModified(false);
+    }
+
+    // (UI_plan.md §3) with two graphs, functions and results go into the
+    // one chosen, which is told
+    void targetGraph() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("graph"));
+        ci.SetFunction(QStringLiteral("f"), QStringLiteral("a*x"), {QStringLiteral("x")},
+                       {{QStringLiteral("a"), QStringLiteral("2")}});
+        ci.SetVariable(QStringLiteral("k"), QStringLiteral("3"));
+        w.showPart(QStringLiteral("f"));
+        auto* button = w.findChild<QToolButton*>(QStringLiteral("TargetButton"));
+        QTRY_VERIFY(button->isVisible());
+        QVERIFY(button->text().contains(QStringLiteral("page1 / graph1")));
+        emit button->menu()->aboutToShow();
+        QAction* second = nullptr;
+        for (QAction* a : button->menu()->actions())
+            if (a->data().toString() == QLatin1String("/page1/graph2"))
+                second = a;
+        QVERIFY(second);
+        second->trigger();
+        QVERIFY(button->text().contains(QStringLiteral("page1 / graph2")));
+        w.findChild<QAction*>(QStringLiteral("FunctionPlot"))->trigger();
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph2/function1")));
+        w.showPart(QStringLiteral("f"));
+        w.findChild<QAction*>(QStringLiteral("FunctionEquation"))->trigger();
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph2/label1")));
+        w.showPart(QStringLiteral("k"));
+        w.findChild<QAction*>(QStringLiteral("VariableLabel"))->trigger();
+        QCOMPARE(doc.findSetting(QStringLiteral("/page1/graph2/label2/label"))->value().toString(),
+                 QStringLiteral("k = %{{ k }}%"));
+        // deleted: another, and told
+        ci.Remove(QStringLiteral("/page1/graph2"));
+        w.showPart(QStringLiteral("f"));
+        QVERIFY(button->text().contains(QStringLiteral("page1 / graph1")));
+        // a new page
+        w.setTarget(QStringLiteral("+"));
+        w.findChild<QAction*>(QStringLiteral("FunctionPlot"))->trigger();
+        QVERIFY(doc.findWidget(QStringLiteral("/page2/graph1/function1")));
+        // fitted: the function already given
+        w.showPart(QStringLiteral("f"));
+        w.findChild<QAction*>(QStringLiteral("FunctionFit"))->trigger();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        QCOMPARE(doc.analysis(QStringLiteral("fit1"))->settings.value(QStringLiteral("model")).toString(),
+                 QStringLiteral("f"));
+        doc.setModified(false);
+#endif
+    }
+
+    // (UI_plan.md §4) the datasets chosen plotted: which is x is asked
+    void plotDataDialog() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("a"), QVariantList{1.0, 2.0});
+        ci.SetData(QStringLiteral("b"), QVariantList{3.0, 4.0});
+        ci.SetData(QStringLiteral("c"), QVariantList{5.0, 6.0});
+        ci.SetData2D(QStringLiteral("g"), QVariantList{QVariantList{1.0, 2.0}, QVariantList{3.0, 4.0}});
+        const QStringList graphs{QStringLiteral("/page1/graph1")};
+        {
+            feusz::app::PlotDataDialog d(&doc, {QStringLiteral("a"), QStringLiteral("c")}, graphs,
+                                         graphs[0]);
+            QCOMPARE(d.x(), QStringLiteral("a"));
+            QCOMPARE(d.y(), QStringList{QStringLiteral("c")});
+            QCOMPARE(d.graph(), graphs[0]);
+        }
+        {
+            feusz::app::PlotDataDialog d(&doc, {QStringLiteral("b")}, graphs, {});
+            QCOMPARE(d.x(), QString()); // (against the rows)
+            QCOMPARE(d.y(), QStringList{QStringLiteral("b")});
+            QVERIFY(d.graph().isEmpty());
+        }
+        const auto steps = doc.undoDescriptions().size();
+        w.plotDatasets(QStringLiteral("a"), {QStringLiteral("b"), QStringLiteral("c")}, graphs[0]);
+        QCOMPARE(doc.undoDescriptions().size(), steps + 1);
+        QCOMPARE(doc.findSetting(QStringLiteral("/page1/graph1/xy2/yData"))->value().toString(),
+                 QStringLiteral("c"));
+        QCOMPARE(w.selectedWidgets().size(), size_t(2));
+        w.plotDatasets({}, {QStringLiteral("b"), QStringLiteral("g")}, {});
+        QVERIFY(doc.findWidget(QStringLiteral("/page2/graph1/image1")));
+        const auto r = feusz::render::renderPage(doc, *feusz::render::pages(doc)[1]);
+        QVERIFY2(r.warnings.isEmpty() && r.error.isEmpty(), qPrintable(r.warnings.join(u'\n')));
+        w.document()->setModified(false);
+    }
+
+    // (UI_plan.md §3) results out of date are told in every mode, and all
+    // calculated at once, each after what it uses
+    void outOfDateTold() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("y"), QVariantList{1, 2, 3, 4});
+        // (b uses what c gives: the order of the names is not theirs)
+        ci.AddOperation(QStringLiteral("c"), QStringLiteral("Statistics"),
+                        {{QStringLiteral("data"), QStringLiteral("y")}}, QStringLiteral("manual"));
+        ci.AddOperation(QStringLiteral("b"), QStringLiteral("Statistics"),
+                        {{QStringLiteral("data"), QStringLiteral("y*c.mean")}},
+                        QStringLiteral("manual"));
+        auto* told = w.findChild<QToolButton*>(QStringLiteral("OutOfDate"));
+        auto* badge = w.findChild<QLabel*>(QStringLiteral("AnalysisBadge"));
+        QTRY_VERIFY(told->isVisible());
+        QVERIFY(told->text().startsWith(QLatin1Char('2')));
+        QVERIFY(badge->isVisible());
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        w.findChild<QAction*>(QStringLiteral("AnalysisRunAll"))->trigger();
+        QVERIFY(w.outOfDateOperations().isEmpty());
+        QCOMPARE(doc.variableValue(QStringLiteral("b/mean"))->number, 6.25);
+        QTRY_VERIFY(!told->isVisible());
+        QVERIFY(!badge->isVisible());
+        ci.SetData(QStringLiteral("y"), QVariantList{2, 4, 6, 8});
+        QTRY_VERIFY(told->isVisible());
+        told->click();
+        QCOMPARE(w.mode(), MainWindow::Mode::Analysis);
+        // one that cannot be: said, and the others done
+        ci.AddOperation(QStringLiteral("a"), QStringLiteral("Statistics"),
+                        {{QStringLiteral("data"), QStringLiteral("nothere")}},
+                        QStringLiteral("manual"));
+        w.calculateAll();
+        QCOMPARE(w.outOfDateOperations(), QStringList{QStringLiteral("a")});
+        QCOMPARE(w.analysisPane()->current(), QStringLiteral("a"));
+        QVERIFY(!w.analysisPane()->problem().isEmpty());
+        doc.setModified(false);
+#endif
+    }
+
+    // (UI_plan.md §4.3) commands, widgets and data found by their names
+    void commandSearch() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("run/speed"), QVariantList{1.0, 2.0});
+        ci.SetVariable(QStringLiteral("limit"), QStringLiteral("3"));
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        const auto list = [](feusz::app::CommandSearch* s) { return s->findChild<QListWidget*>(); };
+        const auto type = [&](const char* text) {
+            QPointer<feusz::app::CommandSearch> s = w.findCommand();
+            QTest::keyClicks(s->findChild<QLineEdit*>(), QLatin1String(text));
+            return s;
+        };
+        const auto done = [&](QPointer<feusz::app::CommandSearch> s) {
+            QTest::keyClick(s->findChild<QLineEdit*>(), Qt::Key_Return);
+            QTest::qWait(20);
+        };
+        QCOMPARE(w.findChild<QAction*>(QStringLiteral("ViewFindCommand"))->shortcut(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+P")));
+        auto s = type("add grid");
+        QVERIFY(list(s)->count() >= 1);
+        done(s);
+        QVERIFY(w.document()->findWidget(QStringLiteral("/page1/grid1")));
+        // the ones that cannot be done say so, and are not
+        w.selectWidget(QStringLiteral("/page1"), QStringLiteral("new"));
+        s = type("add function3d");
+        QVERIFY(list(s)->count() >= 1);
+        QVERIFY(list(s)->item(0)->text().contains(QLatin1Char('[')));
+        const auto steps = w.document()->undoDescriptions().size();
+        done(s);
+        QCOMPARE(w.document()->undoDescriptions().size(), steps);
+        QVERIFY(s && s->isVisible());
+        s->reject();
+        // a widget, a dataset, a variable
+        s = type("graph1/x");
+        done(s);
+        QCOMPARE(w.selectedWidgetPath(), QStringLiteral("/page1/graph1/x"));
+        s = type("speed");
+        done(s);
+        QCOMPARE(w.mode(), MainWindow::Mode::Data);
+        QCOMPARE(w.dataEditor()->shownDatasets(), QStringList{QStringLiteral("run/speed")});
+        s = type("limit");
+        done(s);
+        QCOMPARE(w.mode(), MainWindow::Mode::Variables);
+        // Python is not run
+        s = type("Remove('/page1')");
+        QCOMPARE(list(s)->count(), 0);
+        done(s);
+        QVERIFY(w.document()->findWidget(QStringLiteral("/page1")));
+        w.document()->setModified(false);
+    }
+
+    // (UI_plan.md §2.2) the console from its button or key: under the page
+    // only, the panes at the sides as high as before; the focus there and
+    // back
+    void consoleShown() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* console = w.findChild<QDockWidget*>(QStringLiteral("ConsoleDock"));
+        auto* tree = w.findChild<QTreeView*>(QStringLiteral("WidgetTree"));
+        QAction* a = w.findChild<QAction*>(QStringLiteral("ViewConsole"));
+        QCOMPARE(a->shortcut(), QKeySequence(QStringLiteral("Ctrl+J")));
+        QVERIFY(w.findChild<QToolBar*>(QStringLiteral("ModeToolbar"))->actions().contains(a));
+        const int height = tree->height();
+        tree->setFocus();
+        a->trigger();
+        QCoreApplication::processEvents();
+        QVERIFY(console->isVisible());
+        QVERIFY(a->isChecked());
+        QVERIFY(console->isAncestorOf(QApplication::focusWidget()));
+        QCOMPARE(tree->height(), height);
+        QVERIFY(console->width() < w.width() / 1.3);
+        // (kept from mode to mode)
+        w.setMode(MainWindow::Mode::Variables);
+        QVERIFY(console->isVisible());
+        w.setMode(MainWindow::Mode::Plot);
+        a->trigger();
+        QVERIFY(console->isHidden());
+        // closed by its own button: the action follows
+        a->trigger();
+        console->close();
+        QVERIFY(!a->isChecked());
+#endif
     }
 
     // Feusz (dataset_editor.md E5): tables of cells on the clipboard
@@ -7779,28 +8121,17 @@ private slots:
                 names << t->objectName();
                 QCOMPARE(t->iconSize(), QSize(24, 24));
             }
-            for (const char* n :
-                 {"MainToolbar", "DataToolbar", "ViewToolbar", "InsertToolbar", "EditToolbar"})
-                QVERIFY2(names.contains(QLatin1String(n)), n);
-            auto* insert = w.findChild<QToolBar*>(QStringLiteral("InsertToolbar"));
-            QCOMPARE(insert->actions().size(), 29);
-            for (QAction* a : insert->actions())
-                QVERIFY2(!a->icon().isNull(), qPrintable(a->text()));
+            QCOMPARE(names, (QStringList{QStringLiteral("MainToolbar"), QStringLiteral("ModeToolbar")}));
+            auto* bar = w.findChild<QToolBar*>(QStringLiteral("MainToolbar"));
+            for (QAction* a : bar->actions())
+                QVERIFY2(a->isSeparator() || a->objectName() == QLatin1String("BarSpace") ||
+                             !a->icon().isNull(),
+                         qPrintable(a->text()));
             QVERIFY(!w.findChild<QAction*>(QStringLiteral("FileOpen"))->icon().isNull());
-
-            // the Zoom button: zoom to page at first, then 1:1 once chosen
-            auto* zoom = w.findChild<QAction*>(QStringLiteral("ViewZoomMenu"));
-            QCOMPARE(zoom->menu()->actions().size(), 6);
-            auto* view = w.findChild<PageView*>();
-            w.findChild<QAction*>(QStringLiteral("ViewZoom2"))->trigger(); // 1:1
-            QCOMPARE(prefs.value(QStringLiteral("menugrp_ViewZoomMenu")).toString(),
-                     QStringLiteral("ViewZoom2"));
-            view->setZoomFactor(2);
-            zoom->trigger();
-            QCOMPARE(view->zoomFactor(), 1.0);
-
-            // the axis button adds an axis when clicked
-            w.findChild<QAction*>(QStringLiteral("InsertAxisMenu"))->trigger();
+            // the axis button's menu adds one
+            QMenu* axes = w.findChild<QAction*>(QStringLiteral("InsertAxisMenu"))->menu();
+            emit axes->aboutToShow();
+            axes->actions().first()->trigger();
             QVERIFY2(w.selectedWidgetPath().endsWith(QLatin1String("/axis1")),
                      qPrintable(w.selectedWidgetPath()));
 
@@ -7813,21 +8144,20 @@ private slots:
                 d.accept();
             }
             w.setToolbarIconSize(prefs.value(QStringLiteral("toolbar_size")).toInt());
-            QCOMPARE(insert->iconSize(), QSize(16, 16));
+            QCOMPARE(bar->iconSize(), QSize(16, 16));
             w.show();
             QVERIFY(QTest::qWaitForWindowExposed(&w));
-            w.findChild<QToolBar*>(QStringLiteral("DataToolbar"))->hide();
+            bar->hide();
             // (what closing does, once the changes are saved or not)
             w.saveWindowState();
         }
         MainWindow w;
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
-        QVERIFY(w.findChild<QToolBar*>(QStringLiteral("DataToolbar"))->isHidden());
-        QVERIFY(!w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))->isHidden());
+        QVERIFY(w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))->isHidden());
+        QVERIFY(!w.findChild<QToolBar*>(QStringLiteral("ModeToolbar"))->isHidden());
         QCOMPARE(w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))->iconSize(), QSize(16, 16));
-        for (const char* k : {"toolbar_size", "geometry_mainwindow", "geometry_mainwindowstate",
-                              "menugrp_ViewZoomMenu"})
+        for (const char* k : {"toolbar_size", "geometry_mainwindow", "geometry_mainwindowstate"})
             prefs.reset(QLatin1String(k));
     }
 
@@ -10856,7 +11186,7 @@ private slots:
     // PlotWindow.mousePressEvent()), and the selection is outlined
     void clickSelects() {
         MainWindow w;
-        w.resize(1000, 700);
+        w.resize(1200, 700);
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         // a plot every build draws (no Python)

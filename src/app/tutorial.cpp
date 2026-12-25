@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenuBar>
 #include <QPushButton>
 #include <QTabBar>
 #include <QTextDocument>
@@ -70,14 +71,7 @@ std::function<QWidget*(MainWindow&)> actionButton(const char* toolbar, const cha
     };
 }
 
-// the Insert toolbar's button adding widgets of `type`
-std::function<QWidget*(MainWindow&)> insertButton(const char* type) {
-    return [type](MainWindow& w) {
-        return toolButton(w, "InsertToolbar", [type](QAction* a) {
-            return a->data().toString() == QLatin1String(type);
-        });
-    };
-}
+QWidget* editMenu(MainWindow& w) { return w.menuBar(); }
 
 std::function<QWidget*(MainWindow&)> namedWidget(const char* name) {
     return [name](MainWindow& w) { return named(w, name); };
@@ -203,20 +197,20 @@ const std::vector<Step>& steps() {
                      {}});
         s.push_back({QCoreApplication::translate(
                          "Tutorial",
-                         "\n<h1>Adding widgets</h1>\n\n<p>The flashing Add Widget toolbar and "
-                         "the Insert menu add widgets to\nthe document. New widgets are inserted "
-                         "in the currently selected\nwidget, if possible, or its "
-                         "parents.</p>\n\n<p>Hold your mouse pointer over one of the toolbar "
-                         "buttons to\nsee a description of a widget type.</p>\n\n<p "
+                         "\n<h1>Adding widgets</h1>\n\n<p>The flashing Plot button and those "
+                         "beside it, and the Insert menu, add widgets to\nthe document. New "
+                         "widgets are inserted in the currently selected\nwidget, if possible, or "
+                         "its parents.</p>\n\n<p>The buttons offer what can be added where the "
+                         "selection is.</p>\n\n<p "
                          "class=\"usercmd\">Press Next to continue.</p>\n"),
-                     namedWidget("InsertToolbar")});
+                     actionButton("MainToolbar", "InsertPlotMenu")});
         s.push_back(
             {QCoreApplication::translate(
                  "Tutorial", "\n<h1>Add a function</h1>\n\n<p>We will now add a function plotting "
                              "widget to the current\ngraph.</p>\n\n<p class=\"usercmd\">Click on "
-                             "the flashing icon, or go to the Insert menu\nand choosing \"Add "
-                             "function\".</p>\n"),
-             insertButton("function"), true, false,
+                             "the flashing Plot button, or go to the Insert menu,\nand choose "
+                             "\"Add function\".</p>\n"),
+             actionButton("MainToolbar", "InsertPlotMenu"), true, false,
              onSetting("/page1/graph1/function1/function", nonEmpty)});
         s.push_back({QCoreApplication::translate(
                          "Tutorial",
@@ -285,9 +279,9 @@ const std::vector<Step>& steps() {
         s.push_back(
             {QCoreApplication::translate(
                  "Tutorial", "\n<h1>Importing data</h1>\n\n<p>Let us start by importing "
-                             "data.</p>\n\n<p class=\"usercmd\">Click the flashing Data Import "
-                             "icon, or choose\n\"Import…\"  From the Data menu.</p>\n"),
-             actionButton("DataToolbar", "DataImport"), true, false,
+                             "data.</p>\n\n<p class=\"usercmd\">Click the flashing Import "
+                             "button, or choose\n\"Import…\"  From the Data menu.</p>\n"),
+             namedWidget("ImportButton"), true, false,
              [](MainWindow& w, QObject* context, const Next& next) {
                  QObject::connect(&w, &MainWindow::dialogShown, context, [next](QDialog* dialog) {
                      auto* d = qobject_cast<ImportDialog*>(dialog);
@@ -363,7 +357,7 @@ const std::vector<Step>& steps() {
                              "datasets loaded in Feusz.</p>\n\n<p class=\"usercmd\">The flashing "
                              "icon adds a point plotting (xy)\nwidget. Click on this, or go to the "
                              "Insert menu and choose \"Add xy\".</p>\n"),
-             insertButton("xy"), true, false, onSetting("/page1/graph1/xy1/xData", nonEmpty)});
+             actionButton("MainToolbar", "InsertXY"), true, false, onSetting("/page1/graph1/xy1/xData", nonEmpty)});
         s.push_back({QCoreApplication::translate(
                          "Tutorial",
                          "\n<p>The datasets to be plotted are in the widget's "
@@ -418,7 +412,7 @@ const std::vector<Step>& steps() {
                              "graph.</p>\n\n<p class=\"usercmd\">Add a second point plotting (xy) "
                              "widget using the\nflashing icon, or go to the Insert menu and choose "
                              "\"Add xy\".</p>\n"),
-             insertButton("xy"), true, false, onSetting("/page1/graph1/xy2/xData", nonEmpty)});
+             actionButton("MainToolbar", "InsertXY"), true, false, onSetting("/page1/graph1/xy2/xData", nonEmpty)});
         s.push_back({QCoreApplication::translate(
                          "Tutorial", "\n<p class=\"usercmd\">Change the \"X data\" setting to be "
                                      "the\n<code>alpha</code> dataset.</p>\n"),
@@ -467,7 +461,7 @@ const std::vector<Step>& steps() {
                          "command under the File menu exports the selected\npage. Alternatively, "
                          "click on the Export icon (flashing).</p>\n\n<p class=\"usercmd\">Click "
                          "Next to continue</p>\n"),
-                     actionButton("MainToolbar", "FileExport")});
+                     actionButton("MainToolbar", "BarExport")});
         // Cut and paste
         s.push_back(
             {QCoreApplication::translate(
@@ -480,11 +474,11 @@ const std::vector<Step>& steps() {
              onSelected("graph1")});
         s.push_back(
             {QCoreApplication::translate(
-                 "Tutorial", "\n<p class=\"usercmd\">Now click the Cut icon (flashing) or choose "
-                             "\"Cut\"\nfrom the Edit menu.</p>\n\n<p>This copies the currently "
+                 "Tutorial", "\n<p class=\"usercmd\">Now choose \"Cut\"\nfrom the Edit "
+                             "menu.</p>\n\n<p>This copies the currently "
                              "selected widget to the clipboard and\ndeletes it from the "
                              "document.</p>\n"),
-             actionButton("EditToolbar", "EditCut"), true, false,
+             editMenu, true, false,
              [](MainWindow& w, QObject* context, const Next& next) {
                  QObject::connect(w.document(), &Document::changed, context, [&w, next] {
                      try {
@@ -498,22 +492,22 @@ const std::vector<Step>& steps() {
             {QCoreApplication::translate(
                  "Tutorial", "\n<h1>Adding a grid</h1>\n\n<p>Now we will add a grid widget to "
                              "paste the graph back into.</p>\n\n<p class=\"usercmd\">Click on the "
-                             "flashing Grid widget icon, or choose\n\"Add grid\" from the Insert "
-                             "menu.</p>\n"),
-             insertButton("grid"), true, false, onSetting("/page1/grid1/rows", nonEmpty)});
+                             "flashing Graph button, or go to the Insert\nmenu, and choose \"Add "
+                             "grid\".</p>\n"),
+             actionButton("MainToolbar", "InsertGraphMenu"), true, false, onSetting("/page1/grid1/rows", nonEmpty)});
         s.push_back(
             {QCoreApplication::translate(
-                 "Tutorial", "\n<p class=\"usercmd\">Now click the Paste icon (flashing) or "
-                             "choose \"Paste\"\nfrom the Edit menu.</p>\n\n<p>This pastes back the "
+                 "Tutorial", "\n<p class=\"usercmd\">Now choose \"Paste\"\nfrom the "
+                             "Edit menu.</p>\n\n<p>This pastes back the "
                              "widget from the clipboard.</p>\n"),
-             actionButton("EditToolbar", "EditPaste"), true, false,
+             editMenu, true, false,
              onSetting("/page1/grid1/graph1/leftMargin", nonEmpty)});
         s.push_back(
             {QCoreApplication::translate(
-                 "Tutorial", "\n<p class=\"usercmd\">For a second time, click the Paste icon "
-                             "(flashing)\nor choose \"Paste\" from the Edit menu.</p>\n\n<p>This "
+                 "Tutorial", "\n<p class=\"usercmd\">For a second time, "
+                             "choose \"Paste\"\nfrom the Edit menu.</p>\n\n<p>This "
                              "adds a second copy of the original graph to the grid.</p>\n"),
-             actionButton("EditToolbar", "EditPaste"), true, false,
+             editMenu, true, false,
              onSetting("/page1/grid1/graph2/leftMargin", nonEmpty)});
         s.push_back(
             {QCoreApplication::translate(

@@ -83,6 +83,8 @@ int kindOf(const Function& f) {
 
 FunctionsPane::FunctionsPane(Document* doc, QWidget* parent) : PartsPane(doc, parent) {
     setObjectName(QStringLiteral("FunctionsPane"));
+    setEmptyText(tr("A function is an expression such as a*x + b, with values for a and b. It can "
+                    "be plotted, used in expressions and fitted to data.\n\n“New” makes one."));
     list()->setHeaderLabels({tr("Name"), tr("Expression")});
     m_kind = new QComboBox(this);
     m_kind->setObjectName(QStringLiteral("FunctionKind"));
@@ -141,20 +143,6 @@ FunctionsPane::FunctionsPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
     m_picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_picture->setMinimumSize(120, 90);
     previewLayout()->addWidget(m_picture, 1);
-    auto* buttons = new QHBoxLayout;
-    m_plot = new QPushButton(tr("Show in plot"), this);
-    m_plot->setObjectName(QStringLiteral("FunctionPlot"));
-    m_plot->setToolTip(tr("Draw it in the graph chosen in the Plot mode, or in a new one"));
-    m_equation = new QPushButton(tr("Show equation"), this);
-    m_equation->setObjectName(QStringLiteral("FunctionEquation"));
-    m_equation->setToolTip(tr("Write it in the graph chosen in the Plot mode; it follows the "
-                              "function"));
-    buttons->addWidget(m_plot);
-    buttons->addWidget(m_equation);
-    buttons->addStretch(1);
-    previewLayout()->addLayout(buttons);
-    connect(m_plot, &QPushButton::clicked, this, [this] { emit plotRequested(current()); });
-    connect(m_equation, &QPushButton::clicked, this, [this] { emit equationRequested(current()); });
     m_timer = new QTimer(this);
     m_timer->setSingleShot(true);
     m_timer->setInterval(50);
@@ -164,6 +152,23 @@ FunctionsPane::FunctionsPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
     connect(m_over, &QLineEdit::editingFinished, this, &FunctionsPane::commit);
     connect(m_format, &QLineEdit::editingFinished, this, &FunctionsPane::commit);
     refresh();
+}
+
+QString FunctionsPane::plotType() const {
+    const Function* f = document()->function(current());
+    const auto plot = f ? functionPlot(current(), *f) : std::nullopt;
+    return plot ? plot->widget : QString();
+}
+
+bool FunctionsPane::canPlot() const { return !plotType().isEmpty(); }
+
+bool FunctionsPane::isFunction() const {
+    return !current().isEmpty() && functionNamedIn(*document(), current()).has_value();
+}
+
+bool FunctionsPane::canFit() const {
+    const Function* f = document()->function(current());
+    return f && f->over.size() == 1 && f->exprs.size() == 1 && !f->implicit && !f->params.empty();
 }
 
 QList<PartsPane::Row> FunctionsPane::rows() const {
@@ -203,8 +208,6 @@ void FunctionsPane::load(const QString& name) {
     for (size_t i = 0; i < 3; ++i)
         editorForm()->setRowVisible(m_exprs[i], f && qsizetype(i) < f->exprs.size());
     const bool plottable = f && functionPlot(name, *f).has_value();
-    m_plot->setEnabled(plottable && doc.function(name));
-    m_equation->setEnabled(f.has_value());
     if (!f) {
         m_timer->stop();
         m_picture->clear();

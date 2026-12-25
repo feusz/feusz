@@ -57,20 +57,18 @@ public:
     QTextEdit* output() const { return m_output; }
     CommandEdit* input() const { return m_input; }
     QLabel* prompt() const { return m_prompt; }
-    // Veusz appendOutput(text, 'error'): text added to the output, as
-    // errors are (the data picker's points)
-    void appendError(const QString& text) { append(text, Style::Error); }
+    // text added to the output (the data picker's points)
+    void appendText(const QString& text) { append(text, Style::Normal); }
+    void focusInput();
 
 private:
     enum class Style { Normal, Error, Command };
     void append(const QString& text, Style style);
-    void checkVisible();
 
     std::unique_ptr<python::Console> m_console;
     QTextEdit* m_output;
     CommandEdit* m_input;
     QLabel* m_prompt;
-    QLabel* m_hiddenNotice;
     QString m_building; // the lines of an unfinished statement
 };
 

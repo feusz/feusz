@@ -32,12 +32,16 @@ public:
     // The picture of the function shown, made when it is needed
     const QImage& preview();
 
+    // what can be done with the one shown: plotted (as a widget of
+    // plotType(), empty if not), its equation written, fitted to data
+    bool canPlot() const;
+    QString plotType() const;
+    bool isFunction() const;
+    bool canFit() const;
+
 signals:
     // (the definitions that are no function are edited there)
     void customDefinitionsRequested();
-    // function `name` to be plotted, or its equation written
-    void plotRequested(const QString& name);
-    void equationRequested(const QString& name);
 
 protected:
     QList<Row> rows() const override;
@@ -61,7 +65,7 @@ private:
     QTableWidget *m_params, *m_domain;
     QLineEdit* m_format;
     QLabel *m_picture, *m_other;
-    QPushButton *m_custom, *m_plot, *m_equation;
+    QPushButton* m_custom;
     QTimer* m_timer;
     QImage m_image;
 };

@@ -165,6 +165,9 @@ const QList<InsertGroup>& insertGroups() {
     return groups;
 }
 
+// (saveState(): raised when the bars or panes are others)
+constexpr int kLayoutVersion = 2;
+
 QString joinPath(const QString& parent, const QString& name) {
     return parent == QLatin1String("/") ? parent + name : parent + QLatin1Char('/') + name;
 }
@@ -180,17 +183,24 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                     : prefs.value(QStringLiteral("dirname")).toString();
     if (m_dirname.isEmpty())
         m_dirname = QDir::homePath();
+    // (UI_plan.md §2.2) the panes at the sides keep their height when the
+    // console is shown: it is under the page only
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     createActions();
     createToolbars();
     setAcceptDrops(true);
     newDocument();
     resize(1200, 800);
-    m_defaultLayout = saveState();
+    m_defaultLayout = saveState(kLayoutVersion);
     // Veusz restores the window as it was left (geometry_mainwindow*)
     restoreGeometry(QByteArray::fromBase64(
         prefs.value(QStringLiteral("geometry_mainwindow")).toString().toLatin1()));
+    // (a layout of before the bars were one is not taken: its version)
     restoreState(QByteArray::fromBase64(
-        prefs.value(QStringLiteral("geometry_mainwindowstate")).toString().toLatin1()));
+                     prefs.value(QStringLiteral("geometry_mainwindowstate")).toString().toLatin1()),
+                 kLayoutVersion);
+    m_dataShown[size_t(Mode::Plot)] = true;
 }
 
 void MainWindow::startUpdateCheck(const QUrl& url) {
@@ -221,232 +231,8 @@ void MainWindow::saveWindowState() {
     prefs.setValue(QStringLiteral("geometry_mainwindow"),
                    QString::fromLatin1(saveGeometry().toBase64()));
     prefs.setValue(QStringLiteral("geometry_mainwindowstate"),
-                   QString::fromLatin1(saveState().toBase64()));
+                   QString::fromLatin1(saveState(kLayoutVersion).toBase64()));
     setMode(was);
-}
-
-void MainWindow::setToolbarIconSize(int size) {
-    for (QToolBar* t : findChildren<QToolBar*>(Qt::FindDirectChildrenOnly))
-        t->setIconSize(QSize(size, size));
-}
-
-void MainWindow::createToolbars() {
-    auto named = [this](const char* name) {
-        QAction* a = findChild<QAction*>(QLatin1String(name));
-        Q_ASSERT_X(a, "MainWindow::createToolbars", name);
-        return a;
-    };
-    // the icons of Veusz' actions (in its menus too)
-    const std::pair<const char*, const char*> icons[] = {
-        {"FileNew.graph", "kde-document-new-graph"},
-        {"FileNew.graph3d", "kde-document-new-graph3d"},
-        {"FileNew.polar", "kde-document-new-polar"},
-        {"FileNew.ternary", "kde-document-new-ternary"},
-        {"FileOpen", "kde-document-open"},
-        {"FileSave", "kde-document-save"},
-        {"FileSaveAs", "kde-document-save-as"},
-        {"FilePrint", "kde-document-print"},
-        {"FileExport", "kde-document-export"},
-        {"FileClose", "kde-window-close"},
-        {"FileQuit", "kde-application-exit"},
-        {"EditUndo", "kde-edit-undo"},
-        {"EditRedo", "kde-edit-redo"},
-        {"EditCut", "veusz-edit-cut"},
-        {"EditCopy", "kde-edit-copy"},
-        {"EditCopyAsImage", "kde-edit-copy"},
-        {"EditPaste", "kde-edit-paste"},
-        {"EditMoveup", "kde-go-up"},
-        {"EditMovedown", "kde-go-down"},
-        {"EditDelete", "kde-edit-delete"},
-        {"EditRename", "kde-edit-rename"},
-        {"EditPrefs", "veusz-edit-prefs"},
-        {"EditCustom", "veusz-edit-custom"},
-        {"EditStylesheet", "settings_stylesheet"},
-        {"ViewPrevPage", "kde-go-previous"},
-        {"ViewNextPage", "kde-go-next"},
-        {"ViewSelect", "kde-mouse-pointer"},
-        {"ViewPick", "veusz-pick-data"},
-        {"ViewGraphZoom", "veusz-zoom-graph"},
-        {"ViewGraphZoomOut", "veusz-zoom-graph-out"},
-        {"ViewGraphRecenter", "veusz-zoom-graph-recenter"},
-        {"ViewGraphReset", "veusz-zoom-reset"},
-        {"ViewFullScreen", "veusz-view-fullscreen"},
-        {"DataImport", "kde-vzdata-import"},
-        {"DataEdit", "kde-edit-veuszedit"},
-        {"DataCreate", "kde-dataset-new-veuszedit"},
-        {"DataCreate2D", "kde-dataset2d-new-veuszedit"},
-        {"DataCapture", "veusz-capture-data"},
-        {"DataFilter", "kde-filter"},
-        {"DataHistogram", "button_bar"},
-        {"DataReload", "kde-view-refresh"},
-    };
-    for (const auto& [name, iconName] : icons)
-        named(name)->setIcon(icon(QLatin1String(iconName)));
-    const char* zoomIcons[] = {"kde-zoom-in",
-                               "kde-zoom-out",
-                               "kde-zoom-1-veuszedit",
-                               "kde-zoom-width-veuszedit",
-                               "kde-zoom-height-veuszedit",
-                               "kde-zoom-page-veuszedit"};
-    for (qsizetype i = 0; i < m_zoomActions.size(); ++i)
-        m_zoomActions[i]->setIcon(icon(QLatin1String(zoomIcons[i])));
-
-    // Veusz makeMenuGroupSaved(): a button running the action last chosen
-    // from its menu (kept in menugrp_<name>)
-    auto savedGroup = [this](const QString& name, const QString& text, const QString& tip,
-                             const QString& iconName, const QList<QAction*>& actions) {
-        auto* menu = new QMenu(this);
-        menu->addActions(actions);
-        auto* group = new QAction(icon(iconName), text, this);
-        group->setObjectName(name);
-        group->setStatusTip(tip);
-        group->setToolTip(tip);
-        group->setMenu(menu);
-        const QString key = QStringLiteral("menugrp_") + name;
-        auto current = std::make_shared<QAction*>(actions.front());
-        for (QAction* a : actions)
-            if (a->objectName() == Preferences::instance().value(key).toString())
-                *current = a;
-        for (QAction* a : actions)
-            connect(a, &QAction::triggered, group, [group, a, current, key] {
-                *current = a;
-                Preferences::instance().setValue(key, a->objectName());
-                if (!a->icon().isNull())
-                    group->setIcon(a->icon());
-            });
-        connect(group, &QAction::triggered, this, [current] { (*current)->trigger(); });
-        return group;
-    };
-    for (qsizetype i = 0; i < m_zoomActions.size(); ++i)
-        m_zoomActions[i]->setObjectName(QStringLiteral("ViewZoom%1").arg(i));
-
-    auto makeToolbar = [this](const QString& title, const char* name) {
-        QToolBar* t = addToolBar(title);
-        t->setObjectName(QLatin1String(name));
-        return t;
-    };
-    // Veusz MainWindow: the main and data toolbars
-    QToolBar* mainBar = makeToolbar(tr("Main toolbar"), "MainToolbar");
-    QList<QAction*> newActions;
-    for (const char* mode : {"graph", "graph3d", "polar", "ternary"})
-        newActions << findChild<QAction*>(QStringLiteral("FileNew.") + QLatin1String(mode));
-    mainBar->addAction(savedGroup(QStringLiteral("FileNewMenu.group"), tr("New"),
-                                  tr("New document"), QStringLiteral("kde-document-new"),
-                                  newActions));
-    for (const char* n : {"FileOpen", "FileSave", "FilePrint", "FileExport"})
-        mainBar->addAction(named(n));
-    QToolBar* dataBar = makeToolbar(tr("Data toolbar"), "DataToolbar");
-    for (const char* n :
-         {"DataImport", "DataEdit", "DataCreate", "DataCapture", "DataFilter", "DataReload"})
-        dataBar->addAction(named(n));
-    // Veusz PlotWindow: the view toolbar
-    QToolBar* viewBar = makeToolbar(tr("View toolbar"), "ViewToolbar");
-    for (const char* n :
-         {"ViewPrevPage", "ViewNextPage", "ViewFullScreen", "ViewSelect", "ViewPick",
-          "ViewGraphZoom", "ViewGraphZoomOut", "ViewGraphRecenter", "ViewGraphReset"})
-        viewBar->addAction(named(n));
-    viewBar->addAction(savedGroup(QStringLiteral("ViewZoomMenu"), tr("Zoom"),
-                                  tr("Zoom functions menu"), QStringLiteral("kde-zoom-veuszedit"),
-                                  m_zoomActions));
-
-    // Veusz TreeEditDock: the insert and edit toolbars, on a row of their
-    // own
-    addToolBarBreak();
-    QToolBar* insertBar = makeToolbar(tr("Insert toolbar"), "InsertToolbar");
-    auto insertAction = [this](const QString& type) -> QAction* {
-        for (QAction* a : m_insertActions)
-            if (a->data().toString() == type)
-                return a;
-        return nullptr;
-    };
-    auto menuAction = [this, &insertAction](const QString& text, const QString& tip,
-                                            const QString& iconName, const QStringList& types) {
-        auto* menu = new QMenu(this);
-        for (const QString& t : types)
-            if (QAction* a = insertAction(t))
-                menu->addAction(a);
-        auto* a = new QAction(icon(iconName), text, this);
-        a->setStatusTip(tip);
-        a->setToolTip(tip);
-        a->setMenu(menu);
-        return a;
-    };
-    for (const char* type :
-         {"page",         "grid",        "graph",   "axismenu",   "axis3d",    "xy",
-          "nonorthpoint", "point3d",     "bar",     "histo",      "fit",       "function",
-          "nonorthfunc",  "function3d",  "boxplot", "image",      "surface3d", "contour",
-          "volume3d",     "vectorfield", "key",     "label",      "colorbar",  "polar",
-          "ternary",      "scene3d",     "graph3d", "covariance", "shapemenu"}) {
-        const QString t = QLatin1String(type);
-        if (t == QLatin1String("axismenu")) {
-            // (Veusz: clicked, an axis)
-            QAction* axis = insertAction(QStringLiteral("axis"));
-            QAction* a =
-                menuAction(tr("Axis"), tr("Add an axis to the plot"), QStringLiteral("button_axis"),
-                           {QStringLiteral("axis"), QStringLiteral("axis-broken"),
-                            QStringLiteral("axis-function")});
-            a->setObjectName(QStringLiteral("InsertAxisMenu"));
-            connect(a, &QAction::triggered, axis, &QAction::trigger);
-            a->setEnabled(axis->isEnabled());
-            connect(axis, &QAction::enabledChanged, a, &QAction::setEnabled);
-            insertBar->addAction(a);
-        } else if (t == QLatin1String("shapemenu")) {
-            QAction* a = menuAction(tr("Shape"), tr("Add a shape to the plot"),
-                                    QStringLiteral("veusz-shape-menu"),
-                                    {QStringLiteral("rect"), QStringLiteral("ellipse"),
-                                     QStringLiteral("line"), QStringLiteral("imagefile"),
-                                     QStringLiteral("svgfile"), QStringLiteral("polygon")});
-            a->setObjectName(QStringLiteral("InsertShapeMenu"));
-            insertBar->addAction(a);
-            // (Veusz slotShowShapeMenu(): clicked, the menu)
-            if (auto* b = qobject_cast<QToolButton*>(insertBar->widgetForAction(a)))
-                b->setPopupMode(QToolButton::InstantPopup);
-        } else if (t == QLatin1String("fit")) {
-            insertBar->addAction(named("InsertFit"));
-        } else if (QAction* a = insertAction(t)) {
-            insertBar->addAction(a);
-        }
-    }
-    QToolBar* editBar = makeToolbar(tr("Edit toolbar"), "EditToolbar");
-    editBar->addActions({m_cut, m_copy, m_paste, m_moveUp, m_moveDown, m_delete, m_rename});
-
-    // Feusz (dataset_editor.md E2): the modes, on a bar at the left
-    auto* modeBar = new QToolBar(tr("Modes"), this);
-    modeBar->setObjectName(QStringLiteral("ModeToolbar"));
-    modeBar->setMovable(false);
-    modeBar->setFloatable(false);
-    // (icons only, as VS Code's activity bar: the page keeps its width)
-    modeBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    addToolBar(Qt::LeftToolBarArea, modeBar);
-    auto* modes = new QActionGroup(this);
-    const auto addMode = [&](Mode mode, const char* name, const char* iconName,
-                             const QString& text, const QString& tip) {
-        QAction* a = modeBar->addAction(icon(QLatin1String(iconName)), text);
-        a->setObjectName(QLatin1String(name));
-        a->setToolTip(tip);
-        a->setCheckable(true);
-        modes->addAction(a);
-        connect(a, &QAction::triggered, this, [this, mode] { setMode(mode); });
-        m_modeActions[size_t(mode)] = a;
-    };
-    addMode(Mode::Plot, "ModePlot", "button_graph", tr("Plot"),
-            tr("The page, to plot (Ctrl+E switches)"));
-    addMode(Mode::Data, "ModeData", "kde-edit-veuszedit", tr("Data"),
-            tr("The datasets' values, to edit (Ctrl+E switches)"));
-    addMode(Mode::Variables, "ModeVariables", "feusz-mode-variables", tr("Variables"),
-            tr("Single values: constants, results of expressions, texts and dates (%1)")
-                .arg(QKeySequence(tr("Alt+3")).toString(QKeySequence::NativeText)));
-    addMode(Mode::Functions, "ModeFunctions", "feusz-mode-functions", tr("Functions"),
-            tr("Functions, to plot, to use in expressions and to fit (%1)")
-                .arg(QKeySequence(tr("Alt+4")).toString(QKeySequence::NativeText)));
-    addMode(Mode::Analysis, "ModeAnalysis", "feusz-mode-analysis", tr("Analysis"),
-            tr("Fits, statistics and other calculations (%1)")
-                .arg(QKeySequence(tr("Alt+5")).toString(QKeySequence::NativeText)));
-    m_modeActions[size_t(m_mode)]->setChecked(true);
-
-    setToolbarIconSize(Preferences::instance().value(QStringLiteral("toolbar_size")).toInt());
-    // (plan §8.2) the shortcuts chosen
-    ShortcutsDialog::applyShortcuts(this);
 }
 
 DataEditor* MainWindow::dataEditor() const { return m_dataEditor; }
@@ -693,14 +479,10 @@ void MainWindow::createDocks() {
     m_modes->addWidget(m_functions);
     connect(m_functions, &FunctionsPane::customDefinitionsRequested, this,
             [this] { findChild<QAction*>(QStringLiteral("EditCustom"))->trigger(); });
-    connect(m_functions, &FunctionsPane::plotRequested, this, &MainWindow::plotFunction);
-    connect(m_functions, &FunctionsPane::equationRequested, this, &MainWindow::showEquation);
     connectPane(m_functions);
     m_analysis = new AnalysisPane(document());
     m_modes->addWidget(m_analysis);
     connect(m_analysis, &AnalysisPane::editDatasetRequested, this, &MainWindow::recreateDataset);
-    connect(m_analysis, &AnalysisPane::summaryRequested, this, &MainWindow::showSummary);
-    connect(m_analysis, &AnalysisPane::plotRequested, this, &MainWindow::plotFunction);
     connectPane(m_analysis);
     // (dataset_editor.md §4) under the Data pane, in both modes: where
     // the selected datasets are used, and the buttons to add datasets
@@ -728,6 +510,10 @@ void MainWindow::createDocks() {
         m_console = new ConsoleWindow(document(), this);
         addDockWidget(Qt::BottomDockWidgetArea, m_console);
         m_console->hide();
+        connect(m_console, &QDockWidget::visibilityChanged, this, [this] {
+            if (m_consoleAction)
+                m_consoleAction->setChecked(!m_console->isHidden());
+        });
     } else {
         m_console->setDocument(document());
     }
@@ -1004,6 +790,11 @@ void MainWindow::createActions() {
                                       [this, mode] { setMode(mode); });
         a->setObjectName(QLatin1String(std::get<1>(entry)));
     }
+    modeMenu->addSeparator();
+    // (E10) there and back
+    modeMenu->addAction(tr("Plot and &back"), QKeySequence(tr("Ctrl+E")), this,
+                        [this] { setMode(m_mode == Mode::Plot ? m_lastEditor : Mode::Plot); })
+        ->setObjectName(QStringLiteral("ViewModeSwitch"));
     view->addSeparator();
     m_zoomActions = {
         view->addAction(tr("Zoom &In"), QKeySequence(tr("Ctrl++")), this,
@@ -1080,6 +871,19 @@ void MainWindow::createActions() {
         windows->addAction(tr("&Reset layout"), this, &MainWindow::resetLayout)
             ->setObjectName(QStringLiteral("ViewResetLayout"));
     });
+    QAction* search = view->addAction(tr("Find a &command…"), QKeySequence(tr("Ctrl+Shift+P")),
+                                      this, [this] { findCommand(); });
+    search->setObjectName(QStringLiteral("ViewFindCommand"));
+    search->setStatusTip(tr("Find a command, a widget, data or a function by its name"));
+#ifdef FEUSZ_WITH_PYTHON
+    // (Feusz, UI_plan.md §2.2) the console, on the bar of the modes too
+    m_consoleAction = view->addAction(tr("&Console"), QKeySequence(tr("Ctrl+J")), this,
+                                      [this](bool on) { showConsole(on); });
+    m_consoleAction->setObjectName(QStringLiteral("ViewConsole"));
+    m_consoleAction->setCheckable(true);
+    m_consoleAction->setToolTip(tr("Python, to change the document or to calculate (Ctrl+J)"));
+    m_consoleAction->setStatusTip(tr("Show or hide the Python console"));
+#endif
     // Veusz view.fullscreen: the page shown full screen (again: closed)
     QAction* fullScreen =
         view->addAction(tr("Full screen"), QKeySequence(tr("Ctrl+F11")), this, [this] {
@@ -1121,10 +925,26 @@ void MainWindow::createActions() {
     m_axisValuesLabel->setObjectName(QStringLiteral("AxisValuesLabel"));
     statusBar()->addPermanentWidget(m_axisValuesLabel);
     m_pageLabel = new QLabel(this);
-    m_pageLabel->setObjectName(QStringLiteral("PageLabel"));
-    statusBar()->addPermanentWidget(m_pageLabel);
-    m_zoomLabel = new QLabel(this);
-    statusBar()->addPermanentWidget(m_zoomLabel);
+    m_pageLabel->setObjectName(QStringLiteral("PageLabel")); // (under the page)
+    // (Feusz) operations whose results are out of date: clicked, shown
+    m_staleButton = new QToolButton(this);
+    m_staleButton->setObjectName(QStringLiteral("OutOfDate"));
+    m_staleButton->setAutoRaise(true);
+    m_staleButton->setIcon(style()->standardIcon(QStyle::SP_MessageBoxWarning));
+    m_staleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_staleButton->setToolTip(tr("What they were calculated from has changed. Click to see them."));
+    connect(m_staleButton, &QToolButton::clicked, this, [this] {
+        const QStringList names = outOfDateOperations();
+        setMode(Mode::Analysis);
+        if (!names.isEmpty())
+            m_analysis->select(names.first());
+    });
+    statusBar()->addPermanentWidget(m_staleButton);
+    m_staleButton->hide();
+    m_staleTimer = new QTimer(this);
+    m_staleTimer->setSingleShot(true);
+    m_staleTimer->setInterval(200);
+    connect(m_staleTimer, &QTimer::timeout, this, &MainWindow::updateStale);
     // Veusz securitylabel: clicked to trust the document
     m_securityLabel = new QToolButton(this);
     m_securityLabel->setObjectName(QStringLiteral("SecurityLabel"));
@@ -1187,6 +1007,7 @@ void MainWindow::createActions() {
 
     // Veusz MainWindow data menu
     QMenu* dataMenu = menuBar()->addMenu(tr("&Data"));
+    dataMenu->setObjectName(QStringLiteral("DataMenu"));
     // Veusz definePlugins(): the dataset plugins in submenus by their menu
     // paths (read when first shown: this starts Python)
     QMenu* opsMenu = dataMenu->addMenu(tr("&Operations"));
@@ -1197,9 +1018,7 @@ void MainWindow::createActions() {
                                                 &MainWindow::showImportDialog);
     importAction->setObjectName(QStringLiteral("DataImport"));
     importAction->setStatusTip(tr("Import data into Feusz"));
-    // (Feusz E10: Plot and Data modes switched)
-    QAction* editAction = dataMenu->addAction(tr("&Editor"), QKeySequence(tr("Ctrl+E")), this,
-                                              [this] { setDataMode(!dataMode()); });
+    QAction* editAction = dataMenu->addAction(tr("&Editor"), this, [this] { setDataMode(true); });
     editAction->setObjectName(QStringLiteral("DataEdit"));
     editAction->setStatusTip(tr("Edit and enter new datasets"));
     QAction* createAction =
@@ -1237,6 +1056,10 @@ void MainWindow::createActions() {
                                                 [this] { showReloadDialog(); });
     reloadAction->setObjectName(QStringLiteral("DataReload"));
     reloadAction->setStatusTip(tr("Reload linked datasets"));
+
+    // (Feusz, plan §7.6) what the modes of variables, functions and
+    // operations do (filled with the toolbar's actions: createToolbars())
+    menuBar()->addMenu(tr("&Analysis"))->setObjectName(QStringLiteral("AnalysisMenu"));
 
     // Veusz tools menu: the tools plugins (read when first shown)
     QMenu* toolsMenu = menuBar()->addMenu(tr("&Tools"));
@@ -1329,10 +1152,17 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
         m_modes = new QStackedWidget(this);
         m_modes->setObjectName(QStringLiteral("Modes"));
         setCentralWidget(m_modes);
+        m_pagePane = new QWidget(m_modes);
+        m_pagePane->setObjectName(QStringLiteral("PagePane"));
+        auto* l = new QVBoxLayout(m_pagePane);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(0);
+        l->addWidget(createPageFooter());
+        m_modes->addWidget(m_pagePane);
     }
-    m_modes->addWidget(m_pageScroll);
+    static_cast<QVBoxLayout*>(m_pagePane->layout())->insertWidget(0, m_pageScroll, 1);
     connect(m_pageView, &PageView::zoomChanged, this, [this](double zoom) {
-        m_zoomLabel->setText(zoom > 0 ? tr("Zoom %1%").arg(qRound(zoom * 100)) : QString());
+        m_zoomLabel->setText(zoom > 0 ? tr("%1%").arg(qRound(zoom * 100)) : QString());
     });
     connect(m_pageView, &PageView::widgetClicked, this,
             [this](const QString& path, Qt::KeyboardModifiers modifiers) {
@@ -1389,7 +1219,11 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
     connect(document(), &Document::changed, this, [this] {
         updateTitle();
         updateActions();
+        m_staleTimer->start();
     });
+    m_target.clear();
+    updateStale();
+    updateBar();
 }
 
 void MainWindow::watchFile(bool restamp) {
@@ -1698,7 +1532,9 @@ void MainWindow::openDialog() {
 void MainWindow::resetLayout() {
     setDataMode(false);
     m_plotDockSizes.clear();
-    restoreState(m_defaultLayout);
+    restoreState(m_defaultLayout, kLayoutVersion);
+    if (m_console)
+        m_console->hide();
 }
 
 MainWindow* MainWindow::showing(const QString& filename) {
@@ -2138,7 +1974,7 @@ QWidget* MainWindow::modeWidget(Mode mode) const {
     case Mode::Plot:
         break;
     }
-    return m_pageScroll;
+    return m_pagePane;
 }
 
 void MainWindow::connectPane(PartsPane* pane) {
@@ -2149,6 +1985,10 @@ void MainWindow::connectPane(PartsPane* pane) {
         selectWidget(path, QStringLiteral("new"));
     });
     connect(pane, &PartsPane::nameRequested, this, &MainWindow::showPart);
+    connect(pane, &PartsPane::shown, this, [this] {
+        updateBar();
+        fitBar(); // (its target may have another name)
+    });
 }
 
 void MainWindow::showPart(const QString& name) {
@@ -2163,40 +2003,6 @@ void MainWindow::showPart(const QString& name) {
         setMode(Mode::Functions);
     else if (m_analysis->select(name))
         setMode(Mode::Analysis);
-}
-
-QString MainWindow::graphFor(const QString& type, CommandInterface& ci) {
-    if (const Widget* w = insertionParent(type))
-        return w->path();
-    const bool flat = type != QLatin1String("function3d");
-    const Widget* page = nullptr;
-    for (const Widget* w = selectedWidget(); w; w = w->parent())
-        if (w->typeName() == QLatin1String("page"))
-            page = w;
-    if (!page)
-        page = document()->findWidget(m_pageView->pagePath());
-    if (page && page->typeName() != QLatin1String("page"))
-        page = nullptr; // (no page: the document itself)
-    // a graph there is on it
-    const std::function<const Widget*(const Widget&)> find = [&](const Widget& w) -> const Widget* {
-        if (document()->spec().isAllowedParent(type, w.typeName()))
-            return &w;
-        for (const auto& c : w.children())
-            if (const Widget* found = find(*c))
-                return found;
-        return nullptr;
-    };
-    if (page)
-        if (const Widget* found = find(*page))
-            return found->path();
-    ci.To(QStringLiteral("/"));
-    QString path = page ? page->path() : QLatin1Char('/') + ci.Add(QStringLiteral("page"));
-    ci.To(path);
-    if (!flat) {
-        path = joinPath(path, ci.Add(QStringLiteral("scene3d")));
-        ci.To(path);
-    }
-    return joinPath(path, ci.Add(flat ? QStringLiteral("graph") : QStringLiteral("graph3d")));
 }
 
 void MainWindow::plotFunction(const QString& name) {
@@ -2215,7 +2021,9 @@ void MainWindow::showEquation(const QString& name) {
              tr("show equation"));
 }
 
-void MainWindow::fitSelected() {
+void MainWindow::fitSelected() { addOperation(QStringLiteral("Fit"), fitSettings({})); }
+
+QVariantMap MainWindow::fitSettings(const QVariantMap& more) const {
     QVariantMap settings;
     for (const Widget* w : selectedWidgets()) {
         if (w->typeName() != QLatin1String("xy"))
@@ -2240,7 +2048,8 @@ void MainWindow::fitSelected() {
             if (document()->dataset(QLatin1String(n)))
                 settings[QLatin1String(n)] = QLatin1String(n);
     }
-    addOperation(QStringLiteral("Fit"), settings);
+    settings.insert(more);
+    return settings;
 }
 
 void MainWindow::addOperation(const QString& kind, const QVariantMap& settings) {
@@ -2282,15 +2091,17 @@ void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QV
 
 void MainWindow::setMode(Mode mode) {
     // Feusz (dataset_editor.md E1-E3): the page or an editor in the
-    // middle; the Plot mode's panes and toolbars hidden in the other modes
-    // (and those shown before back when it is shown again); the Data pane,
-    // the history and the console stay
+    // middle; the Plot mode's panes hidden in the other modes (and those
+    // shown before back when it is shown again); the history and the
+    // console stay. The Data pane chooses what the Data mode shows, at its
+    // left, and is hidden at first in the modes of the other parts.
     const Mode was = m_mode;
     m_mode = mode;
     const bool changed = mode != was;
     const bool fromPlot = was == Mode::Plot, toPlot = mode == Mode::Plot;
-    static const char* const plotOnly[] = {"EditingDock", "PropertiesDock", "FormattingDock",
-                                           "ViewToolbar", "InsertToolbar",  "EditToolbar"};
+    static const char* const plotOnly[] = {"EditingDock", "PropertiesDock", "FormattingDock"};
+    if (changed)
+        leaveMode(was);
     for (const char* n : plotOnly) {
         auto* w = findChild<QWidget*>(QLatin1String(n), Qt::FindDirectChildrenOnly);
         if (!w)
@@ -2324,17 +2135,97 @@ void MainWindow::setMode(Mode mode) {
         }
         m_plotDockSizes.clear();
     }
-    if (mode == Mode::Data)
-        if (auto* d = findChild<QDockWidget*>(QStringLiteral("DataDock")))
-            d->show(); // (it chooses what the editor shows)
+    if (mode != Mode::Plot)
+        m_lastEditor = mode;
+    if (changed)
+        enterMode(mode);
     if (m_modes)
         m_modes->setCurrentWidget(modeWidget(mode));
     if (m_summaryLabel)
         m_summaryLabel->setVisible(mode == Mode::Data && !m_summaryLabel->text().isEmpty());
     if (QAction* a = m_modeActions[size_t(mode)])
         a->setChecked(true);
-    if (changed && m_undo)
+    m_axisValuesLabel->setVisible(toPlot);
+    if (changed && m_undo) {
+        fillBar();
         updateActions();
+    }
+}
+
+void MainWindow::leaveMode(Mode mode) {
+    auto* dock = findChild<QDockWidget*>(QStringLiteral("DataDock"));
+    if (!dock)
+        return;
+    m_dataShown[size_t(mode)] = !dock->isHidden();
+    if (mode != Mode::Data || !m_dataMoved)
+        return;
+    // back beside the page, where it was
+    m_dataMoved = false;
+    if (dock->isFloating() || dockWidgetArea(dock) != Qt::LeftDockWidgetArea)
+        return; // (the user has put it elsewhere)
+    addDockWidget(m_dataArea, dock);
+    if (m_dataTabbed)
+        if (auto* history = findChild<QDockWidget*>(QStringLiteral("HistoryDock"))) {
+            const bool shown = !history->isHidden();
+            tabifyDockWidget(dock, history);
+            history->setVisible(shown);
+            if (shown)
+                dock->raise();
+        }
+    if (m_dataWidth > 0)
+        resizeDocks({dock}, {m_dataWidth}, Qt::Horizontal);
+}
+
+void MainWindow::enterMode(Mode mode) {
+    auto* dock = findChild<QDockWidget*>(QStringLiteral("DataDock"));
+    if (!dock)
+        return;
+    if (mode != Mode::Data) {
+        dock->setVisible(m_dataShown[size_t(mode)]);
+        return;
+    }
+    // (the lists of all the modes are at the left)
+    const Qt::DockWidgetArea area = dockWidgetArea(dock);
+    if (!dock->isFloating() && area != Qt::LeftDockWidgetArea && area != Qt::NoDockWidgetArea) {
+        m_dataArea = area;
+        m_dataWidth = dock->isHidden() ? 0 : dock->width();
+        m_dataTabbed = false;
+        for (const QDockWidget* d : tabifiedDockWidgets(dock))
+            m_dataTabbed = m_dataTabbed || d->objectName() == QLatin1String("HistoryDock");
+        m_dataMoved = true;
+        addDockWidget(Qt::LeftDockWidgetArea, dock);
+        if (m_dataWidth > 0)
+            resizeDocks({dock}, {m_dataWidth}, Qt::Horizontal);
+    }
+    dock->show(); // (it chooses what the editor shows)
+    // (something to look at, rather than an empty table)
+    if (m_data && m_data->selectedNames().isEmpty() && !document()->datasets().empty())
+        m_data->select({document()->datasets().begin()->first});
+}
+
+void MainWindow::showConsole(bool on) {
+#ifdef FEUSZ_WITH_PYTHON
+    if (!m_console)
+        return;
+    if (on) {
+        if (QWidget* w = QApplication::focusWidget(); w && w->window() == this)
+            m_beforeConsole = w;
+        const bool first = !m_console->property("feuszShown").toBool();
+        m_console->show();
+        m_console->raise();
+        if (first && !m_console->isFloating() && m_console->height() < 60)
+            resizeDocks({m_console}, {fontMetrics().height() * 12}, Qt::Vertical);
+        m_console->setProperty("feuszShown", true);
+        m_console->focusInput();
+    } else {
+        const bool had = m_console->isAncestorOf(QApplication::focusWidget());
+        m_console->hide();
+        if (had && m_beforeConsole && m_beforeConsole->isVisible())
+            m_beforeConsole->setFocus();
+    }
+#else
+    Q_UNUSED(on);
+#endif
 }
 
 void MainWindow::showDataCreateDialog(const QString& dataset) {
@@ -3176,6 +3067,10 @@ void MainWindow::updateActions() {
     // the same keys)
     for (QAction* a : m_zoomActions)
         a->setEnabled(plotting);
+    for (QToolButton* b : m_pageButtons)
+        if (b)
+            b->setVisible(pages > 1);
+    updateBar();
 }
 
 QStringList MainWindow::pagePaths() const {
@@ -3195,6 +3090,16 @@ void MainWindow::showPage(int step) {
     const int page = shownPage() + step;
     if (page >= 0 && page < pages.size())
         selectPath(pages[page]);
+}
+
+void MainWindow::addSceneViews(QMenu* menu) {
+    QMenu* views = menu->addMenu(tr("3D view"));
+    views->setObjectName(QStringLiteral("SceneViews"));
+    for (const PageView::SceneView& v : PageView::sceneViews())
+        views
+            ->addAction(PageView::tr(v.name), this,
+                        [this, v] { m_pageView->setSceneRotation(v.angles, tr("3D view")); })
+            ->setObjectName(QStringLiteral("SceneView.") + QLatin1String(v.name));
 }
 
 QMenu* MainWindow::createPageMenu(bool edit) {
@@ -3227,13 +3132,7 @@ QMenu* MainWindow::createPageMenu(bool edit) {
     menu->addSeparator();
     if (m_pageView->sceneBox()) {
         // plan §8.2: the selected 3D scene seen from a given side
-        QMenu* views = menu->addMenu(tr("3D view"));
-        views->setObjectName(QStringLiteral("SceneViews"));
-        for (const PageView::SceneView& v : PageView::sceneViews())
-            views
-                ->addAction(PageView::tr(v.name), this,
-                            [this, v] { m_pageView->setSceneRotation(v.angles, tr("3D view")); })
-                ->setObjectName(QStringLiteral("SceneView.") + QLatin1String(v.name));
+        addSceneViews(menu);
         menu->addSeparator();
     }
     // Veusz actionForceUpdate(): drawn again
@@ -3272,7 +3171,7 @@ void MainWindow::showPicked(const QString& text) {
     const Preferences& prefs = Preferences::instance();
 #ifdef FEUSZ_WITH_PYTHON
     if (m_console && prefs.value(QStringLiteral("picker_to_console")).toBool())
-        m_console->appendError(text + QLatin1Char('\n'));
+        m_console->appendText(text + QLatin1Char('\n'));
 #endif
     if (prefs.value(QStringLiteral("picker_to_clipboard")).toBool()) {
         // (added to text there)

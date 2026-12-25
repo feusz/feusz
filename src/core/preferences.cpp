@@ -105,10 +105,6 @@ const std::vector<Key>& keys() {
         // (Feusz, dataset hierarchy H2) the data editor's sheets: one for
         // each "folder" or each "tag"
         {"dataeditor_sheets", QMetaType::QString, QStringLiteral("folder")},
-        // the toolbar buttons running the action last chosen from their
-        // menus (Veusz menugrp_<name>)
-        {"menugrp_FileNewMenu.group", QMetaType::QString, QString()},
-        {"menugrp_ViewZoomMenu", QMetaType::QString, QString()},
         // the export dialog (Veusz export_*, its DPI box takes 10 to 10000)
         {"export_format", QMetaType::QString, QStringLiteral("pdf")},
         {"export_page", QMetaType::QString, QStringLiteral("single")},

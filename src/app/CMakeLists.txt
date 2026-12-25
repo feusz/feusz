@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # GUI components as a library so tests can drive them offscreen.
 add_library(feusz_gui STATIC
-    mainwindow.h mainwindow.cpp
+    mainwindow.h mainwindow.cpp mainwindow_bars.cpp
+    plotdatadialog.h plotdatadialog.cpp
+    commandsearch.h commandsearch.cpp
     documentsession.h documentsession.cpp
     widgettreemodel.h widgettreemodel.cpp
     propertyeditor.h propertyeditor.cpp

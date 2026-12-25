@@ -10,7 +10,6 @@
 #include <QLabel>
 #include <QTextCursor>
 #include <QTextEdit>
-#include <QTimer>
 #include <QVBoxLayout>
 
 namespace feusz::app {
@@ -73,12 +72,6 @@ ConsoleWindow::ConsoleWindow(Document* doc, QWidget* parent)
     layout->setContentsMargins(s, s, s, s);
     layout->setSpacing(s);
 
-    // (mostly) hidden notice
-    m_hiddenNotice = new QLabel(box);
-    m_hiddenNotice->setWordWrap(true);
-    m_hiddenNotice->hide();
-    layout->addWidget(m_hiddenNotice);
-
     m_output = new QTextEdit(box);
     m_output->setObjectName(QStringLiteral("ConsoleOutput"));
     m_output->setReadOnly(true);
@@ -135,19 +128,7 @@ void ConsoleWindow::append(const QString& text, Style style) {
     m_output->ensureCursorVisible();
 }
 
-void ConsoleWindow::checkVisible() {
-    // Veusz checkVisible(): shown for a while if hidden
-    if (!isHidden())
-        return;
-    m_hiddenNotice->setText(tr("This window will shortly disappear. You can bring it back by "
-                               "selecting View, Windows, Console on the menu."));
-    QTimer::singleShot(5000, this, [this] {
-        m_hiddenNotice->hide();
-        hide();
-    });
-    show();
-    m_hiddenNotice->show();
-}
+void ConsoleWindow::focusInput() { m_input->setFocus(); }
 
 void ConsoleWindow::enter(const QString& command) {
     // Veusz slotEnter()
@@ -165,7 +146,6 @@ void ConsoleWindow::enter(const QString& command) {
     m_building.clear();
     m_prompt->setText(QStringLiteral(">>>"));
     m_console->run(text, [this](const QString& out, bool error) {
-        checkVisible();
         append(out, error ? Style::Error : Style::Normal);
     });
 }

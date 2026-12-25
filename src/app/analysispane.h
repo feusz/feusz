@@ -31,15 +31,14 @@ public:
     QString addOperation(const QString& kind, const QVariantMap& settings = {});
     // the operation shown calculated now, on another thread
     void calculate();
+    // the function it gives (empty: none)
+    QString curve() const;
     // the picture of a fit, made when it is needed
     const QImage& preview();
 
 signals:
     // the dialog of the command that made dataset `name`
     void editDatasetRequested(const QString& name);
-    // what operation `name` gives written in a graph; function `name` plotted
-    void summaryRequested(const QString& name);
-    void plotRequested(const QString& name);
 
 protected:
     QList<Row> rows() const override;
@@ -63,7 +62,7 @@ private:
     QLabel *m_kind, *m_state, *m_log, *m_picture, *m_other;
     QTableWidget *m_params, *m_outputs;
     QCheckBox* m_auto;
-    QPushButton *m_run, *m_edit, *m_summary, *m_plot;
+    QPushButton* m_edit;
     QTimer* m_timer;
     QImage m_image;
 };

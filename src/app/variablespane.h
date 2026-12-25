@@ -16,6 +16,8 @@ class VariablesPane final : public PartsPane {
     Q_OBJECT
 
 public:
+    // whether the one shown can be written in a label
+    bool hasValue() const;
     explicit VariablesPane(Document* doc, QWidget* parent = nullptr);
 
 signals:

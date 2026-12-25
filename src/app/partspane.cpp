@@ -64,16 +64,7 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     auto* left = new QWidget(split);
     auto* ll = new QVBoxLayout(left);
     ll->setContentsMargins(4, 4, 4, 4);
-    m_filter = new QLineEdit(left);
-    m_filter->setPlaceholderText(tr("Filter"));
-    m_filter->setClearButtonEnabled(true);
-    ll->addWidget(m_filter);
-    m_list = new QTreeWidget(left);
-    m_list->setObjectName(QStringLiteral("PartList"));
-    m_list->setHeaderLabels({tr("Name"), tr("Value")});
-    m_list->setUniformRowHeights(true);
-    m_list->header()->setStretchLastSection(true);
-    ll->addWidget(m_list, 1);
+    // (what is done to the list, over it: in the same place in each mode)
     auto* buttons = new QHBoxLayout;
     m_new = new QPushButton(tr("New"), left);
     m_new->setObjectName(QStringLiteral("NewPart"));
@@ -84,6 +75,16 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
     for (QPushButton* b : {m_new, m_duplicate, m_remove})
         buttons->addWidget(b);
     ll->addLayout(buttons);
+    m_filter = new QLineEdit(left);
+    m_filter->setPlaceholderText(tr("Filter"));
+    m_filter->setClearButtonEnabled(true);
+    ll->addWidget(m_filter);
+    m_list = new QTreeWidget(left);
+    m_list->setObjectName(QStringLiteral("PartList"));
+    m_list->setHeaderLabels({tr("Name"), tr("Value")});
+    m_list->setUniformRowHeights(true);
+    m_list->header()->setStretchLastSection(true);
+    ll->addWidget(m_list, 1);
 
     // the editor
     auto* scroll = new QScrollArea(split);
@@ -317,7 +318,10 @@ void PartsPane::loadCurrent() {
     if (!operation.isEmpty())
         m_name->setEnabled(false);
     updateUses();
+    emit shown(m_current);
 }
+
+void PartsPane::setEmptyText(const QString& text) { m_empty->setText(text); }
 
 void PartsPane::showProblem(const QString& problem) {
     const QString shown = m_refused.isEmpty() ? problem : m_refused;

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>UI plan mockup</title>
+<style>
+:root{--ac:#2563b8;--acbg:#e4edf9;--ln:#d9dce1;--bg:#f5f6f8;--tx:#24292f;--mu:#6b7280;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;padding:28px;background:#fff;color:var(--tx);font:13px/1.45 "Yu Gothic UI","Meiryo UI",sans-serif;width:1376px}
+h2{font-size:18px;margin:0 0 4px}section{margin-bottom:36px}section>p{margin:0 0 10px;color:#444;font-size:14px}
+.win{width:1320px;height:742px;border:1px solid #aab0b8;border-radius:6px;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.menu{height:26px;padding:4px 12px;display:flex;gap:18px;background:#fff;flex:none}
+.tb{height:42px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px;background:#fff;border-bottom:1px solid var(--ln);white-space:nowrap}
+.b{height:30px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:5px}
+.b.on{background:var(--acbg);color:var(--ac)}.b.pri{background:var(--ac);color:#fff}
+.sep{width:1px;height:22px;background:var(--ln);margin:0 6px;flex:none}.sp{flex:1}
+.main{flex:1;display:flex;min-height:0}
+.rail{width:68px;flex:none;background:#fff;border-right:1px solid var(--ln);display:flex;flex-direction:column;padding:6px 0}
+.m{height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:#4b5563;border-left:3px solid transparent;position:relative}
+.m.on{border-left-color:var(--ac);background:var(--acbg);color:var(--ac)}
+.rail hr{width:44px;border:0;border-top:1px solid var(--ln);margin:4px auto}
+.bad{position:absolute;top:3px;right:9px;color:#fff;background:var(--warn);border-radius:3px;font-size:10px;line-height:14px;width:14px;text-align:center}
+svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.col{display:flex;flex-direction:column;min-width:0;min-height:0}
+.pane{background:#fff;padding:8px 10px;overflow:hidden}
+.t{font-weight:600;display:flex;align-items:center;margin-bottom:5px}.t span{margin-left:auto;font-weight:400;color:var(--mu)}
+.r{height:24px;display:flex;align-items:center;gap:6px;padding:0 6px;border-radius:4px;white-space:nowrap}.r.on{background:var(--acbg);color:var(--ac)}
+.r i{margin-left:auto;font-style:normal;color:var(--mu)}.in1{padding-left:22px}.in2{padding-left:38px}
+.f{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:6px;margin:5px 0}.f>b{font-weight:400;color:#4b5563}
+.i{height:25px;border:1px solid #c6cbd2;border-radius:4px;padding:2px 7px;background:#fff;max-width:240px;display:flex;justify-content:space-between;white-space:nowrap}
+.canvas{flex:1;background:#d9dce0;display:flex;align-items:center;justify-content:center;min-height:0;position:relative}
+.foot{height:28px;flex:none;display:flex;gap:14px;align-items:center;justify-content:center;background:#fff;border-top:1px solid var(--ln);color:#4b5563}
+.stat{height:25px;flex:none;background:#fff;border-top:1px solid var(--ln);padding:3px 12px;display:flex;color:var(--mu)}
+.con{height:206px;flex:none;border-top:1px solid #b9bec6;background:#fff;display:flex;flex-direction:column}
+.con .h{height:28px;display:flex;align-items:center;gap:14px;padding:0 10px;border-bottom:1px solid var(--ln)}
+pre{margin:0;font:12.5px/1.5 Consolas,"MS Gothic",monospace}.con .o{flex:1;padding:5px 10px;overflow:hidden}.con .e{border-top:1px solid var(--ln);padding:5px 10px;background:#fbfcfe}
+table{border-collapse:collapse;background:#fff}td,th{border:1px solid var(--ln);padding:3px 9px;text-align:left;font-weight:400}th{background:#f0f2f5}
+.v{border-left:1px solid var(--ln)}.dest{border:1px solid var(--ac);color:var(--ac);border-radius:5px;height:28px;display:inline-flex;align-items:center;padding:0 9px;margin-left:4px}
+.warn{color:var(--warn)}.mu{color:var(--mu)}
+</style></head><body><script>
+const P={plot:'M4 3v17h17M7 16l4-5 3 3 6-8',data:'M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14M15 5v14',
+con:'M3 4h18v16H3zM7 9l3 3-3 3M12 15h5',new:'M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6',open:'M3 6h6l2 2h10v11H3z',save:'M4 4h13l3 3v13H4zM8 4v5h7V4M8 20v-6h8v6',
+undo:'M8 5L4 9l4 4M4 9h9a6 5 0 0 1 0 10H9',redo:'M16 5l4 4-4 4M20 9h-9a6 5 0 0 0 0 10h4',exp:'M12 15V3M8 7l4-4 4 4M4 13v7h16v-7',
+sel:'M6 3l12 9-6 1-3 6z',pick:'M12 3v5M12 16v5M3 12h5M16 12h5M10 12h4M12 10v4',ax:'M5 3v16h16M5 8h3M5 13h3M10 19v-3M15 19v-3',
+xy:'M4 3v17h17M9 15h.1M12 10h.1M16 12h.1M19 6h.1',add:'M12 5v14M5 12h14',copy:'M8 8h12v12H8zM4 16V4h12',al:'M4 3v18M8 6h11v4H8zM8 14h7v4H8z',imp:'M12 3v12M8 11l4 4 4-4M4 14v6h16v-6',
+rel:'M19 8a8 8 0 1 0 1 6M20 4v5h-5',find:'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L21 21',run:'M7 4l12 8-12 8z'};
+const ic=(n,s=17)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" ${n=='xy'?'style="stroke-width:2.6"':''}><path d="${P[n]}"/></svg>`;
+const tx=t=>`<span style="font:italic 600 16px Georgia,serif;height:21px">${t}</span>`;
+const b=(i,t,c='')=>`<span class="b ${c}">${i?ic(i):''}${t||''}</span>`, s='<span class="sep"></span>';
+const bars={
+Plot:b('sel','','on')+b('pick')+b('ax','軸範囲▾')+s+b('xy','XY')+b('','プロット▾')+b('','軸▾')+b('','グラフ▾')+b('','注釈▾')+s+b('al','配置▾')+b('copy','画像としてコピー')+s+b('','フィット'),
+Data:b('imp','インポート▾')+b('rel','再読み込み')+s+b('add','新しいデータ▾')+s+b('find','検索')+s+b('plot','選んだ列を図にする','pri'),
+Analysis:b('run','計算','pri')+b('rel','古いものをすべて計算')+s+b('plot','図に曲線を追加')+b('','図に結果を追加')+'<span class="dest">挿入先: page1 / graph2 ▾</span>'};
+const rail=(m,c)=>{const it=(n,i)=>`<div class="m ${n==m?'on':''}">${i}<span>${n}</span>${n=='Analysis'&&m!='Analysis'?'<span class="bad">!</span>':''}</div>`;
+return `<div class="rail">${it('Plot',ic('plot',21))}<hr>${it('Data',ic('data',21))}${it('Variables',tx('x ='))}${it('Functions',tx('f(x)'))}${it('Analysis',tx('Σ'))}<div class="sp"></div><hr><div class="m ${c?'on':''}">${ic('con',21)}<span>Console</span></div></div>`};
+const win=(m,body,st,c)=>`<div class="win"><div class="menu"><span>File</span><span>Edit</span><span>View</span><span>Insert</span><span>Data</span><span>Tools</span><span>Help</span></div>
+<div class="tb">${b('new','▾')+b('open')+b('save')+s+b('undo','▾')+b('redo')+s+bars[m]}<span class="sp"></span>${b('exp','書き出し')}</div>
+<div class="main">${rail(m,c)}${body}</div><div class="stat">${st}</div></div>`;
+const pts=[[.5,.7],[1,2.2],[2,4.4],[3,6.8],[4,8],[5,10.5],[6,13.2],[7,16],[8,19.7],[9,19],[10,22]];
+function graph(x,y,w,h,line,res,hi,col){let X=v=>x+v/11*w,Y=v=>y+h-v/25*h,g=`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="#222" stroke-width="1"/>`;
+for(let i=0;i<=10;i+=2)g+=`<path d="M${X(i)} ${y+h}v-5" stroke="#222" stroke-width="1"/><text x="${X(i)}" y="${y+h+14}" text-anchor="middle">${i}</text>`;
+for(let i=0;i<=25;i+=5)g+=`<path d="M${x} ${Y(i)}h5" stroke="#222" stroke-width="1"/><text x="${x-6}" y="${Y(i)+4}" text-anchor="end">${i}</text>`;
+if(line)g+=`<path d="M${X(.1)} ${Y(0)}L${X(10.9)} ${Y(24.6)}" stroke="${hi?'#2563b8':'#222'}" stroke-width="${hi?2.6:1.2}"/>`;
+for(const[a,c]of pts)g+=`<circle cx="${X(a)}" cy="${Y(c)}" r="3.4" fill="${col}" stroke="none"/>`;
+if(res)g+=`<text x="${x+12}" y="${y+20}">y = ax + b</text><text x="${x+12}" y="${y+36}">a = 2.28 ± 0.06</text><text x="${x+12}" y="${y+52}">b = −0.2 ± 0.4</text>`;
+if(hi)g+=`<rect x="${x-30}" y="${y-10}" width="${w+42}" height="${h+32}" stroke="#2563b8" stroke-width="2" stroke-dasharray="6 4"/>`;return g}
+const page=(w,h,inner,vw=460,vh=460)=>`<svg width="${w}" height="${h}" viewBox="0 0 ${vw} ${vh}" style="background:#fff;box-shadow:0 1px 5px #0004"><style>text{font:12px Arial;fill:#222;stroke:none}</style>${inner}</svg>`;
+const two=hi=>graph(46,18,390,175,0,0,0,'#7a8794')+graph(46,248,390,175,1,1,hi,'#c04020');
+const row=(t,c='',v='')=>`<div class="r ${c}">${t}${v?`<i>${v}</i>`:''}</div>`;
+const fld=(a,v)=>`<div class="f"><b>${a}</b><span class="i">${v}</span></div>`;
+const left=`<div class="col" style="width:252px;border-right:1px solid var(--ln)"><div class="pane" style="height:246px"><div class="t">部品</div>${row('▾ page1')+row('▸ graph1','in1')+row('▾ graph2','in1')+row('x','in2','axis')+row('y','in2','axis')+row('data','in2 on','xy')+row('curve','in2','function')+row('result','in2','label')}</div>
+<div class="pane" style="flex:1;border-top:1px solid var(--ln)"><div class="t">プロパティ</div>${fld('X data','t <span>▾</span>')+fld('Y data','v <span>▾</span>')+fld('Marker','circle <span>▾</span>')+fld('Size','3pt')}<div class="t" style="margin-top:14px">書式</div>${fld('Marker fill','= tone <span>🔗</span>')+fld('Line','hide')}<div class="mu">▸ 詳細</div></div></div>`;
+const right=`<div class="pane v" style="width:222px"><div class="t">データ<span>絞り込み</span></div>${row('t','','20')+row('v ±','','20')+row('▾ fit1')+row('residuals','in1','20')}<div class="t" style="margin-top:22px">使用先</div><div class="mu">graph2 / data</div></div>`;
+const foot=z=>`<div class="foot"><span>◀　ページ 1 / 2　▶</span><span class="sep"></span><span>−　${z}%　＋</span><span>全体表示</span></div>`;
+const cons=`<div class="con"><div class="h"><b>Console</b><span class="mu">文書: sample.fsz</span><span class="sp"></span><span>☑ 画面の操作を表示</span><span>▶ ファイルを実行</span><span>■ 停止</span><span>切り離す</span><span>✕</span></div>
+<div class="o"><pre><span class="mu"># 画面の操作
+Set('/page1/graph2/data/markerSize', '3pt')</span>
+<span style="color:var(--ac)">&gt;&gt;&gt; GetData('v')[0].mean()</span>
+11.75</pre></div><div class="e"><pre><span style="color:var(--ac)">&gt;&gt;&gt;</span> for g in ('graph1', 'graph2'):
+...     Set(f'/page1/{g}/x/label', 't (s)')▏</pre></div></div>`;
+const plot=c=>left+`<div class="col" style="flex:1"><div class="canvas">${c?page(330,330,two(0)):page(540,540,two(0))}</div>${foot(c?61:100)}${c?cons:''}</div>`+right;
+const ana=`<div class="pane" style="width:212px;border-right:1px solid var(--ln)"><div class="t">解析<span>＋▾　複製　削除</span></div><span class="i mu" style="margin-bottom:6px">絞り込み</span>${row('fit1','on','<span class="warn">⚠ 古い</span>')+row('statistics1','','✓')+row('histogram1','','✓')}</div>
+<div class="pane" style="flex:1;padding:10px 18px"><div class="t" style="font-size:15px">fit1　<span class="mu" style="margin:0">フィット</span><span class="warn">⚠ データが変わりました。計算が必要です</span></div>
+${fld('名前','fit1')+fld('X データ','t <span>▾</span>')+fld('Y データ','v <span>▾</span>')+fld('関数','line: a*x + b <span>▾</span>')+fld('範囲','Auto 〜 Auto')}
+<div class="f"><b></b><span>☐ 変化したら自動で計算</span></div><div class="mu" style="margin:6px 0 12px">▸ 詳細（誤差の扱い、計算方法）</div>
+<table style="width:100%"><tr><th>パラメーター<th>初期値<th>固定<th>下限<th>上限<th>結果</tr><tr><td>a<td>1<td>☐<td><td><td><b>2.28 ± 0.06</b></tr><tr><td>b<td>0<td>☐<td><td><td><b>−0.2 ± 0.4</b></tr></table>
+<div class="t" style="margin-top:16px">結果</div><table><tr><th>R²<td>0.9893<th>χ²/ν<td>0.8108<th>自由度<td>18</tr></table></div>
+<div class="col v" style="width:478px;background:#fff"><div class="t" style="margin:0;padding:8px 10px"><span class="b on" style="margin:0">ページ</span><span class="b" style="margin:0">プレビュー</span></div><div class="canvas">${page(438,438,two(1))}</div>
+<div class="pane" style="height:84px;border-top:1px solid var(--ln)"><div><b>使用元</b>　t、v、line</div><div style="margin-top:7px"><b>使用先</b>　graph2 / curve、graph2 / result</div></div></div>`;
+const res=[-.18,.17,-.56,.1,.57,.17,1.1,-.85,-.08,-.69,-.74,-.25,.08,.25,.33,1.72,.63];const vv=[.733,2.222,2.631,4.432,6.041,6.779,8.85,8.042,9.954,10.486,11.573,13.203,14.677,15.985,17.207,19.737,19.79];
+const data=`<div class="pane" style="width:232px;border-right:1px solid var(--ln)"><div class="t">データ<span>＋▾　複製　削除</span></div><span class="i mu" style="margin-bottom:6px">絞り込み</span>${row('t','on','20')+row('v ±','on','20')+row('▾ fit1')+row('residuals','in1','20 · fit1')}</div>
+<div class="col" style="flex:1;background:#fff"><div style="padding:8px 10px;display:flex;gap:8px"><span class="i" style="flex:1;max-width:none">t[3] = 1.5</span><span class="i mu" style="width:190px">行を絞り込む</span></div>
+<div style="flex:1;overflow:hidden;padding:0 10px"><table><tr><th style="width:44px"><th style="width:130px;background:var(--acbg)"><b>t</b><th style="width:130px;background:var(--acbg)"><b>v</b><th style="width:90px;background:var(--acbg)">±<th style="width:150px"><i>fit1/residuals</i><th style="width:110px" class="mu">＋ 列を追加</tr>${vv.map((v,i)=>`<tr><th>${i+1}<td>${(i+1)/2}<td>${v}<td>0.8<td class="mu">${res[i]}<td></tr>`).join('')}</table></div></div>
+<div class="pane v" style="width:222px"><div class="t">選んだデータ</div>${row('t','','数値 · 20')+row('v ±','','数値 · 20')}<div class="t" style="margin-top:18px">使用先</div><div>graph1 / data</div><div>graph2 / data</div><div>解析 fit1</div></div>`;
+document.body.innerHTML+=[
+['1. Plot','ツールバーは1段。左バーは名前付きで、最下部にコンソールの開閉。「!」は計算し直しが必要な解析の印。',win('Plot',plot(0),'x = 4.02　y = 9.31')],
+['2. Plot ＋ コンソール','中央の下だけに開き、左右の欄は縮まない。複数行の入力と、画面の操作のコマンド表示。',win('Plot',plot(1),'x = 4.02　y = 9.31',1)],
+['3. Analysis','右に実際のページ。挿入先（graph2）と、選んだ解析を使う要素を強調する。Variables、Functionsも同じ骨組み。',win('Analysis',ana,'<span class="warn">⚠ 計算し直しが必要: 1件</span>')],
+['4. Data','一覧は左に揃える。図は出さない（E1のまま）。',win('Data',data,'選択: 2列 × 20行　平均 11.75（v）')]
+].map(([h,p,w])=>`<section><h2>${h}</h2><p>${p}</p>${w}</section>`).join('');
+</script></body></html>

@@ -46,6 +46,9 @@ std::optional<Variable> variableNamed(const Document& doc, const QString& name) 
 
 VariablesPane::VariablesPane(Document* doc, QWidget* parent) : PartsPane(doc, parent) {
     setObjectName(QStringLiteral("VariablesPane"));
+    setEmptyText(tr("A variable is one value with a name, such as a constant, a sample's name or "
+                    "mean(y). Expressions, labels and settings that use it follow it.\n\n“New” "
+                    "makes one."));
     m_kind = new QComboBox(this);
     m_kind->setObjectName(QStringLiteral("VariableKind"));
     m_kind->addItem(tr("Number"), QStringLiteral("number"));
@@ -92,6 +95,10 @@ VariablesPane::VariablesPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
     connect(m_format->lineEdit(), &QLineEdit::editingFinished, this, &VariablesPane::commit);
     connect(m_format, &QComboBox::activated, this, &VariablesPane::commit);
     refresh();
+}
+
+bool VariablesPane::hasValue() const {
+    return !current().isEmpty() && variableNamed(*document(), current());
 }
 
 QList<PartsPane::Row> VariablesPane::rows() const {
