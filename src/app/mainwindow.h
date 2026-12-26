@@ -185,7 +185,7 @@ public:
     void showSummary(const QString& name);
     // ... or variable `name`
     void showValue(const QString& name);
-    // (UI_plan.md §3) the graph these go into: a path, "+" for a new page,
+    // (knowledge.md §3.1) the graph these go into: a path, "+" for a new page,
     // or empty for the graph chosen in the Plot mode (else the first on the
     // page shown)
     void setTarget(const QString& path);
@@ -200,7 +200,7 @@ public:
     // after those it uses
     QStringList outOfDateOperations() const;
     void calculateAll();
-    // (UI_plan.md §4.3) the commands, widgets and data found by name
+    // (knowledge.md §3.1) the commands, widgets and data found by name
     CommandSearch* findCommand();
     // the console shown, to type in, or hidden
     void showConsole(bool on);
@@ -360,7 +360,7 @@ private:
     QWidget* m_pagePane = nullptr;
     QWidget* createPageFooter();
     std::array<QToolButton*, 2> m_pageButtons{};
-    // (UI_plan.md §3) where the user has been: Back and Forward. In the Plot
+    // (knowledge.md §3.1) where the user has been: Back and Forward. In the Plot
     // mode the widget last chosen counts, not each on the way
     struct Place {
         Mode mode = Mode::Plot;

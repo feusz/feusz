@@ -50,7 +50,7 @@ public:
     QListWidget* usages() const { return m_usages; }
     QListWidget* inputs() const { return m_inputs; }
     QLineEdit* nameEdit() const { return m_name; }
-    // (UI_plan.md §3) the page beside the editor: page `page`, what is
+    // (knowledge.md §3.1) the page beside the editor: page `page`, what is
     // added goes into `target` on it (empty: none). If only another page
     // shows the part, that one.
     void setPage(const QString& page, const QString& target);

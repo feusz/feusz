@@ -540,7 +540,7 @@ private slots:
         QCOMPARE(documentSaveText(doc).section(u'\n', 2), documentSaveText(fresh).section(u'\n', 2));
     }
 
-    // (UI_plan.md §2.3) the commands told for what is done make the same
+    // (knowledge.md §3.1) the commands told for what is done make the same
     // document: those of all the self test documents, done one by one
     void operationsAsCommands() {
         int same = 0, partly = 0;

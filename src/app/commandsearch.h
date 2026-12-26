@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// (Feusz, UI_plan.md §4.3) Ctrl+Shift+P: every command of the menus, the
+// (Feusz, knowledge.md §3.1) Ctrl+Shift+P: every command of the menus, the
 // widgets, the datasets, the variables, the functions and the operations,
 // found by typing part of their names. What is typed is never run as Python.
 #pragma once

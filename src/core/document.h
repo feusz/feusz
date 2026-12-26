@@ -110,7 +110,7 @@ public:
     }
     bool isBatching() const { return m_batch != nullptr; }
 
-    // (Feusz, UI_plan.md §2.3) Edits made one after another, recorded as one
+    // (Feusz, knowledge.md §3.1) Edits made one after another, recorded as one
     // undoable step (a command of the console). Unlike a batch each is told
     // to the listeners, batches may be among them, what was done before a
     // failure is kept, and other edits may come between: those made while no

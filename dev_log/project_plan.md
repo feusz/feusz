@@ -121,7 +121,7 @@ their designs. These cover the dataset editor (E1–E12), dataset folders
    converted when read, and Veusz' commands keep their meaning.
    Exception (D23): where Veusz' own numbers are wrong, such as the
    errors of density histograms, Feusz corrects them one by one and
-   records each as a known difference (`future_plan.md` §1.4).
+   records each as a known difference (`knowledge.md` §7).
 
 ## 4. Architecture
 
@@ -175,7 +175,7 @@ I/O: .vsz/.vszh5/.fsz/.fszh5, atomic saves
 - A diagnostics window shows the interpreter, version, paths and import
   failures.
 - `import feusz` works beside PyQt6 in one Python (tested on Windows;
-  Linux and macOS wheels are still to come, see `future_plan.md` §5).
+  Linux and macOS wheels are still to come, see `future_plan.md` §4).
 - `feusz.embed` provides Veusz' embedding interface, also under the name
   `veusz.embed`. A dropped feature that is called reports why and what
   to use instead.
@@ -310,7 +310,7 @@ C++ plugins and plugins that add widgets or formats come later.
 ### 7.6 Variables, functions and analysis
 
 Designed with the owner and built on 2026-12-25 (D25–D33). What is left
-is in `future_plan.md` §7.
+is in `future_plan.md` §5.
 
 **Aim.** The way from raw data to a plot is kept in the document as a
 chain of named parts. Each part is edited in one place, and a change is
@@ -455,7 +455,7 @@ SetToExpression('/page1/graph1/x/max', 'limit*1.1')
 | E: improved beta | Interaction, fitting, bars, implicit functions, colour API, #840/#842, signed packages | Each feature passes its tests | In progress: security/trust fixes, thread-safety & crash fixes, Python runtime/wheel fixes, version sync, and signing remain |
 | F: release for migration | Migration guide, supported systems, known differences, distribution channels | §9.3 | Not started |
 | G: extensions | Documents in images, OLE, plugins, icons, manual, web site | Each feature's acceptance tests | Partly done (PNG embedding, OLE) |
-| H: variables, functions and analysis | §7.6, in six steps (`future_plan.md` §7) | Each step can be released alone: its tests pass and existing documents give the same results | Built 2026-12-25 |
+| H: variables, functions and analysis | §7.6, in six steps (`future_plan.md` §5) | Each step can be released alone: its tests pass and existing documents give the same results | Built 2026-12-25 |
 
 Large features are not developed at the same time. AI parallel work
 helps but is never assumed in estimates.

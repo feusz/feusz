@@ -1,168 +1,38 @@
 # Feusz future plan
 
-Updated 2026-12-25. Work still to do, roughly in order of priority. The
-next large work is §7 (variables, functions and analysis). The plan is `project_plan.md`; background is in `knowledge.md`.
+Updated 2026-12-26. Work still to do, roughly in order of priority. What is
+done is in `development_log.md`, background in `knowledge.md`, the plan in
+`project_plan.md`.
 
-## 1. Priority corrections (review of `a8a5a30`)
+## 1. Checks on real systems and CI
 
-The first review read the code only. A second pass on 2026-12-23 ran the
-riskiest claims against the Release build and compared them with the
-Veusz 4.2.1 source (method and results in `development_log.md`). So:
-- the reproduced defects (§1.1) and the other findings (§1.2, §1.3) are
-  corrected;
-- §1.4 holds behaviour that is the same in Veusz 4.2.1. It is not a
-  porting error; wrong numbers there are corrected one by one (D23);
-- §1.5 lists claims that were checked and dropped.
-
-### 1.1 Reproduced defects
-
-The defects found in the second pass are corrected (2026-12-23; see
-`development_log.md`). None is left.
-
-### 1.2 Overall design and architecture corrections
-
-All are corrected (2026-12-24; see `development_log.md`), but for what needs
-other systems: see §2 and §5 (Signing, Publishing).
-
-### 1.3 Specific implementation corrections
-
-All are corrected (2026-12-24; see `development_log.md`). None is left.
-
-### 1.4 Behaviour inherited from Veusz 4.2.1
-
-Compared with the reference source: Feusz does the same as Veusz here.
-Principle 6 (`project_plan.md` §3) says that a document's meaning does
-not change, while §9.3 allows no wrong numbers. **Decided (D23):**
-wrong numbers are corrected one by one, and each is recorded as a known
-difference. Rows without a case that shows a fault need one first. For
-each change: a test with the correct numbers, `test_golden`
-and `test_render` updated with the reason, and the difference listed for
-the migration guide.
-
-| Behaviour | Where (Feusz / Veusz) | Suggestion |
-|---|---|---|
-| Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
-
-Corrected so far (for the migration guide):
-
-| Behaviour | Veusz 4.2.1 | Feusz |
-|---|---|---|
-| Error bars of density histograms (`CreateHistogram`, `errors=True`). 100 values in 2 bins of 0.5: density 1.0 | Divided by the number of bins: -7.05/+8.12 | Divided by the number of values, as the density is: -0.14/+0.16 |
-| Surfaces of `function3d` (`z=fn(x,y)` and the like) over logarithmic axes | Drawn at the logarithms of the positions | Drawn at the positions |
-| `function3d` over axes with a Scale (`datascale`) other than 1, except `x,y,z=fns(t)` | The function gets the numbers on the axis, and is drawn at these times the scale | The function gets the numbers of the data (axis / scale), and covers the axis |
-| Boxes of `volume3d` on logarithmic axes with a Scale other than 1 | Misplaced | At their points |
-| Reverse of the dataset plugin `Sort Text` | Ignored | Reverses the order |
-| Hide of 3D axes | Ignored: the axis is drawn | The axis is not drawn; plots keep their places |
-| Fits with Veusz' own fitter (`fitter='lm'`, or without iminuit) whose parameters are far from 1. A decay with a rate of 5e-11 | Wrong values, reported as a good fit | The same fit as in other units |
-| Fits limited to the range of an axis (`fitRange`) with a Scale (`datascale`) other than 1 | The scaled numbers on the axis are compared with the data: other points are fitted, or none | The points on the axis are fitted |
-| The function with its values (`outExpr`) of a fit: names with `_`; negative values before `**`; data given as an expression | `a_1` is taken as `a`, `_` and `1`; `-1.5**2`; `2.0*xd+1` | `a_1` is replaced; `(-1.5)**2`; `2.0*(xd+1)` |
-| Contour fills of a flat area at the lowest level | Empty | Filled |
-| Lines with steps under 0.01pt: functions with many steps, contours, implicit curves. A function with 100000 steps over 10cm | Cut at each such step, or not drawn at all | Drawn whole |
-| Colours with the scaling `squared` from a high to a low value | All the first colour | The whole colour map |
-| Colours with the scaling `log` when all values are equal | Transparent | The first colour |
-| Automatic range of a log axis with a fit, bars, boxes, an image, contours or a vector field that have values of 0 or below | From 1e-99 | From the least positive value |
-| Automatic range of an axis with a fit whose data have a missing value | The data are left out | The other values |
-| Automatic range of an axis to which several axes are linked | From the plots on the last of them | From the plots on all |
-| Labels of an axis in the mode `labels` that goes from high to low | None | Shown |
-| The name of a dataset within a string of an expression: `len('a x b')` with a dataset `x` | Replaced, so the expression fails | Text |
-| Values in the gap of a vertical broken axis | Placed from the top: 5 above 9 | In the gap |
-| Cumulative density histograms. 100 values in 2 bins of 0.5 | The densities are added without the bins' widths: 1 and 2 | The integral of the density, which ends at 1: 0.5 and 1 |
-| Automatic range of `stacked` and `stacked-area` bars whose datasets have different lengths | Up to the end of the shortest dataset, so later bars may be cut off | All the bars |
-| Colour bar of points whose markers' fill has no colour map or is hidden | The fill's map | The map drawn: of the border, the line or the error bars |
-| Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
-| `ImportFileND()` with `shape` or `encoding`, as the import dialog saves its links | Both are ignored when the document is opened, so the data have another shape | Used |
-| Links to files with an option that is false or 0 where its default is not, such as `mult=0.0` of the Gnuplot plugin | The option is not saved, so the default is used when the document is opened | Saved |
-
-### 1.5 Claims checked and dropped
-
-Do not work on these again without new evidence.
-
-- `PageView::wheelEvent()`: no fault in the order of the two directions.
-- `applyColorScheme()` with the palette the application started with: Qt
-  takes it as the system's, which it follows again.
-- `volume3D`, `surface3D`: `constScanLine(0)` of an empty image gives no line,
-  and none is read. Images off the range, reversed or on log axes are cropped
-  without an error. Bindings are only allowed where they are not reported.
-  `evaluate_grid()` checks the shape of its result.
-- Automatic date axes may start one interval before the tick below the data
-  (the sign of `deltamin`, `bestTickFinder()`), as in Veusz: kept so by the
-  owner's decision (2026-12-24).
-- `RecordingEngine::drawPolygon` does not close the outlines of 3D
-  surfaces, to match the SVG of Veusz; its pens have no dash offset.
-- `emfwriter.cpp` expands markers before it looks for transparent colours,
-  and then looks at the expanded list, so none are missed.
-- Negative and NaN colour fractions in `palette.cpp` are handled.
-- An error cleared in the data editor becomes 0, "no error", on purpose
-  (Veusz #640).
-- The returns of `QSaveFile::write()`: `commit()`, which is checked, fails
-  after a failed write.
-- `columns <= 0` in a key, `aspect <= 0` and `surfacesteps < 2`: the
-  settings refuse such values, so the code is not reached. An infinite
-  tick label scale is refused as well.
-- A colour map with a huge `-stepN`: `AddCustom` refused both forms
-  tried. A hatch spacing of 0.00001pt finished normally.
-- A UTF-8 byte order mark: such a file loads.
-- Defaults in `plugin_field.py`: Veusz' `default` is `None` too for
-  `FieldText` and `FieldCombo`. Only its dialog shows `''` or the first
-  item.
-- A dataset expression that stays empty after its input is defined: not
-  a poisoned cache. The expression had failed, which is now reported.
-- Blank cells before a header `+-` that comes below the first rows of a CSV
-  file are left out of the data on its left. The error bars start at that
-  header too, so the two still match; keeping the blanks would move them apart.
-- NUL characters in the script of an HDF5 document: it has them escaped.
-- NaN and infinite points or colours in 3D plots: no undefined behaviour
-  (ASan and UBSan). The colours of lit surfaces cannot overflow: the settings
-  limit the lights.
-
-## 2. Near-term verification on real systems and CI
-
-1. **Verify on real systems.**
-   - Use the GUI on macOS and Linux. CI runs every test there, but
+1. **On real systems.**
+   - Use the GUI on macOS and Linux. The CI runs every test there, but
      offscreen only.
-   - Print on a real printer, and exercise the Release build in Office.
-   - Check PowerPoint's in-place behaviour, which needs a slide view.
-   - Verify the installed macOS and Linux packages, and that Python's
-     licence is in them. Windows passed the
-     installed SVG and bundled Python checks.
-2. **First runs of CI jobs that have not run yet.**
-   - macOS on arm64: the CI uses `macos-26-intel` since 2026-12-26, as GitHub
-     is short of arm64 runners (actions/runner-images#15291). Start the CI
-     by hand to run arm64 too, and have it pass before a release: the disk
-     image is for arm64, and differences in rounding show only there. Go
-     back to `macos-latest` when the shortage is over; GitHub ends macOS on
-     Intel in autumn 2027. It has Qt 6.12 there, as 6.13 is
-     for arm64 only: Feusz with 6.13 on macOS is not tested on Intel.
-   - The workflows changed on 2026-12-24: actions pinned to commits, the
-     AppImage tools by checksum, `check_version.py`, and the wheel built
-     without the application.
-   - The weekly fuzz job (`.github/workflows/fuzz.yml`) has not had a
-     scheduled run. `fuzz_data.py` has run on Windows only, without
-     sanitizers, which may find more.
-   - Check the revised CI jobs on all three hosted runners, including
-     failure log collection and package version checks.
-   - Qt Image Formats: that the CI finds the module on all three systems,
-     and that the packages and the wheel hold its TIFF and WebP plugins
-     (`smoke_test.py` and the wheel's test check it).
-   - The Veusz load check with `FDR_example` skipped (its data file is
-     not in the repository).
-3. **Check the updated interactions on a desktop.**
-   - Try dragging binding targets with a mouse on each supported system,
-     including Escape and releasing outside the list. The offscreen test
-     drives the handle with press, move and release events.
-   - Check cancellation while the final file is being committed on a
-     slow drive. A write already in progress finishes before export stops.
+   - Print on a real printer, and exercise the Release build in Office:
+     PowerPoint's in-place behaviour, which needs a slide view; that a
+     refused save leaves the editor modified, that the same edit can be
+     retried and that a newer edit remains unsaved. The native test uses a
+     stand-in host.
+   - Verify the installed macOS and Linux packages: that they start, their
+     version, and that Python's licence is in them.
+   - Drag binding targets with a mouse, including Escape and releasing
+     outside the list. The offscreen test sends the events itself.
+   - Cancel an export while the final file is being committed on a slow
+     drive. A write already in progress finishes before export stops.
+2. **In the CI.** All jobs of `ci.yml` passed on 2026-12-26. Not seen yet:
+   - macOS on arm64: `ci.yml` uses `macos-26-intel`, as GitHub is short of
+     arm64 runners (actions/runner-images#15291). Start the CI by hand to run
+     arm64 too, and have it pass before a release: the disk image is for
+     arm64, and differences in rounding show only there. Intel has Qt 6.12,
+     as 6.13 is for arm64 only, so no test runs with 6.13 on macOS. Go back to
+     `macos-latest` when the shortage is over; GitHub ends macOS on Intel in
+     autumn 2027.
+   - `release.yml` since its changes of 2026-12-24: the AppImage tools by
+     checksum, the comparison of versions, and TIFF and WebP in the packages.
+   - The weekly fuzz job on its schedule.
 
-### Follow-up on the review of 25a513a
-
-- On real Word and PowerPoint installations, check that a refused save
-  leaves the editor modified, that the same edit can be retried and that
-  a newer edit remains unsaved. The native test uses a stand-in host.
-- Check the version reported by each installed package on the next
-  release run. The workflow now compares the tag, CMake and wheel
-  versions before building and checks the packaged executable afterwards.
-
-## 3. Known differences from Veusz' UI
+## 2. Known differences from Veusz' UI
 
 From the side-by-side check on 2026-12-14. Some may be intended; decide
 each one (fix, or record as a deliberate difference).
@@ -178,11 +48,12 @@ each one (fix, or record as a deliberate difference).
 | 7 | Export | File names with "/" on Windows |
 | 8 | Filter | Narrow name column; the boxes are in the name column, not in a Select column |
 | 9 | File menu | Export before Print |
-| 10 | Insert menu | Widgets in submenus by kind; Veusz has one menu with Shape as a submenu |
-| 11 | Shortcuts | Redo Ctrl+Y (Veusz Ctrl+Shift+Z); Copy as Image Ctrl+Shift+C (Ctrl+Alt+C); Rename F2 (none) |
-| 12 | Help | Example documents disabled in development builds; Python Diagnostics is Feusz' own |
+| 10 | Shortcuts | Redo Ctrl+Y (Veusz Ctrl+Shift+Z); Copy as Image Ctrl+Shift+C (Ctrl+Alt+C); Rename F2 (none) |
+| 11 | Help | Example documents disabled in development builds; Python Diagnostics is Feusz' own |
 
-## 4. Veusz' open issues
+The groups of the Insert menu are Feusz' own (`knowledge.md` §3.1).
+
+## 3. Veusz' open issues
 
 `veusz_issues_triage.csv` has the status of each issue (2026-12-23: 63
 fixed, 106 resolved, 137 open, 9 open but not verified, 91 not
@@ -213,7 +84,7 @@ relevant). Every open issue is listed below.
 | Documentation | #735 |
 | Other | #497 (z-order of shared axes), #807 (the fit's X and Y data first among its settings) |
 
-## 5. Stages E–G (from the plan)
+## 4. Stages E–G (from the plan)
 
 - **Signing:** Authenticode, Developer ID and notarisation (#831).
   Secrets in GitHub Environments. Sign the macOS bundle from the inside
@@ -242,14 +113,49 @@ relevant). Every open issue is listed below.
 - **Veusz' slow start (D15):** find the cause on three systems and
   write a workaround for Veusz users.
 - **Later scientific features:** wind roses, streamlines, probability
-  axes, importing matplotlib figures, 3D implicit functions, true
+  axes, importing matplotlib figures, true
   level-by-level adaptive refinement (with a point budget) for implicit
   functions (current `quadtree` mode refines all sign-change cells in
   one flat pass), matplotlib-style norms (symlog, centred, boundaries)
   and shared named colour scales.
 - **Data formats:** Parquet, Excel and SQLite, after demand is checked.
 
-## 6. Revisit only if circumstances change
+## 5. The window and the analysis
+
+- **Daily use.** The window as arranged on 2026-12-26 was changed once after a
+  first trial. To watch for: results added to the wrong graph, and commands
+  looked for in vain.
+- **Settings and Formatting on the right**, where names and values have more
+  room: the docks can be dragged there now. Decide after using it so.
+- **A pane for scripts** beside the console, on hold. Make it if "Run Python
+  File" is used daily and going to and fro with an editor outside is a burden:
+  a plain `.py` with `# %%` between its parts, which runs what is selected, a
+  part or all. No numbers of runs and no saved outputs.
+- **Errors** are carried to first order, and only through arithmetic, functions
+  of single values, indexing and functions of the document. Datasets that
+  come from one another (a dataset and its square, saved as datasets) still
+  count as independent, as do errors given by an expression of their own.
+- **Operations shown as commands:** customs, imports, tags removed, data of
+  more than 100 values and going back to a default are comments.
+- **Curves:** fits of several peaks at once, and baselines other than zero and
+  the line through the ends.
+- **Functions** of three running variables, and 3D implicit functions.
+- **Translation** comes last of all (owner's decision, 2026-12-26). In Japanese
+  the main window, panes, Data mode and console are translated; most names of
+  settings, the dialogs, the tutorial and the texts added since are not. Other
+  languages have what Veusz had. The names and settings of operations come
+  from their definitions in the core and cannot be translated yet.
+
+## 6. Doubts without a case
+
+Behaviour that is the same in Veusz 4.2.1 and looks wrong in the source. Find a
+case that shows a fault before changing it (D23).
+
+| Behaviour | Where (Feusz / Veusz) | Suggestion |
+|---|---|---|
+| Broken axes: `bisect_left - 1`, positions from all breaks, the added start step | `axis.cpp` / `axisbroken.py` | No visible fault found: in an xy plot, markers at the axis minimum and at a part's start were drawn. Find a failing case first |
+
+## 7. Revisit only if circumstances change
 
 - **Untrusted Python in a separate process.** Accepted risk for now (see
   `knowledge.md`). Revisit if documents from untrusted sources become
@@ -263,30 +169,3 @@ relevant). Every open issue is listed below.
 - **OLE clipboard:** Word and PowerPoint could not be made to paste an
   editable object by default and also offer PNG and SVG. Re-test if a
   new Office version changes its choice of formats.
-
-## 7. Variables, functions and analysis (stage H)
-
-The six steps were built on 2026-12-25 (`development_log.md`); the design is
-in `project_plan.md` §7.6 and D25–D33. What was seen to be missing:
-- Errors are carried to first order, and only through arithmetic, functions
-  of single values, indexing and functions of the document. Datasets that
-  come from one another (a dataset and its square, saved as datasets) still
-  count as independent, as do errors given by an expression of their own.
-- The new modes, and the window as arranged on 2026-12-26 (`UI_plan.md`),
-  have been tried by automatic tests and pictures only, and not yet in daily
-  use. To watch for: results added to the wrong graph, and commands looked
-  for in vain.
-- The names and settings of operations come from their definitions in the
-  core and are not translated. In Japanese the main window, panes, Data mode
-  and console are; most names of settings, the dialogs and the tutorial are
-  not. Other languages have what Veusz had. Translation has the lowest
-  priority of the work left (owner's decision, 2026-12-26).
-- The script pane of `UI_plan.md` §2.4 is on hold until its condition is met.
-- Showing operations as commands: customs, imports, tags removed, data of
-  more than 100 values and going back to a default are comments.
-
-### Later
-
-- Functions of three running variables, and 3D implicit functions.
-- More of the operations on curves: fits of several peaks at once, and
-  baselines other than zero and the line through the ends.

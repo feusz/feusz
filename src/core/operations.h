@@ -39,7 +39,7 @@ public:
     virtual QVariant apply(Document& doc) = 0;
     // Exactly reverse a successful apply().
     virtual void revert(Document& doc) = 0;
-    // (Feusz, UI_plan.md §2.3) What was applied, as the lines of a script
+    // (Feusz, knowledge.md §3.1) What was applied, as the lines of a script
     // that do the same to the document as it was before, wherever its
     // current widget is. What cannot be written so is told by a comment,
     // "# description": never by a command that does something else.

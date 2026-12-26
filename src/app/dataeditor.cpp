@@ -1483,7 +1483,7 @@ DataEditor::DataEditor(Document* doc, DataBrowser* browser, QWidget* parent)
     layout->addWidget(m_sheets);
     layout->addWidget(m_panel);
 
-    // (UI_plan.md §3) nothing yet: what to begin with
+    // (knowledge.md §3.1) nothing yet: what to begin with
     m_begin = new QLabel(m_table->viewport());
     m_begin->setObjectName(QStringLiteral("BeginHere"));
     m_begin->setAlignment(Qt::AlignCenter);

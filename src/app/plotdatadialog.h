@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// (Feusz, UI_plan.md §4) "Plot the chosen": which of the datasets chosen are x
+// (Feusz, knowledge.md §3.1) "Plot the chosen": which of the datasets chosen are x
 // and y, and the graph they are plotted in, asked before they are plotted
 #pragma once
 

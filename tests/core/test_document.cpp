@@ -151,7 +151,7 @@ private slots:
     }
 
     // a batch is one change to listeners, and one undo step
-    // (UI_plan.md §2.3) edits of a group are one step; others that come
+    // (knowledge.md §3.1) edits of a group are one step; others that come
     // between are their own
     void stepGroups() {
         Document doc;

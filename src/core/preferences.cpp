@@ -52,7 +52,7 @@ const std::vector<Key>& keys() {
         {"colortheme_default", QMetaType::QString, QStringLiteral("default-latest")},
         // the data picker (Veusz picker_*: its spin box takes 1 to 20)
         {"picker_to_console", QMetaType::Bool, true},
-        // (Feusz, UI_plan.md §2.3) what is done in the window told in the
+        // (Feusz, knowledge.md §3.1) what is done in the window told in the
         // console as commands
         {"console_tells", QMetaType::Bool, false},
         {"picker_to_clipboard", QMetaType::Bool, false},

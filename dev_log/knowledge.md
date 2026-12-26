@@ -1,6 +1,6 @@
 # Feusz knowledge
 
-Updated 2026-12-23. This file holds what was learned while building
+Updated 2026-12-26. This file holds what was learned while building
 Feusz:
 - facts about Veusz;
 - design decisions and how the designs work now;
@@ -24,8 +24,7 @@ The plan is `project_plan.md`; what was built when is in
   - `usertext` gives a setting another label.
   When reproducing Veusz behaviour, cite the Veusz source in a comment.
 - **Before calling something a porting error, read the Veusz source.**
-  Several "wrong" results are the same in Veusz 4.2.1 (list in
-  `future_plan.md` §1.4). Correct those with wrong numbers one by one
+  Several "wrong" results are the same in Veusz 4.2.1 (list in §7). Correct those with wrong numbers one by one
   and record each as a known difference (D23).
 - **Reproduce a review's claim before fixing it.** Also check that the
   settings let the bad value through: many guards that look missing in
@@ -203,7 +202,7 @@ The plan is `project_plan.md`; what was built when is in
 New in the Data pane switches to Data mode and puts the new dataset's
 name into editing in the table header.
 
-**The window (2026-12-26, `UI_plan.md`):**
+**The window (2026-12-26):**
 - One toolbar, always as high, refilled for each mode by `fillBar()`
   (`mainwindow_bars.cpp`). An action exists once; the bar, the menus and
   the command search (Ctrl+Shift+P) show the same one.
@@ -227,6 +226,35 @@ name into editing in the table header.
   something else. A new operation without it is a comment by default.
 - The layout saved in the settings has a version (`kLayoutVersion`). Raise
   it when docks or toolbars change, or the old state hides new ones.
+
+Decided for the window, with the reasons. (Three agents gave opinions, and the
+owner chose; the plan itself was removed once built, see `git log --
+dev_log/UI_plan.md`.)
+- **Modes on the left, no ribbon and no tabs on top.** Height is what a plot
+  lacks most, a ribbon would double the choice of the mode, and Qt has none.
+  Tabs are kept for documents or pages, should there be several.
+- **A button always makes the same thing.** It does not take the kind used
+  last (but for the axes tool, whose arrow shows the others).
+- **New, Duplicate and Delete are over the list** they act on, not on the bar.
+  The exception are the new operations of the Analysis mode, asked for after
+  the first trial.
+- **The bar has what is used often.** Print, full screen, cut, copy, paste,
+  rename and palettes are in the menus and where the thing itself is.
+- **Shapes and pictures are no annotations.** These tell what the data mean:
+  labels, keys and colour bars. `binding` is a rule, not a graph, so it is in
+  the Insert menu only.
+- **The accent colour** is for what is chosen and for the main action of a
+  mode, so that the colours of the plots stand out. States also differ by
+  shape or text, not by colour alone.
+- **The console is a dock along the bottom**, between the panes, as an entry
+  and the plot it changes are looked at together. It never opens by itself;
+  a mark on its button tells of errors. An entry is one step to undo, but only
+  the document goes back, not Python's variables or files written.
+- **No notebook.** The order in which cells ran is a hidden state, the
+  opposite of a document that knows what depends on what. Jupyter is served by
+  `import feusz`.
+- **What is told as a command is exact**, or a comment.
+- **Back and Forward** change what is looked at, never the document.
 
 ### 3.2 Dataset folders and data scopes (H1–H5, 2026-12-22)
 
@@ -508,7 +536,7 @@ The owner reshaped this design several times. The final model:
   unbounded work inside a single C call) is an accepted risk, whereas
   ways around the size checks,
   decompression bombs, and bounds errors in the data readers are
-  unintended bugs tracked for fixing in `future_plan.md` §1. File reads
+  unintended bugs, to be fixed. File reads
   by untrusted documents are not among them (next item).
 - **Untrusted documents may read any file** (owner's decision D21,
   2026-12-23): local files, network paths and devices, through
@@ -530,7 +558,7 @@ The owner reshaped this design several times. The final model:
   agent's plan was checked against the source before it was adopted.
 - Say for each finding whether it was run, read or only suspected. Of
   the static review of `a8a5a30`, several claims proved false or
-  inherited from Veusz when run (`future_plan.md` §1.4 and §1.5). Run
+  inherited from Veusz when run (§7 and §8). Run
   crash and hang cases in a separate process with a time limit.
 - Agents' sandboxes may run as another Windows account. Registry
   changes made there (OLE registration) are invisible to the user's
@@ -539,3 +567,81 @@ The owner reshaped this design several times. The final model:
   private corpus. Check the staged diff before committing.
 - Planning notes that are not for the repository (`CLAUDE.md`,
   `docs/plan`, `CL*.md`) are git-ignored.
+
+## 7. Numbers and drawings that differ from Veusz on purpose
+
+Principle 6 (`project_plan.md` §3) says that a document's meaning does not
+change, while its §9.3 allows no wrong numbers. **Decided (D23):** Veusz' wrong
+numbers are corrected one by one. For each: a case that shows the fault, a test
+with the correct numbers, `test_golden` and `test_render` updated with the
+reason, and a row here, for the migration guide.
+
+| Behaviour | Veusz 4.2.1 | Feusz |
+|---|---|---|
+| Error bars of density histograms (`CreateHistogram`, `errors=True`). 100 values in 2 bins of 0.5: density 1.0 | Divided by the number of bins: -7.05/+8.12 | Divided by the number of values, as the density is: -0.14/+0.16 |
+| Surfaces of `function3d` (`z=fn(x,y)` and the like) over logarithmic axes | Drawn at the logarithms of the positions | Drawn at the positions |
+| `function3d` over axes with a Scale (`datascale`) other than 1, except `x,y,z=fns(t)` | The function gets the numbers on the axis, and is drawn at these times the scale | The function gets the numbers of the data (axis / scale), and covers the axis |
+| Boxes of `volume3d` on logarithmic axes with a Scale other than 1 | Misplaced | At their points |
+| Reverse of the dataset plugin `Sort Text` | Ignored | Reverses the order |
+| Hide of 3D axes | Ignored: the axis is drawn | The axis is not drawn; plots keep their places |
+| Fits with Veusz' own fitter (`fitter='lm'`, or without iminuit) whose parameters are far from 1. A decay with a rate of 5e-11 | Wrong values, reported as a good fit | The same fit as in other units |
+| Fits limited to the range of an axis (`fitRange`) with a Scale (`datascale`) other than 1 | The scaled numbers on the axis are compared with the data: other points are fitted, or none | The points on the axis are fitted |
+| The function with its values (`outExpr`) of a fit: names with `_`; negative values before `**`; data given as an expression | `a_1` is taken as `a`, `_` and `1`; `-1.5**2`; `2.0*xd+1` | `a_1` is replaced; `(-1.5)**2`; `2.0*(xd+1)` |
+| Contour fills of a flat area at the lowest level | Empty | Filled |
+| Lines with steps under 0.01pt: functions with many steps, contours, implicit curves. A function with 100000 steps over 10cm | Cut at each such step, or not drawn at all | Drawn whole |
+| Colours with the scaling `squared` from a high to a low value | All the first colour | The whole colour map |
+| Colours with the scaling `log` when all values are equal | Transparent | The first colour |
+| Automatic range of a log axis with a fit, bars, boxes, an image, contours or a vector field that have values of 0 or below | From 1e-99 | From the least positive value |
+| Automatic range of an axis with a fit whose data have a missing value | The data are left out | The other values |
+| Automatic range of an axis to which several axes are linked | From the plots on the last of them | From the plots on all |
+| Labels of an axis in the mode `labels` that goes from high to low | None | Shown |
+| The name of a dataset within a string of an expression: `len('a x b')` with a dataset `x` | Replaced, so the expression fails | Text |
+| Values in the gap of a vertical broken axis | Placed from the top: 5 above 9 | In the gap |
+| Cumulative density histograms. 100 values in 2 bins of 0.5 | The densities are added without the bins' widths: 1 and 2 | The integral of the density, which ends at 1: 0.5 and 1 |
+| Automatic range of `stacked` and `stacked-area` bars whose datasets have different lengths | Up to the end of the shortest dataset, so later bars may be cut off | All the bars |
+| Colour bar of points whose markers' fill has no colour map or is hidden | The fill's map | The map drawn: of the border, the line or the error bars |
+| Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
+| `ImportFileND()` with `shape` or `encoding`, as the import dialog saves its links | Both are ignored when the document is opened, so the data have another shape | Used |
+| Links to files with an option that is false or 0 where its default is not, such as `mult=0.0` of the Gnuplot plugin | The option is not saved, so the default is used when the document is opened | Saved |
+
+## 8. Claims checked and dropped
+
+From the review of `a8a5a30`. Do not work on these again without new evidence.
+
+- `PageView::wheelEvent()`: no fault in the order of the two directions.
+- `applyColorScheme()` with the palette the application started with: Qt
+  takes it as the system's, which it follows again.
+- `volume3D`, `surface3D`: `constScanLine(0)` of an empty image gives no line,
+  and none is read. Images off the range, reversed or on log axes are cropped
+  without an error. Bindings are only allowed where they are not reported.
+  `evaluate_grid()` checks the shape of its result.
+- Automatic date axes may start one interval before the tick below the data
+  (the sign of `deltamin`, `bestTickFinder()`), as in Veusz: kept so by the
+  owner's decision (2026-12-24).
+- `RecordingEngine::drawPolygon` does not close the outlines of 3D
+  surfaces, to match the SVG of Veusz; its pens have no dash offset.
+- `emfwriter.cpp` expands markers before it looks for transparent colours,
+  and then looks at the expanded list, so none are missed.
+- Negative and NaN colour fractions in `palette.cpp` are handled.
+- An error cleared in the data editor becomes 0, "no error", on purpose
+  (Veusz #640).
+- The returns of `QSaveFile::write()`: `commit()`, which is checked, fails
+  after a failed write.
+- `columns <= 0` in a key, `aspect <= 0` and `surfacesteps < 2`: the
+  settings refuse such values, so the code is not reached. An infinite
+  tick label scale is refused as well.
+- A colour map with a huge `-stepN`: `AddCustom` refused both forms
+  tried. A hatch spacing of 0.00001pt finished normally.
+- A UTF-8 byte order mark: such a file loads.
+- Defaults in `plugin_field.py`: Veusz' `default` is `None` too for
+  `FieldText` and `FieldCombo`. Only its dialog shows `''` or the first
+  item.
+- A dataset expression that stays empty after its input is defined: not
+  a poisoned cache. The expression had failed, which is now reported.
+- Blank cells before a header `+-` that comes below the first rows of a CSV
+  file are left out of the data on its left. The error bars start at that
+  header too, so the two still match; keeping the blanks would move them apart.
+- NUL characters in the script of an HDF5 document: it has them escaped.
+- NaN and infinite points or colours in 3D plots: no undefined behaviour
+  (ASan and UBSan). The colours of lit surfaces cannot overflow: the settings
+  limit the lights.

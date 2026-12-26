@@ -6639,7 +6639,7 @@ private slots:
         QVERIFY(w.findChild<QDockWidget*>(QStringLiteral("EditingDock"))->isVisible());
     }
 
-    // (UI_plan.md §3, §4) one toolbar of one height, with each mode's
+    // (knowledge.md §3.1) one toolbar of one height, with each mode's
     // commands; Ctrl+E there and back; the Data pane out of the way
     void modeBars() {
         MainWindow w;
@@ -7071,7 +7071,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §3) with two graphs, functions and results go into the
+    // (knowledge.md §3.1) with two graphs, functions and results go into the
     // one chosen, which is told
     void targetGraph() {
 #ifndef FEUSZ_WITH_PYTHON
@@ -7127,7 +7127,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §4) the datasets chosen plotted: which is x is asked
+    // (knowledge.md §3.1) the datasets chosen plotted: which is x is asked
     void plotDataDialog() {
         MainWindow w;
         w.show();
@@ -7165,7 +7165,7 @@ private slots:
         w.document()->setModified(false);
     }
 
-    // (UI_plan.md §3) results out of date are told in every mode, and all
+    // (knowledge.md §3.1) results out of date are told in every mode, and all
     // calculated at once, each after what it uses
     void outOfDateTold() {
 #ifndef FEUSZ_WITH_PYTHON
@@ -7211,7 +7211,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §3) the page beside the editor of a part follows it; what
+    // (knowledge.md §3.1) the page beside the editor of a part follows it; what
     // is added is seen there, the mode staying
     void pageBesideParts() {
 #ifndef FEUSZ_WITH_PYTHON
@@ -7291,7 +7291,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §3) the Data mode without data says how to begin
+    // (knowledge.md §3.1) the Data mode without data says how to begin
     void dataBegin() {
         MainWindow w;
         w.show();
@@ -7308,7 +7308,7 @@ private slots:
         w.document()->setModified(false);
     }
 
-    // (UI_plan.md §3) Back and Forward: where the user was, the document as
+    // (knowledge.md §3.1) Back and Forward: where the user was, the document as
     // it is
     void backAndForward() {
         MainWindow w;
@@ -7356,7 +7356,7 @@ private slots:
         w.document()->setModified(false);
     }
 
-    // (UI_plan.md §2.3) what is entered in the console has several lines,
+    // (knowledge.md §3.1) what is entered in the console has several lines,
     // is one step to undo, and is completed
     void consoleBlocks() {
 #ifndef FEUSZ_WITH_PYTHON
@@ -7475,7 +7475,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §2.3) what the console runs goes on by itself and can be
+    // (knowledge.md §3.1) what the console runs goes on by itself and can be
     // stopped; the document meanwhile is the user's to change too
     void consoleStop() {
 #ifndef FEUSZ_WITH_PYTHON
@@ -7565,7 +7565,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §2.3) what is done in the window is told as commands; run
+    // (knowledge.md §3.1) what is done in the window is told as commands; run
     // on another document they make the same one
     void consoleTells() {
 #ifndef FEUSZ_WITH_PYTHON
@@ -7651,7 +7651,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §2.3) a Python file run on the document shown, and again
+    // (knowledge.md §3.1) a Python file run on the document shown, and again
     void consoleRunFile() {
 #ifndef FEUSZ_WITH_PYTHON
         QSKIP("built without Python");
@@ -7696,7 +7696,7 @@ private slots:
 #endif
     }
 
-    // (UI_plan.md §4.3) commands, widgets and data found by their names
+    // (knowledge.md §3.1) commands, widgets and data found by their names
     void commandSearch() {
         MainWindow w;
         w.show();
@@ -7750,7 +7750,7 @@ private slots:
         w.document()->setModified(false);
     }
 
-    // (UI_plan.md §2.2) the console from its button or key: under the page
+    // (knowledge.md §3.1) the console from its button or key: under the page
     // only, the panes at the sides as high as before; the focus there and
     // back
     void consoleShown() {

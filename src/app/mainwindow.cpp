@@ -150,7 +150,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                     : prefs.value(QStringLiteral("dirname")).toString();
     if (m_dirname.isEmpty())
         m_dirname = QDir::homePath();
-    // (UI_plan.md §2.2) the panes at the sides keep their height when the
+    // (knowledge.md §3.1) the panes at the sides keep their height when the
     // console is shown: it is under the page only
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
@@ -868,7 +868,7 @@ void MainWindow::createActions() {
     search->setObjectName(QStringLiteral("ViewFindCommand"));
     search->setStatusTip(tr("Find a command, a widget, data or a function by its name"));
 #ifdef FEUSZ_WITH_PYTHON
-    // (Feusz, UI_plan.md §2.2) the console, on the bar of the modes too
+    // (Feusz, knowledge.md §3.1) the console, on the bar of the modes too
     m_consoleAction = view->addAction(tr("&Console"), QKeySequence(tr("Ctrl+J")), this,
                                       [this](bool on) { showConsole(on); });
     m_consoleAction->setObjectName(QStringLiteral("ViewConsole"));
@@ -877,7 +877,7 @@ void MainWindow::createActions() {
     m_consoleAction->setToolTip(tr("Python, to change the document or to calculate (Ctrl+J)"));
     m_consoleAction->setStatusTip(tr("Show or hide the Python console"));
 #endif
-    // (UI_plan.md §3) back to what was looked at: the document stays as it is
+    // (knowledge.md §3.1) back to what was looked at: the document stays as it is
     view->addSeparator();
     m_back = view->addAction(tr("&Back"), QKeySequence(tr("Alt+Left")), this, [this] { goPlace(-1); });
     m_back->setObjectName(QStringLiteral("ViewBack"));
@@ -1096,7 +1096,7 @@ void MainWindow::createActions() {
     QMenu* toolsMenu = menuBar()->addMenu(tr("&Tools"));
     toolsMenu->setObjectName(QStringLiteral("ToolsMenu"));
 #ifdef FEUSZ_WITH_PYTHON
-    // (Feusz, UI_plan.md §2.3) a script on the document shown, only when
+    // (Feusz, knowledge.md §3.1) a script on the document shown, only when
     // asked; under the plugins
     m_runFile = new QAction(tr("&Run a Python file…"), this);
     m_runFile->setObjectName(QStringLiteral("ToolsRunFile"));

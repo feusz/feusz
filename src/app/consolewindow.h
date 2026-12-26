@@ -27,8 +27,8 @@ class Console;
 namespace feusz::app {
 
 // Veusz _CommandEdit: what is typed, with a history of what was entered,
-// searched by its beginning with the up and down keys. Feusz (UI_plan.md
-// §2.3): of several lines, growing with them; Return enters what is whole
+// searched by its beginning with the up and down keys. Feusz (knowledge.md
+// §3.1): of several lines, growing with them; Return enters what is whole
 // and else goes to a new line, Shift+Return is always a new line, and
 // Ctrl+Return always enters; what is pasted is not run. Tab completes.
 class CommandEdit : public QPlainTextEdit {
@@ -95,7 +95,7 @@ public:
 
     QTextEdit* output() const { return m_output; }
     CommandEdit* input() const { return m_input; }
-    // (UI_plan.md §2.3) what is entered runs on a thread of its own: enter()
+    // (knowledge.md §3.1) what is entered runs on a thread of its own: enter()
     // waits this long (ms; -1: until the end) before it goes on by itself.
     // Default 100
     static void setWait(int ms);
@@ -115,7 +115,7 @@ public:
     // what may follow the text before the cursor: in a string the paths of
     // widgets and settings and the names of data, else Python's names
     CommandEdit::Completions completions(const QString& before) const;
-    // (UI_plan.md §2.3) what is done in the window told as commands too, as
+    // (knowledge.md §3.1) what is done in the window told as commands too, as
     // it is done; what cannot be written as one as a comment
     void setTells(bool on);
     bool tells() const { return m_tells; }

@@ -63,7 +63,7 @@ public:
     // (Feusz) while a script changes the document again and again, drawn a
     // few times a second at most; and once at its end
     void setBusy(bool busy);
-    // (Feusz, UI_plan.md §3) only to look at, beside an editor: the widgets
+    // (Feusz, knowledge.md §3.1) only to look at, beside an editor: the widgets
     // `marked` framed, and `target` (where something would be added) by a
     // dashed line; a click tells the widget there (widgetClicked()), and
     // nothing is dragged

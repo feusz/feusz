@@ -1,10 +1,12 @@
 # Feusz development log
 
-What was built, in order, from 2026-12-02 to 2026-12-23. Commit IDs are
+What was built, in order, from 2026-12-02 on. Commit IDs are
 given so the details can be found with `git show`. From 12-03 to 12-06
 many commits appear twice in `git log`, once from the fork and once from
 `main`; only one ID is given. Plan references (D1–D20, stages A–G) are
-to `project_plan.md`.
+to `project_plan.md`. Sections 1.1 to 1.3 of `future_plan.md` held the
+corrections of the review of `a8a5a30`; all are done, and they were removed. Its
+sections 1.4 and 1.5 are now 7 and 8 of `knowledge.md`.
 
 ## 2026-12-02: plan
 
@@ -659,7 +661,7 @@ source code was changed.
   on the same headers, gives the same; as there, a `BLANK` that is not an
   integer, or in a floating-point image, is ignored.
 - `TNULLn` in tables was ignored too, and is now NaN. Veusz differs here,
-  so this is a known difference (D23, `future_plan.md` §1.4).
+  so this is a known difference (D23, `knowledge.md` §7).
 - A document linked to such a file changes when it is loaded again.
 - Tests: `fitsUndefined` (`test_datasets`). All 22 CTest targets pass
   (Release, Windows). macOS and Linux were not run.
@@ -789,7 +791,7 @@ source code was changed.
   the errors by the number of bins instead of the number of values, as
   Veusz does. They are now scaled as the density is: 100 values in 2 bins
   of 0.5 give 1.0 -0.14/+0.16, where it was -7.05/+8.12 (D23,
-  `future_plan.md` §1.4). Values outside the bins do not count, and
+  `knowledge.md` §7). Values outside the bins do not count, and
   without any value in the bins the errors are NaN, as the density is.
 - Existing documents show the new error bars when opened: histograms are
   computed again. No example of Veusz has such errors. The histogram
@@ -804,7 +806,7 @@ source code was changed.
 
 - Surfaces of `function3d` over a logarithmic axis were drawn at the
   logarithms of their positions, as in Veusz. They are now drawn at the
-  positions (D23, `future_plan.md` §1.4).
+  positions (D23, `knowledge.md` §7).
 - `Axis3D::transformFromAxis` is now the inverse of `transformToAxis`. It
   divided by the axis' Scale before the exponential, which misplaced the
   boxes of `volume3d` on logarithmic axes with a Scale.
@@ -824,7 +826,7 @@ source code was changed.
 
 - `Sort Text` ignored its Reverse option, as in Veusz (`dout[::1]`). It now
   reverses the order, with and without a dataset to sort by, as `Sort` does
-  for numbers (D23, `future_plan.md` §1.4). Documents that set the option
+  for numbers (D23, `knowledge.md` §7). Documents that set the option
   show the other order when opened.
 - Corrected in `adapt_veusz_plugins.py` (step 6), which generates
   `datasetplugin.py`. It stops if Veusz' line is not found once. Before the
@@ -836,7 +838,7 @@ source code was changed.
 ### Hide of 3D axes
 
 - A hidden 3D axis was drawn all the same, as in Veusz. Its line, ticks,
-  labels and grid lines are now left out (D23, `future_plan.md` §1.4), as
+  labels and grid lines are now left out (D23, `knowledge.md` §7), as
   for 2D axes. Its range still places the plots, and the box of the graph
   is a setting of the graph (Border).
 - None of Veusz' examples hides a 3D axis.
@@ -912,7 +914,7 @@ Found on the way:
 - The automatic range of the axis ended with the shortest dataset. It now
   covers all the bars, and leaves out infinite values.
 - Not changed: the modes of Veusz draw missing values as 0. Their range
-  ends with the shortest dataset, as in Veusz (now in `future_plan.md` §1.4).
+  ends with the shortest dataset, as in Veusz (now in `knowledge.md` §7).
 - Tests: `barsStackedRelativeMissing` (`test_render`), seen to fail before.
   All 22 CTest targets pass (Release, Windows). macOS and Linux were not
   run.
@@ -926,7 +928,7 @@ Found on the way:
   above, so a flat area at the highest level was left empty.
 - One difference from Veusz is kept: the lowest fill includes its level.
   Veusz leaves a flat area at the lowest value empty (now in
-  `future_plan.md` §1.4).
+  `knowledge.md` §7).
 - Levels given from high to low are filled between, too.
 - Levels that are not finite, such as those of a log scale with negative
   limits, are left out. If none is left there is a warning.
@@ -942,7 +944,7 @@ Found on the way:
   did not seem to follow, and the line was cut. A function with 30000 steps
   over 10cm lost a sixth of its length, and one with 100000 was not drawn at
   all; dashes started again at each cut. The code is Veusz' (`polylineclip.cpp`),
-  so this is a known difference (`future_plan.md` §1.4). It now remembers
+  so this is a known difference (`knowledge.md` §7). It now remembers
   where the line ends. Test: `clippingSmallSteps`.
 - Implicit curves: the pieces of the cells are joined by an index of their
   ends (84ms for a curve that took 1.3s, and the time no longer grows with the
@@ -963,7 +965,7 @@ Found on the way:
 
 - `applyScaling`: `squared` from a high to a low value gave the first colour
   everywhere, and `log` with equal limits, as for a constant image, gave no
-  colour. Both are inherited from Veusz (`future_plan.md` §1.4). Test:
+  colour. Both are inherited from Veusz (`knowledge.md` §7). Test:
   `colorScaling`.
 
 ### A copied plot kept when Feusz exits
@@ -989,7 +991,7 @@ Found on the way:
   last of them only. Test: `severalLinkedAxes`.
 - Axes in the mode `labels` drew no labels if they go from high to low.
   Test: `labelsReversedAxis`.
-- All come from Veusz (`future_plan.md` §1.4).
+- All come from Veusz (`knowledge.md` §7).
 
 ### Small drawing errors
 
@@ -1075,14 +1077,14 @@ These dialogs stay open while the document is worked on.
 - A value between two breaks is placed at the middle of the gap. On a vertical
   axis the place was measured from the top, so with breaks at 2 and 8 and the
   gap at 0.2 of the height, a label at 5 was above one at 9. The fault is
-  Veusz' (`future_plan.md` §1.4). Test: `brokenAxisGap`.
+  Veusz' (`knowledge.md` §7). Test: `brokenAxisGap`.
 - Date axes: the case for the sign of `deltamin` is in the test `dateTicks`: data
   from 1 January 01:00 make the axis start on 31 December. It adds an empty
   interval, not a wrong number, so it waits for the owner's decision.
 
 ### Cumulative densities, and the range of stacked bars (2026-12-24)
 
-Decided by the owner; both differ from Veusz (`future_plan.md` §1.4).
+Decided by the owner; both differ from Veusz (`knowledge.md` §7).
 
 - Cumulative density histograms are integrals of the density: the counts so
   far divided by all counts, so they end at 1. Veusz adds the densities
@@ -1601,7 +1603,7 @@ the errors.
 from the console: it was missing among the commands these know. Found with a
 sample document for the release build. A test now calls every command there is.
 
-## 2026-12-26: The window rearranged (`UI_plan.md`, stages 1–6)
+## 2026-12-26: The window rearranged (stages 1–6)
 
 **Bars and modes (stages 1 and 3)**
 - The bar on the left has names under its icons, marks for problems and the
@@ -1775,7 +1777,7 @@ for macOS.
   (`/fsanitize=address`) as well: no fault.
 - The next run passed on Windows, Ubuntu and with the sanitizers. The macOS
   job never got a runner (GitHub is short of arm64 ones), so the CI now uses
-  `macos-26-intel`, and arm64 only when started by hand (`future_plan.md` §2).
+  `macos-26-intel`, and arm64 only when started by hand (`future_plan.md` §1).
 - The first run on `macos-26-intel` did not get past the compiler cache in 88
   minutes: Homebrew has no ready-made packages for Intel any more, and built
   CMake, OpenSSL and more for ccache, with LLVM and Rust still to come. The CI
@@ -1798,3 +1800,13 @@ for macOS.
   this for Feusz' lines only, now for Veusz' too. Seen on Windows as well with
   the scene turned by 1e-14 degrees; lines that are really missing are still
   found (tried with grid lines hidden).
+
+## 2026-12-26: Notes and builds tidied
+
+- All jobs of the CI passed.
+- `UI_plan.md`, its picture and the three opinions on the UI were removed, as
+  the plan is built. The decisions that last are in `knowledge.md` §3.1, what
+  is left to do in `future_plan.md` §5. The comments in the code point there.
+- `future_plan.md` holds only what is still to do. The corrected differences
+  from Veusz, for the migration guide, and the claims checked and dropped are
+  now `knowledge.md` §7 and §8.

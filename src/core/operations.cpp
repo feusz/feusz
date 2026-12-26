@@ -853,7 +853,7 @@ void OperationMultiple::revert(Document& doc) {
     m_applied = 0;
 }
 
-// --- as commands (UI_plan.md §2.3) ---
+// --- as commands (knowledge.md §3.1) ---
 
 namespace {
 

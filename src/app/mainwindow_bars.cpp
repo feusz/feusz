@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// (Feusz, UI_plan.md) The main window's bars: the modes on the left with the
+// (Feusz, knowledge.md §3.1) The main window's bars: the modes on the left with the
 // console's button; one toolbar, of one height in every mode, whose middle is
 // the mode's commands; the pages and the zoom under the page; and where a
 // function, an equation or a result is put ("Add to: page1 / graph2").
