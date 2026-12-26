@@ -21,7 +21,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS on Intel: since November 2026 GitHub is short of arm64 runners,
+        # and their jobs are cancelled before they start
+        # (actions/runner-images#15291). arm64 runs when started by hand.
+        # Back to macos-latest alone once it is over; GitHub ends macOS on
+        # Intel in autumn 2027.
+        os: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '["ubuntu-latest", "windows-latest", "macos-26-intel", "macos-latest"]'
+          || '["ubuntu-latest", "windows-latest", "macos-26-intel"]') }}
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

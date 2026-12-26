@@ -126,6 +126,12 @@ Do not work on these again without new evidence.
      licence is in them. Windows passed the
      installed SVG and bundled Python checks.
 2. **First runs of CI jobs that have not run yet.**
+   - macOS on arm64: the CI uses `macos-26-intel` since 2026-12-26, as GitHub
+     is short of arm64 runners (actions/runner-images#15291). Start the CI
+     by hand to run arm64 too, and have it pass before a release: the disk
+     image is for arm64, and differences in rounding show only there. Go
+     back to `macos-latest` when the shortage is over; GitHub ends macOS on
+     Intel in autumn 2027.
    - The workflows changed on 2026-12-24: actions pinned to commits, the
      AppImage tools by checksum, `check_version.py`, and the wheel built
      without the application.

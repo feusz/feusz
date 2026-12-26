@@ -1773,3 +1773,6 @@ for macOS.
   width.
 - The core and GUI tests were run with MSVC's address sanitizer
   (`/fsanitize=address`) as well: no fault.
+- The next run passed on Windows, Ubuntu and with the sanitizers. The macOS
+  job never got a runner (GitHub is short of arm64 ones), so the CI now uses
+  `macos-26-intel`, and arm64 only when started by hand (`future_plan.md` §2).
