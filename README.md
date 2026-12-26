@@ -314,8 +314,8 @@ python3.13 -m pip install --target "<folder>" iminuit
 
 Feusz looks there last, when it starts. The workflow
 `.github/workflows/release.yml` makes the packages on GitHub Actions: a
-zip for Windows (x64), a disk image for macOS (Apple silicon) and an
-AppImage for Linux (x86_64), each checked by `smoke_test.py`; a tag `v*`
+zip for Windows (x64), disk images for macOS (`arm64` for Apple silicon,
+`x86_64` for Intel) and an AppImage for Linux (x86_64), each checked by `smoke_test.py`; a tag `v*`
 makes a draft release of them. They are not signed yet, so Windows
 SmartScreen and macOS Gatekeeper warn on first start (on macOS: open it
 with the context menu's Open). With the zip, the OLE plots are

@@ -23,13 +23,14 @@ done is in `development_log.md`, background in `knowledge.md`, the plan in
 2. **In the CI.** All jobs of `ci.yml` passed on 2026-12-26. Not seen yet:
    - macOS on arm64: `ci.yml` uses `macos-26-intel`, as GitHub is short of
      arm64 runners (actions/runner-images#15291). Start the CI by hand to run
-     arm64 too, and have it pass before a release: the disk image is for
-     arm64, and differences in rounding show only there. Intel has Qt 6.12,
+     arm64 too, and have it pass before a release: one of the disk images is
+     for arm64, and differences in rounding show only there. Intel has Qt 6.12,
      as 6.13 is for arm64 only, so no test runs with 6.13 on macOS. Go back to
      `macos-latest` when the shortage is over; GitHub ends macOS on Intel in
      autumn 2027.
    - `release.yml` since its changes of 2026-12-24: the AppImage tools by
-     checksum, the comparison of versions, and TIFF and WebP in the packages.
+     checksum, the comparison of versions, TIFF and WebP in the packages, the
+     disk image for Intel, and the oldest macOS taken from Qt.
    - The weekly fuzz job on its schedule.
 
 ## 2. Known differences from Veusz' UI

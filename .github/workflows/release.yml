@@ -2,12 +2,13 @@
 name: Release
 
 # Feusz as a program for each OS (plan §11, D5): a zip for Windows, a disk
-# image for macOS and an AppImage for Linux, each with the Python Feusz
+# image each for macOS on Apple silicon and on Intel, and an AppImage for
+# Linux, each with the Python Feusz
 # embeds (D17) and numpy. cmake/FeuszPackaging.cmake installs them, and
 # tools/packaging/smoke_test.py runs each as a user would before it is kept.
 # A tag v* also makes a draft GitHub release with them; the owner publishes
 # it. Not yet: signing (Authenticode, Developer ID and notarisation; their
-# secrets go in an environment), a Windows installer, macOS on Intel.
+# secrets go in an environment), a Windows installer.
 on:
   workflow_dispatch:
   # (also on pushes to main that touch packaging: the owner pushes to main
@@ -48,6 +49,9 @@ jobs:
             os: windows-latest
           - name: macOS arm64
             os: macos-latest
+          # (GitHub ends its Intel runners in autumn 2027)
+          - name: macOS x86_64
+            os: macos-26-intel
           # the oldest supported Ubuntu: an AppImage runs on systems with
           # the same or a newer C library
           - name: Linux x86_64
@@ -77,12 +81,26 @@ jobs:
       # newest release) cannot read Qt's repository from Qt 6.11 on, which keeps
       # each compiler's packages apart (aqtinstall #1000, fixed in its master):
       # Windows stays on Qt 6.10 until an aqtinstall release reads it.
+      # macOS on Intel: Qt 6.12 is the last with programs for it.
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
+          version: >-
+            ${{ runner.os == 'Windows' && '6.10.*'
+            || (runner.os == 'macOS' && runner.arch == 'X64') && '6.12.*' || '6.*' }}
           modules: qtimageformats
           cache: true
+
+      # Without it, the compiler builds for the runner's own macOS, and Feusz
+      # would not start on an older one that Qt supports. CMake, vcpkg's
+      # builds included, takes it from the environment.
+      - name: Oldest macOS supported (that of Qt)
+        if: runner.os == 'macOS'
+        run: |
+          target=$(otool -l "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" | awk '$1 == "minos" && !v { v = $2 } END { print v }')
+          test -n "$target"
+          echo "macOS $target"
+          echo "MACOSX_DEPLOYMENT_TARGET=$target" >> "$GITHUB_ENV"
 
       # D17: the Python embedded and shipped is the latest stable release
       - name: Install Python
@@ -94,7 +112,10 @@ jobs:
       - name: Install numpy
         run: python -m pip install numpy
 
+      # (macOS: not the packages of ci.yml, built for the runner's macOS)
       - uses: ./.github/actions/setup-vcpkg
+        with:
+          cache-prefix: ${{ runner.os == 'macOS' && 'vcpkg-release' || 'vcpkg' }}
 
       - name: Configure
         shell: bash
@@ -144,12 +165,18 @@ jobs:
         run: |
           cmake --install build --config Release --component app --prefix stage
           cmake --install build --config Release --component bundled_python --prefix stage
+          # (built for this processor, and for the oldest macOS chosen above)
+          arch=$(uname -m)
+          program=stage/feusz.app/Contents/MacOS/feusz
+          test "$(lipo -archs "$program")" = "$arch"
+          minos=$(otool -l "$program" | awk '$1 == "minos" { print $2 }')
+          test "$minos" = "$MACOSX_DEPLOYMENT_TARGET"
           codesign --force --deep --sign - stage/feusz.app
-          python -I tools/packaging/smoke_test.py stage/feusz.app/Contents/MacOS/feusz smoke
+          python -I tools/packaging/smoke_test.py "$program" smoke
           mv stage/feusz.app stage/Feusz.app
           ln -s /Applications stage/Applications
           hdiutil create -volname "Feusz $FEUSZ_VERSION" -srcfolder stage -format UDZO \
-            "feusz-$FEUSZ_VERSION-macos-arm64.dmg"
+            "feusz-$FEUSZ_VERSION-macos-$arch.dmg"
 
       # ---- Linux: linuxdeploy (and its Qt plugin) gathers the libraries,
       # then the Python is added (linuxdeploy must not rewrite numpy's) and
@@ -200,7 +227,7 @@ jobs:
       - name: Keep the package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: feusz-${{ env.FEUSZ_VERSION }}-${{ runner.os }}
+          name: feusz-${{ env.FEUSZ_VERSION }}-${{ runner.os }}-${{ runner.arch }}
           path: |
             feusz-*.zip
             feusz-*.dmg
@@ -211,7 +238,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: smoke-${{ runner.os }}
+          name: smoke-${{ runner.os }}-${{ runner.arch }}
           path: smoke
           if-no-files-found: ignore
 

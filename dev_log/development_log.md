@@ -1863,3 +1863,13 @@ for macOS.
   one step. Tests: `peakFits`, `peakFitsFindTheirStart`, `peakFitsShown`.
 - Whether a peak asked for is really there is not judged: its error and chi^2
   have to be looked at.
+
+## 2026-12-26: Disk image for macOS on Intel
+
+- `release.yml` also packages macOS on Intel (`macos-26-intel`, Qt 6.12, the last
+  for it). The disk images are named by processor: `macos-arm64`, `macos-x86_64`.
+- Both are built for the oldest macOS their Qt supports, read from QtCore (14.4
+  for Qt 6.12 by its documentation). Before, no target was set, so the compiler
+  took the runner's macOS. The job checks the program's processor and its oldest
+  macOS. HDF5 is built for the same macOS, with a cache apart from the CI's.
+- The draft release needs all four packages. Not yet run on GitHub.
