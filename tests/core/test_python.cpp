@@ -903,7 +903,11 @@ private slots:
         const auto sum = [](int n) {
             return QStringLiteral("sum([") + QStringLiteral("x,").repeated(n) + QStringLiteral("])");
         };
-        QCOMPARE(value(sum(2000).toLatin1().constData()), (Column{2000, 4000}));
+        // (failed once in the CI, 2026-12-26, for a reason not told)
+        const Column long2000 = value(sum(2000).toLatin1().constData());
+        QVERIFY2(!long2000.empty(),
+                 qPrintable(doc.evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'))));
+        QCOMPARE(long2000, (Column{2000, 4000}));
         const QString longer = sum(6000);
         value(longer.toLatin1().constData());
         const QString log = doc.evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'));

@@ -132,6 +132,8 @@ Do not work on these again without new evidence.
      image is for arm64, and differences in rounding show only there. Go
      back to `macos-latest` when the shortage is over; GitHub ends macOS on
      Intel in autumn 2027.
+   - `substitutionTexts` failed once in the sanitizers job (2026-12-26) and the
+     cause is not known. If it fails again, the log shows the reason.
    - The workflows changed on 2026-12-24: actions pinned to commits, the
      AppImage tools by checksum, `check_version.py`, and the wheel built
      without the application.

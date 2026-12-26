@@ -1776,3 +1776,13 @@ for macOS.
 - The next run passed on Windows, Ubuntu and with the sanitizers. The macOS
   job never got a runner (GitHub is short of arm64 ones), so the CI now uses
   `macos-26-intel`, and arm64 only when started by hand (`future_plan.md` §2).
+- The first run on `macos-26-intel` did not get past the compiler cache in 88
+  minutes: Homebrew has no ready-made packages for Intel any more, and built
+  CMake, OpenSSL and more for ccache, with LLVM and Rust still to come. The CI
+  now takes ccache's own release and the Ninja of the runner, nothing from
+  Homebrew, and a job ends after two hours.
+- `substitutionTexts` (`test_python`) failed once with the sanitizers: an
+  untrusted `sum([x,x,...])` of 2000 items gave no values. The run before had
+  passed with the same sources and Python. Not the limit of 10 s, by the times
+  of the runs. Not reproduced on Windows: 60 runs with Python 3.12, 165 with
+  3.15.3. The cause is not known; the test now shows the reason.

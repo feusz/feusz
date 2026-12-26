@@ -18,6 +18,8 @@ jobs:
   build-test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    # (not the 6 hours of GitHub, should a step hang)
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -73,15 +75,20 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
+      # (not from Homebrew, which has no ready-made packages for Intel any
+      # more: it builds them, and LLVM and Rust with them, for hours. The
+      # runners have Ninja.)
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja
+        run: command -v ninja || python -m pip install ninja
 
       - name: Compiler cache
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: ci-${{ matrix.os }}
           max-size: 1G
+          # (binary: ccache's own release, its checksum checked by the action)
+          install: ${{ runner.os == 'macOS' && 'binary' || 'detect' }}
 
       - name: Configure
         run: >
