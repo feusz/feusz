@@ -20,6 +20,7 @@
 
 class QAction;
 class QFileSystemWatcher;
+class QFrame;
 class QLabel;
 class QMenu;
 class QMimeData;
@@ -51,6 +52,7 @@ class DataEditor;
 class AnalysisPane;
 class FunctionsPane;
 class PartsPane;
+struct InsertGroup;
 class VariablesPane;
 class FormattingTabs;
 class NameColumnFit;
@@ -407,14 +409,17 @@ private:
     void updateBar();
     void styleBars();
     QAction* insertActionOf(const QString& type) const;
-    QAction* insertMenuAction(const char* name, const QString& text, const QString& tip,
-                              const char* iconName, const QStringList& types);
+    QAction* insertMenuAction(const InsertGroup& group);
+    // the status tip of `a` with the key of `command`, as it is now
+    void tellKeys(QAction* a, QAction* command);
     void addSceneViews(QMenu* menu);
     QToolBar* m_bar = nullptr;
     QToolBar* m_modeBar = nullptr;
     std::array<QList<QAction*>, kModes> m_barActions;
     QString m_mainStyle; // (of the button of a mode's main command)
     bool m_styling = false;
+    QFrame* m_clickModes = nullptr; // (what a click on the page does)
+    QAction* m_rangeTool = nullptr; // (of those for the axes, the one used last)
     QAction *m_barUndo = nullptr, *m_barRedo = nullptr, *m_barXY = nullptr, *m_plotData = nullptr,
             *m_showValue = nullptr, *m_plotFunction = nullptr, *m_showEquation = nullptr,
             *m_fitFunction = nullptr, *m_calculate = nullptr, *m_calculateAll = nullptr,

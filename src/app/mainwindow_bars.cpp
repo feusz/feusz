@@ -2,7 +2,7 @@
 // (Feusz, UI_plan.md) The main window's bars: the modes on the left with the
 // console's button; one toolbar, of one height in every mode, whose middle is
 // the mode's commands; the pages and the zoom under the page; and where a
-// function, an equation or a result is put ("Into: page1 / graph2").
+// function, an equation or a result is put ("Add to: page1 / graph2").
 #include "mainwindow.h"
 
 #include "analysispane.h"
@@ -20,6 +20,7 @@
 #include "dataeditor.h"
 #include "functionspane.h"
 #include "icons.h"
+#include "insertgroups.h"
 #include "pageview.h"
 #include "plotdatadialog.h"
 #include "shortcutsdialog.h"
@@ -32,9 +33,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollArea>
+#include <QStatusBar>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
@@ -47,6 +51,8 @@ namespace feusz::app {
 namespace {
 
 constexpr char kInstant[] = "feuszInstantMenu"; // (its button only opens the menu)
+constexpr char kSpare[] = "feuszSpareText"; // (its name goes first where the bar is narrow)
+constexpr char kTold[] = "feuszToldKeys";   // (its status tip as made here: tellKeys())
 
 // the field being typed in, if it has something of its own to undo or redo:
 // the buttons then do as the keys, which such a field takes first
@@ -83,31 +89,41 @@ QAction* MainWindow::insertActionOf(const QString& type) const {
     return nullptr;
 }
 
-QAction* MainWindow::insertMenuAction(const char* name, const QString& text, const QString& tip,
-                                      const char* iconName, const QStringList& types) {
-    auto* menu = new QMenu(this);
-    menu->setObjectName(QLatin1String(name) + QStringLiteral("Items"));
-    // (only what can go where the selection is: a function or a 3D one)
-    connect(menu, &QMenu::aboutToShow, this, [this, menu, types] {
-        menu->clear();
-        for (const QString& t : types)
-            if (t.isEmpty()) {
-                menu->addSeparator();
-            } else if (QAction* a = insertActionOf(t); a && a->isEnabled()) {
-                menu->addAction(a);
-            }
-        const QList<QAction*> offered = menu->actions();
-        if (std::all_of(offered.begin(), offered.end(),
-                        [](const QAction* a) { return a->isSeparator(); })) {
-            menu->clear();
-            menu->addAction(tr("Choose a graph first, on the page or in Editing"))
-                ->setEnabled(false);
-        }
-    });
-    auto* a = new QAction(icon(QLatin1String(iconName)), text, this);
-    a->setObjectName(QLatin1String(name));
+QAction* MainWindow::insertMenuAction(const InsertGroup& group) {
+    const QString tip = insertText(group.tip);
+    auto* a = new QAction(icon(QLatin1String(group.icon)), insertText(group.title), this);
+    a->setObjectName(QLatin1String(group.name));
     a->setToolTip(tip);
     a->setStatusTip(tip);
+    if (group.parts.size() == 1 && group.parts.first().types.size() == 1) {
+        connect(a, &QAction::triggered, this, [this, type = group.parts.first().types.first()] {
+            if (QAction* insert = insertActionOf(type))
+                insert->trigger();
+        });
+        return a;
+    }
+    auto* menu = new QMenu(this);
+    menu->setObjectName(QLatin1String(group.name) + QStringLiteral("Items"));
+    // (only what can go where the selection is: a function or a 3D one)
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, parts = group.parts] {
+        menu->clear();
+        for (const InsertGroup::Part& part : parts) {
+            QList<QAction*> offered;
+            for (const QString& t : part.types)
+                if (QAction* insert = insertActionOf(t); insert && insert->isEnabled())
+                    offered << insert;
+            if (offered.isEmpty())
+                continue;
+            if (part.heading)
+                addMenuHeading(menu, insertText(part.heading));
+            else if (!menu->isEmpty())
+                menu->addSeparator();
+            menu->addActions(offered);
+        }
+        if (menu->isEmpty())
+            menu->addAction(tr("Choose a graph first, on the page or in Editing"))
+                ->setEnabled(false);
+    });
     a->setMenu(menu);
     a->setProperty(kInstant, true);
     return a;
@@ -160,8 +176,8 @@ void MainWindow::createToolbars() {
         {"DataCreate", "kde-dataset-new-veuszedit"},
         {"DataCreate2D", "kde-dataset2d-new-veuszedit"},
         {"DataCapture", "veusz-capture-data"},
-        {"DataFilter", "kde-filter"},
-        {"DataHistogram", "button_bar"},
+        {"DataFilter", "feusz-filter"},
+        {"DataHistogram", "feusz-histogram"},
         {"DataReload", "feusz-reload"},
     };
     for (const auto& [name, iconName] : icons)
@@ -228,6 +244,10 @@ void MainWindow::createToolbars() {
         if (!editText(false) && document()->canRedo())
             document()->redo();
     }));
+    const auto spare = [](QAction* a) {
+        a->setProperty(kSpare, true);
+        return a;
+    };
     const QList<QAction*> always = {newDoc,        small(named("FileOpen")),
                                     small(named("FileSave")), separator(),
                                     m_barUndo,     m_barRedo,
@@ -241,16 +261,20 @@ void MainWindow::createToolbars() {
     QAction* exportPage = add("BarExport", tr("Export"), tr("Export the page to a file"),
                               "feusz-export", [named] { named("FileExport")->trigger(); });
 
-    // Plot: what a click does; what is added; how it is arranged
-    QAction* range = new QAction(icon(QStringLiteral("feusz-axis-range")), tr("Axis range"), this);
+    // Plot: what a click does; what is added, from the large to the small;
+    // how it is arranged
+    QAction *select = named("ViewSelect"), *pick = named("ViewPick");
+    select->setIconText(tr("Select"));
+    pick->setIconText(tr("Read points"));
+    // (a click: the tool for the axes used last; its arrow: the others)
+    QAction* range = new QAction(icon(QStringLiteral("feusz-axis-range")), QString(), this);
     range->setObjectName(QStringLiteral("BarAxisRange"));
-    range->setToolTip(tr("Zoom the axes of a graph on the page (not the page itself)"));
-    range->setStatusTip(range->toolTip());
-    range->setProperty(kInstant, true);
     range->setCheckable(true);
     auto* rangeMenu = new QMenu(this);
     const QList<QAction*> ranges = {named("ViewGraphZoom"), named("ViewGraphZoomOut"),
                                     named("ViewGraphRecenter"), named("ViewGraphReset")};
+    const QStringList rangeNames = {tr("Zoom axes"), tr("Zoom axes out"), tr("Recenter axes"),
+                                    tr("Reset axes")};
     connect(rangeMenu, &QMenu::aboutToShow, this, [this, rangeMenu, ranges] {
         rangeMenu->clear();
         qDeleteAll(rangeMenu->findChildren<QMenu*>()); // (the 3D views of before)
@@ -261,11 +285,46 @@ void MainWindow::createToolbars() {
         }
     });
     range->setMenu(rangeMenu);
-    for (QAction* a : ranges)
-        connect(a, &QAction::toggled, range, [range, ranges] {
+    const auto useRange = [this, range, ranges, rangeNames](qsizetype i) {
+        m_rangeTool = ranges[i];
+        range->setText(rangeNames[i]);
+        range->setToolTip(tr("%1 (not of the page itself)").arg(ranges[i]->statusTip()));
+        range->setStatusTip(range->toolTip());
+    };
+    useRange(0);
+    connect(range, &QAction::triggered, this, [this, range] {
+        m_rangeTool->trigger();
+        range->setChecked(true); // (pressed again: it stays)
+    });
+    for (qsizetype i = 0; i < ranges.size(); ++i)
+        connect(ranges[i], &QAction::toggled, range, [this, range, ranges, useRange, i](bool on) {
+            if (on) {
+                useRange(i);
+                fitBar();
+            }
             range->setChecked(std::any_of(ranges.begin(), ranges.end(),
                                           [](const QAction* r) { return r->isChecked(); }));
         });
+    // (one of the three, in a frame of their own: what a click on the page
+    // does, apart from what the other buttons do at once)
+    m_clickModes = new QFrame(this);
+    m_clickModes->setObjectName(QStringLiteral("ClickModes"));
+    m_clickModes->setAccessibleName(tr("What a click on the page does"));
+    auto* clicks = new QHBoxLayout(m_clickModes);
+    clicks->setContentsMargins(1, 1, 1, 1);
+    clicks->setSpacing(1);
+    for (QAction* a : {select, pick, range}) {
+        auto* b = new QToolButton(m_clickModes);
+        b->setDefaultAction(a);
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::TabFocus);
+        if (a == range)
+            b->setPopupMode(QToolButton::MenuButtonPopup);
+        clicks->addWidget(b);
+    }
+    auto* clickModes = new QWidgetAction(this);
+    clickModes->setObjectName(QStringLiteral("BarClickModes"));
+    clickModes->setDefaultWidget(m_clickModes);
     // (points of the kind that goes where the selection is)
     m_barXY = add("InsertXY", tr("XY"), QString(), "feusz-xy", [this] {
         for (const char* t : {"xy", "nonorthpoint", "point3d"})
@@ -274,28 +333,14 @@ void MainWindow::createToolbars() {
                 return;
             }
     });
-    const auto list = [](std::initializer_list<const char*> types) {
-        QStringList out;
-        for (const char* t : types)
-            out << QLatin1String(t);
-        return out;
-    };
-    QAction* plots = insertMenuAction(
-        "InsertPlotMenu", tr("Plot"), tr("Add a plot to the graph chosen"), "feusz-plots",
-        list({"xy", "nonorthpoint", "point3d", "function", "implicit", "nonorthfunc", "function3d",
-              "", "bar", "histo", "boxplot", "", "image", "contour", "vectorfield", "covariance",
-              "surface3d", "volume3d"}));
-    QAction* axes =
-        insertMenuAction("InsertAxisMenu", tr("Axis"), tr("Add an axis to the graph chosen"),
-                         "feusz-axes", list({"axis", "axis-broken", "axis-function", "axis3d"}));
-    QAction* graphs = insertMenuAction(
-        "InsertGraphMenu", tr("Graph"), tr("Add a page, a graph or a grid of them"), "feusz-graphs",
-        list({"graph", "grid", "page", "", "polar", "ternary", "scene3d", "graph3d", "", "binding"}));
-    QAction* notes = insertMenuAction(
-        "InsertNoteMenu", tr("Annotate"), tr("Add a text, a key, a shape or a picture"),
-        "feusz-annotate",
-        list({"label", "key", "colorbar", "", "line", "rect", "ellipse", "polygon", "", "imagefile",
-              "svgfile"}));
+    QList<QAction*> inserts;
+    for (const InsertGroup& g : insertGroups()) {
+        if (!g.name)
+            continue;
+        if (g.name == QLatin1String("InsertPlotMenu"))
+            inserts << m_barXY; // (the commonest of them, at once)
+        inserts << insertMenuAction(g);
+    }
     auto* arrange = new QAction(icon(QStringLiteral("feusz-arrange")), tr("Arrange"), this);
     arrange->setObjectName(QStringLiteral("BarArrange"));
     arrange->setToolTip(tr("Line up, space and order the widgets chosen"));
@@ -318,17 +363,30 @@ void MainWindow::createToolbars() {
     // the three modes of parts: where what they give is put
     m_targetButton = new QToolButton(this);
     m_targetButton->setObjectName(QStringLiteral("TargetButton"));
-    m_targetButton->setIcon(icon(QStringLiteral("feusz-target")));
-    m_targetButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_targetButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_targetButton->setPopupMode(QToolButton::InstantPopup);
     m_targetButton->setFocusPolicy(Qt::TabFocus);
-    m_targetButton->setToolTip(tr("The graph that functions, equations and results are added to"));
+    m_targetButton->setAccessibleName(tr("Add to"));
+    m_targetButton->setToolTip(
+        tr("Choose the graph here; the buttons beside it add to it"));
+    m_targetButton->setStatusTip(m_targetButton->toolTip());
     auto* targets = new QMenu(m_targetButton);
     targets->setObjectName(QStringLiteral("TargetMenu"));
     connect(targets, &QMenu::aboutToShow, this, [this, targets] { fillTargets(targets); });
     m_targetButton->setMenu(targets);
+    // (a field with its label, before the buttons that use it: only a choice)
+    auto* targetField = new QWidget(this);
+    auto* tl = new QHBoxLayout(targetField);
+    tl->setContentsMargins(6, 0, 4, 0);
+    tl->setSpacing(5);
+    auto* targetLabel = new QLabel(tr("Add to:"), targetField);
+    targetLabel->setObjectName(QStringLiteral("TargetLabel"));
+    targetLabel->setBuddy(m_targetButton);
+    tl->addWidget(targetLabel);
+    tl->addWidget(m_targetButton);
     auto* target = new QWidgetAction(this);
-    target->setDefaultWidget(m_targetButton);
+    target->setObjectName(QStringLiteral("BarTarget"));
+    target->setDefaultWidget(targetField);
 
     // Data
     auto* importMenu = new QMenu(this);
@@ -350,21 +408,21 @@ void MainWindow::createToolbars() {
                         [this] { m_dataEditor->showFind(); });
     QMenu* analysis = findChild<QMenu*>(QStringLiteral("AnalysisMenu"));
     QMenu* dataMenu = findChild<QMenu*>(QStringLiteral("DataMenu"));
-    m_plotData = add("DataPlot", tr("Plot the chosen"),
+    m_plotData = add("DataPlot", tr("Plot the chosen…"),
                      tr("Plot the datasets chosen, in a graph there is or a new one"),
-                     "feusz-mode-plot", [this] { showPlotDataDialog(); });
+                     "feusz-plot-data", [this] { showPlotDataDialog(); });
     dataMenu->addSeparator();
     dataMenu->addAction(m_plotData);
 
     // Variables, Functions, Analysis
     m_showValue = add("VariableLabel", tr("Add to a label"),
                       tr("Write the variable's value in the graph; it follows the variable"),
-                      "feusz-annotate", [this] { showValue(m_variables->current()); });
+                      "feusz-label", [this] { showValue(m_variables->current()); });
     m_plotFunction = add("FunctionPlot", tr("Add curve"), tr("Draw the function in the graph"),
                          "feusz-curve", [this] { plotFunction(m_functions->current()); });
     m_showEquation = add("FunctionEquation", tr("Add equation"),
                          tr("Write the equation in the graph; it follows the function"),
-                         "feusz-annotate", [this] { showEquation(m_functions->current()); });
+                         "feusz-equation", [this] { showEquation(m_functions->current()); });
     m_fitFunction = add("FunctionFit", tr("Fit it to data"),
                         tr("A new fit of this function, in the Analysis mode"), "feusz-fit", [this] {
                             addOperation(QStringLiteral("Fit"),
@@ -374,14 +432,14 @@ void MainWindow::createToolbars() {
     m_calculate = add("AnalysisRun", tr("Calculate"),
                       tr("Calculate the operation shown again"), "feusz-calculate",
                       [this] { m_analysis->calculate(); });
-    m_calculateAll = add("AnalysisRunAll", tr("Calculate all out of date"),
+    m_calculateAll = add("AnalysisRunAll", tr("Calculate all"),
                          tr("Calculate every operation whose data or settings have changed"),
                          "feusz-calculate-all", [this] { calculateAll(); });
     m_plotCurve = add("AnalysisPlot", tr("Add curve"),
-                      tr("Draw the function or the curve it gives in the graph"), "feusz-curve",
+                      tr("Draw the function, the curve or the bars it gives in the graph"), "feusz-curve",
                       [this] {
                           if (const auto plot = m_analysis->plotted())
-                              addShown(QStringLiteral("xy"), *plot, tr("plot curve"));
+                              addShown(plot->widget, plot->settings, tr("plot curve"));
                           else
                               plotFunction(m_analysis->curve());
                       });
@@ -395,13 +453,44 @@ void MainWindow::createToolbars() {
     const auto of = [&](Mode mode, const QList<QAction*>& own) {
         m_barActions[size_t(mode)] = always + own + QList<QAction*>{spacer, exportPage};
     };
-    of(Mode::Plot, {small(named("ViewSelect")), small(named("ViewPick")), range, separator(),
-                    m_barXY, plots, axes, graphs, notes, separator(), arrange,
-                    named("EditCopyAsImage"), separator(), named("InsertFit")});
+    // new operations, by what they are for
+    QList<QAction*> newOperations;
+    for (const AnalysisPane::NewGroup& g : AnalysisPane::newGroups()) {
+        QAction* a = add(g.name, AnalysisPane::tr(g.title), AnalysisPane::tr(g.tip), g.icon,
+                         [this, kinds = g.kinds] {
+                             if (kinds.size() == 1)
+                                 addOperation(kinds.first(), kinds.first() == QLatin1String("Fit")
+                                                                 ? fitSettings({})
+                                                                 : QVariantMap{});
+                         });
+        if (g.kinds.size() != 1) {
+            auto* menu = new QMenu(this);
+            menu->setToolTipsVisible(true);
+            connect(menu, &QMenu::aboutToShow, this, [this, menu, kinds = g.kinds] {
+                if (kinds.isEmpty())
+                    m_analysis->addOtherKinds(menu);
+                else
+                    m_analysis->addKinds(menu, kinds);
+            });
+            a->setMenu(menu);
+            a->setProperty(kInstant, true);
+        }
+        newOperations << a;
+    }
+    // (white or black on the accent; as the others in the menus)
+    for (QAction* a : {m_calculate, m_plotData})
+        a->setIconVisibleInMenu(false);
+
+    of(Mode::Plot, QList<QAction*>{clickModes, separator()} + inserts +
+                       QList<QAction*>{separator(), spare(arrange), spare(named("EditCopyAsImage")),
+                                       separator(), spare(named("InsertFit"))});
     of(Mode::Data, {import, reload, separator(), newData, separator(), find, separator(), m_plotData});
-    of(Mode::Variables, {m_showValue, target});
-    of(Mode::Functions, {m_plotFunction, m_showEquation, target, separator(), m_fitFunction});
-    of(Mode::Analysis, {m_calculate, m_calculateAll, separator(), m_plotCurve, m_showResults, target});
+    of(Mode::Variables, {target, m_showValue});
+    of(Mode::Functions, {target, m_plotFunction, m_showEquation, separator(), m_fitFunction});
+    of(Mode::Analysis, newOperations + QList<QAction*>{separator(), m_calculate,
+                                                       spare(m_calculateAll), separator(), target,
+                                                       m_plotCurve, m_showResults});
+    spare(exportPage);
     named("EditCopyAsImage")->setIconText(tr("Copy as image"));
     named("InsertFit")->setIconText(tr("Fit"));
 
@@ -429,6 +518,7 @@ void MainWindow::createToolbars() {
         const auto tell = [a, key, tip] {
             const QString keys = key->shortcut().toString(QKeySequence::NativeText);
             a->setToolTip(keys.isEmpty() ? tip : QStringLiteral("%1 (%2)").arg(tip, keys));
+            a->setStatusTip(a->toolTip());
         };
         connect(key, &QAction::changed, a, tell);
         tell();
@@ -473,6 +563,47 @@ void MainWindow::createToolbars() {
     fillBar();
     // (plan §8.2) the shortcuts chosen
     ShortcutsDialog::applyShortcuts(this);
+    // what the status bar says of a command, with its key
+    const std::pair<const char*, const char*> keyOf[] = {
+        {"BarNew", "FileNew.graph"}, {"BarExport", "FileExport"}, {"BarImport", "DataImport"},
+        {"BarReload", "DataReload"}};
+    for (const auto& [button, command] : keyOf)
+        tellKeys(named(button), named(command));
+    for (QAction* a : findChildren<QAction*>())
+        if (!a->isSeparator() && !a->property(kTold).isValid() && !modes->actions().contains(a) &&
+            !a->text().isEmpty())
+            tellKeys(a, a);
+    // (the mouse's own buttons for Back and Forward, wherever it is)
+    qApp->installEventFilter(this);
+}
+
+void MainWindow::tellKeys(QAction* a, QAction* command) {
+    a->setProperty(kTold, QString());
+    const auto tell = [a, command] {
+        // (the tip given to it since, or the one it had)
+        const QString now = a->statusTip(), told = a->property(kTold).toString();
+        QString tip = a->property("feuszTip").toString();
+        if (now != told || tip.isEmpty())
+            tip = now;
+        const QString keys = command->shortcut().toString(QKeySequence::NativeText);
+        if (tip.isEmpty() && !keys.isEmpty()) {
+            // (without the marks of its key in the menu)
+            tip = a->text();
+            tip.remove(QRegularExpression(QStringLiteral("\\s*\\(&.\\)|&|…")));
+        }
+        const QString shown =
+            keys.isEmpty() || tip.isEmpty() || tip.endsWith(QStringLiteral("(%1)").arg(keys))
+                ? tip
+                : QStringLiteral("%1 (%2)").arg(tip, keys);
+        a->setProperty("feuszTip", tip);
+        a->setProperty(kTold, shown);
+        if (shown != now)
+            a->setStatusTip(shown); // (changed again: the same then)
+    };
+    connect(command, &QAction::changed, a, tell);
+    if (a != command)
+        connect(a, &QAction::changed, a, tell);
+    tell();
 }
 
 void MainWindow::setToolbarIconSize(int size) {
@@ -509,18 +640,34 @@ void MainWindow::styleBars() {
     for (QLabel* b : m_modeBar->findChildren<QLabel*>())
         if (b->property("feuszBadge").toBool())
             b->setFont(f);
+    // (chosen: filled; the others flat, in one frame)
+    m_clickModes->setStyleSheet(
+        QStringLiteral("QFrame#ClickModes{border:1px solid %1;border-radius:5px}"
+                       "QToolButton{border:1px solid transparent;border-radius:4px;padding:2px 5px}"
+                       "QToolButton:hover{background:%3}"
+                       "QToolButton:focus{border:1px dotted %2}"
+                       "QToolButton:checked{background:%3;border:1px solid %2;color:%2;"
+                       "font-weight:bold}"
+                       "QToolButton[popupMode=\"1\"]{padding-right:18px}"
+                       "QToolButton::menu-button{border:none;width:14px}")
+            .arg(palette().color(QPalette::Mid).name(), accent, back));
+    // (as a field to choose in, not as a button that does something)
     m_targetButton->setStyleSheet(
-        QStringLiteral("QToolButton{border:1px solid %1;border-radius:4px;color:%1;"
-                       "padding:3px 18px 3px 6px;margin-left:4px}"
+        QStringLiteral("QToolButton{border:1px solid %1;border-radius:2px;background:%2;color:%3;"
+                       "padding:3px 20px 3px 6px}"
+                       "QToolButton:hover,QToolButton:focus{border-color:%4}"
                        "QToolButton::menu-indicator{subcontrol-position:right center;"
                        "subcontrol-origin:padding;right:5px}")
-            .arg(accent));
+            .arg(palette().color(QPalette::Mid).name(), palette().color(QPalette::Base).name(),
+                 palette().color(QPalette::Text).name(), accent));
+    const QColor on = accentColor().lightnessF() > 0.6 ? Qt::black : Qt::white;
+    m_calculate->setIcon(icon(QStringLiteral("feusz-calculate"), on));
+    m_plotData->setIcon(icon(QStringLiteral("feusz-plot-data"), on));
     m_mainStyle = QStringLiteral("QToolButton{background:%1;color:%2;border:1px solid %1;"
                                  "border-radius:4px;padding:3px 6px}"
                                  "QToolButton:disabled{background:transparent;color:palette(mid);"
                                  "border-color:palette(mid)}")
-                      .arg(accent, accentColor().lightnessF() > 0.6 ? QStringLiteral("black")
-                                                                    : QStringLiteral("white"));
+                      .arg(accent, on.name());
 }
 
 void MainWindow::fillBar() {
@@ -545,15 +692,27 @@ void MainWindow::fillBar() {
 }
 
 void MainWindow::fitBar() {
-    // the names of the commands beside their icons while there is room
-    if (!m_bar || !m_bar->layout())
-        return;
-    m_bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_bar->layout()->invalidate();
+    // the names of the commands beside their icons while there is room: those
+    // of the less used go first, then all but those of the click's three
     // (one height in every mode, whatever is in it: nothing below moves)
-    if (m_bar->sizeHint().width() > width()) {
-        m_bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    const QList<QToolButton*> clicks = m_clickModes->findChildren<QToolButton*>();
+    enum { Names, Fewer, Icons, OnlyIcons };
+    for (int step = Names; step <= OnlyIcons; ++step) {
+        for (QAction* a : m_bar->actions())
+            if (a->property(kSpare).toBool())
+                a->setPriority(step == Names ? QAction::NormalPriority : QAction::LowPriority);
+        m_bar->setToolButtonStyle(step < Icons ? Qt::ToolButtonTextBesideIcon
+                                               : Qt::ToolButtonIconOnly);
+        for (QToolButton* b : clicks) {
+            b->setIconSize(m_bar->iconSize());
+            b->setToolButtonStyle(step < OnlyIcons ? Qt::ToolButtonTextBesideIcon
+                                                   : Qt::ToolButtonIconOnly);
+        }
+        m_clickModes->layout()->invalidate();
+        m_clickModes->updateGeometry();
         m_bar->layout()->invalidate();
+        if (m_bar->sizeHint().width() <= width())
+            break;
     }
     const int text = m_bar->fontMetrics().height();
     m_bar->setFixedHeight(std::max(m_bar->iconSize().height(), text) + 18);
@@ -566,6 +725,17 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 }
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+    if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) {
+        const Qt::MouseButton button = static_cast<QMouseEvent*>(e)->button();
+        if (button == Qt::BackButton || button == Qt::ForwardButton)
+            // (of this window, not of a dialog over it)
+            if (auto* w = qobject_cast<QWidget*>(o);
+                w && (w->window() == this || (qobject_cast<QDockWidget*>(w->window()) &&
+                                              w->window()->parentWidget() == this))) {
+                goPlace(button == Qt::BackButton ? -1 : 1);
+                return true;
+            }
+    }
     if (e->type() == QEvent::Resize && o->parent() == m_modeBar)
         for (QLabel* b : o->findChildren<QLabel*>())
             if (b->property("feuszBadge").toBool()) {
@@ -607,6 +777,7 @@ void MainWindow::updateBar() {
     m_barXY->setEnabled(points);
     m_barXY->setToolTip(points ? tr("Plot points with lines and errorbars")
                                : tr("Plot points: choose a graph first, on the page or in Editing"));
+    m_barXY->setStatusTip(m_barXY->toolTip());
     m_plotData->setEnabled(!doc.datasets().empty());
 
     const QString variable = m_variables->current();
@@ -620,13 +791,14 @@ void MainWindow::updateBar() {
     m_calculate->setToolTip(a && !a->manual
                                 ? tr("It is calculated again whenever something it uses changes")
                                 : tr("Calculate the operation shown again"));
+    m_calculate->setStatusTip(m_calculate->toolTip());
     m_plotCurve->setEnabled(a && (m_analysis->plotted() || !m_analysis->curve().isEmpty()));
     m_showResults->setEnabled(a);
 
     const QString path = targetGraph(targetType());
-    m_targetButton->setText(tr("Into: %1").arg(
+    m_targetButton->setText(
         path.isEmpty() ? (m_target == QLatin1String("+") ? tr("a new page") : tr("a new graph"))
-                       : shownPath(path)));
+                       : shownPath(path));
     m_targetButton->updateGeometry();
     if (PartsPane* pane = partsPane())
         pane->setPage(path.isEmpty() ? m_pageView->pagePath() : path.section(QLatin1Char('/'), 0, 1),
@@ -757,10 +929,16 @@ void MainWindow::setTarget(const QString& path) {
     m_target = path;
     updateBar();
     fitBar();
+    const QString there = targetGraph(targetType());
+    statusBar()->showMessage(
+        tr("Curves, equations and results are now added to %1")
+            .arg(there.isEmpty() ? m_targetButton->text() : shownPath(there)),
+        5000);
 }
 
 void MainWindow::fillTargets(QMenu* menu) {
     menu->clear();
+    addMenuHeading(menu, tr("Where the buttons beside this add"));
     const auto add = [&](const QString& text, const QString& path) {
         QAction* a = menu->addAction(text, this, [this, path] { setTarget(path); });
         a->setData(path);

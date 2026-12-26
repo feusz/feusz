@@ -92,6 +92,9 @@ const std::vector<Key>& keys() {
         // 64), its size and place, and its docked windows and toolbars
         // (as Qt saves them, in base64)
         {"toolbar_size", QMetaType::Int, 24, 0, 8, 64},
+        // (Feusz) the preview of a function: x and y to one scale, a circle
+        // round
+        {"function_preview_equal", QMetaType::Bool, true},
         {"geometry_mainwindow", QMetaType::QString, QString()},
         {"geometry_mainwindowstate", QMetaType::QString, QString()},
         // looking for a newer release (Veusz vercheck_*: the last day

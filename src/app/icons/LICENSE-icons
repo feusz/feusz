@@ -22,7 +22,8 @@ button_*.svg, error_*.svg, veusz*.svg, settings_*.png,
     You should have received a copy of the GNU General Public License
     along with Veusz. If not, see <https://www.gnu.org/licenses/>.
 
-feusz-*.svg:
+feusz-*.svg, button_implicit.svg, button_binding.svg,
+button_nonorthfunc.svg:
 
     Feusz icons, made for Feusz and licensed as Feusz is: GNU General
     Public License, version 3 or (at your option) any later version.

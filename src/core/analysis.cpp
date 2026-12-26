@@ -383,6 +383,7 @@ std::vector<std::shared_ptr<const AnalysisKind>>& registry() {
                                                dataset(QStringLiteral("values"))};
         };
         h.run = histogram;
+        h.picture = AnalysisKind::Picture::Bars;
         out.push_back(std::make_shared<AnalysisKind>(std::move(h)));
         for (AnalysisKind& k : curveKinds())
             out.push_back(std::make_shared<AnalysisKind>(std::move(k)));

@@ -43,7 +43,7 @@ add_library(feusz_gui STATIC
     importdialog.h importdialog.cpp
     importtreemodel.h importtreemodel.cpp
     settingicons.h settingicons.cpp
-    icons.h icons.cpp
+    icons.h icons.cpp insertgroups.h insertgroups.cpp
     updatecheck.h updatecheck.cpp
     aboutdialog.h aboutdialog.cpp
     oleclipboard.h oleclipboard.cpp

@@ -247,6 +247,8 @@ signals:
     void widgetClicked(const QString& path, Qt::KeyboardModifiers modifiers = {});
     // a rectangle dragged on the page (plan §8.2): the widgets within it
     void widgetsBanded(const QStringList& paths, Qt::KeyboardModifiers modifiers = {});
+    // Esc pressed while a click does not select: it is to do so again
+    void clickModeLeft();
     // widgets added by duplicate(): to be selected
     void widgetsCreated(const QStringList& paths);
     void zoomChanged(double factor);

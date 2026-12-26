@@ -170,6 +170,11 @@ private:
     // textCombo() of the datasets for a setting: (Feusz, dataset hierarchy
     // H4) a DatasetPicker, its tree from the data scope
     QComboBox* datasetCombo(const QString& path, const SettingSpec& spec, const QString& text);
+    // (Feusz) for setting `setting` of a widget of type `type`: an
+    // expression typed, or a function of the Functions mode that such a
+    // widget can draw, with the other settings it needs
+    QWidget* functionCombo(const QString& path, const QString& type, const QString& setting,
+                           const QString& text);
     // (Veusz #758) setting `settingPath` of the widgets edited set to
     // `values` in turn: the n-th widget (the current first) the n-th
     // value, from the first again if fewer; one undo step

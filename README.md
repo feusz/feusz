@@ -195,8 +195,11 @@ present values, and Feusz lists what Veusz will not read.
   type `= limit*1.1`. Switches, choices and lists can too, from the menu
   of the setting: `n > 3`, `'dashed' if n > 3 else 'solid'`.
 
-These modes show the page beside the editor. "Into: page / graph" on the
-toolbar is the graph that curves, equations and results are added to.
+These modes show a preview of the item beside the editor, or the page
+instead. "Add to:" on the toolbar only chooses a graph; the buttons beside it
+(Add curve, Add equation, Add results) add to that graph. The preview of a
+function has x and y to one scale, so a circle is round; "Equal scales" turns
+this off.
 
 A fit is made with Insert > Fit… and kept in Analysis. Fit widgets in
 existing documents still work, and can be converted there.

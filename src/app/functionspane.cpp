@@ -7,6 +7,7 @@
 #include "core/error.h"
 #include "core/expression.h"
 #include "core/parts.h"
+#include "core/preferences.h"
 #include "render/export.h"
 #include "render/renderer.h"
 
@@ -19,10 +20,12 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace feusz::app {
 
@@ -143,6 +146,22 @@ FunctionsPane::FunctionsPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
     m_picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_picture->setMinimumSize(120, 90);
     setPicture(m_picture);
+    // (as wide as high, so that a circle is round; else as wide and high as
+    // there is room, for what is much higher than wide)
+    m_equal = new QToolButton(this);
+    m_equal->setObjectName(QStringLiteral("PreviewEqual"));
+    m_equal->setText(tr("Equal scales"));
+    m_equal->setToolTip(tr("One unit of x as long as one of y: a circle is round. Off: all of "
+                           "the function, as wide and high as there is room"));
+    m_equal->setCheckable(true);
+    m_equal->setAutoRaise(true);
+    m_equal->setChecked(
+        Preferences::instance().value(QStringLiteral("function_preview_equal")).toBool());
+    setPictureOption(m_equal);
+    connect(m_equal, &QToolButton::toggled, this, [this](bool on) {
+        Preferences::instance().setValue(QStringLiteral("function_preview_equal"), on);
+        m_timer->start();
+    });
     m_timer = new QTimer(this);
     m_timer->setSingleShot(true);
     m_timer->setInterval(50);
@@ -161,6 +180,11 @@ FunctionsPane::FunctionsPane(Document* doc, QWidget* parent) : PartsPane(doc, pa
 void FunctionsPane::pictureShown() {
     if (m_timer)
         m_timer->start();
+}
+
+bool FunctionsPane::hasPicture() const {
+    const std::optional<Function> f = functionNamedIn(*document(), current());
+    return f && functionPlot(current(), *f);
 }
 
 QString FunctionsPane::plotType() const {
@@ -280,15 +304,85 @@ const QImage& FunctionsPane::preview() {
     return m_image;
 }
 
+double FunctionsPane::previewScales() {
+    preview();
+    return m_scales;
+}
+
 void FunctionsPane::resizeEvent(QResizeEvent* event) {
     PartsPane::resizeEvent(event);
     m_timer->start();
+}
+
+void FunctionsPane::setEqualScales(const Document& doc, CommandInterface& ci,
+                                   const QString& along) const {
+    render::RenderOptions options;
+    options.layoutOnly = true;
+    const render::RenderResult r = render::renderPage(doc, *render::pages(doc).front(), options);
+    struct Side {
+        double from = 0, to = 0, length = 0;
+    };
+    const auto sideOf = [&](const QString& axis) -> std::optional<Side> {
+        const QString path = QStringLiteral("/p/g/") + axis;
+        for (const render::AxisBox& b : r.axisBoxes)
+            if (b.path == path) {
+                Side s;
+                s.length = b.maxpos - b.minpos;
+                const Setting* min = doc.findSetting(path + QStringLiteral("/min"));
+                const Setting* max = doc.findSetting(path + QStringLiteral("/max"));
+                if (min->value().typeId() == QMetaType::Double &&
+                    max->value().typeId() == QMetaType::Double) {
+                    s.from = min->value().toDouble();
+                    s.to = max->value().toDouble();
+                } else if (const auto it = r.axisDataRanges.find(path);
+                           it != r.axisDataRanges.end()) {
+                    s.from = it->second[0];
+                    s.to = it->second[1];
+                }
+                if (!std::isfinite(s.from) || !std::isfinite(s.to) || s.to < s.from)
+                    s.from = s.to = 0;
+                return s;
+            }
+        return std::nullopt;
+    };
+    const auto x = sideOf(QStringLiteral("x")), y = sideOf(QStringLiteral("y"));
+    if (!x || !y || x->length <= 0 || y->length <= 0)
+        return;
+    const auto set = [&](const QString& axis, double from, double to) {
+        ci.Set(axis + QStringLiteral("/min"), from);
+        ci.Set(axis + QStringLiteral("/max"), to);
+    };
+    if (!along.isEmpty()) {
+        // y(x): the part of it around y = 0 as high as there is room, or
+        // where it comes nearest to it
+        const bool onX = along == QLatin1String("x");
+        const Side &run = onX ? *x : *y, &value = onX ? *y : *x;
+        const double room = (run.to - run.from) / run.length * value.length;
+        const double margin = room * 0.04, high = value.to - value.from + 2 * margin;
+        const double middle = high <= room
+                                  ? (value.from + value.to) / 2
+                                  : std::clamp(0.0, value.from - margin + room / 2,
+                                               value.to + margin - room / 2);
+        if (room > 0)
+            set(onX ? QStringLiteral("y") : QStringLiteral("x"), middle - room / 2,
+                middle + room / 2);
+        return;
+    }
+    // all of it, and more of the side with room to spare
+    double scale = 1.06 * std::max((x->to - x->from) / x->length, (y->to - y->from) / y->length);
+    if (scale <= 0)
+        scale = 2 / x->length; // (a point)
+    for (const auto& [axis, side] : {std::pair{QStringLiteral("x"), *x}, {QStringLiteral("y"), *y}}) {
+        const double middle = (side.from + side.to) / 2, half = scale * side.length / 2;
+        set(axis, middle - half, middle + half);
+    }
 }
 
 void FunctionsPane::drawPreview() {
     // the function as the page would draw it, on a page of its own in a
     // copy of the document
     m_image = {};
+    m_scales = 0;
     const QString name = current();
     const std::optional<Function> f = functionNamedIn(*document(), name);
     const auto plot = f ? functionPlot(name, *f) : std::nullopt;
@@ -309,6 +403,7 @@ void FunctionsPane::drawPreview() {
         ci.Set(QStringLiteral("width"), QStringLiteral("%1cm").arg(size.width() / 37.8));
         ci.Set(QStringLiteral("height"), QStringLiteral("%1cm").arg(size.height() / 37.8));
         const bool flat = plot->widget != QLatin1String("function3d");
+        m_equal->setEnabled(flat);
         if (!flat) {
             ci.Add(QStringLiteral("scene3d"), {{QStringLiteral("name"), QStringLiteral("s")}});
             ci.To(QStringLiteral("s"));
@@ -322,20 +417,32 @@ void FunctionsPane::drawPreview() {
         if (flat) {
             // (as far as it goes, or a part around the origin)
             const bool curve = f->exprs.size() > 1;
+            QString along; // (the axis it runs along: y(x) or x(y))
             for (const QString& axis : {QStringLiteral("x"), QStringLiteral("y")}) {
                 const bool runs = f->implicit || (!curve && f->over.contains(axis)) ||
                                   (!curve && f->over.size() == 1 && axis == QLatin1String("x") &&
                                    !f->over.contains(QStringLiteral("y")));
                 if (!runs)
                     continue;
+                along = axis;
                 const DomainRange d =
                     f->over.size() == 1 ? functionDomain(*doc, *f, f->over.first()) : DomainRange{};
                 ci.Set(axis + QStringLiteral("/min"), d.min.value_or(d.max ? *d.max - 10 : -5));
                 ci.Set(axis + QStringLiteral("/max"), d.max.value_or(d.min ? *d.min + 10 : 5));
             }
+            if (m_equal->isChecked())
+                setEqualScales(*doc, ci, curve || f->implicit ? QString() : along);
         }
         const render::RenderResult r = render::renderPage(*doc, *render::pages(*doc).front());
         problems = r.skippedTypes;
+        double unit[2] = {0, 0};
+        for (const render::AxisBox& b : r.axisBoxes)
+            if (b.zoomable)
+                unit[b.horizontal ? 0 : 1] =
+                    (b.maxpos - b.minpos) /
+                    std::abs(b.inverse(b.maxpos) - b.inverse(b.minpos));
+        if (unit[1] > 0)
+            m_scales = unit[0] / unit[1];
         if (!r.error.isEmpty())
             problems << r.error;
         m_image = render::renderImage(r.list, 96 * devicePixelRatioF(), Qt::white);

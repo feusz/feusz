@@ -21,19 +21,24 @@ namespace {
 // the palette has it when they are drawn, so they follow the colour scheme
 class LineIcon : public QIconEngine {
 public:
-    explicit LineIcon(QByteArray svg) : m_svg(std::move(svg)) {}
+    explicit LineIcon(QByteArray svg, QColor own = {}) : m_svg(std::move(svg)), m_own(own) {}
 
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override {
         const QPalette pal = QApplication::palette();
         const QPalette::ColorGroup group =
             mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active;
-        const QColor color = mode == QIcon::Selected ? pal.color(group, QPalette::HighlightedText)
+        const QColor color = m_own.isValid() && mode != QIcon::Disabled ? m_own
+                             : mode == QIcon::Selected ? pal.color(group, QPalette::HighlightedText)
                              : state == QIcon::On && mode != QIcon::Disabled
                                  ? accentColor()
                                  : pal.color(group, QPalette::WindowText);
         QByteArray svg = m_svg;
         svg.replace("currentColor", color.name().toLatin1());
+        // (a colour let through, as Windows' of what is disabled)
+        painter->save();
+        painter->setOpacity(painter->opacity() * color.alphaF());
         QSvgRenderer(svg).render(painter, QRectF(rect));
+        painter->restore();
     }
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
         QPixmap out(size);
@@ -42,10 +47,11 @@ public:
         paint(&p, QRect(QPoint(), size), mode, state);
         return out;
     }
-    QIconEngine* clone() const override { return new LineIcon(m_svg); }
+    QIconEngine* clone() const override { return new LineIcon(m_svg, m_own); }
 
 private:
     QByteArray m_svg;
+    QColor m_own;
 };
 
 } // namespace
@@ -63,6 +69,11 @@ QColor accentColor() {
     const double window = luminance(pal.color(QPalette::Active, QPalette::Window));
     const bool dark = window < 0.18;
     QColor c = pal.color(QPalette::Active, QPalette::Highlight);
+    // (Windows gives the accent colour of the user, which may be a grey: a
+    // button filled with it looked as if it could not be pressed. Not on
+    // black, a contrast theme's)
+    if (c.hsvSaturationF() < 0.5f && window > 0.0)
+        c = QColor(0x1f, 0x6f, 0xb5);
     for (int i = 0; i < 12; ++i) {
         const double l = luminance(c);
         if ((std::max(l, window) + 0.05) / (std::min(l, window) + 0.05) >= 4.0)
@@ -92,6 +103,11 @@ QIcon icon(const QString& name) {
     }
     cache.insert(name, icon);
     return icon;
+}
+
+QIcon icon(const QString& name, const QColor& color) {
+    QFile f(QStringLiteral(":/icons/") + name + QStringLiteral(".svg"));
+    return f.open(QIODevice::ReadOnly) ? QIcon(new LineIcon(f.readAll(), color)) : QIcon();
 }
 
 QIcon appIcon() {

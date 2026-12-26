@@ -37,8 +37,24 @@ public:
     void calculate();
     // the function it gives (empty: none)
     QString curve() const;
-    // the settings of an xy plot of the curve it gives, if it does
-    std::optional<QList<std::pair<QString, QVariant>>> plotted() const;
+    // the widget that draws the curve or the bars it gives, if it does
+    struct Plot {
+        QString widget;
+        QList<std::pair<QString, QVariant>> settings;
+    };
+    std::optional<Plot> plotted() const;
+    // the kinds by what they are for, for the menu of "New" and the bar:
+    // none named: all the others, the plugins too
+    struct NewGroup {
+        const char* name;
+        const char* title;
+        const char* tip;
+        const char* icon;
+        QStringList kinds;
+    };
+    static const QList<NewGroup>& newGroups();
+    void addKinds(QMenu* menu, const QStringList& kinds);
+    void addOtherKinds(QMenu* menu);
     // the picture of a fit, made when it is needed
     const QImage& preview();
 
@@ -50,6 +66,7 @@ protected:
     QList<Row> rows() const override;
     void load(const QString& name) override;
     void pictureShown() override;
+    bool hasPicture() const override;
     QString create() override;
     void copy(const QString& name, const QString& copy) override;
     void remove(const QString& name) override;

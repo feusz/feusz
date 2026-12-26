@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later (Feusz: values given to several widgets in turn) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path d="M5 3.5l5 0M5 8h5M5 12.500h5" fill="none" stroke="#ffffff" stroke-width="2.6"/>
+  <path d="M5 3.500h5M5 8h5M5 12.500h5" fill="none" stroke="#000000" stroke-width="1"/>
+  <path d="M0.700 1.500h4.300v13h-4.300z" fill="#ffffff" stroke="#000000" stroke-width="0.8"/>
+  <path d="M1.800 3.500h2M1.800 8h2M1.800 12.500h2" stroke="#000000" stroke-width="1"/>
+  <rect x="10.500" y="1.600" width="4.600" height="3.600" fill="#e06060" stroke="#000000" stroke-width="0.8"/>
+  <rect x="10.500" y="6.200" width="4.600" height="3.600" fill="#60b060" stroke="#000000" stroke-width="0.8"/>
+  <rect x="10.500" y="10.800" width="4.600" height="3.600" fill="#6080e0" stroke="#000000" stroke-width="0.8"/>
+</svg>

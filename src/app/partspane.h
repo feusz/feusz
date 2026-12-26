@@ -55,10 +55,13 @@ public:
     // shows the part, that one.
     void setPage(const QString& page, const QString& target);
     PageView* pageView() const { return m_page; } // (null until it is shown)
-    // whether the page is shown, not the preview of the part alone. Until
-    // it is chosen: if the page shows the part
+    // whether the page is shown, not the preview of the part alone: the
+    // preview if there is one, until the page is chosen
     bool showsPage() const;
     void setShowsPage(bool page);
+    // the part shown has been added to the page: shown there until another
+    // is, unless the preview was chosen
+    void showAdded();
 
     // why the part shown has no value, or the last change was refused
     // (empty: neither)
@@ -124,6 +127,11 @@ protected:
     // told when it is, to draw it
     void setPicture(QWidget* picture);
     virtual void pictureShown() {}
+    // whether there is one of the part shown
+    virtual bool hasPicture() const { return true; }
+    // `option` of the picture, beside the choice of it; shown with it
+    void setPictureOption(QWidget* option);
+    void updatePage();
 
     void showEvent(QShowEvent* event) override;
 
@@ -132,7 +140,6 @@ private:
     void rebuildList();
     void loadCurrent();
     void updateUses();
-    void updatePage();
 
     Document* m_doc;
     QTreeWidget* m_list;
@@ -150,8 +157,9 @@ private:
     PageView* m_page = nullptr;
     QWidget* m_pictureSwitch;
     QToolButton *m_showPage, *m_showPicture;
-    QWidget* m_picture = nullptr;
+    QWidget *m_picture = nullptr, *m_pictureOption = nullptr;
     std::optional<bool> m_pageChosen;
+    QString m_added; // (showAdded())
     QString m_pagePath, m_target;
     QStringList m_usedIn; // (paths of widgets)
     QString m_current;

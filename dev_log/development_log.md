@@ -1716,3 +1716,42 @@ need no Python, and the points can be spaced unevenly.
 
 Checked: the values against SciPy 1.15 and numpy, and the errors by moving
 each point by its own. With the default settings a million points took less than a second for each.
+
+## 2026-12-26: Changes after the first trial of the window
+
+From the user's notes on the trial build.
+
+- **Buttons that looked disabled.** "Plot the chosen" and "Calculate" were
+  filled with Windows' accent colour, which was a grey (#506773) on that
+  computer, with a black icon. A grey accent is now replaced by a blue, and
+  the icon has the colour of the text. In Windows' own style the icons of
+  disabled buttons were as black as the others; they are faint now.
+- **What a click does.** Select, Read points and Zoom axes are named, in one
+  frame, and the one in use is filled. The axes button works at once with the
+  tool used last; its arrow has the others. Esc on the page goes back to
+  Select.
+- **What is added**, from the large to the small: Page, Graph, Axis, XY, Plot,
+  Annotate, Shape, Picture; the Insert menu has the same groups. Graph has
+  headings for 2D and 3D. Shapes and picture files are no annotations and have
+  buttons of their own. `binding` is a rule for other widgets, not a graph: it
+  is in the Insert menu only.
+- **Icons.** `implicit`, `binding` and `nonorthfunc` (Veusz gives it that of
+  `function`) have their own; a test compares all of them.
+- **Keys.** The status bar gives a command's key with its description. The
+  mouse's Back and Forward buttons go back and forward.
+- **Functions in Plot.** The function of `function`, `implicit`,
+  `nonorthfunc`, `axis-function` and `function3d` is typed, or chosen from the
+  functions such a widget can draw. The variable or mode it needs is set with
+  it, in one step.
+- **"Into" is now "Add to:"**, a field before the buttons that use it. It was
+  a button that seemed to do nothing, as it only chose the graph.
+- **Preview first**, then Page, for functions and for operations that have a
+  picture. After "Add curve" the page is shown until another item is chosen,
+  unless Preview was chosen by hand.
+- **Equal scales** in the preview of a function, on by default and kept. For
+  y(x) the range of x stays, and the part of y about zero is shown.
+- **Analysis** has its new operations on the toolbar: Fit, Statistics, Curve,
+  Filter and More (plugins).
+- **Histogram** was calculated but never drawn. It has a preview, and "Add
+  curve" adds bars. Bins of unequal width are drawn as a line across each bin,
+  as the bars of a bar chart are all as wide.

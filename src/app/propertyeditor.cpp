@@ -251,6 +251,17 @@ void PropertyEditor::setTab(const QStringList& paths, const QString& group) {
 }
 
 namespace {
+
+// (Feusz) the settings that take an expression or a function of the document
+bool takesFunction(const QString& type, const QString& setting) {
+    if (type == QLatin1String("function3d"))
+        return setting == QLatin1String("fnx") || setting == QLatin1String("fny") ||
+               setting == QLatin1String("fnz");
+    return setting == QLatin1String("function") &&
+           (type == QLatin1String("function") || type == QLatin1String("implicit") ||
+            type == QLatin1String("nonorthfunc") || type == QLatin1String("axis-function"));
+}
+
 // where a widget's settings start ("/" for the root's)
 QString settingPrefix(const QString& widgetPath) {
     return widgetPath == QLatin1String("/") ? widgetPath : widgetPath + QLatin1Char('/');
@@ -810,8 +821,11 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
         return textCombo(path, names, text);
     }
 
-    if (sp.cls == QLatin1String("Str"))
+    if (sp.cls == QLatin1String("Str")) {
+        if (s->widget() && takesFunction(s->widget()->typeName(), sp.name))
+            return functionCombo(path, s->widget()->typeName(), sp.name, text);
         return stringEditor(path, sp, text);
+    }
 
     if (sp.cls == QLatin1String("LineSet") || sp.cls == QLatin1String("FillSet"))
         return styleSetEditor(path, *s);
@@ -2178,6 +2192,89 @@ QComboBox* PropertyEditor::datasetCombo(const QString& path, const SettingSpec& 
                 [this, path](const QStringList& values) { commitInTurn(path, values); });
     }
     return picker;
+}
+
+QWidget* PropertyEditor::functionCombo(const QString& path, const QString& type,
+                                       const QString& setting, const QString& text) {
+    // (Feusz) an expression, or one of the functions of the document
+    auto* combo = new QComboBox;
+    combo->setObjectName(QStringLiteral("FunctionPicker"));
+    combo->setEditable(true);
+    combo->setInsertPolicy(QComboBox::NoInsert);
+    combo->setCompleter(nullptr); // (what is typed is not made into a name)
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    using Settings = QList<std::pair<QString, QVariant>>;
+    const auto add = [&](const QString& name, const Function& f, const Settings& settings) {
+        for (const auto& [key, value] : settings)
+            if (key == setting) {
+                combo->addItem(value.toString());
+                combo->setItemData(combo->count() - 1,
+                                   QStringLiteral("%1: %2").arg(name, f.exprs.join(QStringLiteral(", "))),
+                                   Qt::ToolTipRole);
+                combo->setItemData(combo->count() - 1, QVariant::fromValue(settings));
+            }
+    };
+    for (const auto& [name, part] : m_doc->parts()) {
+        const Function* f = std::get_if<Function>(&part);
+        if (!f)
+            continue;
+        const auto plot = functionPlot(name, *f);
+        if (plot && plot->widget == type) {
+            // (what it runs along is the function's to say)
+            Settings all(plot->settings.begin(), plot->settings.end());
+            if (type == QLatin1String("function") &&
+                std::none_of(all.begin(), all.end(), [](const auto& p) {
+                    return p.first == QLatin1String("variable");
+                }))
+                all.emplace_back(QStringLiteral("variable"), QStringLiteral("x"));
+            add(name, *f, all);
+        } else if ((type == QLatin1String("axis-function") ||
+                    type == QLatin1String("nonorthfunc")) &&
+                   f->over.size() == 1 && f->exprs.size() == 1 && !f->implicit) {
+            add(name, *f, {{setting, partReference(name)}});
+        }
+    }
+    if (!combo->count()) {
+        combo->addItem(tr("(no function of this kind in the Functions mode)"));
+        qobject_cast<QStandardItemModel*>(combo->model())->item(0)->setEnabled(false);
+    }
+    combo->setCurrentIndex(combo->findText(text));
+    combo->setEditText(text);
+    combo->lineEdit()->setCursorPosition(0);
+    connect(combo->lineEdit(), &QLineEdit::editingFinished, this,
+            [this, path, combo] { commitTyped(path, combo->lineEdit()); });
+    connect(combo, &QComboBox::activated, this, [this, path, combo](int i) {
+        const auto settings = combo->itemData(i).value<Settings>();
+        const QString group = path.left(path.lastIndexOf(QLatin1Char('/')) + 1);
+        const QString own = path.mid(group.size());
+        try {
+            auto multi = std::make_unique<OperationMultiple>(tr("change settings"));
+            for (const auto& [key, value] : settings)
+                for (const QString& p :
+                     QStringList{path} + otherSettingPaths(path)) {
+                    const QString to = p.left(p.size() - own.size()) + key;
+                    if (const Setting* s = m_doc->findSetting(to); s && s->value() != value)
+                        multi->add(OperationSettingSet::value(to, value));
+                }
+            if (multi->isEmpty())
+                return;
+            // (as commit(): after the box is done with its event)
+            auto shared = std::make_shared<std::unique_ptr<Operation>>(std::move(multi));
+            QMetaObject::invokeMethod(
+                this,
+                [this, shared] {
+                    try {
+                        m_doc->applyOperation(std::move(*shared));
+                    } catch (const Error& e) {
+                        emit errorMessage(e.message());
+                    }
+                },
+                Qt::QueuedConnection);
+        } catch (const Error& e) {
+            emit errorMessage(e.message());
+        }
+    });
+    return withTextBox(path, combo, [combo] { return combo->currentText(); }, false);
 }
 
 void PropertyEditor::commitInTurn(const QString& settingPath, const QStringList& values) {

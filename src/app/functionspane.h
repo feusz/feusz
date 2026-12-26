@@ -16,9 +16,11 @@
 class QComboBox;
 class QTableWidget;
 class QTimer;
+class QToolButton;
 
 namespace feusz {
 struct Function;
+class CommandInterface;
 }
 
 namespace feusz::app {
@@ -31,6 +33,8 @@ public:
 
     // The picture of the function shown, made when it is needed
     const QImage& preview();
+    // how long one unit of x is on it, for one of y (0: no such picture)
+    double previewScales();
 
     // what can be done with the one shown: plotted (as a widget of
     // plotType(), empty if not), its equation written, fitted to data
@@ -47,6 +51,7 @@ protected:
     QList<Row> rows() const override;
     void load(const QString& name) override;
     void pictureShown() override;
+    bool hasPicture() const override;
     QString create() override;
     void copy(const QString& name, const QString& copy) override;
     void remove(const QString& name) override;
@@ -58,6 +63,9 @@ private:
     void kindChosen(int index);
     void apply(const Function& f);
     void drawPreview();
+    // the graph of the preview in `doc`, made with `ci`: its axes to one
+    // scale. `along`: the axis whose range stays (empty: neither)
+    void setEqualScales(const Document& doc, CommandInterface& ci, const QString& along) const;
 
     QComboBox* m_kind;
     QLineEdit* m_over;
@@ -68,8 +76,10 @@ private:
     QLabel *m_picture, *m_other;
     QPushButton* m_custom;
     QTimer* m_timer = nullptr;
+    QToolButton* m_equal = nullptr;
     bool m_undrawn = false; // (while it was not shown)
     QImage m_image;
+    double m_scales = 0;
 };
 
 } // namespace feusz::app

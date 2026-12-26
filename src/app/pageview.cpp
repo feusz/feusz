@@ -2420,6 +2420,11 @@ void PageView::keyPressEvent(QKeyEvent* event) {
         event->accept();
         return;
     }
+    if (m_clickMode != ClickMode::Select && k == Qt::Key_Escape) {
+        event->accept();
+        emit clickModeLeft();
+        return;
+    }
     if (m_clickMode == ClickMode::Select && !m_pick) {
         // (plan §8.2, as PowerPoint) Esc stops a drag, or chooses nothing
         // but the page; Ctrl+A chooses all on it

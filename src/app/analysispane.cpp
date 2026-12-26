@@ -2,6 +2,8 @@
 #include "analysispane.h"
 
 #include "backgroundwork.h"
+#include "icons.h"
+#include "insertgroups.h"
 #include "plugindialog.h"
 #include "pluginfields.h"
 #include "uicolors.h"
@@ -153,17 +155,90 @@ AnalysisPane::AnalysisPane(Document* doc, QWidget* parent) : PartsPane(doc, pare
     refresh();
 }
 
+const QList<AnalysisPane::NewGroup>& AnalysisPane::newGroups() {
+    const auto list = [](std::initializer_list<const char*> kinds) {
+        QStringList out;
+        for (const char* k : kinds)
+            out << QLatin1String(k);
+        return out;
+    };
+    static const QList<NewGroup> groups = {
+        {"NewFit", QT_TR_NOOP("Fit"), QT_TR_NOOP("A new fit of a function to data"), "feusz-fit",
+         list({"Fit"})},
+        {"NewStatistics", QT_TR_NOOP("Statistics"),
+         QT_TR_NOOP("Mean, spread and distribution of values"), "feusz-statistics",
+         list({"Statistics", "Histogram"})},
+        {"NewCurve", QT_TR_NOOP("Curve"),
+         QT_TR_NOOP("Smooth a curve, or find its slope, area or peaks"), "feusz-curves",
+         list({"Smooth", "Derivative", "Integral", "Peaks"})},
+        {"NewFilter", QT_TR_NOOP("Filter"), QT_TR_NOOP("Only the points where a condition is true"),
+         "feusz-filter", list({"Filter"})},
+        {"NewOther", QT_TR_NOOP("More"), QT_TR_NOOP("Other operations on datasets, and plugins"),
+         "feusz-more", {}},
+    };
+    return groups;
+}
+
+void AnalysisPane::addKinds(QMenu* menu, const QStringList& kinds) {
+    static const std::map<QString, const char*> icons = {
+        {QStringLiteral("Fit"), "feusz-fit"},
+        {QStringLiteral("Statistics"), "feusz-statistics"},
+        {QStringLiteral("Histogram"), "feusz-histogram"},
+        {QStringLiteral("Smooth"), "feusz-smooth"},
+        {QStringLiteral("Derivative"), "feusz-derivative"},
+        {QStringLiteral("Integral"), "feusz-integral"},
+        {QStringLiteral("Peaks"), "feusz-peaks"},
+        {QStringLiteral("Filter"), "feusz-filter"}};
+    for (const QString& name : kinds) {
+        const QString object = QStringLiteral("NewOperation") + name;
+        if (menu->findChild<QAction*>(object)) // (filled before)
+            continue;
+        const auto kind = analysisKind(name);
+        if (!kind)
+            continue;
+        QAction* a = menu->addAction(name, this, [this, name] { addOperation(name); });
+        a->setObjectName(object);
+        a->setParent(menu);
+        a->setToolTip(kind->description);
+        a->setStatusTip(kind->description);
+        if (const auto it = icons.find(name); it != icons.end())
+            a->setIcon(icon(QLatin1String(it->second)));
+    }
+}
+
 void AnalysisPane::fillNewMenu() {
     QMenu* menu = newMenu();
     if (!menu->isEmpty())
         return;
+    for (const NewGroup& g : newGroups()) {
+        if (g.kinds.isEmpty()) {
+            addMenuHeading(menu, tr(g.title));
+            addOtherKinds(menu);
+        } else {
+            if (g.kinds.size() > 1)
+                addMenuHeading(menu, tr(g.title));
+            else if (!menu->isEmpty())
+                menu->addSeparator();
+            addKinds(menu, g.kinds);
+        }
+    }
+}
+
+void AnalysisPane::addOtherKinds(QMenu* menu) {
+    if (menu->property("feuszFilled").toBool())
+        return;
+    menu->setProperty("feuszFilled", true);
+    QStringList known, others;
+    for (const NewGroup& g : newGroups())
+        known << g.kinds;
+    for (const auto& kind : analysisKinds())
+        if (!known.contains(kind->name))
+            others << kind->name;
+    addKinds(menu, others);
     const auto add = [this](QMenu* to, const QString& kind, const QString& text) {
         QAction* a = to->addAction(text, this, [this, kind] { addOperation(kind); });
         a->setObjectName(QStringLiteral("NewOperation") + kind);
     };
-    for (const auto& kind : analysisKinds())
-        add(menu, kind->name, kind->name);
-    menu->addSeparator();
     // (the plugins by their menu paths, read when first shown)
     QString error;
     for (const auto& plugin : PluginDialog::plugins(&error)) {
@@ -235,7 +310,6 @@ void AnalysisPane::load(const QString& name) {
                 m_kind->setText(o.kind);
     const bool fit = kind && kind->field(QStringLiteral("start"));
     m_params->setVisible(fit);
-    m_picture->setVisible(fit || plotted());
     if (!a) {
         loadOutputs({});
         m_image = {};
@@ -346,6 +420,13 @@ void AnalysisPane::loadOutputs(const QString& name) {
                                   m_outputs->verticalHeader()->defaultSectionSize());
 }
 
+bool AnalysisPane::hasPicture() const {
+    const Analysis* a = document()->analysis(current());
+    const auto kind = a ? analysisKind(a->kind) : nullptr;
+    return kind && (kind->picture != AnalysisKind::Picture::None ||
+                    kind->field(QStringLiteral("start")));
+}
+
 void AnalysisPane::pictureShown() {
     if (m_timer)
         m_timer->start();
@@ -359,11 +440,29 @@ QString AnalysisPane::curve() const {
     return {};
 }
 
-std::optional<QList<std::pair<QString, QVariant>>> AnalysisPane::plotted() const {
+std::optional<AnalysisPane::Plot> AnalysisPane::plotted() const {
     const Analysis* a = document()->analysis(current());
     const auto kind = a ? analysisKind(a->kind) : nullptr;
     if (!kind || kind->picture == AnalysisKind::Picture::None)
         return std::nullopt;
+    if (kind->picture == AnalysisKind::Picture::Bars) {
+        const QString bins = current() + QStringLiteral("/bins"),
+                      values = current() + QStringLiteral("/values");
+        QVariantList edges;
+        pySequence(a->settings.value(QStringLiteral("edges")), &edges);
+        if (edges.isEmpty() && !a->settings.value(QStringLiteral("log")).toBool())
+            return Plot{QStringLiteral("bar"),
+                        {{QStringLiteral("posn"), bins},
+                         {QStringLiteral("lengths"), QVariantList{values}},
+                         {QStringLiteral("barfill"), 1.0},
+                         {QStringLiteral("groupfill"), 1.0}}};
+        // (bars are all of one width: these as lines from edge to edge)
+        return Plot{QStringLiteral("xy"),
+                    {{QStringLiteral("xData"), bins},
+                     {QStringLiteral("yData"), values},
+                     {QStringLiteral("marker"), QStringLiteral("none")},
+                     {QStringLiteral("PlotLine/hide"), true}}};
+    }
     QList<std::pair<QString, QVariant>> out{
         {QStringLiteral("xData"), current() + QStringLiteral("/x")},
         {QStringLiteral("yData"), current() + QStringLiteral("/y")}};
@@ -371,7 +470,7 @@ std::optional<QList<std::pair<QString, QVariant>>> AnalysisPane::plotted() const
         out.emplace_back(QStringLiteral("PlotLine/hide"), true);
     else
         out.emplace_back(QStringLiteral("marker"), QStringLiteral("none"));
-    return out;
+    return Plot{QStringLiteral("xy"), out};
 }
 
 QVariantMap AnalysisPane::settingsShown() const {
@@ -566,7 +665,8 @@ void AnalysisPane::drawPreview() {
         ci.To(QStringLiteral("g"));
         const auto kind = analysisKind(a->kind);
         const bool peaks = kind && kind->picture == AnalysisKind::Picture::PointsOverData;
-        if (!curve || kind->picture != AnalysisKind::Picture::Line) {
+        const bool over = kind && (kind->picture == AnalysisKind::Picture::LineOverData || peaks);
+        if (!curve || over) {
             KwArgs points{{QStringLiteral("xData"), a->settings.value(QStringLiteral("x"))},
                           {QStringLiteral("yData"), a->settings.value(QStringLiteral("y"))}};
             if (peaks)
@@ -577,9 +677,9 @@ void AnalysisPane::drawPreview() {
         }
         if (curve) {
             KwArgs args;
-            for (const auto& [key, value] : *curve)
+            for (const auto& [key, value] : curve->settings)
                 args << qMakePair(key, value);
-            ci.Add(QStringLiteral("xy"), args);
+            ci.Add(curve->widget, args);
         } else {
             const QString model = partReference(current()) + QStringLiteral(".model");
             ci.Add(QStringLiteral("function"), {{QStringLiteral("function"), model}});

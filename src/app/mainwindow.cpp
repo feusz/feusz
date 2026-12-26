@@ -38,6 +38,7 @@
 #include "fullscreenview.h"
 #include "histodatadialog.h"
 #include "icons.h"
+#include "insertgroups.h"
 #include "imageclipboard.h"
 #include "importdialog.h"
 #include "oleclipboard.h"
@@ -130,40 +131,6 @@ public:
         horizontalScrollBar()->setValue(x);
     }
 };
-
-// Insert menu layout, following Veusz' grouping of widget types.
-struct InsertGroup {
-    const char* title;
-    QStringList types;
-};
-
-const QList<InsertGroup>& insertGroups() {
-    static const QList<InsertGroup> groups = {
-        {QT_TRANSLATE_NOOP("MainWindow", "Base widgets"),
-         {QStringLiteral("page"), QStringLiteral("graph"), QStringLiteral("grid"),
-          QStringLiteral("axis"), QStringLiteral("axis-broken"), QStringLiteral("axis-function"),
-          QStringLiteral("binding")}},
-        {QT_TRANSLATE_NOOP("MainWindow", "Plotting widgets"),
-         {QStringLiteral("xy"), QStringLiteral("function"), QStringLiteral("implicit"),
-          QStringLiteral("bar"), QStringLiteral("histo"), QStringLiteral("boxplot"),
-          // (fits are operations: InsertFit, plan §7.6, D27)
-          QStringLiteral("image"), QStringLiteral("contour"),
-          QStringLiteral("vectorfield"), QStringLiteral("covariance"), QStringLiteral("colorbar"),
-          QStringLiteral("key")}},
-        {QT_TRANSLATE_NOOP("MainWindow", "Non-orthogonal"),
-         {QStringLiteral("polar"), QStringLiteral("ternary"), QStringLiteral("nonorthpoint"),
-          QStringLiteral("nonorthfunc")}},
-        {QT_TRANSLATE_NOOP("MainWindow", "3D"),
-         {QStringLiteral("scene3d"), QStringLiteral("graph3d"), QStringLiteral("axis3d"),
-          QStringLiteral("point3d"), QStringLiteral("function3d"), QStringLiteral("surface3d"),
-          QStringLiteral("volume3d")}},
-        {QT_TRANSLATE_NOOP("MainWindow", "Annotation"),
-         {QStringLiteral("label"), QStringLiteral("line"), QStringLiteral("rect"),
-          QStringLiteral("ellipse"), QStringLiteral("polygon"), QStringLiteral("imagefile"),
-          QStringLiteral("svgfile")}},
-    };
-    return groups;
-}
 
 // (saveState(): raised when the bars or panes are others)
 constexpr int kLayoutVersion = 2;
@@ -863,13 +830,15 @@ void MainWindow::createActions() {
                        tr("Click to reset graph axes"), "ViewGraphReset"}};
     for (const auto& cm : clickModes) {
         const PageView::ClickMode mode = cm.mode;
-        QAction* a = view->addAction(cm.text, this, [this, mode] {
+        QAction* a = view->addAction(cm.text, this, [this, mode, tip = cm.tip] {
             m_clickMode = mode;
             if (m_pageView)
                 m_pageView->setClickMode(mode);
             // Veusz slotPickerEnabled()
             m_pickerLabel->setText(tr("No point selected"));
             m_pickerLabel->setVisible(mode == PageView::ClickMode::Pick);
+            if (mode != PageView::ClickMode::Select)
+                statusBar()->showMessage(tr("%1. Esc: back to selecting").arg(tip));
         });
         a->setCheckable(true);
         a->setChecked(mode == PageView::ClickMode::Select);
@@ -1033,21 +1002,30 @@ void MainWindow::createActions() {
 
     QMenu* insert = menuBar()->addMenu(tr("&Insert"));
     for (const InsertGroup& g : insertGroups()) {
-        QMenu* sub = insert->addMenu(tr(g.title));
-        for (const QString& type : g.types) {
-            const WidgetTypeSpec* t = Spec::veusz()->widgetType(type);
-            if (!t || !t->allowUserCreation)
-                continue;
-            QAction* a =
-                sub->addAction(tr("Add %1").arg(type), this, [this, type] { insertWidget(type); });
-            a->setData(type);
-            a->setToolTip(specText(t->description));
-            a->setStatusTip(specText(t->description));
-            // (Feusz' implicit functions: the function's icon)
-            a->setIcon(
-                icon(QStringLiteral("button_") +
-                     (type == QLatin1String("implicit") ? QStringLiteral("function") : type)));
-            m_insertActions << a;
+        // (one thing only: no menu for it)
+        const bool one = g.parts.size() == 1 && g.parts.first().types.size() == 1;
+        if (!g.name)
+            insert->addSeparator();
+        QMenu* sub = one ? insert : insert->addMenu(insertText(g.title));
+        if (!one)
+            sub->setIcon(icon(QLatin1String(g.icon)));
+        for (const InsertGroup::Part& part : g.parts) {
+            if (part.heading)
+                addMenuHeading(sub, insertText(part.heading));
+            else if (!one && !sub->isEmpty())
+                sub->addSeparator();
+            for (const QString& type : part.types) {
+                const WidgetTypeSpec* t = Spec::veusz()->widgetType(type);
+                if (!t || !t->allowUserCreation)
+                    continue;
+                QAction* a = sub->addAction(tr("Add %1").arg(type), this,
+                                            [this, type] { insertWidget(type); });
+                a->setData(type);
+                a->setToolTip(specText(t->description));
+                a->setStatusTip(specText(t->description));
+                a->setIcon(icon(QStringLiteral("button_") + type));
+                m_insertActions << a;
+            }
         }
     }
     // Feusz (plan §7.6, D27): a fit is an operation of the Analysis mode,
@@ -1258,6 +1236,11 @@ void MainWindow::setDocument(std::unique_ptr<Document> doc) {
                 else
                     selectPath(path);
             });
+    // (Esc on the page: a click selects again)
+    connect(m_pageView, &PageView::clickModeLeft, this, [this] {
+        findChild<QAction*>(QStringLiteral("ViewSelect"))->trigger();
+        statusBar()->clearMessage();
+    });
     connect(m_pageView, &PageView::widgetsBanded, this,
             [this](const QStringList& paths, Qt::KeyboardModifiers modifiers) {
                 // (as clicks: Shift or Ctrl add them to the selection)
@@ -2177,7 +2160,9 @@ void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QV
         showError(e.message());
         return;
     }
-    // (the page is beside the editor: the mode stays)
+    // (the page is beside the editor: the mode stays, and the page is shown)
+    if (PartsPane* pane = partsPane())
+        pane->showAdded();
     selectWidget(made, QStringLiteral("new"));
     statusBar()->showMessage(tr("Added to the page: %1").arg(made), 8000);
 }

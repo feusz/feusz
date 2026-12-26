@@ -104,6 +104,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QWidgetAction>
 #include <QPdfWriter>
 #include <QProgressDialog>
 #include <QPlainTextEdit>
@@ -6711,7 +6712,7 @@ private slots:
         w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
         QVERIFY(offered("InsertPlotMenu").contains(QStringLiteral("implicit")));
         QVERIFY(!offered("InsertPlotMenu").contains(QStringLiteral("function3d")));
-        QVERIFY(offered("InsertGraphMenu").contains(QStringLiteral("binding")));
+        QVERIFY(!offered("InsertGraphMenu").contains(QStringLiteral("binding")));
         action("InsertXY")->trigger();
         QCOMPARE(w.selectedWidgetPath(), QStringLiteral("/page1/graph1/xy1"));
         // undone by its button; what is typed first, as the key does
@@ -6730,6 +6731,342 @@ private slots:
         QVERIFY(w.document()->findWidget(QStringLiteral("/page1/graph1/xy1")));
         filter->clear();
         w.document()->setModified(false);
+    }
+
+    // (trial feedback) what can be added, from the large to the small; each
+    // with an icon of its own; the keys told on hover; the mouse's own
+    // Back and Forward buttons
+    void barOrderAndIcons() {
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* bar = w.findChild<QToolBar*>(QStringLiteral("MainToolbar"));
+        const auto action = [&](const char* n) { return w.findChild<QAction*>(QLatin1String(n)); };
+        w.selectWidget(QStringLiteral("/page1/graph1"), QStringLiteral("new"));
+        qsizetype last = -1;
+        for (const char* n : {"BarClickModes", "InsertPage", "InsertGraphMenu", "InsertAxisMenu",
+                              "InsertXY", "InsertPlotMenu", "InsertNoteMenu", "InsertShapeMenu",
+                              "InsertPictureMenu", "BarArrange"}) {
+            const qsizetype at = bar->actions().indexOf(action(n));
+            QVERIFY2(at > last, n);
+            last = at;
+        }
+        const auto shown = [&](const char* n) {
+            QStringList out;
+            emit action(n)->menu()->aboutToShow();
+            for (const QAction* a : action(n)->menu()->actions())
+                if (!a->isSeparator())
+                    out << (a->isEnabled() ? a->data().toString() : a->text());
+            return out;
+        };
+        QCOMPARE(shown("InsertGraphMenu"),
+                 QStringList({QStringLiteral("2D"), QStringLiteral("graph"), QStringLiteral("polar"),
+                              QStringLiteral("ternary"), QStringLiteral("grid"),
+                              QStringLiteral("3D"), QStringLiteral("scene3d")}));
+        QCOMPARE(shown("InsertNoteMenu"),
+                 QStringList({QStringLiteral("label"), QStringLiteral("key"),
+                              QStringLiteral("colorbar")}));
+        QCOMPARE(shown("InsertPictureMenu"),
+                 QStringList({QStringLiteral("imagefile"), QStringLiteral("svgfile")}));
+        const auto pages = w.document()->root()->children().size();
+        action("InsertPage")->trigger();
+        QCOMPARE(w.document()->root()->children().size(), pages + 1);
+        w.document()->undo();
+
+        // no icon missing, none of two things
+        const auto picture = [](const QIcon& i) { return i.pixmap(32, 32).toImage(); };
+        std::map<QString, QImage> seen;
+        const auto own = [&](const QString& what, const QIcon& i) {
+            if (i.isNull())
+                return what + QStringLiteral(" has none");
+            const QImage image = picture(i);
+            for (const auto& [other, it] : seen)
+                if (it == image)
+                    return what + QStringLiteral(" has that of ") + other;
+            seen[what] = image;
+            return QString();
+        };
+        int types = 0;
+        for (const QAction* a : w.findChildren<QAction*>())
+            if (const QString type = a->data().toString();
+                !type.isEmpty() && a->text() == QStringLiteral("Add ") + type) {
+                ++types;
+                QCOMPARE(own(type, a->icon()), QString());
+            }
+        QVERIFY2(types > 30, qPrintable(QString::number(types)));
+        for (const auto mode : {MainWindow::Mode::Plot, MainWindow::Mode::Data,
+                                MainWindow::Mode::Variables, MainWindow::Mode::Functions,
+                                MainWindow::Mode::Analysis}) {
+            seen.clear();
+            w.setMode(mode);
+            for (const QAction* a : bar->actions())
+                if (!a->isSeparator() && !qobject_cast<const QWidgetAction*>(a))
+                    QCOMPARE(own(a->objectName(), a->icon()), QString());
+        }
+
+        // the key of a command, as it is now
+        w.setMode(MainWindow::Mode::Plot);
+        const auto key = [&](const char* n) {
+            return QStringLiteral("(%1)").arg(
+                action(n)->shortcut().toString(QKeySequence::NativeText));
+        };
+        QVERIFY(action("ViewBack")->statusTip().endsWith(key("ViewBack")));
+        QVERIFY(action("FileSave")->statusTip().endsWith(key("FileSave")));
+        QVERIFY(action("BarNew")->statusTip().endsWith(key("FileNew.graph")));
+        QVERIFY(action("ModeData")->statusTip().endsWith(key("ViewModeData")));
+        const QKeySequence was = action("ViewBack")->shortcut();
+        action("ViewBack")->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+9")));
+        QVERIFY(action("ViewBack")->statusTip().endsWith(QStringLiteral("9)")));
+        QCOMPARE(action("ViewBack")->statusTip().count(QLatin1Char('(')), 2); // (its own, one key)
+        action("ViewBack")->setShortcut(was);
+
+        // the mouse: anywhere in the window
+        w.setMode(MainWindow::Mode::Data);
+        QTest::mouseClick(w.dataEditor(), Qt::BackButton);
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        QTest::mouseClick(w.findChild<PageView*>(), Qt::ForwardButton);
+        QCOMPARE(w.mode(), MainWindow::Mode::Data);
+        QTest::mouseClick(bar, Qt::BackButton);
+        QCOMPARE(w.mode(), MainWindow::Mode::Plot);
+        w.document()->setModified(false);
+    }
+
+    // (trial feedback) what a click on the page does: one of three, left
+    // with Esc
+    void clickModeButtons() {
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* frame = w.findChild<QWidget*>(QStringLiteral("ClickModes"));
+        QVERIFY(frame->isVisible());
+        const QList<QToolButton*> buttons = frame->findChildren<QToolButton*>();
+        QCOMPARE(buttons.size(), 3);
+        const auto down = [&] {
+            QList<int> out;
+            for (int i = 0; i < 3; ++i)
+                if (buttons[i]->isChecked())
+                    out << i;
+            return out;
+        };
+        QCOMPARE(down(), QList<int>{0});
+        buttons[1]->click();
+        QCOMPARE(down(), QList<int>{1});
+        buttons[2]->click(); // (zooms at once, without a menu)
+        QCOMPARE(down(), QList<int>{2});
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("ViewGraphZoom"))->isChecked());
+        buttons[2]->click();
+        QCOMPARE(down(), QList<int>{2});
+        // another tool for the axes: named, and used by the next click
+        w.findChild<QAction*>(QStringLiteral("ViewGraphReset"))->trigger();
+        QCOMPARE(down(), QList<int>{2});
+        QCOMPARE(buttons[2]->text(), QStringLiteral("Reset axes"));
+        QTest::keyClick(w.findChild<PageView*>(), Qt::Key_Escape);
+        QCOMPARE(down(), QList<int>{0});
+        buttons[2]->click();
+        QVERIFY(w.findChild<QAction*>(QStringLiteral("ViewGraphReset"))->isChecked());
+        w.document()->setModified(false);
+    }
+
+    // (trial feedback) with a grey accent colour, as Windows may give it,
+    // the main buttons looked as if they could not be pressed
+    void mainButtonColour() {
+        const QPalette was = QApplication::palette();
+        const auto restore = qScopeGuard([&] { QApplication::setPalette(was); });
+        QPalette grey = was;
+        grey.setColor(QPalette::Highlight, QColor(0x50, 0x67, 0x73));
+        QApplication::setPalette(grey);
+        QVERIFY(feusz::app::accentColor().hsvSaturationF() > 0.5f);
+        // (Windows' colour of what is disabled is black, let through: its
+        // icons were as black as the others)
+        QPalette faint = grey;
+        faint.setColor(QPalette::Disabled, QPalette::WindowText, QColor(0, 0, 0, 90));
+        QApplication::setPalette(faint);
+        const QImage off = feusz::app::icon(QStringLiteral("feusz-add"))
+                               .pixmap(QSize(48, 48), QIcon::Disabled).toImage();
+        QCOMPARE_LE(off.pixelColor(off.width() / 2, off.height() / 2).alpha(), 100);
+        QApplication::setPalette(grey);
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.SetData(QStringLiteral("y"), QVariantList{1.0, 2.0});
+        w.setMode(MainWindow::Mode::Data);
+        QAction* plot = w.findChild<QAction*>(QStringLiteral("DataPlot"));
+        QVERIFY(plot->isEnabled());
+        QTRY_VERIFY(w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))->widgetForAction(plot)->isVisible());
+        const QImage image = w.findChild<QToolBar*>(QStringLiteral("MainToolbar"))
+                                 ->widgetForAction(plot)->grab().toImage();
+        QVERIFY(image.pixelColor(4, image.height() / 2).hsvSaturationF() > 0.5f);
+        // (its icon as its text: light on it)
+        bool light = false;
+        for (int x = 4; x < 30; ++x)
+            for (int y = 4; y < image.height() - 4; ++y)
+                light = light || image.pixelColor(x, y).lightnessF() > 0.9f;
+        QVERIFY(light);
+        w.document()->setModified(false);
+    }
+
+    // (trial feedback) the functions of the Functions mode chosen from a
+    // list, with what else the widget needs
+    void functionPicker() {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        const QString x = QStringLiteral("x"), y = QStringLiteral("y");
+        ci.SetFunction(QStringLiteral("line"), QStringLiteral("2*x"), {x});
+        ci.SetFunction(QStringLiteral("side"), QStringLiteral("y**2"), {y});
+        ci.SetFunction(QStringLiteral("my/circle"), QStringLiteral("x**2 + y**2 - 4"), QStringList{x, y}, {}, {},
+                       true);
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("function"), {{QStringLiteral("name"), QStringLiteral("f")}});
+        ci.Add(QStringLiteral("implicit"), {{QStringLiteral("name"), QStringLiteral("i")}});
+        auto* dock = w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"));
+        const auto picker = [&] {
+            return dock->findChild<QComboBox*>(QStringLiteral("FunctionPicker"));
+        };
+        const auto names = [&] {
+            QStringList out;
+            for (int i = 0; i < picker()->count(); ++i)
+                out << picker()->itemText(i);
+            return out;
+        };
+        const auto value = [&](const char* path) {
+            return doc.findSetting(QLatin1String(path))->value().toString();
+        };
+        w.selectWidget(QStringLiteral("/page1/graph1/f"), QStringLiteral("new"));
+        QTRY_VERIFY(picker());
+        QCOMPARE(names(), QStringList({QStringLiteral("line"), QStringLiteral("side")}));
+        QCOMPARE(picker()->currentText(), QStringLiteral("x")); // (the expression it had)
+        emit picker()->activated(1);
+        QTRY_COMPARE(value("/page1/graph1/f/function"), QStringLiteral("side"));
+        QCOMPARE(value("/page1/graph1/f/variable"), y);
+        doc.undo(); // (one step)
+        QCOMPARE(value("/page1/graph1/f/function"), x);
+        QCOMPARE(value("/page1/graph1/f/variable"), x);
+        // typed as before
+        QTRY_VERIFY(picker() && picker()->currentText() == x);
+        picker()->lineEdit()->selectAll();
+        QTest::keyClicks(picker()->lineEdit(), QStringLiteral("line(x) + 1"));
+        QTest::keyClick(picker()->lineEdit(), Qt::Key_Return);
+        QTRY_COMPARE(value("/page1/graph1/f/function"), QStringLiteral("line(x) + 1"));
+        w.selectWidget(QStringLiteral("/page1/graph1/i"), QStringLiteral("new"));
+        QTRY_VERIFY(picker() && names() == QStringList{QStringLiteral("my.circle")});
+        emit picker()->activated(0);
+        QTRY_COMPARE(value("/page1/graph1/i/function"), QStringLiteral("my.circle"));
+        doc.setModified(false);
+    }
+
+    // (trial feedback) the preview of a function: first, and to one scale
+    void functionPreviewScales() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        const QString x = QStringLiteral("x"), y = QStringLiteral("y"), t = QStringLiteral("t");
+        ci.SetFunction(QStringLiteral("circle"), QStringLiteral("x**2 + y**2 - 9"), QStringList{x, y}, {}, {},
+                       true);
+        ci.SetFunction(QStringLiteral("ring"),
+                       QStringList{QStringLiteral("2*cos(2*pi*t)"), QStringLiteral("2*sin(2*pi*t)")},
+                       {t});
+        ci.SetFunction(QStringLiteral("line"), QStringLiteral("x + 1000"), {x});
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("implicit"), {{QStringLiteral("function"), QStringLiteral("circle")}});
+        auto* pane = w.functionsPane();
+        // the size of what is drawn inside the frame of the graph
+        const auto drawn = [&] {
+            const QImage& i = pane->preview();
+            QRect out;
+            const QRect in = i.rect().adjusted(i.width() / 5, i.height() / 40, -i.width() / 40,
+                                               -i.height() / 5);
+            for (int py = in.top(); py <= in.bottom(); ++py)
+                for (int px = in.left(); px <= in.right(); ++px)
+                    if (i.pixelColor(px, py).lightnessF() < 0.6f)
+                        out |= QRect(px, py, 1, 1);
+            return out;
+        };
+        w.showPart(QStringLiteral("circle"));
+        QVERIFY(!pane->showsPage()); // (used on the page all the same)
+        auto* equal = pane->findChild<QToolButton*>(QStringLiteral("PreviewEqual"));
+        QTRY_VERIFY(equal->isVisible());
+        QVERIFY(equal->isChecked());
+        for (const char* n : {"circle", "ring"}) {
+            QVERIFY(pane->select(QLatin1String(n)));
+            QCoreApplication::processEvents();
+            equal->setChecked(true);
+            const double ratio = pane->previewScales();
+            QVERIFY2(std::abs(ratio - 1) < 0.02, qPrintable(QString::number(ratio)));
+            equal->setChecked(false);
+            QVERIFY(std::abs(pane->previewScales() - 1) > 0.05);
+            equal->setChecked(true);
+        }
+        // a line far from y = 0 is in sight
+        QVERIFY(pane->select(QStringLiteral("line")));
+        QVERIFY(std::abs(pane->previewScales() - 1) < 0.02);
+        QVERIFY(!drawn().isEmpty());
+        doc.setModified(false);
+#endif
+    }
+
+    // (trial feedback) operations made with the bar's buttons; a histogram
+    // seen and drawn
+    void histogramDrawn() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.resize(1366, 768);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        ci.SetData(QStringLiteral("d"), QVariantList{1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 4.0, 4.0, 8.0});
+        w.setMode(MainWindow::Mode::Analysis);
+        QAction* group = w.findChild<QAction*>(QStringLiteral("NewStatistics"));
+        emit group->menu()->aboutToShow();
+        emit group->menu()->aboutToShow(); // (filled once)
+        QCOMPARE(group->menu()->actions().size(), 2);
+        QVERIFY(!group->menu()->actions()[1]->icon().isNull());
+        group->menu()->actions()[1]->trigger();
+        auto* pane = w.analysisPane();
+        const QString name = pane->current();
+        QCOMPARE(doc.analysis(name)->kind, QStringLiteral("Histogram"));
+        QVariantMap settings = doc.analysis(name)->settings;
+        settings[QStringLiteral("expr")] = QStringLiteral("d");
+        ci.AddOperation(name, QStringLiteral("Histogram"), settings);
+        QTRY_VERIFY(doc.analysisResult(name)->ok);
+        QVERIFY(pane->select(name));
+        QVERIFY(!pane->showsPage());
+        QVERIFY(!pane->preview().isNull());
+        QAction* add = w.findChild<QAction*>(QStringLiteral("AnalysisPlot"));
+        QTRY_VERIFY(add->isEnabled());
+        add->trigger();
+        const feusz::Widget* bars = doc.findWidget(QStringLiteral("/page1/graph1/bar1"));
+        QVERIFY(bars);
+        QCOMPARE(bars->settings().setting(QStringLiteral("posn"))->value().toString(),
+                 name + QStringLiteral("/bins"));
+        QVERIFY(pane->showsPage()); // (where it went)
+        // bins of several widths: not as bars, which are all as wide
+        settings[QStringLiteral("edges")] = QVariantList{QStringLiteral("0"), QStringLiteral("2.5"),
+                                                         QStringLiteral("9")};
+        ci.AddOperation(name, QStringLiteral("Histogram"), settings);
+        QCOMPARE(pane->plotted()->widget, QStringLiteral("xy"));
+        // Fit from the bar: at once
+        w.findChild<QAction*>(QStringLiteral("NewFit"))->trigger();
+        QCOMPARE(doc.analysis(pane->current())->kind, QStringLiteral("Fit"));
+        doc.setModified(false);
+#endif
     }
 
     // (UI_plan.md §3) with two graphs, functions and results go into the
@@ -8691,9 +9028,11 @@ private slots:
             QCOMPARE(names, (QStringList{QStringLiteral("MainToolbar"), QStringLiteral("ModeToolbar")}));
             auto* bar = w.findChild<QToolBar*>(QStringLiteral("MainToolbar"));
             for (QAction* a : bar->actions())
-                QVERIFY2(a->isSeparator() || a->objectName() == QLatin1String("BarSpace") ||
-                             !a->icon().isNull(),
+                QVERIFY2(a->isSeparator() || qobject_cast<QWidgetAction*>(a) || !a->icon().isNull(),
                          qPrintable(a->text()));
+            for (QToolButton* b :
+                 bar->findChild<QWidget*>(QStringLiteral("ClickModes"))->findChildren<QToolButton*>())
+                QVERIFY(!b->icon().isNull());
             QVERIFY(!w.findChild<QAction*>(QStringLiteral("FileOpen"))->icon().isNull());
             // the axis button's menu adds one
             QMenu* axes = w.findChild<QAction*>(QStringLiteral("InsertAxisMenu"))->menu();

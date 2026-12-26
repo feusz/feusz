@@ -162,8 +162,8 @@ PartsPane::PartsPane(Document* doc, QWidget* parent) : QWidget(parent), m_doc(do
         connect(b, &QToolButton::clicked, this, [this, page] { setShowsPage(page); });
         return b;
     };
-    m_showPage = choice("ShowPage", tr("Page"), tr("The page: what uses it is framed"), true);
     m_showPicture = choice("ShowPreview", tr("Preview"), tr("It alone"), false);
+    m_showPage = choice("ShowPage", tr("Page"), tr("The page: what uses it is framed"), true);
     sl->addStretch(1);
     rl->addWidget(m_pictureSwitch);
     m_pictureSwitch->hide();
@@ -281,14 +281,24 @@ void PartsPane::setPicture(QWidget* picture) {
 }
 
 bool PartsPane::showsPage() const {
-    if (!m_picture)
+    if (!m_picture || m_current.isEmpty() || !hasPicture())
         return true;
-    return m_pageChosen.value_or(m_current.isEmpty() || !m_usedIn.isEmpty());
+    return m_pageChosen.value_or(m_added == m_current);
 }
 
 void PartsPane::setShowsPage(bool page) {
     m_pageChosen = page;
     updatePage();
+}
+
+void PartsPane::showAdded() {
+    m_added = m_current;
+    updatePage();
+}
+
+void PartsPane::setPictureOption(QWidget* option) {
+    m_pictureOption = option;
+    m_pictureSwitch->layout()->addWidget(option);
 }
 
 void PartsPane::setPage(const QString& page, const QString& target) {
@@ -301,7 +311,12 @@ void PartsPane::updatePage() {
     if (!isVisible())
         return;
     const bool page = showsPage();
+    if (m_added != m_current)
+        m_added.clear();
     (page ? m_showPage : m_showPicture)->setChecked(true);
+    m_showPicture->setEnabled(!m_current.isEmpty() && hasPicture());
+    if (m_pictureOption)
+        m_pictureOption->setVisible(!page);
     if (page && !m_page) {
         m_page = new PageView(m_doc, this);
         m_page->setObjectName(QStringLiteral("PartPage"));

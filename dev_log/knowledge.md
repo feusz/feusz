@@ -207,9 +207,16 @@ name into editing in the table header.
 - One toolbar, always as high, refilled for each mode by `fillBar()`
   (`mainwindow_bars.cpp`). An action exists once; the bar, the menus and
   the command search (Ctrl+Shift+P) show the same one.
-- "Into: page / graph" says where curves, equations and results go
+- "Add to: page / graph" says where curves, equations and results go
   (`targetGraph()`). It is the graph chosen in Plot mode, and stays when
   the mode changes.
+- What can be added is one table, `insertGroups()` (`insertgroups.cpp`),
+  for the Insert menu and the bar. New kinds of operation go into
+  `AnalysisPane::newGroups()`; those not named there are under "More".
+- `accentColor()` is Feusz' blue where the system's accent is a grey, as
+  a button filled with grey looks disabled.
+- `MainWindow::tellKeys()` puts a command's key after its status tip and
+  follows changes of either.
 - The three modes show the real page (`PartsPane::setPage()`,
   `PageView::setPreview()`). A page view that is covered is not drawn; it
   catches up when it is shown.
