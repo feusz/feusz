@@ -328,11 +328,6 @@ AnalysisResult integral(const Document& doc, const QVariantMap& settings) {
 // --------------------------------------------------------------------------
 // Peaks: as scipy.signal.find_peaks(), with x in its own units
 
-struct Peak {
-    size_t i = 0;
-    double x = 0, y = 0, prominence = 0, width = 0;
-};
-
 AnalysisResult peaks(const Document& doc, const QVariantMap& settings) {
     const Curve c = curveOf(doc, settings);
     needsOrder(c);
@@ -349,80 +344,20 @@ AnalysisResult peaks(const Document& doc, const QVariantMap& settings) {
     const auto limit = number(settings, "height", "the height");
     const double apart = number(settings, "distance", "the distance").value_or(0.);
 
-    std::vector<Peak> found;
-    for (size_t i = 1; i + 1 < n; ++i) {
-        if (!(y[i] > y[i - 1]))
-            continue;
-        size_t end = i; // (a flat top: its middle)
-        while (end + 1 < n && y[end + 1] == y[i])
-            ++end;
-        if (end + 1 < n && y[end + 1] < y[i] && !(limit && y[i] < sign * *limit)) {
-            Peak p;
-            p.i = (i + end) / 2;
-            p.x = c.x[p.i];
-            p.y = y[p.i];
-            found.push_back(p);
-        }
-        i = end;
-    }
-    if (apart > 0) {
-        // the higher first: those too near to one are left out
-        std::vector<size_t> order(found.size());
-        std::iota(order.begin(), order.end(), size_t(0));
-        std::stable_sort(order.begin(), order.end(),
-                         [&](size_t a, size_t b) { return found[a].y > found[b].y; });
-        std::vector<char> gone(found.size(), 0);
-        for (const size_t k : order) {
-            if (gone[k])
-                continue;
-            for (size_t j = k; j-- > 0 && std::abs(found[j].x - found[k].x) < apart;)
-                gone[j] = 1;
-            for (size_t j = k + 1; j < found.size() && std::abs(found[j].x - found[k].x) < apart; ++j)
-                gone[j] = 1;
-        }
-        std::vector<Peak> kept;
-        for (size_t k = 0; k < found.size(); ++k)
-            if (!gone[k])
-                kept.push_back(found[k]);
-        found = std::move(kept);
-    }
-    // how far it stands out of what is about it, up to a higher one
-    std::vector<Peak> out;
-    for (Peak p : found) {
-        size_t left = p.i, right = p.i;
-        for (size_t j = p.i + 1; j-- > 0 && y[j] <= p.y;)
-            if (y[j] < y[left])
-                left = j;
-        for (size_t j = p.i; j < n && y[j] <= p.y; ++j)
-            if (y[j] < y[right])
-                right = j;
-        p.prominence = p.y - std::max(y[left], y[right]);
-        if (p.prominence < least)
-            continue;
-        // its width at half of that
-        const double half = p.y - p.prominence / 2;
-        size_t a = p.i, b = p.i;
-        while (a > left && y[a] > half)
-            --a;
-        while (b < right && y[b] > half)
-            ++b;
-        const auto crossing = [&](size_t below, size_t above) {
-            return y[below] < half ? c.x[below] + (half - y[below]) / (y[above] - y[below]) *
-                                                      (c.x[above] - c.x[below])
-                                   : c.x[below];
-        };
-        p.width = std::abs(crossing(b, b - 1) - crossing(a, a + 1));
-        out.push_back(p);
-    }
+    std::vector<CurvePeak> out = curvePeaks(
+        c.x, y, least, limit ? std::optional(sign * *limit) : std::nullopt, apart);
     const int most = settings.value(QStringLiteral("most")).toInt();
     if (most > 0 && out.size() > size_t(most)) {
         std::stable_sort(out.begin(), out.end(),
-                         [](const Peak& a, const Peak& b) { return a.prominence > b.prominence; });
+                         [](const CurvePeak& a, const CurvePeak& b) {
+                             return a.prominence > b.prominence;
+                         });
         out.resize(size_t(most));
-        std::sort(out.begin(), out.end(), [](const Peak& a, const Peak& b) { return a.i < b.i; });
+        std::sort(out.begin(), out.end(),
+                  [](const CurvePeak& a, const CurvePeak& b) { return a.i < b.i; });
     }
     Column px, py, prominence, width;
-    for (Peak p : out) {
+    for (CurvePeak p : out) {
         if (settings.value(QStringLiteral("refine")).toBool()) {
             // the top of the parabola through it and its neighbours
             const double u = c.x[p.i - 1] - p.x, v = c.x[p.i + 1] - p.x;
@@ -499,6 +434,77 @@ AnalysisKind kindOf(const char* name, const char* description, AnalysisKind::Pic
 }
 
 } // namespace
+
+std::vector<CurvePeak> curvePeaks(const std::vector<double>& x, const std::vector<double>& y,
+                                  double least, std::optional<double> limit, double apart) {
+    const size_t n = std::min(x.size(), y.size());
+    std::vector<CurvePeak> found;
+    for (size_t i = 1; i + 1 < n; ++i) {
+        if (!(y[i] > y[i - 1]))
+            continue;
+        size_t end = i; // (a flat top: its middle)
+        while (end + 1 < n && y[end + 1] == y[i])
+            ++end;
+        if (end + 1 < n && y[end + 1] < y[i] && !(limit && y[i] < *limit)) {
+            CurvePeak p;
+            p.i = (i + end) / 2;
+            p.x = x[p.i];
+            p.y = y[p.i];
+            found.push_back(p);
+        }
+        i = end;
+    }
+    if (apart > 0) {
+        // the higher first: those too near to one are left out
+        std::vector<size_t> order(found.size());
+        std::iota(order.begin(), order.end(), size_t(0));
+        std::stable_sort(order.begin(), order.end(),
+                         [&](size_t a, size_t b) { return found[a].y > found[b].y; });
+        std::vector<char> gone(found.size(), 0);
+        for (const size_t k : order) {
+            if (gone[k])
+                continue;
+            for (size_t j = k; j-- > 0 && std::abs(found[j].x - found[k].x) < apart;)
+                gone[j] = 1;
+            for (size_t j = k + 1; j < found.size() && std::abs(found[j].x - found[k].x) < apart; ++j)
+                gone[j] = 1;
+        }
+        std::vector<CurvePeak> kept;
+        for (size_t k = 0; k < found.size(); ++k)
+            if (!gone[k])
+                kept.push_back(found[k]);
+        found = std::move(kept);
+    }
+    // how far it stands out of what is about it, up to a higher one
+    std::vector<CurvePeak> out;
+    for (CurvePeak p : found) {
+        size_t left = p.i, right = p.i;
+        for (size_t j = p.i + 1; j-- > 0 && y[j] <= p.y;)
+            if (y[j] < y[left])
+                left = j;
+        for (size_t j = p.i; j < n && y[j] <= p.y; ++j)
+            if (y[j] < y[right])
+                right = j;
+        p.prominence = p.y - std::max(y[left], y[right]);
+        if (p.prominence < least)
+            continue;
+        // its width at half of that
+        const double half = p.y - p.prominence / 2;
+        size_t a = p.i, b = p.i;
+        while (a > left && y[a] > half)
+            --a;
+        while (b < right && y[b] > half)
+            ++b;
+        const auto crossing = [&](size_t below, size_t above) {
+            return y[below] < half ? x[below] + (half - y[below]) / (y[above] - y[below]) *
+                                                    (x[above] - x[below])
+                                   : x[below];
+        };
+        p.width = std::abs(crossing(b, b - 1) - crossing(a, a + 1));
+        out.push_back(p);
+    }
+    return out;
+}
 
 std::vector<AnalysisKind> curveKinds() {
     const QString automatic = QStringLiteral("Auto");

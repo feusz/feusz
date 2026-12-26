@@ -6635,6 +6635,100 @@ private slots:
         doc.setModified(false);
     }
 
+    // several peaks fitted: from the plot chosen, with values to start from
+    // found or given, and each drawn
+    void peakFitsShown() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("built without Python");
+#else
+        MainWindow w;
+        w.resize(1300, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        doc.setTrusted(true);
+        feusz::CommandInterface ci(doc);
+        QVariantList t, v;
+        for (int i = 0; i <= 60; ++i) {
+            const auto peak = [&](double at, double h, double width) {
+                const double u = (i - at) / width;
+                return h * std::exp(-4 * std::log(2.) * u * u);
+            };
+            t << i;
+            v << 1 + peak(20, 5, 6) + peak(35, 3, 8) + 0.01 * std::sin(12.9898 * i * i);
+        }
+        ci.SetData(QStringLiteral("t"), t);
+        ci.SetData(QStringLiteral("v"), v);
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("xy"), {{QStringLiteral("name"), QStringLiteral("points")},
+                                      {QStringLiteral("xData"), QStringLiteral("t")},
+                                      {QStringLiteral("yData"), QStringLiteral("v")}});
+        w.selectWidget(QStringLiteral("/page1/graph1/points"), QStringLiteral("new"));
+        auto* menu = w.findChild<QAction*>(QStringLiteral("NewFit"))->menu();
+        QVERIFY(menu);
+        emit menu->aboutToShow();
+        auto* make = menu->findChild<QAction*>(QStringLiteral("NewOperationFit peaks"));
+        QVERIFY(make && menu->findChild<QAction*>(QStringLiteral("NewOperationFit")));
+        w.setMode(MainWindow::Mode::Analysis);
+        make->trigger();
+        auto* pane = w.analysisPane();
+        const QString name = pane->current();
+        QCOMPARE(name, QStringLiteral("fitpeaks1"));
+        const auto setting = [&](const char* key) {
+            return doc.analysis(name)->settings.value(QLatin1String(key));
+        };
+        QCOMPARE(setting("y").toString(), QStringLiteral("v"));
+        QCOMPARE(setting("peaks").toInt(), 2);
+        // where they start is found, unless it is given
+        auto* params = pane->findChild<QTableWidget*>(QStringLiteral("AnalysisParams"));
+        QCOMPARE(params->rowCount(), 7);
+        QCOMPARE(params->item(0, 0)->text(), QStringLiteral("x1"));
+        QCOMPARE(params->item(6, 0)->text(), QStringLiteral("b0"));
+        QCOMPARE(params->item(0, 1)->text(), QStringLiteral("Auto"));
+        params->item(0, 1)->setText(QStringLiteral("19"));
+        QCOMPARE(setting("start").toMap(), (QVariantMap{{QStringLiteral("x1"), 19.}}));
+        params->item(0, 1)->setText(QString());
+        QCOMPARE(setting("start").toMap(), QVariantMap());
+        QCOMPARE(params->item(0, 1)->text(), QStringLiteral("Auto"));
+        // (to be fixed it needs one)
+        params->item(2, 2)->setCheckState(Qt::Checked);
+        QVERIFY(setting("fixed").toList().isEmpty());
+        QCOMPARE(params->item(2, 2)->checkState(), Qt::Unchecked);
+
+        w.findChild<QAction*>(QStringLiteral("AnalysisRun"))->trigger();
+        QTRY_VERIFY(doc.analysisResult(name)->ok);
+        QVERIFY(std::abs(doc.variableValue(name + QStringLiteral("/x2"))->number - 35) < 0.05);
+        QTRY_VERIFY(params->item(3, 5)->text().startsWith(QStringLiteral("35")) ||
+                    params->item(3, 5)->text().startsWith(QStringLiteral("34.9")));
+        QVERIFY(!pane->preview().isNull());
+        QCOMPARE(pane->curve(), name + QStringLiteral("/model"));
+        auto* each = w.findChild<QAction*>(QStringLiteral("AnalysisPeaks"));
+        QTRY_VERIFY(each->isVisible());
+        // (and in sight, with all the others)
+        auto* bar = w.findChild<QToolBar*>(QStringLiteral("MainToolbar"));
+        QVERIFY(bar->sizeHint().width() <= w.width());
+        QTRY_VERIFY(bar->widgetForAction(each)->isVisible());
+        each->trigger();
+        QCOMPARE(ci.Get(QStringLiteral("/page1/graph1/function1/function")).toString(),
+                 QStringLiteral("fitpeaks1.peak1(x) + fitpeaks1.baseline(x)"));
+        QVERIFY(doc.findWidget(QStringLiteral("/page1/graph1/function2")));
+        doc.undo(); // (in one step)
+        QVERIFY(!doc.findWidget(QStringLiteral("/page1/graph1/function1")));
+        doc.redo();
+        pane->select(name);
+        w.findChild<QAction*>(QStringLiteral("AnalysisPlot"))->trigger();
+        QCOMPARE(ci.Get(QStringLiteral("/page1/graph1/function3/function")).toString(),
+                 QStringLiteral("fitpeaks1.model"));
+        QCOMPARE(ci.Get(QStringLiteral("/page1/graph1/function3/steps")).toInt(), 500);
+        const auto page = feusz::render::renderPage(doc, *feusz::render::pages(doc).front());
+        QVERIFY2(page.warnings.isEmpty(), qPrintable(page.warnings.join(QLatin1Char('|'))));
+        // other operations have no peaks to draw
+        pane->addOperation(QStringLiteral("Fit"), {});
+        QTRY_VERIFY(!each->isVisible());
+        doc.setModified(false);
+#endif
+    }
+
     void functionsMode() {
 #ifndef FEUSZ_WITH_PYTHON
         QSKIP("built without Python");
@@ -6925,7 +7019,8 @@ private slots:
                 QVERIFY2(on(n), n);
             // (every button in sight, none behind the bar's arrow)
             for (QAction* a : bar->actions())
-                QVERIFY2(bar->widgetForAction(a)->isVisible(), qPrintable(a->text()));
+                if (a->isVisible()) // (else it is not for what is chosen)
+                    QVERIFY2(bar->widgetForAction(a)->isVisible(), qPrintable(a->text()));
             QCOMPARE(dock->isVisible(),
                      mode == MainWindow::Mode::Plot || mode == MainWindow::Mode::Data);
             QCOMPARE(w.findChild<QLabel*>(QStringLiteral("AxisValuesLabel"))->isVisible(),

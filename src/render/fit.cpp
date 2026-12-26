@@ -15,6 +15,7 @@
 #include "core/widget.h"
 #include "render/controls.h"
 #include "render/numberformat.h"
+#include "render/peakmodel.h"
 #include "render/plotters.h"
 #include "render/renderer.h"
 #include "render/style.h"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <optional>
 
 namespace feusz::render {
@@ -341,6 +343,11 @@ struct FitInput {
     std::optional<double> min = {}, max = {};
     QStringList fixed = {};
     QVariantMap lower = {}, upper = {};
+    // the function itself, for the parameters in order (else `function` is
+    // evaluated)
+    FitFunction model = {};
+    // parameters that count by their size only, and are shown positive
+    QStringList positive = {};
 };
 
 FitInput fitInput(const Document& doc, const Widget& w,
@@ -381,7 +388,7 @@ FitInput fitInput(const Document& doc, const Widget& w,
 // Throws feusz::Error.
 FitData fitData(const Document& doc, const FitInput& in, QStringList& log) {
     ExpressionEvaluator* evaluator = expressionEvaluator();
-    if (!evaluator)
+    if (!evaluator && !in.model)
         throw Error(QStringLiteral("Fitting needs Python, which this build of Feusz lacks"));
     const QString &function = in.function, &variable = in.variable;
 
@@ -498,7 +505,7 @@ FitData fitData(const Document& doc, const FitInput& in, QStringList& log) {
             return Vec(x.size(), std::numeric_limits<double>::quiet_NaN());
         }
     };
-    return FitData{names,    params,   xvals, yvals, yserr, evalfunc,
+    return FitData{names,    params,   xvals, yvals, yserr, in.model ? in.model : evalfunc,
                    function, variable, vary,  lower, upper};
 }
 
@@ -596,16 +603,16 @@ FitReport fitted(const FitData& d, const QString& fitter, QStringList& log, bool
     // fitter setting chooses
     const size_t n = params.size();
     std::optional<ExpressionEvaluator::MinuitResult> minuit;
-    if (fitter != QLatin1String("lm")) {
+    if (fitter != QLatin1String("lm") && expressionEvaluator()) {
         Vec inve2;
         for (double e : yserr)
             inve2.push_back(1. / (e * e));
         minuit = expressionEvaluator()->minuitFit(
             [&](const Vec& p) { return chi2Of(evalfunc(p, xvals), yvals, inve2); }, names, params,
             d.vary, d.lower, d.upper);
-        if (!minuit && fitter == QLatin1String("iminuit"))
-            throw Error(QStringLiteral("iminuit is not installed. Not fitting."));
     }
+    if (!minuit && fitter == QLatin1String("iminuit"))
+        throw Error(QStringLiteral("iminuit is not installed. Not fitting."));
     FitLMResult r;
     Vec errors(n, 0.), cov;
     if (minuit) {
@@ -987,11 +994,12 @@ std::vector<double> fitBand(const FitStatistics& st, const std::vector<double>& 
 }
 
 // --------------------------------------------------------------------------
-// (plan §7.6) The operation "Fit"
+// (plan §7.6) The operations "Fit" and "Fit peaks"
 
 namespace {
 
 const QString kFitKind = QStringLiteral("Fit");
+const QString kPeaksKind = QStringLiteral("Fit peaks");
 // what a fit gives beside its parameters; a parameter of the name takes
 // its place
 const char* const kFitStatistics[] = {"chi2", "redchi2", "dof", "r2", "r"};
@@ -1113,13 +1121,8 @@ std::vector<AnalysisOutput> fitOutputs(const Document& doc, const QVariantMap& s
     return out;
 }
 
-FitInput fitInput(const Document& doc, const QVariantMap& settings) {
-    const FitModel m = fitModel(doc, settings);
-    FitInput in;
-    in.function = text(settings, "model");
-    in.variable = m.function.over.first();
-    for (const auto& [name, value] : m.start.asKeyValueRange())
-        in.values[name] = numberOf(value, QStringLiteral("the start of '%1'").arg(name));
+// the settings of a fit beside its function: the data, the range, what is known
+void readData(const Document& doc, const QVariantMap& settings, FitInput& in) {
     const auto data = [&](const char* key) -> std::optional<PlotData> {
         const QString expr = text(settings, key);
         if (expr.isEmpty())
@@ -1157,6 +1160,16 @@ FitInput fitInput(const Document& doc, const QVariantMap& settings) {
     in.fixed = textList(settings.value(QStringLiteral("fixed")));
     in.lower = settings.value(QStringLiteral("lower")).toMap();
     in.upper = settings.value(QStringLiteral("upper")).toMap();
+}
+
+FitInput fitInput(const Document& doc, const QVariantMap& settings) {
+    const FitModel m = fitModel(doc, settings);
+    FitInput in;
+    in.function = text(settings, "model");
+    in.variable = m.function.over.first();
+    for (const auto& [name, value] : m.start.asKeyValueRange())
+        in.values[name] = numberOf(value, QStringLiteral("the start of '%1'").arg(name));
+    readData(doc, settings, in);
     return in;
 }
 
@@ -1248,13 +1261,23 @@ AnalysisResult fitResult(const FitInput& in, const FitData& d, const Vec& errors
     return out;
 }
 
-AnalysisResult runFit(const Document& doc, const QVariantMap& settings) {
-    const FitInput in = fitInput(doc, settings);
+AnalysisResult fitOf(const Document& doc, const FitInput& in, const QVariantMap& settings) {
     QStringList log;
     FitData d = fitData(doc, in, log);
     const QString fitter = text(settings, "fitter");
     FitReport report = fitted(d, fitter, log, true);
     d.params = report.values;
+    bool turned = false;
+    for (const QString& name : in.positive)
+        if (const size_t i = size_t(d.names.indexOf(name)); d.params[i] < 0) {
+            d.params[i] = -d.params[i];
+            turned = true;
+        }
+    if (turned) {
+        // (from there, for the covariance)
+        report = fitted(d, fitter, log, true);
+        d.params = report.values;
+    }
     if (const double redchi = report.dof > 0 ? report.chi2 / report.dof : 0;
         !in.y->hasErrors() && std::isfinite(redchi) && redchi > 1e-200) {
         // The errors assumed say when a fitter is close enough. Once more
@@ -1299,28 +1322,17 @@ AnalysisResult runFit(const Document& doc, const QVariantMap& settings) {
     return out;
 }
 
-// the equation, the parameters, R^2 and chi^2
-QString fitSummary(const Document& doc, const QString& name) {
-    ExpressionEvaluator* evaluator = expressionEvaluator();
+AnalysisResult runFit(const Document& doc, const QVariantMap& settings) {
+    return fitOf(doc, fitInput(doc, settings), settings);
+}
+
+// R^2 and chi^2 of a fit, but for those of `taken`, which are its parameters
+QStringList fitStatisticLines(const Document& doc, const QString& name, const QStringList& taken) {
     const Analysis* a = doc.analysis(name);
-    const Function* model = doc.function(datapath::joined(name, QStringLiteral("model")));
-    if (!evaluator || !a || !model)
-        return {};
-    const bool assumed =
-        doc.analysisResult(name)->extra.value(QStringLiteral("assumed")).toBool();
-    const QString equation = partReference(datapath::joined(name, QStringLiteral("model")));
-    QStringList lines{
-        evaluator->evaluateText(doc, QStringLiteral("EQ(%1, 'symbols')").arg(equation))};
-    const QStringList names = parameterOrder(*model);
-    const auto value = [&](const QString& output) -> QString {
-        const auto v = doc.variableValue(datapath::joined(name, output));
-        return v && v->ok ? variableText(*v, Variable::Kind::Number, a->formats.value(output))
-                          : QString();
-    };
-    for (const QString& p : names)
-        lines << QStringLiteral("%1 = %2").arg(evaluator->nameMarkup(p), value(p));
+    const bool assumed = doc.analysisResult(name)->extra.value(QStringLiteral("assumed")).toBool();
+    QStringList lines;
     const auto statistic = [&](const QString& output, const QString& shown) {
-        if (names.contains(output))
+        if (taken.contains(output))
             return QString(); // (a parameter)
         const auto v = doc.variableValue(datapath::joined(name, output));
         if (!v || !v->ok)
@@ -1336,47 +1348,383 @@ QString fitSummary(const Document& doc, const QString& name) {
                   : statistic(QStringLiteral("redchi2"), QStringLiteral("\\chi^{2}_{\\nu}"))})
         if (!line.isEmpty())
             lines << line;
+    return lines;
+}
+
+// the equation, the parameters, R^2 and chi^2
+QString fitSummary(const Document& doc, const QString& name) {
+    ExpressionEvaluator* evaluator = expressionEvaluator();
+    const Analysis* a = doc.analysis(name);
+    const Function* model = doc.function(datapath::joined(name, QStringLiteral("model")));
+    if (!evaluator || !a || !model)
+        return {};
+    const QString equation = partReference(datapath::joined(name, QStringLiteral("model")));
+    QStringList lines{
+        evaluator->evaluateText(doc, QStringLiteral("EQ(%1, 'symbols')").arg(equation))};
+    const QStringList names = parameterOrder(*model);
+    const auto value = [&](const QString& output) -> QString {
+        const auto v = doc.variableValue(datapath::joined(name, output));
+        return v && v->ok ? variableText(*v, Variable::Kind::Number, a->formats.value(output))
+                          : QString();
+    };
+    for (const QString& p : names)
+        lines << QStringLiteral("%1 = %2").arg(evaluator->nameMarkup(p), value(p));
+    lines << fitStatisticLines(doc, name, names);
     return lines.join(QStringLiteral("\\\\"));
 }
 
-void registerFitKind() {
-    using Field = ExpressionEvaluator::PluginField;
-    const auto field = [](const char* type, const char* name, const QString& descr, QVariant def,
-                          const QStringList& items = {}) {
-        Field f;
-        f.type = QLatin1String(type);
-        f.name = QLatin1String(name);
-        f.descr = descr;
-        f.defaultValue = std::move(def);
-        if (!items.isEmpty())
-            f.options = {{QStringLiteral("items"), items}, {QStringLiteral("editable"), false}};
-        return f;
+// --- "Fit peaks"
+
+constexpr int kMostPeaks = 50;
+
+double peaksUp(const QVariantMap& settings) {
+    return text(settings, "kind") == QLatin1String("minima") ? -1. : 1.;
+}
+
+PeakModel peakModel(const QVariantMap& settings) {
+    PeakModel m;
+    const QString shape = text(settings, "shape"), baseline = text(settings, "baseline");
+    if (shape == QLatin1String("lorentzian"))
+        m.shape = PeakModel::Shape::Lorentzian;
+    else if (shape == QLatin1String("pseudo-voigt"))
+        m.shape = PeakModel::Shape::PseudoVoigt;
+    else if (shape != QLatin1String("gaussian"))
+        throw Error(QStringLiteral("there is no peak shape '%1'").arg(shape));
+    m.baseline = baseline == QLatin1String("line") ? 2 : baseline == QLatin1String("constant") ? 1 : 0;
+    if (m.baseline == 0 && baseline != QLatin1String("none"))
+        throw Error(QStringLiteral("there is no baseline '%1'").arg(baseline));
+    m.oneWidth = settings.value(QStringLiteral("onewidth")).toBool();
+    m.peaks = settings.value(QStringLiteral("peaks")).toInt();
+    if (m.peaks < 0 || m.peaks > kMostPeaks)
+        throw Error(QStringLiteral("the number of peaks is from 1 to %1").arg(kMostPeaks));
+    return m;
+}
+
+// The data that a fit of `m` would use
+FitData peakData(const Document& doc, const PeakModel& m, FitInput& in) {
+    in.values.clear();
+    for (const QString& name : m.names())
+        in.values[name] = 0.;
+    in.model = m.function(in.values.keys());
+    QStringList log;
+    return fitData(doc, in, log);
+}
+
+QVariantMap completePeaks(const Document& doc, QVariantMap settings, bool strict) {
+    PeakModel m;
+    try {
+        m = peakModel(settings);
+        if (m.peaks == 0) {
+            // as many as the data show
+            FitInput in;
+            readData(doc, settings, in);
+            in.fixed.clear();
+            in.lower.clear();
+            in.upper.clear();
+            const FitData d = peakData(doc, m, in);
+            m.peaks = std::min(countPeaks(m, d.x, d.y, peaksUp(settings)), kMostPeaks);
+            settings[QStringLiteral("peaks")] = m.peaks;
+        }
+    } catch (const Error&) {
+        return settings; // (its result says why)
+    }
+    if (m.peaks == 0)
+        return settings;
+    const QStringList names = m.names();
+    const auto known = [&](const QString& name) {
+        if (!names.contains(name) && strict)
+            throw Error(QStringLiteral("The peaks to fit have no parameter '%1'").arg(name));
+        return names.contains(name);
     };
+    for (const char* key : {"start", "lower", "upper"}) {
+        QVariantMap kept;
+        for (const auto& [name, value] :
+             settings.value(QLatin1String(key)).toMap().asKeyValueRange())
+            if (known(name) && value.isValid() && !value.isNull())
+                kept[name] = value;
+        settings[QLatin1String(key)] = kept;
+    }
+    QVariantList fixed;
+    for (const QString& name : textList(settings.value(QStringLiteral("fixed"))))
+        if (known(name))
+            fixed << name;
+    settings[QStringLiteral("fixed")] = fixed;
+    return settings;
+}
+
+// the areas, and all peaks' values in datasets
+QString areaName(int k) {
+    return QStringLiteral("area%1").arg(k);
+}
+const char* const kPeakLists[] = {"positions", "heights", "widths", "areas"};
+
+std::vector<AnalysisOutput> peakOutputs(const Document&, const QVariantMap& settings) {
+    const PeakModel m = peakModel(settings);
+    std::vector<AnalysisOutput> out;
+    QStringList done;
+    const auto number = [&](const QString& name) {
+        if (!name.isEmpty() && !done.contains(name)) {
+            out.push_back({name});
+            done << name;
+        }
+    };
+    for (int k = 1; k <= m.peaks; ++k)
+        for (const QString& name : {m.position(k), m.height(k), m.width(k), m.mix(k), areaName(k)})
+            number(name);
+    for (const QString& name : m.names()) // (the baseline's)
+        number(name);
+    for (const char* name : kFitStatistics)
+        if (qstrcmp(name, "r") != 0)
+            out.push_back({QLatin1String(name)});
+    const auto function = [&](const QString& name, const QString& expr, const QStringList& params) {
+        AnalysisOutput f{name, AnalysisOutput::What::Function};
+        f.function.over = {QStringLiteral("x")};
+        f.function.exprs = {expr};
+        for (const QString& p : params)
+            f.function.params[p] = QStringLiteral("0"); // (given by the outputs)
+        f.params = params;
+        out.push_back(std::move(f));
+    };
+    if (m.peaks > 0) {
+        function(QStringLiteral("model"), m.text(), m.names());
+        if (m.baseline > 0)
+            function(QStringLiteral("baseline"), m.baselineText(), m.names().last(m.baseline));
+        for (int k = 1; k <= m.peaks; ++k) {
+            QStringList params{m.position(k), m.height(k), m.width(k), m.mix(k)};
+            params.removeAll(QString());
+            function(QStringLiteral("peak%1").arg(k), m.peakText(k), params);
+        }
+    }
+    for (const char* name : kPeakLists)
+        out.push_back({QLatin1String(name), AnalysisOutput::What::Dataset});
+    out.push_back({QStringLiteral("residuals"), AnalysisOutput::What::Dataset});
+    return out;
+}
+
+AnalysisResult runPeaks(const Document& doc, const QVariantMap& settings) {
+    const PeakModel m = peakModel(settings);
+    FitInput in;
+    readData(doc, settings, in);
+    if (m.peaks == 0)
+        throw Error(QStringLiteral("the number of peaks is from 1 to %1").arg(kMostPeaks));
+    const QStringList names = m.names();
+    QVariantMap given;
+    for (const auto& [name, value] :
+         settings.value(QStringLiteral("start")).toMap().asKeyValueRange())
+        given[name] = numberOf(value, QStringLiteral("the start of '%1'").arg(name));
+    for (const QString& name : std::as_const(in.fixed))
+        if (!given.contains(name))
+            throw Error(QStringLiteral("'%1' is fixed, but has no value to start from").arg(name));
+    for (int k = 1; k <= m.peaks; ++k) {
+        const QString width = m.width(k), mix = m.mix(k);
+        if (given.contains(width) && !(given.value(width).toDouble() > 0))
+            throw Error(QStringLiteral("the start of '%1' is not positive").arg(width));
+        if (!in.positive.contains(width))
+            in.positive << width;
+        // (a part of the whole)
+        if (!mix.isEmpty() && !in.lower.contains(mix))
+            in.lower[mix] = 0.;
+        if (!mix.isEmpty() && !in.upper.contains(mix))
+            in.upper[mix] = 1.;
+    }
+    const FitData data = peakData(doc, m, in);
+    in.values = peakStarts(m, data.x, data.y, data.err, peaksUp(settings), given, in.lower, in.upper);
+    AnalysisResult out = fitOf(doc, in, settings);
+
+    // The areas with their errors. They are of the heights, the widths and the
+    // parts, so they are correlated with those and, through them, with each other:
+    // the covariance is that of all of them.
+    const QStringList free = textList(out.extra.value(QStringLiteral("free")));
+    QVariantList items;
+    pySequence(out.extra.value(QStringLiteral("covariance")), &items);
+    const size_t nf = size_t(free.size());
+    std::vector<Vec> rows; // each area by the free parameters
+    QStringList areas;
+    const auto value = [&](const QString& name) { return out.variables[name].number; };
+    for (int k = 1; k <= m.peaks; ++k) {
+        const double h = value(m.height(k)), w = value(m.width(k));
+        const double mix = m.mix(k).isEmpty() ? 0 : value(m.mix(k));
+        Vec row(nf, 0.);
+        const auto slope = [&](const QString& name, double v) {
+            if (const qsizetype i = name.isEmpty() ? -1 : free.indexOf(name); i >= 0)
+                row[size_t(i)] = v;
+        };
+        slope(m.height(k), w * m.area(mix));
+        slope(m.width(k), h * m.area(mix));
+        slope(m.mix(k), h * w * m.areaSlope());
+        out.variables[areaName(k)] = numberValue(h * w * m.area(mix));
+        if (nf > 0 && size_t(items.size()) == nf * nf &&
+            std::any_of(row.begin(), row.end(), [](double v) { return v != 0; })) {
+            rows.push_back(std::move(row));
+            areas << areaName(k);
+        }
+    }
+    if (!rows.empty()) {
+        const size_t na = rows.size();
+        const auto c = [&](size_t i, size_t j) { return items[qsizetype(i * nf + j)].toDouble(); };
+        std::vector<Vec> mixed(na, Vec(nf, 0.)); // rows * covariance
+        for (size_t a = 0; a < na; ++a)
+            for (size_t j = 0; j < nf; ++j)
+                for (size_t i = 0; i < nf; ++i)
+                    mixed[a][j] += rows[a][i] * c(i, j);
+        const auto areaBy = [&](size_t a, size_t b) {
+            return std::inner_product(mixed[a].begin(), mixed[a].end(), rows[b].begin(), 0.);
+        };
+        QVariantList covar;
+        for (size_t i = 0; i < nf + na; ++i)
+            for (size_t j = 0; j < nf + na; ++j)
+                covar << (i < nf && j < nf ? c(i, j)
+                          : i < nf         ? mixed[j - nf][i]
+                          : j < nf         ? mixed[i - nf][j]
+                                           : areaBy(i - nf, j - nf));
+        for (size_t a = 0; a < na; ++a)
+            out.variables[areas[qsizetype(a)]].error = std::sqrt(areaBy(a, a));
+        QVariantList all;
+        for (const QString& name : free + areas)
+            all << name;
+        out.extra[QStringLiteral("free")] = all;
+        out.extra[QStringLiteral("covariance")] = covar;
+    }
+    const auto list = [&](const char* name, const std::function<QString(int)>& of) {
+        Column values, errors;
+        for (int k = 1; k <= m.peaks; ++k) {
+            const VariableValue& v = out.variables[of(k)];
+            values.push_back(v.number);
+            errors.push_back(v.error);
+        }
+        std::optional<Column> serr;
+        if (std::any_of(errors.begin(), errors.end(), [](double e) { return std::isfinite(e); }))
+            serr = std::move(errors);
+        out.datasets[QLatin1String(name)] =
+            std::make_shared<Dataset1D>(std::move(values), std::move(serr));
+    };
+    list("positions", [&](int k) { return m.position(k); });
+    list("heights", [&](int k) { return m.height(k); });
+    list("widths", [&](int k) { return m.width(k); });
+    list("areas", areaName);
+    return out;
+}
+
+// a line for each peak, the baseline, R^2 and chi^2
+QString peakSummary(const Document& doc, const QString& name) {
+    ExpressionEvaluator* evaluator = expressionEvaluator();
+    const Analysis* a = doc.analysis(name);
+    if (!evaluator || !a)
+        return {};
+    const PeakModel m = peakModel(a->settings);
+    const auto values = [&](const QStringList& outputs) {
+        QStringList texts;
+        for (const QString& output : outputs)
+            if (const auto v = doc.variableValue(datapath::joined(name, output)); v && v->ok)
+                texts << QStringLiteral("%1 = %2").arg(
+                    evaluator->nameMarkup(output),
+                    variableText(*v, Variable::Kind::Number, a->formats.value(output)));
+        return texts.join(QStringLiteral(", "));
+    };
+    QStringList lines;
+    for (int k = 1; k <= m.peaks; ++k) {
+        QStringList own{m.position(k), m.height(k)};
+        if (!m.oneWidth)
+            own << m.width(k) << m.mix(k);
+        own.removeAll(QString());
+        lines << values(own);
+    }
+    if (m.oneWidth) {
+        QStringList shared{m.width(1), m.mix(1)};
+        shared.removeAll(QString());
+        lines << values(shared);
+    }
+    if (m.baseline > 0)
+        lines << values(m.names().last(m.baseline));
+    lines << fitStatisticLines(doc, name, m.names());
+    lines.removeAll(QString());
+    return lines.join(QStringLiteral("\\\\"));
+}
+
+using Field = ExpressionEvaluator::PluginField;
+Field fitField(const char* type, const char* name, const QString& descr, QVariant def,
+               const QStringList& items = {}) {
+    Field f;
+    f.type = QLatin1String(type);
+    f.name = QLatin1String(name);
+    f.descr = descr;
+    f.defaultValue = std::move(def);
+    if (!items.isEmpty())
+        f.options = {{QStringLiteral("items"), items}, {QStringLiteral("editable"), false}};
+    return f;
+}
+
+// the settings both kinds of fits have
+std::vector<Field> commonFitFields() {
     const QString automatic = QStringLiteral("Auto");
+    return {
+        fitField("FieldFloatOrAuto", "min", QStringLiteral("Fit from"), automatic),
+        fitField("FieldFloatOrAuto", "max", QStringLiteral("Fit to"), automatic),
+        fitField("FieldFloat", "defErr", QStringLiteral("Error if the data have none"), 0.05),
+        fitField("FieldCombo", "defErrType", QStringLiteral("This error is"), QStringLiteral("absolute"),
+                 {QStringLiteral("absolute"), QStringLiteral("fractional")}),
+        fitField("FieldCombo", "scaleErrors", QStringLiteral("Errors from the scatter"),
+                 QStringLiteral("auto"),
+                 {QStringLiteral("auto"), QStringLiteral("yes"), QStringLiteral("no")}),
+        fitField("FieldCombo", "fitter", QStringLiteral("Fitter"), QStringLiteral("auto"),
+                 {QStringLiteral("auto"), QStringLiteral("lm"), QStringLiteral("iminuit")}),
+        fitField("FieldHidden", "start", QStringLiteral("Start"), QVariantMap{}),
+        fitField("FieldHidden", "fixed", QStringLiteral("Fixed"), QVariantList{}),
+        fitField("FieldHidden", "lower", QStringLiteral("Lowest"), QVariantMap{}),
+        fitField("FieldHidden", "upper", QStringLiteral("Highest"), QVariantMap{}),
+    };
+}
+
+AnalysisKind peaksKind() {
+    AnalysisKind k;
+    k.name = kPeaksKind;
+    k.description =
+        QStringLiteral("Several peaks fitted at once, on a baseline: where each is, how high, how "
+                       "wide (at half its height) and its area, also where they overlap");
+    k.manual = true;
+    k.fields = {
+        fitField("FieldData", "x", QStringLiteral("x data"), QString()),
+        fitField("FieldData", "y", QStringLiteral("y data"), QString()),
+        fitField("FieldInt", "peaks", QStringLiteral("Peaks (0: find how many)"), 0),
+        fitField("FieldCombo", "shape", QStringLiteral("Shape"), QStringLiteral("gaussian"),
+                 {QStringLiteral("gaussian"), QStringLiteral("lorentzian"),
+                  QStringLiteral("pseudo-voigt")}),
+        fitField("FieldBool", "onewidth", QStringLiteral("One width for all"), false),
+        fitField("FieldCombo", "baseline", QStringLiteral("Baseline"), QStringLiteral("constant"),
+                 {QStringLiteral("none"), QStringLiteral("constant"), QStringLiteral("line")}),
+        fitField("FieldCombo", "kind", QStringLiteral("The peaks are"), QStringLiteral("maxima"),
+                 {QStringLiteral("maxima"), QStringLiteral("minima")}),
+    };
+    k.fields[2].options = {{QStringLiteral("minval"), 0}, {QStringLiteral("maxval"), kMostPeaks}};
+    for (Field& f : commonFitFields())
+        k.fields.push_back(std::move(f));
+    k.outputs = peakOutputs;
+    k.run = runPeaks;
+    k.summary = peakSummary;
+    k.complete = completePeaks;
+    k.parameters = [](const QVariantMap& settings) {
+        try {
+            return peakModel(settings).names();
+        } catch (const Error&) {
+            return QStringList();
+        }
+    };
+    return k;
+}
+
+void registerFitKind() {
     AnalysisKind k;
     k.name = kFitKind;
     k.description = QStringLiteral("The parameters with which a function is closest to data");
     k.manual = true;
     k.fields = {
-        field("FieldData", "x", QStringLiteral("x data"), QString()),
-        field("FieldData", "y", QStringLiteral("y data"), QString()),
-        field("FieldFunction", "model", QStringLiteral("Function"), QStringLiteral("a + b*x")),
-        field("FieldText", "variable", QStringLiteral("Its variable"), QStringLiteral("x")),
-        field("FieldFloatOrAuto", "min", QStringLiteral("Fit from"), automatic),
-        field("FieldFloatOrAuto", "max", QStringLiteral("Fit to"), automatic),
-        field("FieldFloat", "defErr", QStringLiteral("Error if the data have none"), 0.05),
-        field("FieldCombo", "defErrType", QStringLiteral("This error is"), QStringLiteral("absolute"),
-              {QStringLiteral("absolute"), QStringLiteral("fractional")}),
-        field("FieldCombo", "scaleErrors", QStringLiteral("Errors from the scatter"),
-              QStringLiteral("auto"),
-              {QStringLiteral("auto"), QStringLiteral("yes"), QStringLiteral("no")}),
-        field("FieldCombo", "fitter", QStringLiteral("Fitter"), QStringLiteral("auto"),
-              {QStringLiteral("auto"), QStringLiteral("lm"), QStringLiteral("iminuit")}),
-        field("FieldHidden", "start", QStringLiteral("Start"), QVariantMap{}),
-        field("FieldHidden", "fixed", QStringLiteral("Fixed"), QVariantList{}),
-        field("FieldHidden", "lower", QStringLiteral("Lowest"), QVariantMap{}),
-        field("FieldHidden", "upper", QStringLiteral("Highest"), QVariantMap{}),
+        fitField("FieldData", "x", QStringLiteral("x data"), QString()),
+        fitField("FieldData", "y", QStringLiteral("y data"), QString()),
+        fitField("FieldFunction", "model", QStringLiteral("Function"), QStringLiteral("a + b*x")),
+        fitField("FieldText", "variable", QStringLiteral("Its variable"), QStringLiteral("x")),
     };
+    for (Field& f : commonFitFields())
+        k.fields.push_back(std::move(f));
     k.outputs = fitOutputs;
     k.run = runFit;
     k.summary = fitSummary;
@@ -1386,6 +1734,7 @@ void registerFitKind() {
                << text(settings, "variable");
     };
     registerAnalysisKind(std::move(k));
+    registerAnalysisKind(peaksKind());
 }
 
 } // namespace
@@ -1397,14 +1746,15 @@ std::vector<double> modelBand(const Document& doc, const QString& function,
         return {};
     const Analysis* a = doc.analysis(f->from);
     const auto result = doc.analysisResult(f->from);
-    if (!a || a->kind != kFitKind || !result || !result->ok || !result->extra.contains(QStringLiteral("free")))
+    if (!a || (a->kind != kFitKind && a->kind != kPeaksKind) || !result || !result->ok ||
+        !result->extra.contains(QStringLiteral("free")))
         return {};
     const QStringList free = textList(result->extra.value(QStringLiteral("free")));
-    Vec covar, params;
+    Vec params;
     QVariantList items;
     pySequence(result->extra.value(QStringLiteral("covariance")), &items);
-    for (const QVariant& v : std::as_const(items))
-        covar.push_back(v.toDouble());
+    if (items.size() != free.size() * free.size())
+        return {};
     std::vector<bool> vary;
     QStringList names;
     for (const auto& [name, value] : f->params) { // (sorted)
@@ -1415,6 +1765,12 @@ std::vector<double> modelBand(const Document& doc, const QString& function,
         params.push_back(it->second.number);
         vary.push_back(free.contains(name));
     }
+    // (it may have only some of the parameters)
+    Vec covar;
+    for (const QString& i : std::as_const(names))
+        for (const QString& j : std::as_const(names))
+            if (free.contains(i) && free.contains(j))
+                covar.push_back(items[free.indexOf(i) * free.size() + free.indexOf(j)].toDouble());
     const QString variable = f->over.first();
     const FitFunction func = [&](const Vec& p, const Vec& at) -> Vec {
         std::vector<std::pair<QString, double>> constants;

@@ -137,8 +137,10 @@ relevant). Every open issue is listed below.
   count as independent, as do errors given by an expression of their own.
 - **Operations shown as commands:** customs, imports, tags removed, data of
   more than 100 values and going back to a default are comments.
-- **Curves:** fits of several peaks at once, and baselines other than zero and
-  the line through the ends.
+- **Curves:** baselines other than a constant or a line, for the integral and
+  under fitted peaks. Fitted peaks of other shapes (a true Voigt, one with
+  unequal sides) or of several shapes at once: with "Fit" and a function of
+  one's own until then.
 - **Functions** of three running variables, and 3D implicit functions.
 - **Translation** comes last of all (owner's decision, 2026-12-26). In Japanese
   the main window, panes, Data mode and console are translated; most names of

@@ -4975,6 +4975,256 @@ private slots:
 #endif
     }
 
+    // (plan §7.6) several peaks at once. The numbers are those of SciPy 1.15
+    // (curve_fit from the true values)
+    void peakFits() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        const auto s = [](const char* t) { return QString::fromLatin1(t); };
+        const auto shape = [](const char* kind, double x, double at, double h, double w) {
+            const double u = (x - at) / w;
+            const double gauss = std::exp(-4 * std::log(2.) * u * u), lorentz = 1 / (1 + 4 * u * u);
+            return h * (qstrcmp(kind, "g") == 0   ? gauss
+                        : qstrcmp(kind, "l") == 0 ? lorentz
+                                                  : 0.3 * lorentz + 0.7 * gauss);
+        };
+        // the second is on the side of the first; the third is alone
+        QVariantList xs;
+        for (int i = 0; i <= 120; ++i)
+            xs << i * 0.5;
+        ci.SetData(s("x"), xs);
+        for (const char* kind : {"g", "l", "v"}) {
+            QVariantList noisy, exact, down;
+            for (int i = 0; i <= 120; ++i) {
+                const double x = i * 0.5;
+                const double y = 2 + 0.05 * x + shape(kind, x, 20, 10, 4) + shape(kind, x, 24, 6, 5) +
+                                 shape(kind, x, 45, 4, 3);
+                exact << y;
+                down << -y;
+                noisy << y + 0.1 * std::sin(12.9898 * i * i + 1);
+            }
+            ci.SetData(s(kind), noisy);
+            ci.SetData(s(kind) + s("_exact"), exact);
+            ci.SetData(s(kind) + s("_down"), down);
+        }
+        const auto run = [&](const char* name, QVariantMap settings) {
+            if (!settings.contains(s("x")))
+                settings[s("x")] = s("x");
+            try {
+                ci.AddOperation(s(name), s("Fit peaks"), settings);
+                ci.RunOperation(s(name));
+            } catch (const Error& e) {
+                return e.message();
+            }
+            const auto result = doc.analysisResult(s(name));
+            return result->ok ? QString() : result->problem();
+        };
+        const auto is = [&](const char* name, double value, double error, double within = 2e-5) {
+            const auto v = doc.variableValue(s(name));
+            const bool ok = v && v->ok && std::abs(v->number - value) < within * std::abs(value) &&
+                            (std::isnan(error) ? std::isnan(v->error)
+                                               : std::abs(v->error - error) < 2e-4 * error + 1e-12);
+            if (!ok && v)
+                qWarning("%s: %.10g +- %.10g (%s)", name, v->number, v->error,
+                         qPrintable(v->problem()));
+            return ok;
+        };
+        const double none = std::numeric_limits<double>::quiet_NaN();
+
+        // Two tops are seen; three are asked for: the one on the side is found
+        QCOMPARE(run("two", {{s("y"), s("g")}, {s("baseline"), s("line")}}), QString());
+        QCOMPARE(doc.analysis(s("two"))->settings.value(s("peaks")).toInt(), 2);
+        const QVariantMap line{{s("peaks"), 3}, {s("baseline"), s("line")}};
+        const auto with = [](QVariantMap a, const QVariantMap& b) {
+            a.insert(b);
+            return a;
+        };
+        QCOMPARE(run("g3", with(line, {{s("y"), s("g")}})), QString());
+        QVERIFY(is("g3/x1", 20.0155684877, 0.0308573303));
+        QVERIFY(is("g3/h1", 10.1231028755, 0.1409993397));
+        QVERIFY(is("g3/w1", 4.0034301726, 0.0407523620));
+        QVERIFY(is("g3/x2", 24.0567482345, 0.0705458418));
+        QVERIFY(is("g3/h2", 5.9644939954, 0.0815040968));
+        QVERIFY(is("g3/w2", 4.9058850728, 0.1010751483));
+        QVERIFY(is("g3/x3", 44.9988964425, 0.0151551888));
+        QVERIFY(is("g3/h3", 4.0155795236, 0.0417793730));
+        QVERIFY(is("g3/w3", 3.0129203631, 0.0372260932));
+        QVERIFY(is("g3/b0", 1.9968495304, 0.0144776024));
+        QVERIFY(is("g3/b1", 0.0501063147, 0.0004015328));
+        QVERIFY(is("g3/area1", 43.1397991232, 0.9719310543));
+        QVERIFY(is("g3/area2", 31.1474993837, 0.9861357813));
+        QVERIFY(is("g3/area3", 12.8785833720, 0.1486483368));
+        // (the errors of the areas are not independent)
+        QVERIFY(std::abs(errorCorrelation(doc, s("g3/area1"), s("g3/area2")) + 0.97409339) < 1e-4);
+        ci.SetVariable(s("ratio"), s("g3.area1/g3.area2"));
+        // (0.054 if they were; expressions propagate errors by finite steps)
+        QVERIFY(std::abs(doc.variableValue(s("ratio"))->error / 0.0745802348 - 1) < 0.01);
+
+        QCOMPARE(run("l3", with(line, {{s("y"), s("l")}, {s("shape"), s("lorentzian")}})), QString());
+        QVERIFY(is("l3/x2", 24.0350050264, 0.0282209945));
+        QVERIFY(is("l3/w2", 4.9015689886, 0.0762187639));
+        QVERIFY(is("l3/area1", 63.2635943670, 0.8431937052));
+        QVERIFY(is("l3/area3", 19.2282981389, 0.3010527290));
+
+        // without noise the true values are found, and downwards too
+        const QVariantMap voigt = with(line, {{s("shape"), s("pseudo-voigt")}});
+        QCOMPARE(run("v3", with(voigt, {{s("y"), s("v_exact")}})), QString());
+        QCOMPARE(run("down", with(voigt, {{s("y"), s("v_down")}, {s("kind"), s("minima")}})), QString());
+        for (const auto& [name, value] :
+             {std::pair{"x1", 20.}, {"x2", 24.}, {"x3", 45.}, {"h2", 6.}, {"w2", 5.}, {"m1", 0.3},
+              {"m2", 0.3}, {"m3", 0.3}, {"b0", 2.}, {"b1", 0.05}}) {
+            const auto up = doc.variableValue(s("v3/") + s(name));
+            const auto down = doc.variableValue(s("down/") + s(name));
+            const double sign = name[0] == 'h' || name[0] == 'b' ? -1 : 1;
+            QVERIFY2(std::abs(up->number - value) < 1e-3 * value, name);
+            QVERIFY2(std::abs(down->number - sign * value) < 1e-3 * value, name);
+        }
+
+        // the sum is the model, and each part is a function
+        QStringList log;
+        const auto left = evaluateExpression1D(
+            doc, s("g3.model(x) - g3.baseline(x) - g3.peak1(x) - g3.peak2(x) - g3.peak3(x)"), log);
+        QVERIFY2(left && left->size() == 121, qPrintable(log.join(QLatin1Char('|'))));
+        for (double v : *left)
+            QVERIFY(std::abs(v) < 1e-12);
+        const auto rest = evaluateExpression1D(doc, s("g - g3.model(x) - g3.residuals"), log);
+        QVERIFY(rest && std::abs((*rest)[40]) < 1e-12);
+        const auto places = std::dynamic_pointer_cast<const Dataset1D>(doc.evaluated(s("g3/positions")));
+        QVERIFY(places && places->data().size() == 3 && places->serr());
+        QCOMPARE(places->data()[1], doc.variableValue(s("g3/x2"))->number);
+        QCOMPARE((*places->serr())[1], doc.variableValue(s("g3/x2"))->error);
+        // the bands: of the sum, and of a part at its top, where it is its height's
+        QVERIFY(modelBand(doc, s("g3.model"), {20.}, 1, false).at(0) > 0);
+        const double height = modelBand(doc, s("g3.peak3"),
+                                        {doc.variableValue(s("g3/x3"))->number}, 1, false).at(0);
+        QVERIFY(std::abs(height / 0.0417793730 - 1) < 0.02); // (with Student's t for 110)
+        const QStringList lines = expressionEvaluator()->evaluateText(doc, s("SUMMARY(g3)"))
+                                      .split(s("\\\\"));
+        QCOMPARE(lines.size(), 5); // (the errors of the data are not known: no chi^2)
+        QVERIFY2(lines[0].contains(s("20.0")) && lines[0].contains(s("10.1")), qPrintable(lines[0]));
+
+        // one width for all; a fixed value; bounds; a place given
+        QCOMPARE(run("one", with(line, {{s("y"), s("g")}, {s("onewidth"), true}})), QString());
+        QVERIFY(doc.variableValue(s("one/w"))->error > 0);
+        QVERIFY(!doc.variable(s("one/w1")));
+        QCOMPARE(run("fix", with(line, {{s("y"), s("g_exact")},
+                                        {s("start"), QVariantMap{{s("x2"), 24.}, {s("w2"), 5}}},
+                                        {s("fixed"), QVariantList{s("w2")}},
+                                        {s("lower"), QVariantMap{{s("h1"), 0.}}}})), QString());
+        QVERIFY(is("fix/w2", 5, none));
+        QVERIFY(std::abs(doc.variableValue(s("fix/x1"))->number - 20) < 1e-4);
+        QVERIFY(std::abs(doc.variableValue(s("fix/x2"))->number - 24) < 1e-4);
+        // (the first is the one bounded, wherever it is)
+        QCOMPARE(run("order", with(line, {{s("y"), s("g_exact")},
+                                          {s("lower"), QVariantMap{{s("x1"), 40}}},
+                                          {s("upper"), QVariantMap{{s("x1"), 50}}}})), QString());
+        QVERIFY(std::abs(doc.variableValue(s("order/x1"))->number - 45) < 1e-4);
+        QVERIFY(std::abs(doc.variableValue(s("order/x2"))->number - 20) < 1e-4);
+
+        // saved with its results
+        Document again;
+        const auto loaded = loadCommandScript(again, documentSaveText(doc));
+        QVERIFY2(loaded.ok, qPrintable(loaded.error));
+        QVERIFY(!again.outOfDate(s("g3")));
+        QCOMPARE(again.variableValue(s("g3/area2"))->error, doc.variableValue(s("g3/area2"))->error);
+        QCOMPARE(again.analysis(s("g3"))->settings, doc.analysis(s("g3"))->settings);
+
+        // what is wrong is told
+        QVERIFY(run("bad", {}).contains(s("no data is chosen")));
+        QVERIFY(run("bad", {{s("y"), s("g")}, {s("shape"), s("round")}}).contains(s("no peak shape")));
+        QVERIFY(run("bad", {{s("y"), s("g")}, {s("peaks"), 51}}).contains(s("from 1 to 50")));
+        QVERIFY(run("bad", {{s("y"), s("g")}, {s("peaks"), 1}, {s("start"), QVariantMap{{s("x2"), 1}}}})
+                    .contains(s("no parameter 'x2'")));
+        QVERIFY(run("bad", {{s("y"), s("g")}, {s("peaks"), 1}, {s("fixed"), QVariantList{s("w1")}}})
+                    .contains(s("no value to start from")));
+        QVERIFY(run("bad", {{s("y"), s("g")}, {s("peaks"), 40}, {s("max"), 20}}).contains(s("Too few")));
+        ci.SetData(s("flat"), QVariantList{1, 1, 1, 1, 1, 1, 1, 1});
+        QVERIFY(!run("bad", {{s("y"), s("flat")}, {s("x"), QString()}}).isEmpty());
+#endif
+    }
+
+    // ... found without a word of where they are, as well as from the true
+    // values: peaks that overlap, of many sizes, with noise
+    void peakFitsFindTheirStart() {
+#ifndef FEUSZ_WITH_PYTHON
+        QSKIP("needs Python");
+#else
+        Document doc;
+        doc.setTrusted(true);
+        CommandInterface ci(doc);
+        const auto s = [](const char* t) { return QString::fromLatin1(t); };
+        std::mt19937 random(7);
+        // (the distributions of the standard library differ by compiler)
+        const auto from = [&](double a, double b) { return a + (b - a) * (random() / 4294967296.); };
+        QVariantList xs;
+        for (int i = 0; i < 200; ++i)
+            xs << i * 0.5;
+        ci.SetData(s("x"), xs);
+        int cases = 0, found = 0;
+        for (int round = 0; round < 100; ++round) {
+            const int count = 2 + round % 4;
+            const bool gauss = round % 2 == 0;
+            QVariantMap truth{{s("b0"), from(-5, 5)}, {s("b1"), from(-0.05, 0.05)}};
+            double at = from(8, 20);
+            std::vector<std::array<double, 3>> peaks;
+            for (int k = 1; k <= count; ++k) {
+                const double w = from(4, 9), h = from(3, 10);
+                peaks.push_back({at, h, w});
+                truth[QStringLiteral("x%1").arg(k)] = at;
+                truth[QStringLiteral("h%1").arg(k)] = h;
+                truth[QStringLiteral("w%1").arg(k)] = w;
+                at += w * from(0.9, 2.2);
+            }
+            QVariantList ys;
+            for (int i = 0; i < 200; ++i) {
+                const double x = i * 0.5;
+                double y = truth[s("b0")].toDouble() + truth[s("b1")].toDouble() * x;
+                for (const auto& [c, h, w] : peaks) {
+                    const double u = (x - c) / w;
+                    y += h * (gauss ? std::exp(-4 * std::log(2.) * u * u) : 1 / (1 + 4 * u * u));
+                }
+                double noise = -6;
+                for (int k = 0; k < 12; ++k)
+                    noise += from(0, 1);
+                ys << y + 0.1 * noise;
+            }
+            ci.SetData(s("y"), ys);
+            const QVariantMap settings{{s("x"), s("x")},
+                                       {s("y"), s("y")},
+                                       {s("peaks"), count},
+                                       {s("shape"), gauss ? s("gaussian") : s("lorentzian")},
+                                       {s("baseline"), s("line")}};
+            const auto chi2 = [&](const QVariantMap& more) {
+                QVariantMap all = settings;
+                all.insert(more);
+                try {
+                    ci.AddOperation(s("p"), s("Fit peaks"), all);
+                    ci.RunOperation(s("p"));
+                } catch (const Error&) {
+                    return std::numeric_limits<double>::infinity();
+                }
+                return doc.variableValue(s("p/chi2"))->number;
+            };
+            const double best = chi2({{s("start"), truth}});
+            if (!std::isfinite(best))
+                continue;
+            ++cases;
+            const double got = chi2({});
+            if (got <= 1.001 * best)
+                ++found;
+            else
+                qWarning("round %d: %d peaks, chi2 %g, from the true values %g", round, count, got, best);
+        }
+        qInfo("%d of %d", found, cases);
+        QVERIFY(cases >= 90);
+        QVERIFY(found >= cases * 97 / 100);
+#endif
+    }
+
     // (plan §7.6, step 5) a fit as an operation
     void fitOperationResults() {
 #ifndef FEUSZ_WITH_PYTHON

@@ -207,7 +207,7 @@ public:
     // a new fit of the data of the plot chosen, in the Analysis mode
     void fitSelected();
     // a new operation (core/analysis.h), shown there
-    void addOperation(const QString& kind, const QVariantMap& settings);
+    void addOperation(const QString& kind, const QVariantMap& settings = {});
     // dataset or part `name` shown in the mode that edits it
     void showPart(const QString& name);
     // Feusz (dataset_editor.md §4): "Show data" for the selected widgets'
@@ -342,8 +342,13 @@ private:
     // shown (made by `ci`)
     QString graphFor(const QString& type, CommandInterface& ci);
     // a widget added there, chosen and shown in the Plot mode; one undo step
-    void addShown(const QString& type, const QList<std::pair<QString, QVariant>>& settings,
-                  const QString& descr);
+    using ShownSettings = QList<std::pair<QString, QVariant>>;
+    void addShown(const QString& type, const ShownSettings& settings, const QString& descr) {
+        addAllShown(type, {settings}, descr);
+    }
+    // several in one step, all of a type
+    void addAllShown(const QString& type, const QList<ShownSettings>& each,
+                     const QString& descr);
     bool m_formattingLeft = false; // (followFormatting()) Properties shown for it
     bool m_raisingTab = false;
     QStringList m_plotShown; // the Plot mode's panes and toolbars shown when it was left
@@ -423,7 +428,7 @@ private:
     QAction *m_barUndo = nullptr, *m_barRedo = nullptr, *m_barXY = nullptr, *m_plotData = nullptr,
             *m_showValue = nullptr, *m_plotFunction = nullptr, *m_showEquation = nullptr,
             *m_fitFunction = nullptr, *m_calculate = nullptr, *m_calculateAll = nullptr,
-            *m_plotCurve = nullptr, *m_showResults = nullptr;
+            *m_plotCurve = nullptr, *m_plotPeaks = nullptr, *m_showResults = nullptr;
     // where what a mode gives is put (setTarget())
     QString m_target;
     QToolButton* m_targetButton = nullptr;

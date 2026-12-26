@@ -1834,3 +1834,32 @@ for macOS.
   see-through. The colour dialog can choose transparent colours. A gradient to
   `transparent` fades instead of going to white. Tests: `fillKinds`,
   `gradientWaysAndTransparentFills`.
+
+## 2026-12-26: Fits of several peaks
+
+- New operation **Fit peaks** of the Analysis mode (`render/peakmodel`,
+  `render/fit`): a sum of Gaussian, Lorentzian or pseudo-Voigt peaks on no, a
+  constant or a sloping baseline, fitted at once by the fitter of "Fit", in the
+  same range and with the same treatment of errors. Peaks may point downwards
+  and may share one width.
+- Peak k gives `xk`, `hk` (over the baseline), `wk` (at half its height), `mk`
+  (the Lorentzian part) and `areak`; there are also the datasets `positions`,
+  `heights`, `widths` and `areas`, and the functions `model`, `baseline` and
+  `peakk`. The covariance has the areas in it, so that a ratio of two
+  overlapping peaks has the right error. Bands work for each of the functions.
+- No values to start from are needed. The number of peaks is counted from the
+  data when it is 0, and is then a setting: what the operation gives does not
+  change with the data. Tops come from the rules of "Peaks"
+  (`curvePeaks()`, now apart); if more peaks are asked for, they are put one by
+  one where the most is left, or by splitting one, whichever fits better.
+  Starts, bounds and fixed values can be given for each parameter; the table
+  shows "Auto" for the others.
+- Compared with SciPy 1.15 (`curve_fit`): values within 2e-5 and errors within
+  2e-4 of theirs, for three peaks of which one is only a shoulder. Of 400 random
+  sums of 2 to 5 overlapping peaks with noise, 399 gave the same chi^2 as a fit
+  from the true values; the test keeps 100.
+- In the window: the arrow at "Fit" has both kinds of fits, which start with
+  the data of the plot chosen. "Add peaks" draws each peak on the baseline, in
+  one step. Tests: `peakFits`, `peakFitsFindTheirStart`, `peakFitsShown`.
+- Whether a peak asked for is really there is not judged: its error and chi^2
+  have to be looked at.

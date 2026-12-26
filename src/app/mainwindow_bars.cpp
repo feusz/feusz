@@ -440,14 +440,32 @@ void MainWindow::createToolbars() {
                       [this] {
                           if (const auto plot = m_analysis->plotted())
                               addShown(plot->widget, plot->settings, tr("plot curve"));
+                          else if (!m_analysis->components().isEmpty())
+                              addShown(QStringLiteral("function"),
+                                       {{QStringLiteral("function"),
+                                         partReference(m_analysis->curve())},
+                                        {QStringLiteral("steps"), AnalysisPane::kPeakSteps}},
+                                       tr("plot function"));
                           else
                               plotFunction(m_analysis->curve());
+                      });
+    m_plotPeaks = add("AnalysisPeaks", tr("Add peaks"),
+                      tr("Draw each of the peaks fitted, on the baseline, in the graph"),
+                      "feusz-fit-peaks", [this] {
+                          QList<ShownSettings> each;
+                          for (const QString& part : m_analysis->components())
+                              each << ShownSettings{
+                                  {QStringLiteral("function"), part},
+                                  {QStringLiteral("steps"), AnalysisPane::kPeakSteps},
+                                  {QStringLiteral("Line/style"), QStringLiteral("dashed")}};
+                          if (!each.isEmpty())
+                              addAllShown(QStringLiteral("function"), each, tr("plot peaks"));
                       });
     m_showResults = add("AnalysisSummary", tr("Add results"),
                         tr("Write what it gives in the graph; it follows the operation"),
                         "feusz-results", [this] { showSummary(m_analysis->current()); });
-    analysis->addActions({m_calculate, m_calculateAll, separator(), m_plotCurve, m_showResults,
-                          separator(), m_plotFunction, m_showEquation, m_fitFunction, separator(),
+    analysis->addActions({m_calculate, m_calculateAll, separator(), m_plotCurve, m_plotPeaks,
+                          m_showResults, separator(), m_plotFunction, m_showEquation, m_fitFunction, separator(),
                           m_showValue});
 
     const auto of = [&](Mode mode, const QList<QAction*>& own) {
@@ -458,10 +476,10 @@ void MainWindow::createToolbars() {
     for (const AnalysisPane::NewGroup& g : AnalysisPane::newGroups()) {
         QAction* a = add(g.name, AnalysisPane::tr(g.title), AnalysisPane::tr(g.tip), g.icon,
                          [this, kinds = g.kinds] {
-                             if (kinds.size() == 1)
-                                 addOperation(kinds.first(), kinds.first() == QLatin1String("Fit")
-                                                                 ? fitSettings({})
-                                                                 : QVariantMap{});
+                             if (kinds.contains(QStringLiteral("Fit")))
+                                 fitSelected();
+                             else if (kinds.size() == 1)
+                                 addOperation(kinds.first());
                          });
         if (g.kinds.size() != 1) {
             auto* menu = new QMenu(this);
@@ -473,7 +491,8 @@ void MainWindow::createToolbars() {
                     m_analysis->addKinds(menu, kinds);
             });
             a->setMenu(menu);
-            a->setProperty(kInstant, true);
+            // (the fit's own button makes the first)
+            a->setProperty(kInstant, qstrcmp(g.name, "NewFit") != 0);
         }
         newOperations << a;
     }
@@ -489,7 +508,7 @@ void MainWindow::createToolbars() {
     of(Mode::Functions, {target, m_plotFunction, m_showEquation, separator(), m_fitFunction});
     of(Mode::Analysis, newOperations + QList<QAction*>{separator(), m_calculate,
                                                        spare(m_calculateAll), separator(), target,
-                                                       m_plotCurve, m_showResults});
+                                                       m_plotCurve, m_plotPeaks, m_showResults});
     spare(exportPage);
     named("EditCopyAsImage")->setIconText(tr("Copy as image"));
     named("InsertFit")->setIconText(tr("Fit"));
@@ -793,6 +812,12 @@ void MainWindow::updateBar() {
                                 : tr("Calculate the operation shown again"));
     m_calculate->setStatusTip(m_calculate->toolTip());
     m_plotCurve->setEnabled(a && (m_analysis->plotted() || !m_analysis->curve().isEmpty()));
+    // (only fits of peaks have them)
+    if (const bool peaks = a && !m_analysis->components().isEmpty();
+        peaks != m_plotPeaks->isVisible()) {
+        m_plotPeaks->setVisible(peaks);
+        fitBar(); // (there may be no room for the names now)
+    }
     m_showResults->setEnabled(a);
 
     const QString path = targetGraph(targetType());

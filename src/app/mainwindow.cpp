@@ -451,6 +451,7 @@ void MainWindow::createDocks() {
     connectPane(m_functions);
     m_analysis = new AnalysisPane(document());
     m_modes->addWidget(m_analysis);
+    m_analysis->setFitSettings([this] { return fitSettings({}); });
     connect(m_analysis, &AnalysisPane::editDatasetRequested, this, &MainWindow::recreateDataset);
     connectPane(m_analysis);
     // (dataset_editor.md §4) under the Data pane, in both modes: where
@@ -2142,8 +2143,8 @@ void MainWindow::showSummary(const QString& name) {
              tr("show results"));
 }
 
-void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QVariant>>& settings,
-                          const QString& descr) {
+void MainWindow::addAllShown(const QString& type, const QList<ShownSettings>& each,
+                             const QString& descr) {
     // (a label can be in a page too: here it belongs to a graph)
     QString made;
     try {
@@ -2152,10 +2153,12 @@ void MainWindow::addShown(const QString& type, const QList<std::pair<QString, QV
             const QString graph =
                 graphFor(type == QLatin1String("label") ? QStringLiteral("function") : type, ci);
             ci.To(graph);
-            KwArgs args;
-            for (const auto& [n, v] : settings)
-                args << qMakePair(n, v);
-            made = joinPath(graph, ci.Add(type, args));
+            for (const ShownSettings& settings : each) {
+                KwArgs args;
+                for (const auto& [n, v] : settings)
+                    args << qMakePair(n, v);
+                made = joinPath(graph, ci.Add(type, args));
+            }
         });
     } catch (const Error& e) {
         showError(e.message());

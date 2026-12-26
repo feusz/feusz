@@ -10,6 +10,7 @@
 #include <QList>
 #include <QVariantMap>
 
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -37,6 +38,11 @@ public:
     void calculate();
     // the function it gives (empty: none)
     QString curve() const;
+    // the parts the function is a sum of, as expressions of x: the peaks of a
+    // fit, on its baseline
+    QStringList components() const;
+    // the points of the lines of peaks, which may be narrow
+    static constexpr int kPeakSteps = 500;
     // the widget that draws the curve or the bars it gives, if it does
     struct Plot {
         QString widget;
@@ -54,6 +60,8 @@ public:
     };
     static const QList<NewGroup>& newGroups();
     void addKinds(QMenu* menu, const QStringList& kinds);
+    // what a new fit starts with (the data of the plot chosen)
+    void setFitSettings(std::function<QVariantMap()> settings) { m_fitSettings = std::move(settings); }
     void addOtherKinds(QMenu* menu);
     // the picture of a fit, made when it is needed
     const QImage& preview();
@@ -88,6 +96,7 @@ private:
     QCheckBox* m_auto;
     QPushButton* m_edit;
     QTimer* m_timer = nullptr;
+    std::function<QVariantMap()> m_fitSettings;
     bool m_undrawn = false; // (while it was not shown)
     QImage m_image;
 };

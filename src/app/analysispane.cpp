@@ -164,7 +164,7 @@ const QList<AnalysisPane::NewGroup>& AnalysisPane::newGroups() {
     };
     static const QList<NewGroup> groups = {
         {"NewFit", QT_TR_NOOP("Fit"), QT_TR_NOOP("A new fit of a function to data"), "feusz-fit",
-         list({"Fit"})},
+         list({"Fit", "Fit peaks"})},
         {"NewStatistics", QT_TR_NOOP("Statistics"),
          QT_TR_NOOP("Mean, spread and distribution of values"), "feusz-statistics",
          list({"Statistics", "Histogram"})},
@@ -182,6 +182,7 @@ const QList<AnalysisPane::NewGroup>& AnalysisPane::newGroups() {
 void AnalysisPane::addKinds(QMenu* menu, const QStringList& kinds) {
     static const std::map<QString, const char*> icons = {
         {QStringLiteral("Fit"), "feusz-fit"},
+        {QStringLiteral("Fit peaks"), "feusz-fit-peaks"},
         {QStringLiteral("Statistics"), "feusz-statistics"},
         {QStringLiteral("Histogram"), "feusz-histogram"},
         {QStringLiteral("Smooth"), "feusz-smooth"},
@@ -196,7 +197,10 @@ void AnalysisPane::addKinds(QMenu* menu, const QStringList& kinds) {
         const auto kind = analysisKind(name);
         if (!kind)
             continue;
-        QAction* a = menu->addAction(name, this, [this, name] { addOperation(name); });
+        const bool fit = kind->field(QStringLiteral("start"));
+        QAction* a = menu->addAction(name, this, [this, name, fit] {
+            addOperation(name, fit && m_fitSettings ? m_fitSettings() : QVariantMap{});
+        });
         a->setObjectName(object);
         a->setParent(menu);
         a->setToolTip(kind->description);
@@ -345,9 +349,10 @@ void AnalysisPane::load(const QString& name) {
         const QVariantMap lower = a->settings.value(QStringLiteral("lower")).toMap();
         const QVariantMap upper = a->settings.value(QStringLiteral("upper")).toMap();
         const QVariantList fixed = a->settings.value(QStringLiteral("fixed")).toList();
-        m_params->setRowCount(int(start.size()));
-        int r = 0;
-        for (auto it = start.begin(); it != start.end(); ++it, ++r) {
+        const QStringList names = kind->parameters ? kind->parameters(a->settings) : start.keys();
+        m_params->setRowCount(int(names.size()));
+        for (int r = 0; r < int(names.size()); ++r) {
+            const QString& parameter = names[r];
             const auto set = [&](int column, const QString& text, bool edit) {
                 auto* item = new QTableWidgetItem(text);
                 if (!edit)
@@ -355,20 +360,21 @@ void AnalysisPane::load(const QString& name) {
                 m_params->setItem(r, column, item);
                 return item;
             };
-            set(0, it.key(), false);
-            set(1, shownNumber(it.value()), true);
+            set(0, parameter, false);
+            // (Auto: found from the data)
+            set(1, start.contains(parameter) ? shownNumber(start.value(parameter)) : tr("Auto"), true);
             auto* check = set(2, QString(), false);
             check->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
-            check->setCheckState(fixed.contains(it.key()) ? Qt::Checked : Qt::Unchecked);
-            set(3, shownNumber(lower.value(it.key())), true);
-            set(4, shownNumber(upper.value(it.key())), true);
-            const auto v = doc.variableValue(datapath::joined(name, it.key()));
+            check->setCheckState(fixed.contains(parameter) ? Qt::Checked : Qt::Unchecked);
+            set(3, shownNumber(lower.value(parameter)), true);
+            set(4, shownNumber(upper.value(parameter)), true);
+            const auto v = doc.variableValue(datapath::joined(name, parameter));
             set(5, v && v->ok ? variableText(*v, Variable::Kind::Number, {}) : QString(), false);
         }
         const int h = m_params->fontMetrics().height() + 8;
         m_params->verticalHeader()->setDefaultSectionSize(h);
         m_params->setFixedHeight(m_params->horizontalHeader()->sizeHint().height() + 4 +
-                                 h * std::clamp(int(start.size()), 1, 10));
+                                 h * std::clamp(int(names.size()), 1, 10));
         m_timer->start();
     }
     loadOutputs(name);
@@ -433,11 +439,33 @@ void AnalysisPane::pictureShown() {
 }
 
 QString AnalysisPane::curve() const {
+    // (of several the first)
     if (document()->analysis(current()))
-        for (const QString& n : analysisOutputs(*document(), current()))
+        for (const QString& n : outputsInOrder(*document(), current()))
             if (document()->function(n))
                 return n;
     return {};
+}
+
+QStringList AnalysisPane::components() const {
+    const Analysis* a = document()->analysis(current());
+    const auto kind = a ? analysisKind(a->kind) : nullptr;
+    if (!kind || !kind->parameters)
+        return {};
+    QStringList out;
+    QString baseline;
+    for (const QString& n : outputsInOrder(*document(), current())) {
+        if (!document()->function(n) || n == curve())
+            continue;
+        const QString call = partReference(n) + QStringLiteral("(x)");
+        if (n.endsWith(QLatin1String("/baseline")))
+            baseline = QStringLiteral(" + ") + call;
+        else
+            out << call;
+    }
+    for (QString& n : out)
+        n += baseline;
+    return out;
 }
 
 std::optional<AnalysisPane::Plot> AnalysisPane::plotted() const {
@@ -482,6 +510,8 @@ QVariantMap AnalysisPane::settingsShown() const {
         out.insert(m_fields->values());
     if (!m_params->isVisibleTo(this) || !out.contains(QStringLiteral("start")))
         return out;
+    const auto kind = analysisKind(a->kind);
+    const bool findsStarts = kind && kind->parameters;
     QVariantMap start, lower, upper;
     QVariantList fixed;
     for (int r = 0; r < m_params->rowCount(); ++r) {
@@ -489,7 +519,9 @@ QVariantMap AnalysisPane::settingsShown() const {
         const auto number = [&](int column) -> std::optional<double> {
             const QString text = m_params->item(r, column)->text().trimmed();
             double v = 0;
-            if (text.isEmpty())
+            if (text.isEmpty() || (column == 1 && findsStarts &&
+                                   (text == tr("Auto") ||
+                                    !text.compare(QLatin1String("auto"), Qt::CaseInsensitive))))
                 return std::nullopt;
             if (!plainNumber(text, &v))
                 throw Error(tr("“%1” is not a number").arg(text));
@@ -497,7 +529,7 @@ QVariantMap AnalysisPane::settingsShown() const {
         };
         if (const auto v = number(1))
             start[n] = *v;
-        else
+        else if (!findsStarts || m_params->item(r, 2)->checkState() == Qt::Checked)
             throw Error(tr("“%1” needs a value to start from").arg(n));
         if (const auto v = number(3))
             lower[n] = *v;
@@ -682,7 +714,15 @@ void AnalysisPane::drawPreview() {
             ci.Add(curve->widget, args);
         } else {
             const QString model = partReference(current()) + QStringLiteral(".model");
-            ci.Add(QStringLiteral("function"), {{QStringLiteral("function"), model}});
+            const QStringList parts = components();
+            const int steps = parts.isEmpty() ? 50 : kPeakSteps;
+            for (const QString& part : parts)
+                ci.Add(QStringLiteral("function"),
+                       {{QStringLiteral("function"), part},
+                        {QStringLiteral("steps"), steps},
+                        {QStringLiteral("Line/style"), QStringLiteral("dashed")}});
+            ci.Add(QStringLiteral("function"), {{QStringLiteral("function"), model},
+                                                 {QStringLiteral("steps"), steps}});
         }
         const render::RenderResult r = render::renderPage(*doc, *render::pages(*doc).front());
         m_image = render::renderImage(r.list, 96 * devicePixelRatioF(), Qt::white);

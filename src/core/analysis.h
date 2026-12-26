@@ -9,8 +9,8 @@
 // manual one keeps the results of its last run, which are saved, and is out
 // of date once what it used has changed.
 //
-// The kinds are those registered here ("Statistics", "Filter", ...; "Fit" by
-// the renderer) and the dataset plugins, by their names.
+// The kinds are those registered here ("Statistics", "Filter", ...; "Fit" and
+// "Fit peaks" by the renderer) and the dataset plugins, by their names.
 #pragma once
 
 #include "core/document.h"
@@ -76,6 +76,9 @@ struct AnalysisKind {
     // Those named that it does not have are left out, or if
     // `strict` an error is thrown.
     std::function<QVariantMap(const Document&, QVariantMap settings, bool strict)> complete;
+    // the parameters it fits, in order, where those not in its setting "start"
+    // start from values found in the data; nullptr: those in it are all
+    std::function<QStringList(const QVariantMap& settings)> parameters;
     // names in a "FieldFunction" that are its own (parameters)
     std::function<QStringList(const QVariantMap& settings)> ownNames;
     // what else changes in the settings `was` as dataset `from` in them is

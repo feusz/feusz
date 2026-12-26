@@ -26,6 +26,7 @@ add_library(feusz_render STATIC
     barplot.h barplot.cpp
     boxplot.h boxplot.cpp
     fit.h fit.cpp
+    peakmodel.h peakmodel.cpp
     functionplot.h functionplot.cpp
     histo.h histo.cpp
     implicit.h implicit.cpp
