@@ -688,6 +688,12 @@ Comparison compareUnits(const std::vector<Unit>& feusz, const std::vector<Unit>&
         if (used[i])
             continue;
         const Unit& unit = veusz[i];
+        // (a line cut at other places, as above, the other way round: all of
+        // it is drawn)
+        if (unit.color.alpha() == 255 && coveredAlongLine(unit, feusz, tolerance)) {
+            ++c.matched;
+            continue;
+        }
         const auto& points = unit.points;
         if ((unit.kind == Unit::Fill || unit.kind == Unit::Stroke) && points.size() == 3 &&
             (points[0] == points[1] || points[1] == points[2] || points[2] == points[0]))

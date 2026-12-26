@@ -6567,9 +6567,9 @@ private slots:
                  dir.entryList({QStringLiteral("*.selftest")}, QDir::Files, QDir::Name))
                 files.push_back({dir, f, true});
         }
-        int extraFeusz = 0, extraVeusz = 0, extraMatched = 0, extraCompared = 0;
+        int extraUnmatched = 0, extraVeusz = 0, extraMatched = 0, extraCompared = 0;
         const bool verbose = qEnvironmentVariableIsSet("FEUSZ_COMPARE_VERBOSE");
-        int feuszTotal = 0, veuszTotal = 0, matchedTotal = 0, compared = 0;
+        int unmatchedTotal = 0, veuszTotal = 0, matchedTotal = 0, compared = 0;
         QStringList problems, withoutData;
         for (const auto& [golden, f, extra] : files) {
             const QString base = f.chopped(QStringLiteral(".selftest").size());
@@ -6617,12 +6617,12 @@ private slots:
             }
             if (extra) {
                 ++extraCompared;
-                extraFeusz += c.feuszUnits;
+                extraUnmatched += int(c.unmatched.size());
                 extraVeusz += c.veuszUnits;
                 extraMatched += c.matched;
             } else {
                 ++compared;
-                feuszTotal += c.feuszUnits;
+                unmatchedTotal += int(c.unmatched.size());
                 veuszTotal += c.veuszUnits;
                 matchedTotal += c.matched;
             }
@@ -6679,12 +6679,12 @@ private slots:
         qInfo("Veusz comparison: %d documents, %d of %d Veusz units drawn (%.1f%%), %d Feusz "
               "units unmatched",
               compared, matchedTotal, veuszTotal, 100.0 * matchedTotal / std::max(1, veuszTotal),
-              feuszTotal - matchedTotal);
+              unmatchedTotal);
         if (extraCompared > 0)
             qInfo("Extra documents: %d documents, %d of %d Veusz units drawn (%.1f%%), %d Feusz "
                   "units unmatched",
                   extraCompared, extraMatched, extraVeusz,
-                  100.0 * extraMatched / std::max(1, extraVeusz), extraFeusz - extraMatched);
+                  100.0 * extraMatched / std::max(1, extraVeusz), extraUnmatched);
         if (!withoutData.isEmpty())
             qInfo("data not imported (not checked): %s",
                   qPrintable(withoutData.join(QStringLiteral(", "))));

@@ -1790,3 +1790,11 @@ for macOS.
   Windows: 414 ms before, 114 ms now.
 - Qt 6.13 for macOS has programs for arm64 only (`moc` gave "Unknown system
   error -86"). The CI's macOS job on Intel takes Qt 6.12, the last for both.
+- First whole run on `macos-26-intel`, with Qt 6.12: Feusz builds without
+  warnings of its own, and 18 of the 19 tests passed. `veuszComparison` missed
+  17 grid lines of `3d_function` that were drawn: long lines in 3D are cut into
+  pieces of 0.25, and for a line a whole number of pieces long the rounding of
+  the processor decides whether there is one more. The comparison allowed for
+  this for Feusz' lines only, now for Veusz' too. Seen on Windows as well with
+  the scene turned by 1e-14 degrees; lines that are really missing are still
+  found (tried with grid lines hidden).
