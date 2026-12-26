@@ -1822,6 +1822,11 @@ for macOS.
 - A switch in the row last used showed no check while it was on, such as Linked
   of a function axis: Qt's Windows 11 style changed its palette. The value was
   right. Test: `switchIsChecked`.
+- As in Veusz (`BoolSwitch`, `ChoiceSwitch`), settings that do nothing for the
+  value of another are not shown: Linked axis or Min and Max of a function axis,
+  by Linked; the data or the statistics of a box plot, by Calculate; the
+  functions of a 3D function, by Mode. For parts edited together, what any of
+  them uses is shown. Test: `switchesShowWhatIsUsed`.
 - Fills have a type: Color, Gradient or Pattern (`knowledge.md` §3.3). Gradients
   can also be diagonal, their colours can be swapped, and keys and pages can
   have one. `gradient` got the values `diagonal down` and `diagonal up`.

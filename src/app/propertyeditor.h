@@ -143,6 +143,9 @@ private:
     QWidget* colorEditor(const QString& path, const QString& text);
     QWidget* seriesPaletteEditor(const QString& path, const QString& text);
     bool hiddenByColorMode(const Setting& s) const;
+    // Veusz BoolSwitch and ChoiceSwitch: a setting that does nothing for
+    // what another one is set to
+    bool hiddenBySwitch(const Setting& s) const;
     // (Feusz, knowledge.md §3.3) a fill is of one kind, chosen first; only
     // what that kind uses is shown after it
     enum class FillKind { Color, Gradient, Pattern };

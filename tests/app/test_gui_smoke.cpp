@@ -1378,6 +1378,62 @@ private slots:
         }
     }
 
+    // Veusz BoolSwitch, ChoiceSwitch: only the settings that do something
+    void switchesShowWhatIsUsed() {
+        MainWindow w;
+        w.resize(1300, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("axis-function"));
+        ci.Add(QStringLiteral("axis-function"));
+        ci.Add(QStringLiteral("boxplot"));
+        ci.To(QStringLiteral("/page1"));
+        ci.Add(QStringLiteral("scene3d"));
+        ci.To(QStringLiteral("scene3d1"));
+        ci.Add(QStringLiteral("graph3d"));
+        ci.To(QStringLiteral("graph3d1"));
+        ci.Add(QStringLiteral("function3d"));
+        // which of the names have a row
+        const auto shown = [&](const QString& part, const char* names) {
+            QTest::qWait(20);
+            QStringList out;
+            for (const QString& n : QString::fromLatin1(names).split(QLatin1Char(' ')))
+                if (editorOf(w, part + QLatin1Char('/') + n))
+                    out << n;
+            return out.join(QLatin1Char(' '));
+        };
+        const QString axis = QStringLiteral("/page1/graph1/axis-function1");
+        const char* const range = "linked min max linkedaxis mint maxt";
+        w.selectWidget(axis, QStringLiteral("new"));
+        QCOMPARE(shown(axis, range), QStringLiteral("linked min max mint maxt"));
+        ci.Set(axis + QStringLiteral("/linked"), true);
+        QCOMPARE(shown(axis, range), QStringLiteral("linked linkedaxis mint maxt"));
+        // (two together, one linked: what either uses)
+        w.selectWidget(QStringLiteral("/page1/graph1/axis-function2"), QStringLiteral("add"));
+        QCOMPARE(shown(axis, range), QString::fromLatin1(range));
+        // (an ordinary axis has its range)
+        w.selectWidget(QStringLiteral("/page1/graph1/x"), QStringLiteral("new"));
+        QCOMPARE(shown(QStringLiteral("/page1/graph1/x"), "min max"), QStringLiteral("min max"));
+
+        const QString box = QStringLiteral("/page1/graph1/boxplot1");
+        const char* const stats = "whiskermode values boxmin whiskermin boxmax whiskermax mean median";
+        w.selectWidget(box, QStringLiteral("new"));
+        QCOMPARE(shown(box, stats), QStringLiteral("whiskermode values"));
+        ci.Set(box + QStringLiteral("/calculate"), false);
+        QCOMPARE(shown(box, stats),
+                 QStringLiteral("boxmin whiskermin boxmax whiskermax mean median"));
+
+        const QString fn = QStringLiteral("/page1/scene3d1/graph3d1/function3d1");
+        w.selectWidget(fn, QStringLiteral("new"));
+        QCOMPARE(shown(fn, "fnx fny fnz"), QStringLiteral("fnx fny fnz"));
+        ci.Set(fn + QStringLiteral("/mode"), QStringLiteral("z=fn(x,y)"));
+        QCOMPARE(shown(fn, "fnx fny fnz"), QStringLiteral("fnz"));
+        ci.Set(fn + QStringLiteral("/mode"), QStringLiteral("x,z=fns(y)"));
+        QCOMPARE(shown(fn, "fnx fny fnz"), QStringLiteral("fnx fnz"));
+    }
+
     void dockSizesKept() {
         MainWindow w;
         w.resize(1200, 900);

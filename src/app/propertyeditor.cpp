@@ -271,7 +271,9 @@ bool hiddenByFillKind(const Setting& s) {
         const Setting* off = g->setting(QStringLiteral("backhide"));
         return kind != 2 || (off && off->value().toBool());
     }
-    return kind != 2;
+    // (Veusz FillStyleExtended: the "dense" ones have no lines)
+    return kind != 2 || (n != QLatin1String("style") &&
+                         fillValue(*g, "style").contains(QLatin1String("dense")));
 }
 
 // Names that say more once the kind is chosen; empty for the usual one
@@ -516,7 +518,8 @@ void PropertyEditor::rebuild() {
             }
         } else {
             auto* s = static_cast<Setting*>(node);
-            if (s->spec().hidden || hiddenByColorMode(*s) || hiddenByFillKind(*s))
+            if (s->spec().hidden || hiddenByColorMode(*s) || hiddenByFillKind(*s) ||
+                hiddenBySwitch(*s))
                 continue;
             // (a tab of a group: all its settings; Veusz PropertyList with
             // showformatting)
@@ -674,6 +677,7 @@ void PropertyEditor::addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& 
                 addGroup(item, *static_cast<SettingsGroup*>(node));
         } else if (auto* s = static_cast<Setting*>(node);
                    !s->spec().hidden && !hiddenByColorMode(*s) && !hiddenByFillKind(*s) &&
+                   !hiddenBySwitch(*s) &&
                    othersHave(s->relativePath(), &s->spec().cls)) {
             addSetting(item, s);
         }
@@ -786,6 +790,62 @@ void PropertyEditor::addTitle(const Widget& w, const SettingsGroup& group) {
     layout->addWidget(label, 1);
     cell->setToolTip(QStringLiteral("%1 (%2)").arg(w.name(), w.typeName()));
     setItemWidget(item, 0, cell);
+}
+
+bool PropertyEditor::hiddenBySwitch(const Setting& s) const {
+    const SettingsGroup* g = s.parentGroup();
+    if (!g || s.state().expression)
+        return false;
+    // (the switch, and the values of it for which `s` is used)
+    struct Use {
+        const char* cls;
+        const char* by;
+        QStringList values;
+    };
+    const auto use = [](const char* cls, const char* by, const QString& values) {
+        return Use{cls, by, values.split(QLatin1Char('|'))};
+    };
+    static const QHash<QString, QList<Use>> uses = [use] {
+        QHash<QString, QList<Use>> out;
+        const auto add = [&out](const char* names, const Use& u) {
+            for (const QString& n : QString::fromLatin1(names).split(QLatin1Char(' ')))
+                out[n] << u;
+        };
+        const QString on = QStringLiteral("True"), off = QStringLiteral("False");
+        // axisfunction.py: an axis linked to another has its range
+        add("linkedaxis", use("BoolSwitch", "linked", on));
+        add("min max", use("BoolSwitch", "linked", off));
+        // boxplot.py: from data, or given
+        add("whiskermode values", use("BoolSwitch", "calculate", on));
+        add("boxmin whiskermin boxmax whiskermax mean median",
+            use("BoolSwitch", "calculate", off));
+        // function3d.py
+        add("fnx", use("ChoiceSwitch", "mode",
+                       QStringLiteral("x=fn(y,z)|x,y,z=fns(t)|x,y=fns(z)|x,z=fns(y)")));
+        add("fny", use("ChoiceSwitch", "mode",
+                       QStringLiteral("y=fn(x,z)|x,y,z=fns(t)|x,y=fns(z)|y,z=fns(x)")));
+        add("fnz", use("ChoiceSwitch", "mode",
+                       QStringLiteral("z=fn(x,y)|x,y,z=fns(t)|y,z=fns(x)|x,z=fns(y)")));
+        return out;
+    }();
+    for (const Use& u : uses.value(s.name())) {
+        const Setting* by = g->setting(QLatin1String(u.by));
+        if (!by || by->spec().cls != QLatin1String(u.cls))
+            continue;
+        // (used by any of the parts edited together)
+        if (u.values.contains(by->toUIText()))
+            return false;
+        for (const QString& p : otherSettingPaths(by->path())) {
+            try {
+                if (const Setting* o = m_doc->resolveSetting(nullptr, p);
+                    o && u.values.contains(o->toUIText()))
+                    return false;
+            } catch (const Error&) {
+            }
+        }
+        return true;
+    }
+    return false;
 }
 
 bool PropertyEditor::multivalued(const Setting& s) const {
