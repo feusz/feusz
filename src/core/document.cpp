@@ -640,7 +640,7 @@ QString Document::datasetKey(const QString& name) const {
     return m_data.count(key) ? key : QString();
 }
 
-void Document::replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry) {
+void Document::replaceDatasetEntry(QString name, std::optional<DatasetEntry> entry) {
     // Only displaced values can newly become history-only. Overcounting
     // shared values is safe: trimHistory verifies the exact cost before eviction.
     const auto old = dataset(name);
@@ -795,7 +795,7 @@ const Part* Document::part(const QString& name) const {
     return it == m_parts.end() ? nullptr : &it->second;
 }
 
-void Document::replacePart(const QString& name, std::optional<Part> part) {
+void Document::replacePart(QString name, std::optional<Part> part) {
     const auto it = m_parts.find(name);
     if (it == m_parts.end() ? !part : part && it->second == *part)
         return;
@@ -959,7 +959,7 @@ QVariantMap Document::inputDigests(const Analysis& a, const QVariantMap& inputs)
         } else {
             const QString name = use.mid(2);
             const Part* p = part(name);
-            if (const auto* v = p ? std::get_if<Variable>(p) : nullptr) {
+            if (p && std::holds_alternative<Variable>(*p)) {
                 const auto value = variableValue(name);
                 digest = contentDigest(QStringLiteral("%1 %2 %3")
                                            .arg(pyRepr(value->number), pyRepr(value->error), value->text)

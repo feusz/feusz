@@ -5537,12 +5537,14 @@ private slots:
         QTest::mouseRelease(view, Qt::LeftButton, {}, p);
         QCOMPARE(clicked.size(), 1);
 
-        // held: a drag scrolls, nothing chosen
+        // held: a drag scrolls, nothing chosen. (On the screen: the panes
+        // beside the page may change their widths while it is held.)
+        const QPoint start = view->mapToGlobal(p);
         QTest::mousePress(view, Qt::LeftButton, {}, p);
         QTest::qWait(PageView::kScrollHoldMs + 150);
         QCOMPARE(QApplication::overrideCursor()->shape(), Qt::SizeAllCursor);
         QMouseEvent move(QEvent::MouseMove, QPointF(p - QPoint(30, 40)),
-                         QPointF(view->mapToGlobal(p - QPoint(30, 40))), Qt::NoButton,
+                         QPointF(start - QPoint(30, 40)), Qt::NoButton,
                          Qt::LeftButton, {});
         QApplication::sendEvent(view, &move);
         QCOMPARE(area->horizontalScrollBar()->value(), 130);

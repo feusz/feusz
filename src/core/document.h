@@ -208,7 +208,8 @@ public:
     QString datasetKey(const QString& name) const;
     // Low-level replacement used by operations: set or (nullopt) remove.
     // Use OperationDatasetsSet & co. so that changes are undoable.
-    void replaceDatasetEntry(const QString& name, std::optional<DatasetEntry> entry);
+    // (the name by value: it may be the key of the entry that is removed)
+    void replaceDatasetEntry(QString name, std::optional<DatasetEntry> entry);
 
     // Values of a dataset: the dataset itself, or for a derived dataset
     // (an expression, ...) its values, computed when first needed after a
@@ -271,7 +272,7 @@ public:
     QVariantMap inputDigests(const Analysis& a, const QVariantMap& inputs) const;
     // Low-level replacement used by OperationPartsSet: set or (nullopt)
     // remove
-    void replacePart(const QString& name, std::optional<Part> part);
+    void replacePart(QString name, std::optional<Part> part);
     // Whether a dataset or a part has the name
     bool nameTaken(const QString& name) const;
     // The key of the part that reference `ref` names in the data scope of

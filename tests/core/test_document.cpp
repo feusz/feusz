@@ -1149,6 +1149,23 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(Error, n.normalize(0));
     }
 
+    // a file loaded into a document that is not empty replaces all of it. (Its
+    // names, one after the other: read after they are freed, before 2026-12-26.
+    // Seen by the sanitizers only.)
+    void loadedOverAnother() {
+        Document doc;
+        CommandInterface ci(doc);
+        for (const char* name : {"a dataset with a long name", "another dataset"})
+            ci.SetData(QString::fromLatin1(name), QVariantList{1, 2, 3});
+        ci.SetVariable(QStringLiteral("a_variable_with_a_long_name"), 10);
+        ci.SetVariable(QStringLiteral("another_variable"), 1.5);
+        QCOMPARE(doc.parts().size(), size_t(2));
+        QVERIFY(loadCommandScript(doc, QStringLiteral("SetData('x', [1.0])\n")).ok);
+        QCOMPARE(doc.datasets().size(), size_t(1));
+        QVERIFY(doc.dataset(QStringLiteral("x")));
+        QVERIFY(doc.parts().empty());
+    }
+
     // bindings: switches, quoted texts with quotes in them, and those
     // that set nothing
     void bindingDetails() {

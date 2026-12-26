@@ -1755,3 +1755,21 @@ From the user's notes on the trial build.
 - **Histogram** was calculated but never drawn. It has a preview, and "Add
   curve" adds bars. Bins of unequal width are drawn as a line across each bin,
   as the bars of a bar chart are all as wide.
+
+## 2026-12-26: Faults found by the CI
+
+The first CI run of the three new modes. Windows passed. The logs held none
+for macOS.
+- **Freed memory read** (address sanitizer; `test_hdf5`, `test_python`) when a
+  file is loaded into a document that is not empty. `clearDocument()` gave
+  `replaceDatasetEntry()` the key of the entry it removes, and the function
+  used the name afterwards. `replacePart()` had the same fault, not seen yet.
+  Both now take the name by value. Test: `loadedOverAnother` (it shows the
+  fault under a sanitizer only).
+- **Ubuntu did not compile:** an unused variable in `inputDigests()`, which GCC
+  tells and MSVC does not.
+- **`pageScrollDrag`** was wrong, not the program: it took the place of the
+  mouse from the page, which had moved by some pixels as a pane changed its
+  width.
+- The core and GUI tests were run with MSVC's address sanitizer
+  (`/fsanitize=address`) as well: no fault.
