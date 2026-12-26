@@ -4302,6 +4302,60 @@ private slots:
         QVERIFY(svg.contains("stop-color=\"#0000ff\""));
     }
 
+    // a gradient from corner to corner, and colours transparent by themselves
+    void gradientWaysAndTransparentFills() {
+        const auto draw = [](const QString& fill) {
+            Document doc;
+            if (!loadCommandScript(
+                     doc, QStringLiteral("Set('width', '10cm')\nSet('height', '10cm')\n"
+                                         "Add('page', name='page1', autoadd=False)\nTo('page1')\n"
+                                         "Add('rect', name='r', autoadd=False)\nTo('r')\n"
+                                         "Set('xPos', 0.5)\nSet('yPos', 0.5)\nSet('width', 1.0)\n"
+                                         "Set('height', 1.0)\nSet('positioning', 'relative')\n"
+                                         "Set('Border/hide', True)\nSet('Fill/hide', False)\n") +
+                              fill)
+                     .ok)
+                return std::pair<QImage, QByteArray>{};
+            const RenderResult page = renderTest(doc, *pages(doc)[0]);
+            return std::pair{renderImage(page.list, 20, Qt::green, true), writeSvg(page.list)};
+        };
+        const auto at = [](const QImage& i, double x, double y) {
+            return i.pixelColor(int(x * (i.width() - 1)), int(y * (i.height() - 1)));
+        };
+        const QString redBlue =
+            QStringLiteral("Set('Fill/color', 'red')\nSet('Fill/gradientColor', 'blue')\n");
+        const auto down = draw(redBlue + QStringLiteral("Set('Fill/gradient', 'diagonal down')\n"));
+        QVERIFY(at(down.first, 0.05, 0.05).red() > 200);
+        QVERIFY(at(down.first, 0.95, 0.95).blue() > 200);
+        QVERIFY(std::abs(at(down.first, 0.95, 0.05).red() - at(down.first, 0.05, 0.95).red()) < 12);
+        const auto up = draw(redBlue + QStringLiteral("Set('Fill/gradient', 'diagonal up')\n"));
+        QVERIFY(at(up.first, 0.05, 0.95).red() > 200);
+        QVERIFY(at(up.first, 0.95, 0.05).blue() > 200);
+
+        // "transparent": what is under it shows (Veusz: white)
+        QCOMPARE(at(draw(QStringLiteral("Set('Fill/color', 'transparent')\n")).first, 0.5, 0.5),
+                 QColor(Qt::green));
+        // a colour's own transparency stays, and the setting adds to it
+        const QColor half =
+            at(draw(QStringLiteral("Set('Fill/color', '#ff000080')\n")).first, 0.5, 0.5);
+        QVERIFY2(std::abs(half.red() - 128) < 4 && std::abs(half.green() - 127) < 4,
+                 qPrintable(half.name()));
+        const QColor quarter = at(draw(QStringLiteral("Set('Fill/color', '#ff000080')\n"
+                                                      "Set('Fill/transparency', 50)\n"))
+                                      .first,
+                                  0.5, 0.5);
+        QVERIFY2(std::abs(quarter.red() - 64) < 4, qPrintable(quarter.name()));
+        // a gradient to nothing: the red fades, and does not go to white
+        const auto fade = draw(QStringLiteral("Set('Fill/color', 'red')\n"
+                                              "Set('Fill/gradientColor', 'transparent')\n"
+                                              "Set('Fill/gradient', 'horizontal')\n"));
+        QVERIFY(at(fade.first, 0.02, 0.5).red() > 230);
+        QVERIFY(at(fade.first, 0.98, 0.5).green() > 230);
+        QVERIFY2(at(fade.first, 0.5, 0.5).blue() < 6, qPrintable(at(fade.first, 0.5, 0.5).name()));
+        QVERIFY(fade.second.contains("stop-color=\"#ff0000\" stop-opacity=\"0\""));
+        QVERIFY(!fade.second.contains("#ffffff"));
+    }
+
     // (Feusz, plan §8.4) exact major tick steps with an offset, and minor
     // divisions (matplotlib MultipleLocator, AutoMinorLocator)
     void tickSteps() {

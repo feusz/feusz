@@ -135,7 +135,7 @@ struct Writer {
         if (item.fill && item.fill->gradient) {
             // (a paint server, referred to by the path)
             const Gradient& g = *item.fill->gradient;
-            const QRectF& b = g.box;
+            const auto [from, to] = g.line();
             gradient = QStringLiteral("grad%1").arg(++clipId);
             const bool radial = g.kind == Gradient::Kind::Radial;
             w.writeStartElement(radial ? QStringLiteral("radialGradient")
@@ -143,16 +143,14 @@ struct Writer {
             w.writeAttribute(QStringLiteral("id"), gradient);
             w.writeAttribute(QStringLiteral("gradientUnits"), QStringLiteral("userSpaceOnUse"));
             if (radial) {
-                w.writeAttribute(QStringLiteral("cx"), svgNumber(b.center().x()));
-                w.writeAttribute(QStringLiteral("cy"), svgNumber(b.center().y()));
-                w.writeAttribute(QStringLiteral("r"),
-                                 svgNumber(std::max(b.width(), b.height()) / 2));
+                w.writeAttribute(QStringLiteral("cx"), svgNumber(from.x()));
+                w.writeAttribute(QStringLiteral("cy"), svgNumber(from.y()));
+                w.writeAttribute(QStringLiteral("r"), svgNumber(to.x() - from.x()));
             } else {
-                const bool vertical = g.kind == Gradient::Kind::Vertical;
-                w.writeAttribute(QStringLiteral("x1"), svgNumber(b.left()));
-                w.writeAttribute(QStringLiteral("y1"), svgNumber(b.top()));
-                w.writeAttribute(QStringLiteral("x2"), svgNumber(vertical ? b.left() : b.right()));
-                w.writeAttribute(QStringLiteral("y2"), svgNumber(vertical ? b.bottom() : b.top()));
+                w.writeAttribute(QStringLiteral("x1"), svgNumber(from.x()));
+                w.writeAttribute(QStringLiteral("y1"), svgNumber(from.y()));
+                w.writeAttribute(QStringLiteral("x2"), svgNumber(to.x()));
+                w.writeAttribute(QStringLiteral("y2"), svgNumber(to.y()));
             }
             const auto stop = [&](const char* offset, const QColor& c) {
                 w.writeEmptyElement(QStringLiteral("stop"));

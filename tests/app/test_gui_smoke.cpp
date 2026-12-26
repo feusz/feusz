@@ -1181,6 +1181,203 @@ private slots:
         QCOMPARE(props->isVisible(), propsShown);
     }
 
+    // the panes of the Plot mode are as wide after each other mode as before
+    // it, also where the editors there leave the panes less room
+    void plotPanesKeepTheirWidth_data() {
+        QTest::addColumn<int>("window");
+        QTest::addColumn<int>("pane");
+        QTest::newRow("wide") << 1500 << 420;
+        QTest::newRow("laptop") << 1280 << 460;
+        QTest::newRow("narrow") << 1000 << 330;
+    }
+    void plotPanesKeepTheirWidth() {
+        QFETCH(int, window);
+        QFETCH(int, pane);
+        using Mode = MainWindow::Mode;
+        MainWindow w;
+        w.resize(window, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree = w.findChild<QDockWidget*>(QStringLiteral("EditingDock"));
+        auto* props = w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"));
+        auto* fmt = w.findChild<QDockWidget*>(QStringLiteral("FormattingDock"));
+        auto* data = w.findChild<QDockWidget*>(QStringLiteral("DataDock"));
+        QVERIFY(tree && props && fmt && data);
+        w.resizeDocks({props}, {pane}, Qt::Horizontal);
+        QTest::qWait(50);
+        const auto widths = [&] {
+            return QList<int>{tree->width(), props->width(), fmt->width(),
+                              data->isVisible() ? data->width() : 0};
+        };
+        const QList<int> before = widths();
+        QVERIFY2(before[1] > pane - 60, qPrintable(QString::number(before[1])));
+        for (const QList<Mode>& way :
+             {QList<Mode>{Mode::Data}, {Mode::Variables}, {Mode::Functions}, {Mode::Analysis},
+              {Mode::Data, Mode::Variables}, {Mode::Analysis, Mode::Data}}) {
+            for (const Mode m : way) {
+                w.setMode(m);
+                QTest::qWait(50);
+            }
+            w.setMode(Mode::Plot);
+            QTest::qWait(50);
+            QString how;
+            for (const Mode m : way)
+                how += QString::number(int(m)) + QLatin1Char(' ');
+            for (const int n : widths())
+                how += QString::number(n) + QLatin1Char(',');
+            how += QStringLiteral(" before ");
+            for (const int n : before)
+                how += QString::number(n) + QLatin1Char(',');
+            QVERIFY2(widths() == before, qPrintable(how));
+        }
+    }
+
+    // (reported) panes in one place as tabs, as they come back when the window
+    // is opened: the one behind has never been laid out, and its size is not
+    // the place's
+    void tabbedPanesKeepTheirWidth() {
+        QByteArray state;
+        {
+            MainWindow w;
+            w.resize(1500, 900);
+            w.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&w));
+            auto* props = w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"));
+            w.tabifyDockWidget(props, w.findChild<QDockWidget*>(QStringLiteral("FormattingDock")));
+            props->raise();
+            w.resizeDocks({props}, {400}, Qt::Horizontal);
+            QTest::qWait(50);
+            state = w.saveState(2);
+        }
+        MainWindow w;
+        w.resize(1500, 900);
+        QVERIFY(w.restoreState(state, 2));
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QTest::qWait(50);
+        auto* props = w.findChild<QDockWidget*>(QStringLiteral("PropertiesDock"));
+        auto* fmt = w.findChild<QDockWidget*>(QStringLiteral("FormattingDock"));
+        QCOMPARE(w.tabifiedDockWidgets(props), QList<QDockWidget*>{fmt});
+        for (QDockWidget* front : {props, fmt}) {
+            front->raise();
+            QTest::qWait(50);
+            const QSize before = front->size();
+            QVERIFY2(before.width() > 350, qPrintable(QString::number(before.width())));
+            w.setMode(MainWindow::Mode::Variables);
+            QTest::qWait(50);
+            w.setMode(MainWindow::Mode::Plot);
+            QTest::qWait(50);
+            QVERIFY(!front->visibleRegion().isEmpty()); // (still the one in front)
+            QCOMPARE(front->size(), before);
+        }
+    }
+
+    // (Feusz) a fill's kind is chosen first, and only what it uses is shown
+    void fillKinds() {
+        MainWindow w;
+        w.resize(1300, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::Document& doc = *w.document();
+        feusz::CommandInterface ci(doc);
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("rect"));
+        ci.Add(QStringLiteral("rect"));
+        const QString one = QStringLiteral("/page1/graph1/rect1/Fill/");
+        const QString two = QStringLiteral("/page1/graph1/rect2/Fill/");
+        w.selectWidget(QStringLiteral("/page1/graph1/rect1"), QStringLiteral("new"));
+        w.selectWidget(QStringLiteral("/page1/graph1/rect2"), QStringLiteral("add"));
+        const auto rows = [&] {
+            // (the names of the Fill tab's rows, from Type on)
+            QStringList out;
+            for (PropertyEditor* p : allEditors(w))
+                if (p->findChild<QComboBox*>(QStringLiteral("FillKind"))) {
+                    bool on = false;
+                    for (int i = 0; i < p->topLevelItemCount(); ++i) {
+                        on = on || p->topLevelItem(i)->text(0) == QLatin1String("Type");
+                        if (on)
+                            out << p->topLevelItem(i)->text(0);
+                    }
+                }
+            return out.join(QLatin1Char('|'));
+        };
+        const auto choose = [&](const char* kind) {
+            (void)allEditors(w);
+            auto* combo = w.findChild<QComboBox*>(QStringLiteral("FillKind"));
+            const int i = combo->findText(QLatin1String(kind));
+            combo->setCurrentIndex(i);
+            emit combo->activated(i);
+            QTest::qWait(20);
+        };
+        const auto value = [&](const QString& path) {
+            return doc.resolveSetting(nullptr, path)->value().toString();
+        };
+        QTest::qWait(20);
+        QCOMPARE(rows(), QStringLiteral("Type|Color|Transparency|Hide"));
+        choose("Gradient");
+        QCOMPARE(rows(), QStringLiteral(
+                             "Type|Direction|First color|Second color|Transparency|Hide"));
+        for (const QString& r : {one, two}) {
+            QCOMPARE(value(r + QStringLiteral("gradient")), QStringLiteral("vertical"));
+            QVERIFY(!doc.resolveSetting(nullptr, r + QStringLiteral("hide"))->value().toBool());
+        }
+        auto* way = qobject_cast<QComboBox*>(editorOf(w, one + QStringLiteral("gradient")));
+        QVERIFY(way);
+        QCOMPARE(way->count(), 5);
+        way->setCurrentIndex(2);
+        emit way->activated(2);
+        QTest::qWait(20);
+        QCOMPARE(value(two + QStringLiteral("gradient")), QStringLiteral("diagonal down"));
+        const QString first = value(one + QStringLiteral("color"));
+        (void)allEditors(w);
+        w.findChild<QToolButton*>(QStringLiteral("SwapColors"))->click();
+        QTest::qWait(20);
+        QCOMPARE(value(one + QStringLiteral("color")), QStringLiteral("white"));
+        QCOMPARE(value(two + QStringLiteral("gradientColor")), first);
+        choose("Pattern");
+        QCOMPARE(rows(), QStringLiteral("Type|Pattern|Color|Transparency|Spacing|Line width|"
+                                        "Line style|Back hide|Hide"));
+        QCOMPARE(value(one + QStringLiteral("gradient")), QStringLiteral("none"));
+        ci.Set(one + QStringLiteral("backhide"), false);
+        QTest::qWait(20);
+        QVERIFY(rows().endsWith(QStringLiteral("Back hide|Back color|Back trans.|Hide")));
+        // (one step each)
+        doc.undo();
+        doc.undo();
+        QCOMPARE(value(one + QStringLiteral("style")), QStringLiteral("solid"));
+        QCOMPARE(value(two + QStringLiteral("gradient")), QStringLiteral("diagonal down"));
+    }
+
+    // a click on a switch checks it, in the row made anew too
+    void switchIsChecked() {
+        MainWindow w;
+        w.resize(1300, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        feusz::CommandInterface ci(*w.document());
+        ci.To(QStringLiteral("/page1/graph1"));
+        ci.Add(QStringLiteral("axis-function"));
+        const QString axis = QStringLiteral("/page1/graph1/axis-function1");
+        w.selectWidget(axis, QStringLiteral("new"));
+        for (const bool on : {true, false, true}) {
+            QTest::qWait(30);
+            auto* box = qobject_cast<QCheckBox*>(editorOf(w, axis + QStringLiteral("/linked")));
+            QVERIFY(box && box->isVisible());
+            QCOMPARE(box->isChecked(), !on);
+            QTest::mouseClick(box, Qt::LeftButton, {}, QPoint(8, box->height() / 2));
+            QTest::qWait(30);
+            QCOMPARE(w.document()->resolveSetting(nullptr, axis + QStringLiteral("/linked"))
+                         ->value().toBool(), on);
+            box = qobject_cast<QCheckBox*>(editorOf(w, axis + QStringLiteral("/linked")));
+            QVERIFY(box);
+            QCOMPARE(box->isChecked(), on);
+            // (what Qt's Windows 11 style does to the current row's editor)
+            QPalette pal = box->palette();
+            pal.setColor(box->backgroundRole(), Qt::white);
+            QVERIFY(!pal.isBrushSet(QPalette::Active, QPalette::Button));
+        }
+    }
+
     void dockSizesKept() {
         MainWindow w;
         w.resize(1200, 900);
@@ -2230,6 +2427,10 @@ private slots:
         };
         QVERIFY(!iconOf(QStringLiteral("marker"), QStringLiteral("circle")).isNull());
         QVERIFY(!iconOf(QStringLiteral("PlotLine/style"), QStringLiteral("dashed")).isNull());
+        // (the patterns are there for a fill of that type)
+        doc.applyOperation(feusz::OperationSettingSet::value(
+            xy + QStringLiteral("FillBelow/style"), QStringLiteral("cross")));
+        QTest::qWait(20);
         QVERIFY(!iconOf(QStringLiteral("FillBelow/style"), QStringLiteral("forward 2")).isNull());
         QCOMPARE(qobject_cast<QComboBox*>(editorOf(w, xy + QStringLiteral("PlotLine/style")))
                      ->iconSize(),

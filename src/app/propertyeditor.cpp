@@ -190,6 +190,106 @@ bool isGroupedSettings(const SettingsGroup& group) {
     return group.spec().groupClass == QLatin1String("DataColor");
 }
 
+namespace {
+
+// (Feusz) A fill's settings as LabPlot has them: first of which kind it is, a
+// colour, a gradient or a pattern, then what belongs to it. In the document it
+// is Veusz' style, solid or a pattern, and Feusz' gradient of solid fills.
+
+// The style of a fill; nullptr if the group is none
+Setting* fillStyle(const SettingsGroup& g) {
+    Setting* s = g.setting(QStringLiteral("style"));
+    return s && s->spec().cls == QLatin1String("FillStyleExtended") &&
+                   g.setting(QStringLiteral("backcolor"))
+               ? s
+               : nullptr;
+}
+
+QString fillValue(const SettingsGroup& g, const char* name) {
+    const Setting* s = g.setting(QLatin1String(name));
+    return s ? s->value().toString() : QString();
+}
+
+int fillKindOf(const SettingsGroup& g) { // (PropertyEditor::FillKind)
+    if (fillValue(g, "style") != QLatin1String("solid"))
+        return 2;
+    const QString gradient = fillValue(g, "gradient");
+    return gradient.isEmpty() || gradient == QLatin1String("none") ? 0 : 1;
+}
+
+const QStringList& fillOrder() {
+    static const QStringList names = {
+        QStringLiteral("gradient"),       QStringLiteral("style"),
+        QStringLiteral("color"),          QStringLiteral("gradientColor"),
+        QStringLiteral("transparency"),   QStringLiteral("patternspacing"),
+        QStringLiteral("linewidth"),      QStringLiteral("linestyle"),
+        QStringLiteral("backhide"),       QStringLiteral("backcolor"),
+        QStringLiteral("backtransparency")};
+    return names;
+}
+
+// The settings of a group in the order to show them
+std::vector<SettingNode*> inOrder(const SettingsGroup& g) {
+    std::vector<SettingNode*> out;
+    for (const auto& node : g.children())
+        out.push_back(node.get());
+    if (!fillStyle(g))
+        return out;
+    // (a fill's own in the places they have among the others)
+    std::vector<SettingNode*> own;
+    for (const QString& n : fillOrder())
+        if (Setting* s = g.setting(n))
+            own.push_back(s);
+    size_t next = 0;
+    for (SettingNode*& node : out)
+        if (!node->isGroup() && fillOrder().contains(node->name()))
+            node = own[next++];
+    return out;
+}
+
+const Setting* firstFillSetting(const SettingsGroup& g) {
+    if (fillStyle(g))
+        for (const QString& n : fillOrder())
+            if (const Setting* s = g.setting(n))
+                return s;
+    return nullptr;
+}
+
+// Whether a fill's setting does nothing for the kind it is of
+bool hiddenByFillKind(const Setting& s) {
+    const SettingsGroup* g = s.parentGroup();
+    // (what follows an expression can be seen and changed)
+    if (!g || s.state().expression || !fillStyle(*g) || !fillOrder().contains(s.name()))
+        return false;
+    const int kind = fillKindOf(*g);
+    const QString n = s.name();
+    if (n == QLatin1String("color") || n == QLatin1String("transparency"))
+        return false;
+    if (n == QLatin1String("gradient") || n == QLatin1String("gradientColor"))
+        return kind != 1;
+    if (n == QLatin1String("backcolor") || n == QLatin1String("backtransparency")) {
+        const Setting* off = g->setting(QStringLiteral("backhide"));
+        return kind != 2 || (off && off->value().toBool());
+    }
+    return kind != 2;
+}
+
+// Names that say more once the kind is chosen; empty for the usual one
+QString fillLabel(const Setting& s) {
+    const SettingsGroup* g = s.parentGroup();
+    if (!g || !fillStyle(*g))
+        return {};
+    if (s.name() == QLatin1String("gradient"))
+        return PropertyEditor::tr("Direction");
+    if (s.name() == QLatin1String("style"))
+        return PropertyEditor::tr("Pattern");
+    if (s.name() == QLatin1String("color") && fillKindOf(*g) == 1)
+        return PropertyEditor::tr("First color");
+    return {};
+}
+
+} // namespace
+
 PropertyEditor::PropertyEditor(Document* doc, Mode mode, QWidget* parent)
     : QTreeWidget(parent), m_doc(doc), m_mode(mode) {
     setColumnCount(2);
@@ -390,9 +490,12 @@ void PropertyEditor::rebuild() {
     if (m_tabbed)
         addTitle(*w, *top);
     Setting* hide = nullptr;
-    for (const auto& node : top->children()) {
+    const Setting* const kindBefore = m_tabbed && !m_group.isEmpty() ? firstFillSetting(*top) : nullptr;
+    for (SettingNode* node : inOrder(*top)) {
+        if (node == kindBefore)
+            addFillKind(nullptr, *top);
         if (node->isGroup()) {
-            const auto& g = *static_cast<SettingsGroup*>(node.get());
+            const auto& g = *static_cast<SettingsGroup*>(node);
             if (!othersHave(g.relativePath(), nullptr))
                 continue;
             if (isGroupedSettings(g)) {
@@ -412,8 +515,8 @@ void PropertyEditor::rebuild() {
                 addGroup(nullptr, g);
             }
         } else {
-            auto* s = static_cast<Setting*>(node.get());
-            if (s->spec().hidden || hiddenByColorMode(*s))
+            auto* s = static_cast<Setting*>(node);
+            if (s->spec().hidden || hiddenByColorMode(*s) || hiddenByFillKind(*s))
                 continue;
             // (a tab of a group: all its settings; Veusz PropertyList with
             // showformatting)
@@ -562,14 +665,17 @@ void PropertyEditor::addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& 
     f.setBold(true);
     item->setFont(0, f);
     item->setFirstColumnSpanned(true);
-    for (const auto& node : group.children()) {
+    const Setting* const kindBefore = firstFillSetting(group);
+    for (SettingNode* node : inOrder(group)) {
+        if (node == kindBefore)
+            addFillKind(item, group);
         if (node->isGroup()) {
-            if (othersHave(static_cast<SettingsGroup*>(node.get())->relativePath(), nullptr))
-                addGroup(item, *static_cast<SettingsGroup*>(node.get()));
-        } else if (const auto* s = static_cast<Setting*>(node.get());
-                   !s->spec().hidden && !hiddenByColorMode(*s) &&
+            if (othersHave(static_cast<SettingsGroup*>(node)->relativePath(), nullptr))
+                addGroup(item, *static_cast<SettingsGroup*>(node));
+        } else if (auto* s = static_cast<Setting*>(node);
+                   !s->spec().hidden && !hiddenByColorMode(*s) && !hiddenByFillKind(*s) &&
                    othersHave(s->relativePath(), &s->spec().cls)) {
-            addSetting(item, static_cast<Setting*>(node.get()));
+            addSetting(item, s);
         }
     }
     item->setExpanded(m_expanded.contains(group.relativePath()));
@@ -578,7 +684,9 @@ void PropertyEditor::addGroup(QTreeWidgetItem* parentItem, const SettingsGroup& 
 QTreeWidgetItem* PropertyEditor::addSetting(QTreeWidgetItem* parentItem, Setting* s) {
     auto* item = parentItem ? new QTreeWidgetItem(parentItem) : new QTreeWidgetItem(this);
     const SettingSpec& sp = s->spec();
-    item->setText(0, sp.usertext.isEmpty() ? sp.name : specText(sp.usertext));
+    item->setText(0, fillLabel(*s).isEmpty()
+                         ? (sp.usertext.isEmpty() ? sp.name : specText(sp.usertext))
+                         : fillLabel(*s));
     // Veusz SettingLabel.slotDocModified(): the description, what it is
     // linked to; bold if not at its default, bold italic if the widgets
     // edited differ
@@ -749,6 +857,9 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
     if (sp.cls == QLatin1String("Color"))
         return colorEditor(path, text);
 
+    if (sp.name == QLatin1String("gradient") && s->parentGroup() && fillStyle(*s->parentGroup()))
+        return gradientEditor(*s);
+
     if (sp.cls == QLatin1String("FloatSlider"))
         return sliderEditor(path, sp, text);
 
@@ -874,6 +985,11 @@ QWidget* PropertyEditor::makeEditor(Setting* s) {
 
     if (sp.cls == QLatin1String("Bool") || sp.cls == QLatin1String("BoolSwitch")) {
         auto* cb = new QCheckBox;
+        // (Qt's Windows 11 style paints the background of the current row's
+        // editor when the mouse is over the row, by the role it names. For a
+        // check box that is Button, which then fills the box instead of the
+        // accent: the white check was not seen)
+        cb->setBackgroundRole(QPalette::Window);
         cb->setChecked(text == QLatin1String("True"));
         connect(cb, &QCheckBox::toggled, this, [this, path](bool on) {
             commit(path, on ? QStringLiteral("True") : QStringLiteral("False"));
@@ -1860,9 +1976,14 @@ QWidget* PropertyEditor::colorEditor(const QString& path, const QString& text) {
     button->setAutoRaise(true);
     const QColor current = m_colors->get(text);
     connect(button, &QToolButton::clicked, this, [this, path, current] {
-        const QColor c = QColorDialog::getColor(current, this);
+        // (Feusz: transparent colours too, as Veusz writes them: #rrggbbaa)
+        const QColor c =
+            QColorDialog::getColor(current, this, QString(), QColorDialog::ShowAlphaChannel);
         if (c.isValid())
-            commit(path, c.name());
+            commit(path, c.alpha() == 255
+                             ? c.name()
+                             : c.name() + QStringLiteral("%1").arg(c.alpha(), 2, 16,
+                                                                   QLatin1Char('0')));
     });
     layout->addWidget(button);
     return box;
@@ -1995,6 +2116,141 @@ bool PropertyEditor::hiddenByColorMode(const Setting& s) const {
     if (!ms.colorMap)
         return false;
     return name == QLatin1String("colorMap") || colorModeOf(*color, ms) != 2;
+}
+
+void PropertyEditor::addFillKind(QTreeWidgetItem* parentItem, const SettingsGroup& fill) {
+    const Setting* style = fillStyle(fill);
+    if (!othersHave(style->relativePath(), &style->spec().cls))
+        return;
+    auto* item = parentItem ? new QTreeWidgetItem(parentItem) : new QTreeWidgetItem(this);
+    item->setText(0, tr("Type"));
+    item->setToolTip(0, tr("What the area is filled with"));
+    const Setting* gradient = fill.setting(QStringLiteral("gradient"));
+    auto* combo = new QComboBox;
+    combo->setObjectName(QStringLiteral("FillKind"));
+    combo->addItem(tr("Color"), int(FillKind::Color));
+    if (gradient)
+        combo->addItem(tr("Gradient"), int(FillKind::Gradient));
+    combo->addItem(tr("Pattern"), int(FillKind::Pattern));
+    // (the parts chosen may differ)
+    const int kind = fillKindOf(fill);
+    bool same = true;
+    for (const QString& p : otherSettingPaths(style->path())) {
+        try {
+            same = same && fillKindOf(*m_doc->resolveSetting(nullptr, p)->parentGroup()) == kind;
+        } catch (const Error&) {
+        }
+    }
+    combo->setCurrentIndex(combo->findData(kind));
+    QFont f = item->font(0);
+    f.setBold(!style->isDefault() || (gradient && !gradient->isDefault()) || !same);
+    f.setItalic(!same);
+    item->setFont(0, f);
+    const QString path = style->path();
+    connect(combo, &QComboBox::activated, this, [this, path, combo] {
+        setFillKind(path, FillKind(combo->currentData().toInt()));
+    });
+    setItemWidget(item, 1, combo);
+}
+
+void PropertyEditor::setFillKind(const QString& stylePath, FillKind kind) {
+    auto multi = std::make_shared<std::unique_ptr<OperationMultiple>>(
+        std::make_unique<OperationMultiple>(tr("change fill type")));
+    for (const QString& p : QStringList{stylePath} + otherSettingPaths(stylePath)) {
+        try {
+            const SettingsGroup* g = m_doc->resolveSetting(nullptr, p)->parentGroup();
+            if (!g)
+                continue;
+            // (chosen to be seen: many fills are hidden at first)
+            if (const Setting* hide = g->setting(QStringLiteral("hide"));
+                hide && hide->value().toBool())
+                (*multi)->add(OperationSettingSet::value(hide->path(), false));
+            if (fillKindOf(*g) == int(kind))
+                continue;
+            const auto set = [&](const char* name, const QString& v) {
+                const Setting* s = g->setting(QLatin1String(name));
+                if (s && s->value().toString() != v)
+                    (*multi)->add(OperationSettingSet::value(s->path(), v));
+            };
+            set("style", kind == FillKind::Pattern ? QStringLiteral("forward diagonals")
+                                                   : QStringLiteral("solid"));
+            set("gradient", kind == FillKind::Gradient ? QStringLiteral("vertical")
+                                                       : QStringLiteral("none"));
+        } catch (const Error& e) {
+            emit errorMessage(e.message());
+        }
+    }
+    if ((*multi)->isEmpty())
+        return;
+    // (the rows are made anew: not while this one's list is in use)
+    QMetaObject::invokeMethod(
+        this,
+        [this, multi] {
+            try {
+                m_doc->applyOperation(std::move(*multi));
+            } catch (const Error& e) {
+                emit errorMessage(e.message());
+            }
+        },
+        Qt::QueuedConnection);
+}
+
+QWidget* PropertyEditor::gradientEditor(const Setting& s) {
+    // the directions, drawn with the fill's colours, and a button to put
+    // each colour in the other's place
+    const SettingsGroup& g = *s.parentGroup();
+    const QString path = s.path();
+    const Setting* first = g.setting(QStringLiteral("color"));
+    const Setting* second = g.setting(QStringLiteral("gradientColor"));
+    auto* box = new QWidget;
+    auto* layout = new QHBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    auto* combo = new QComboBox;
+    combo->setIconSize(QSize(32, 16));
+    const std::pair<const char*, QString> ways[] = {
+        {"horizontal", tr("Horizontal")},
+        {"vertical", tr("Vertical")},
+        {"diagonal down", tr("Diagonal") + QStringLiteral(" \u2198")},
+        {"diagonal up", tr("Diagonal") + QStringLiteral(" \u2197")},
+        {"radial", tr("Radial")}};
+    for (const auto& [value, text] : ways)
+        combo->addItem(gradientIcon(*m_colors, QLatin1String(value), first->value().toString(),
+                                    second->value().toString()),
+                       text, QLatin1String(value));
+    combo->setCurrentIndex(combo->findData(s.value().toString()));
+    connect(combo, &QComboBox::activated, this,
+            [this, path, combo] { commit(path, combo->currentData().toString()); });
+    box->setProperty("valueEditor", QVariant::fromValue<QWidget*>(combo));
+    layout->addWidget(combo, 1);
+    auto* swap = new QToolButton;
+    swap->setObjectName(QStringLiteral("SwapColors"));
+    swap->setText(QStringLiteral("\u21c4"));
+    swap->setToolTip(tr("Swap the two colors"));
+    swap->setAutoRaise(true);
+    connect(swap, &QToolButton::clicked, this, [this, path] {
+        auto multi = std::make_shared<std::unique_ptr<OperationMultiple>>(
+            std::make_unique<OperationMultiple>(tr("swap the colors")));
+        for (const QString& p : QStringList{path} + otherSettingPaths(path)) {
+            const SettingsGroup* fill = m_doc->resolveSetting(nullptr, p)->parentGroup();
+            const Setting* a = fill->setting(QStringLiteral("color"));
+            const Setting* b = fill->setting(QStringLiteral("gradientColor"));
+            (*multi)->add(OperationSettingSet::value(a->path(), b->value()));
+            (*multi)->add(OperationSettingSet::value(b->path(), a->value()));
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this, multi] {
+                try {
+                    m_doc->applyOperation(std::move(*multi));
+                } catch (const Error& e) {
+                    emit errorMessage(e.message());
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    layout->addWidget(swap);
+    return box;
 }
 
 QWidget* PropertyEditor::styleSetEditor(const QString& path, const Setting& s) {

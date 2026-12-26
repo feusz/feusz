@@ -226,6 +226,13 @@ name into editing in the table header.
   something else. A new operation without it is a comment by default.
 - The layout saved in the settings has a version (`kLayoutVersion`). Raise
   it when docks or toolbars change, or the old state hides new ones.
+- Of panes in one place as tabs, only the one in front has the place's size.
+  Those behind may never have been laid out (after `restoreState()`), so their
+  `size()` is not to be used.
+- Qt's Windows 11 style (6.9) sets the palette of the current row's editor when
+  the mouse is over the row, for the editor's `backgroundRole()`. A check box in
+  a list needs another role than Button, or its check is white on white.
+  Tests on the `offscreen` platform do not show this: it has another style.
 
 Decided for the window, with the reasons. (Three agents gave opinions, and the
 owner chose; the plan itself was removed once built, see `git log --
@@ -338,6 +345,15 @@ The owner reshaped this design several times. The final model:
 - **Apply to other parts** copies a colour to the other parts of the
   same widget, for each selected widget. A part in Points mode gets
   "none" when the source has no colour map.
+- **Fills (2026-12-26, after LabPlot).** The first row, Type, is Color,
+  Gradient or Pattern, and only what that type uses is shown after it. Type is
+  no setting: it is read from Veusz' `style` (solid or a pattern) and Feusz'
+  `gradient` of solid fills, and sets them in one step. Choosing a type also
+  shows a hidden fill. A gradient has two colours and five directions;
+  transparent ends come from colours transparent by themselves. The back colour
+  is what is between the lines of a pattern, so it is there for patterns only.
+- **Transparent colours** (`transparent`, `#rrggbbaa`) stay so in fills, and
+  Transparency is added to them (`withTransparency()`); see §7.
 - **Palettes** are colour maps only. The categorical `theme:` palettes
   were removed, and old values are converted to `auto`.
   - Edit → Palettes edits them: stops, interpolation in sRGB, OKLab,
@@ -602,6 +618,8 @@ reason, and a row here, for the migration guide.
 | Colour bar of points whose markers' fill has no colour map or is hidden | The fill's map | The map drawn: of the border, the line or the error bars |
 | Undefined numbers in FITS tables (`TNULLn`; run with astropy 8.0.3) | Binary tables: the number itself, such as -99. ASCII tables: 0 for integers, NaN for decimals; 0 for an empty integer cell | NaN |
 | `ImportFileND()` with `shape` or `encoding`, as the import dialog saves its links | Both are ignored when the document is opened, so the data have another shape | Used |
+| Fills with a colour transparent by itself (`transparent`, `#rrggbbaa`) | Transparency takes the place of the colour's own, so at 0 `transparent` is white | See-through; Transparency is added |
+| Lines and other parts with such a colour and a Transparency above 0 | The same | Transparency is added |
 | Links to files with an option that is false or 0 where its default is not, such as `mult=0.0` of the Gnuplot plugin | The option is not saved, so the default is used when the document is opened | Saved |
 
 ## 8. Claims checked and dropped

@@ -224,6 +224,12 @@ QColor DocColors::get(const QString& name) const {
 // --------------------------------------------------------------------------
 // Lines and fills
 
+QColor withTransparency(QColor c, double percent) {
+    if (percent > 0)
+        c.setAlphaF(float(c.alphaF() * (100 - std::min(percent, 100.0)) / 100));
+    return c;
+}
+
 std::vector<double> dashPattern(const QString& style) {
     // Qt's DashLine etc. in units of the pen width
     static const QHash<QString, std::vector<double>> patterns = {
@@ -361,9 +367,9 @@ std::optional<Stroke> Context::stroke(const SettingsGroup& line, bool ignoreHide
     const int transparency = int(settingNumber(line, QStringLiteral("transparency")));
     if ((!ignoreHide && settingBool(line, QStringLiteral("hide"))) || transparency >= 100)
         return std::nullopt;
-    QColor c = color(settingString(line, QStringLiteral("color"), QStringLiteral("foreground")));
-    if (transparency > 0)
-        c.setAlphaF((100 - transparency) / 100.0);
+    const QColor c = withTransparency(
+        color(settingString(line, QStringLiteral("color"), QStringLiteral("foreground"))),
+        transparency);
     Stroke s = makeStroke(c, distance(line, QStringLiteral("width")),
                           settingString(line, QStringLiteral("style"), QStringLiteral("solid")));
     // (Feusz, Veusz #724) the ends' style, where the group has one
@@ -537,19 +543,29 @@ void Context::fillPath(DisplayList& out, const BrushStyle& brush, const QPainter
         if (transparency >= 100) {
             return; // as Veusz: not even the outline
         }
-        QColor c = color(brush.color);
-        if (transparency >= 0) // Veusz replaces the colour's own alpha
-            c.setAlphaF((100 - transparency) / 100.0);
-        Fill fill{c};
-        if (brush.gradient != QLatin1String("none")) {
-            // (Feusz) to the gradient colour, as transparent as the fill
+        Fill fill{withTransparency(color(brush.color), transparency)};
+        if (style == QLatin1String("solid") && brush.gradient != QLatin1String("none")) {
+            // (Feusz) to the second colour, as transparent as the fill
+            using Kind = Gradient::Kind;
+            static const QHash<QString, Kind> kinds = {
+                {QStringLiteral("horizontal"), Kind::Horizontal},
+                {QStringLiteral("vertical"), Kind::Vertical},
+                {QStringLiteral("diagonal down"), Kind::DiagonalDown},
+                {QStringLiteral("diagonal up"), Kind::DiagonalUp},
+                {QStringLiteral("radial"), Kind::Radial}};
             Gradient g;
-            g.kind = brush.gradient == QLatin1String("vertical") ? Gradient::Kind::Vertical
-                     : brush.gradient == QLatin1String("radial") ? Gradient::Kind::Radial
-                                                                 : Gradient::Kind::Horizontal;
-            g.color2 = color(brush.gradientColor);
-            if (transparency >= 0)
-                g.color2.setAlphaF((100 - transparency) / 100.0);
+            g.kind = kinds.value(brush.gradient, Kind::Horizontal);
+            g.color2 = withTransparency(color(brush.gradientColor), transparency);
+            // (to or from nothing: the other colour fading, not one going to
+            // the white "transparent" is made of)
+            const auto faded = [](QColor c) {
+                c.setAlpha(0);
+                return c;
+            };
+            if (g.color2.alpha() == 0)
+                g.color2 = faded(fill.color);
+            else if (fill.color.alpha() == 0)
+                fill.color = faded(g.color2);
             g.box = path.boundingRect();
             fill.gradient = g;
         }
@@ -557,15 +573,9 @@ void Context::fillPath(DisplayList& out, const BrushStyle& brush, const QPainter
         return;
     }
     if (!brush.backhide) {
-        QColor back = color(brush.backcolor);
-        const int bt = brush.backtransparency;
-        if (bt > 0)
-            back.setAlphaF((100 - bt) / 100.0);
-        out.fillPath(path, back);
+        out.fillPath(path, withTransparency(color(brush.backcolor), brush.backtransparency));
     }
-    QColor c = color(brush.color);
-    if (transparency >= 0)
-        c.setAlphaF((100 - transparency) / 100.0);
+    const QColor c = withTransparency(color(brush.color), transparency);
     const Stroke pen = makeStroke(c, brush.linewidth, brush.linestyle);
     const double spacing = brush.patternspacing;
     if (spacing > 0) {

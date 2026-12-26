@@ -62,6 +62,11 @@ private:
     int m_maxTheme = 1;
 };
 
+// (Feusz) `c` made more transparent by a setting's percentage. A colour
+// transparent by itself ("transparent", "#rrggbbaa") stays so; Veusz puts the
+// percentage in place of the colour's own, and draws it opaque at 0.
+QColor withTransparency(QColor c, double percent);
+
 // Veusz LineStyle._linecnvt: dash pattern in units of the line width
 // (empty for solid); unknown styles are solid.
 std::vector<double> dashPattern(const QString& style);
@@ -80,7 +85,8 @@ struct BrushStyle {
     QString backcolor = QStringLiteral("background");
     int backtransparency = 0;
     bool backhide = true;
-    // (Feusz, plan §8.4) solid fills: none, horizontal, vertical, radial
+    // (Feusz, plan §8.4) solid fills: none, or the way the colour goes to the
+    // second one
     QString gradient = QStringLiteral("none");
     QString gradientColor = QStringLiteral("white");
 };

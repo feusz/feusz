@@ -28,4 +28,8 @@ QSize settingIconSize(const QString& cls);
 // Veusz ColorModel.makeIcon(): a swatch of colour `name`
 QIcon colorIcon(const render::DocColors& colors, const QString& name);
 
+// (Feusz) A gradient between two colours, in the way of the setting's value
+QIcon gradientIcon(const render::DocColors& colors, const QString& way, const QString& first,
+                   const QString& second);
+
 } // namespace feusz::app

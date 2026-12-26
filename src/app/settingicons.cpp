@@ -196,4 +196,28 @@ QIcon colorIcon(const render::DocColors& colors, const QString& name) {
     return QIcon(QPixmap::fromImage(image));
 }
 
+QIcon gradientIcon(const render::DocColors& colors, const QString& way, const QString& first,
+                   const QString& second) {
+    using Kind = render::Gradient::Kind;
+    const QSize size(32, 16);
+    render::Fill fill{colors.get(first == QLatin1String("auto") ? QStringLiteral("theme1") : first)};
+    render::Gradient g;
+    g.kind = way == QLatin1String("vertical")        ? Kind::Vertical
+             : way == QLatin1String("diagonal down") ? Kind::DiagonalDown
+             : way == QLatin1String("diagonal up")   ? Kind::DiagonalUp
+             : way == QLatin1String("radial")        ? Kind::Radial
+                                                     : Kind::Horizontal;
+    g.color2 = colors.get(second);
+    g.box = QRectF(QPointF(0, 0), size);
+    fill.gradient = g;
+    QPixmap pix(size);
+    pix.fill(Qt::white);
+    QPainter p(&pix);
+    p.fillRect(pix.rect(), render::toQBrush(fill));
+    p.setPen(Qt::gray);
+    p.drawRect(pix.rect().adjusted(0, 0, -1, -1));
+    p.end();
+    return QIcon(pix);
+}
+
 } // namespace feusz::app

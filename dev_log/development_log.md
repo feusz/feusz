@@ -1810,3 +1810,22 @@ for macOS.
 - `future_plan.md` holds only what is still to do. The corrected differences
   from Veusz, for the migration guide, and the claims checked and dropped are
   now `knowledge.md` §7 and §8.
+
+## 2026-12-26: Second trial of the window
+
+- The panes at the left became as narrow as they can be on coming back to the
+  Plot mode, if Properties and Formatting were in one place as tabs: the size
+  of the tab behind, never laid out, was put back too. Now only the size of the
+  one in front is kept, with the height of the tabs, and it stays in front.
+  Found by random steps on the saved layout. Tests: `tabbedPanesKeepTheirWidth`,
+  `plotPanesKeepTheirWidth`.
+- A switch in the row last used showed no check while it was on, such as Linked
+  of a function axis: Qt's Windows 11 style changed its palette. The value was
+  right. Test: `switchIsChecked`.
+- Fills have a type: Color, Gradient or Pattern (`knowledge.md` §3.3). Gradients
+  can also be diagonal, their colours can be swapped, and keys and pages can
+  have one. `gradient` got the values `diagonal down` and `diagonal up`.
+- `transparent` as the colour of a fill was drawn white, as in Veusz; it is now
+  see-through. The colour dialog can choose transparent colours. A gradient to
+  `transparent` fades instead of going to white. Tests: `fillKinds`,
+  `gradientWaysAndTransparentFills`.

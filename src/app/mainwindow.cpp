@@ -102,6 +102,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QStyle>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -2187,8 +2188,19 @@ void MainWindow::setMode(Mode mode) {
         if (!toPlot) {
             if (fromPlot && !w->isHidden()) {
                 m_plotShown << QLatin1String(n);
-                if (qobject_cast<QDockWidget*>(w))
-                    m_plotDockSizes.insert(QLatin1String(n), w->size());
+                // (of panes in one place as tabs, the one in front: those
+                // behind it still have a size of before, or none yet)
+                if (qobject_cast<QDockWidget*>(w) && !w->visibleRegion().isEmpty()) {
+                    QSize size = w->size();
+                    // (the tabs under it are part of the place)
+                    for (const QTabBar* tabs :
+                         findChildren<QTabBar*>(QString(), Qt::FindDirectChildrenOnly))
+                        if (const QRect t = tabs->geometry(), p = w->geometry();
+                            tabs->isVisible() && t.left() <= p.right() && t.right() >= p.left() &&
+                            std::abs(t.top() - p.bottom()) <= 3)
+                            size.rheight() += t.height();
+                    m_plotDockSizes.insert(QLatin1String(n), size);
+                }
             }
             w->hide();
         } else if (changed && m_plotShown.contains(QLatin1String(n))) {
@@ -2204,13 +2216,16 @@ void MainWindow::setMode(Mode mode) {
             if (auto* d = findChild<QDockWidget*>(it.key(), Qt::FindDirectChildrenOnly);
                 d && !d->isHidden() && !d->isFloating()) {
                 docks << d;
-                heights << it.value().height();
                 widths << it.value().width();
+                heights << it.value().height();
             }
         if (!docks.isEmpty()) {
             resizeDocks(docks, heights, Qt::Vertical);
             resizeDocks(docks, widths, Qt::Horizontal);
         }
+        for (QDockWidget* d : std::as_const(docks))
+            if (!tabifiedDockWidgets(d).isEmpty())
+                d->raise(); // (the tab that was in front)
         m_plotDockSizes.clear();
     }
     if (mode != Mode::Plot)

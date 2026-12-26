@@ -243,10 +243,8 @@ void setMarkerFill(const Context& ctx, MarkerStyle& style, const SettingsGroup& 
     if (settingBool(brush, QStringLiteral("hide")))
         return;
     const QString color = settingString(brush, QStringLiteral("color"), QStringLiteral("auto"));
-    QColor c = ctx.color(color);
     const double t = settingNumber(brush, QStringLiteral("transparency"));
-    if (t > 0)
-        c.setAlphaF((100 - t) / 100.0);
+    const QColor c = withTransparency(ctx.color(color), t);
     const QString pattern = settingString(brush, QStringLiteral("style"), QStringLiteral("solid"));
     static const QStringList hatched{QStringLiteral("horizontal"),
                                      QStringLiteral("vertical"),
@@ -261,7 +259,7 @@ void setMarkerFill(const Context& ctx, MarkerStyle& style, const SettingsGroup& 
     BrushStyle b;
     b.style = pattern;
     b.color = color;
-    b.transparency = t > 0 ? int(t) : -1; // (-1: the colour's own alpha)
+    b.transparency = int(t);
     constexpr double px = 72.0 / 90.0;
     b.linewidth = px;
     b.patternspacing = 8 * px;

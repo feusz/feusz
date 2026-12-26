@@ -54,6 +54,17 @@ void DisplayList::fillPath(const QPainterPath& path, const QColor& color) {
     drawPath(path, Fill{color}, std::nullopt);
 }
 
+std::pair<QPointF, QPointF> Gradient::line() const {
+    switch (kind) {
+    case Kind::Horizontal: return {box.topLeft(), box.topRight()};
+    case Kind::Vertical: return {box.topLeft(), box.bottomLeft()};
+    case Kind::DiagonalDown: return {box.topLeft(), box.bottomRight()};
+    case Kind::DiagonalUp: return {box.bottomLeft(), box.topRight()};
+    case Kind::Radial: break;
+    }
+    return {box.center(), box.center() + QPointF(std::max(box.width(), box.height()) / 2, 0)};
+}
+
 void DisplayList::strokePath(const QPainterPath& path, const Stroke& stroke) {
     drawPath(path, std::nullopt, stroke);
 }

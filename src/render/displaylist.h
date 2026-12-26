@@ -42,12 +42,15 @@ struct Stroke {
 };
 
 // (Feusz, plan §8.4) a fill going from the fill's colour to `color2`
-// across `box` (left to right, top to bottom, or from the centre out)
+// across `box`: left to right, top to bottom, from the top left or the bottom
+// left corner to the opposite one, or from the centre out
 struct Gradient {
-    enum class Kind { Horizontal, Vertical, Radial };
+    enum class Kind { Horizontal, Vertical, DiagonalDown, DiagonalUp, Radial };
     Kind kind = Kind::Horizontal;
     QColor color2 = Qt::white;
     QRectF box;
+    // where it starts and ends (radial: the centre, and a point at its edge)
+    std::pair<QPointF, QPointF> line() const;
     friend bool operator==(const Gradient&, const Gradient&) = default;
 };
 

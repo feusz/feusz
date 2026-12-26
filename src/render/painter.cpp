@@ -53,14 +53,12 @@ QBrush toQBrush(const Fill& fill) {
     if (!fill.gradient)
         return QBrush(fill.color);
     const Gradient& g = *fill.gradient;
-    const QRectF& b = g.box;
+    const auto [from, to] = g.line();
     QGradient grad;
     if (g.kind == Gradient::Kind::Radial)
-        grad = QRadialGradient(b.center(), std::max(b.width(), b.height()) / 2);
-    else if (g.kind == Gradient::Kind::Vertical)
-        grad = QLinearGradient(b.topLeft(), b.bottomLeft());
+        grad = QRadialGradient(from, to.x() - from.x());
     else
-        grad = QLinearGradient(b.topLeft(), b.topRight());
+        grad = QLinearGradient(from, to);
     grad.setColorAt(0, fill.color);
     grad.setColorAt(1, g.color2);
     return QBrush(grad);

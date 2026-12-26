@@ -753,9 +753,9 @@ void drawPointMarkers(const Context& ctx, DisplayList& out, const Widget& w, con
     const bool colored = cvals && !fillHidden && cmapname != QLatin1String("none");
     if (colored) {
         // (as transparent as the fill colour)
-        QColor c = ctx.color(settingString(mf, QStringLiteral("color"), QStringLiteral("auto")));
-        if (const double t = settingNumber(mf, QStringLiteral("transparency")); t > 0)
-            c.setAlphaF((100 - t) / 100.0);
+        const QColor c = withTransparency(
+            ctx.color(settingString(mf, QStringLiteral("color"), QStringLiteral("auto"))),
+            settingNumber(mf, QStringLiteral("transparency")));
         colors =
             dataColors(ctx, w, thinned(*cvals, thin), cmapname,
                        settingBool(mf, QStringLiteral("colorMapInvert")), (1 - c.alphaF()) * 100);

@@ -4026,7 +4026,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4034,6 +4034,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4044,8 +4046,90 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "KeyBrush": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "diagonal down",
+       "diagonal up",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "uitext": "white"
+     }
+    ]
+   }
+  ],
+  "PageBrush": [
+   {
+    "after": "transparency",
+    "items": [
+     {
+      "kind": "setting",
+      "name": "gradient",
+      "class": "Choice",
+      "typename": "choice",
+      "default": "none",
+      "usertext": "Gradient",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
+      "formatting": true,
+      "hidden": false,
+      "readonly": false,
+      "vallist": [
+       "none",
+       "horizontal",
+       "vertical",
+       "diagonal down",
+       "diagonal up",
+       "radial"
+      ],
+      "uitext": "none"
+     },
+     {
+      "kind": "setting",
+      "name": "gradientColor",
+      "class": "Color",
+      "typename": "color",
+      "default": "white",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4065,7 +4149,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4073,6 +4157,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4083,8 +4169,8 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4104,7 +4190,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4112,6 +4198,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4122,8 +4210,8 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4143,7 +4231,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4151,6 +4239,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4161,8 +4251,8 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4182,7 +4272,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4190,6 +4280,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4200,8 +4292,8 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4221,7 +4313,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4229,6 +4321,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4239,8 +4333,8 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4260,7 +4354,7 @@
       "typename": "choice",
       "default": "none",
       "usertext": "Gradient",
-      "descr": "Fill going from the color to the gradient color (solid fills; Feusz)",
+      "descr": "Direction in which the fill goes from the color to the second color (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
@@ -4268,6 +4362,8 @@
        "none",
        "horizontal",
        "vertical",
+       "diagonal down",
+       "diagonal up",
        "radial"
       ],
       "uitext": "none"
@@ -4278,8 +4374,8 @@
       "class": "Color",
       "typename": "color",
       "default": "white",
-      "usertext": "Gradient color",
-      "descr": "Color the gradient goes to (Feusz)",
+      "usertext": "Second color",
+      "descr": "Color a gradient ends with (Feusz)",
       "formatting": true,
       "hidden": false,
       "readonly": false,
