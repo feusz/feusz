@@ -131,9 +131,8 @@ Do not work on these again without new evidence.
      by hand to run arm64 too, and have it pass before a release: the disk
      image is for arm64, and differences in rounding show only there. Go
      back to `macos-latest` when the shortage is over; GitHub ends macOS on
-     Intel in autumn 2027.
-   - `substitutionTexts` failed once in the sanitizers job (2026-12-26) and the
-     cause is not known. If it fails again, the log shows the reason.
+     Intel in autumn 2027. It has Qt 6.12 there, as 6.13 is
+     for arm64 only: Feusz with 6.13 on macOS is not tested on Intel.
    - The workflows changed on 2026-12-24: actions pinned to commits, the
      AppImage tools by checksum, `check_version.py`, and the wheel built
      without the application.

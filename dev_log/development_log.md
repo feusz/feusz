@@ -1781,8 +1781,12 @@ for macOS.
   CMake, OpenSSL and more for ccache, with LLVM and Rust still to come. The CI
   now takes ccache's own release and the Ninja of the runner, nothing from
   Homebrew, and a job ends after two hours.
-- `substitutionTexts` (`test_python`) failed once with the sanitizers: an
-  untrusted `sum([x,x,...])` of 2000 items gave no values. The run before had
-  passed with the same sources and Python. Not the limit of 10 s, by the times
-  of the runs. Not reproduced on Windows: 60 runs with Python 3.12, 165 with
-  3.15.3. The cause is not known; the test now shows the reason.
+- **`substitutionTexts`** (`test_python`) failed twice with the sanitizers: an
+  untrusted `sum([x,x,...])` of 2000 names took longer than the 10 s allowed.
+  The profile hook that watches the time was called 1.5 million times, 1.26
+  million of them in the driver's own checking and rewriting of the
+  expression. These now run without it (`_unwatched`; the length of an
+  expression limits them), and the deadline is looked at afterwards. On
+  Windows: 414 ms before, 114 ms now.
+- Qt 6.13 for macOS has programs for arm64 only (`moc` gave "Unknown system
+  error -86"). The CI's macOS job on Intel takes Qt 6.12, the last for both.

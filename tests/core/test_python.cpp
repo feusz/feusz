@@ -903,7 +903,8 @@ private slots:
         const auto sum = [](int n) {
             return QStringLiteral("sum([") + QStringLiteral("x,").repeated(n) + QStringLiteral("])");
         };
-        // (failed once in the CI, 2026-12-26, for a reason not told)
+        // (took longer than the 10 s allowed with the sanitizers, before
+        // the checks of the expression ran without the profile hook)
         const Column long2000 = value(sum(2000).toLatin1().constData());
         QVERIFY2(!long2000.empty(),
                  qPrintable(doc.evaluationLog(QStringLiteral("e")).join(QLatin1Char('\n'))));

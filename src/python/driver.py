@@ -501,6 +501,23 @@ class _limits:
         sys.setprofile(self._profile)
         return False
 
+class _unwatched:
+    """Without the profile hook, for work of the driver itself that the
+    length of an expression limits: checking and rewriting one calls so many
+    small functions that the hook took most of its time (over 10 s for 2000
+    names in a build with the address sanitizer). The deadline is looked at
+    when it ends."""
+
+    def __enter__(self):
+        self._profile = sys.getprofile()
+        sys.setprofile(None)
+
+    def __exit__(self, *exc):
+        sys.setprofile(self._profile)
+        if exc[0] is None:
+            _check()
+        return False
+
 def _too_large(what='the result'):
     return UnsafeExpression('%s would be too large for an untrusted document '
                             '(trust the document to allow it)' % what)
@@ -1391,9 +1408,10 @@ def _compile(expr, trusted, names, what='<expression>', substituted=False):
         else:
             if not substituted:
                 _check_length(expr, trusted)
-            tree = ast.parse(expr, mode='eval')
-            _validate(tree, names)
-            code = compile(_guarded(tree), what, 'eval')
+            with _unwatched():
+                tree = ast.parse(expr, mode='eval')
+                _validate(tree, names)
+                code = compile(_guarded(tree), what, 'eval')
         if len(_compiled) > 1000:
             _compiled.clear()
         _compiled[key] = code

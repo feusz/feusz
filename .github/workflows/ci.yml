@@ -48,10 +48,13 @@ jobs:
       # newest release) cannot read Qt's repository from Qt 6.11 on, which keeps
       # each compiler's packages apart (aqtinstall #1000, fixed in its master):
       # Windows stays on Qt 6.10 until an aqtinstall release reads it.
+      # macOS on Intel: Qt 6.12 is the last with programs for it.
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: ${{ runner.os == 'Windows' && '6.10.*' || '6.*' }}
+          version: >-
+            ${{ runner.os == 'Windows' && '6.10.*'
+            || (runner.os == 'macOS' && runner.arch == 'X64') && '6.12.*' || '6.*' }}
           modules: qtimageformats
           cache: true
 
